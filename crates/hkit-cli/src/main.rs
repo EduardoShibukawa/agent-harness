@@ -87,10 +87,15 @@ enum HookPhase {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+#[value(rename_all = "snake_case")]
 enum PoolArg {
+    #[value(alias = "frontier-reasoner")]
     FrontierReasoner,
+    #[value(alias = "arch-reviewer")]
     ArchReviewer,
+    #[value(alias = "bulk-coder")]
     BulkCoder,
+    #[value(alias = "fast-scout")]
     FastScout,
 }
 
