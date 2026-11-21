@@ -3,7 +3,7 @@
 
 use crate::hooks::tokenize_shell;
 use crate::{
-    EtlLayerMetrics, HookDecision, LanguagePack, SlopMetrics, SymbolSignature,
+    EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics, SymbolSignature,
     MAX_FAIL_OUTPUT_BYTES,
 };
 
@@ -130,24 +130,43 @@ pub fn evaluate_slop_ratchet(
     current: &SlopMetrics,
     baseline: Option<&SlopMetrics>,
 ) -> HookDecision {
-    if current.claude_md_lines > 80 {
+    evaluate_slop_ratchet_with_budget(current, baseline, &SlopBudget::default())
+}
+
+/// Anti-slop ratchet parameterized by `SlopBudget` from `harness.yaml`.
+pub fn evaluate_slop_ratchet_with_budget(
+    current: &SlopMetrics,
+    baseline: Option<&SlopMetrics>,
+    budget: &SlopBudget,
+) -> HookDecision {
+    if current.claude_md_lines > budget.claude_md_max_lines {
         return HookDecision::deny(
             "HG-RATCHET-CLAUDE-MD",
             format!(
-                "CLAUDE.md has {} lines (budget <= 80)",
-                current.claude_md_lines
+                "CLAUDE.md has {} lines (budget <= {})",
+                current.claude_md_lines, budget.claude_md_max_lines
             ),
-            "Trim CLAUDE.md back to <= 80 lines; keep details in ARCHITECTURE.md or docs/.",
+            "Trim CLAUDE.md back within budget; keep details in ARCHITECTURE.md or docs/.",
         );
     }
-    if current.crate_count > 2 {
+    if current.crate_count > budget.max_crates {
         return HookDecision::deny(
             "HG-RATCHET-CRATE-BLOAT",
             format!(
-                "workspace crate_count={} exceeds limit of 2 crates",
-                current.crate_count
+                "workspace crate_count={} exceeds limit of {} crates",
+                current.crate_count, budget.max_crates
             ),
             "Fold new logic into existing cohesive modules instead of adding crates.",
+        );
+    }
+    if current.max_file_lines > budget.max_file_lines {
+        return HookDecision::deny(
+            "HG-RATCHET-FILE-LINES",
+            format!(
+                "max_file_lines={} exceeds budget {}",
+                current.max_file_lines, budget.max_file_lines
+            ),
+            "Split oversized file into cohesive submodules within budget.",
         );
     }
     if let Some(base) = baseline {

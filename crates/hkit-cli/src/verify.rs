@@ -7,9 +7,9 @@ use crate::{
     now_epoch_secs, run_cmd_in, LayerArg,
 };
 use hkit_core::{
-    compute_canonical_receipt_hash, evaluate_etl_layer, evaluate_slop_ratchet,
+    compute_canonical_receipt_hash, evaluate_etl_layer, evaluate_slop_ratchet_with_budget,
     evaluate_ui_api_surface, format_verify_output, validate_language_pack, Decision,
-    EtlLayerMetrics, EvidenceReceipt, HookState, LanguagePack, SlopMetrics,
+    EtlLayerMetrics, EvidenceReceipt, HookState, LanguagePack, SlopBudget, SlopMetrics,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -104,6 +104,7 @@ pub(crate) fn detect_repo_stacks(repo: &Path) -> Vec<String> {
 fn check_slop_ratchet(
     repo: &Path,
     packs: &[ActivePack],
+    budget: &SlopBudget,
     enforce: bool,
     update_baseline: bool,
 ) -> (bool, String) {
@@ -116,7 +117,7 @@ fn check_slop_ratchet(
     } else {
         None
     };
-    let decision = evaluate_slop_ratchet(&metrics, baseline.as_ref());
+    let decision = evaluate_slop_ratchet_with_budget(&metrics, baseline.as_ref(), budget);
     if baseline.is_none() || (update_baseline && (!enforce || decision.decision == Decision::Allow))
     {
         if let Some(parent) = baseline_path.parent() {
@@ -323,7 +324,7 @@ fn run_command_string(dir: &Path, command: &str) -> (bool, String) {
 /// `cargo test` emits one `test result:` line per crate, so we sum every such
 /// line. Only when none are present do we fall back to pytest-style summary
 /// lines (scanned bottom-up).
-fn count_test_outcomes(output: &str, failed_word: &str) -> (u64, u64) {
+pub(crate) fn count_test_outcomes(output: &str, failed_word: &str) -> (u64, u64) {
     let mut passed = 0u64;
     let mut failed = 0u64;
     for line in output.lines() {
@@ -402,6 +403,13 @@ pub(crate) fn run_verify(
     repo: &Path,
 ) -> u8 {
     let repo_abs = canonical_repo(repo);
+    let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("FAIL [HG-CONFIG-INVALID] {err}");
+            return 1;
+        }
+    };
     let packs = match load_active_packs(&repo_abs) {
         Ok(p) => p,
         Err(invalid) => {
@@ -412,7 +420,10 @@ pub(crate) fn run_verify(
             return 1;
         }
     };
-    let mut stacks = detect_repo_stacks(&repo_abs);
+    let mut stacks = harness_cfg
+        .as_ref()
+        .and_then(|c| c.stacks.clone())
+        .unwrap_or_else(|| detect_repo_stacks(&repo_abs));
     if stacks.is_empty() {
         eprintln!(
             "FAIL [no-stack] no Cargo.toml, pyproject.toml or tsconfig.json found in {}",
@@ -447,15 +458,18 @@ pub(crate) fn run_verify(
         } else {
             repo_abs.clone()
         };
-        // Built-in formatting gates for rust/python, unless the pack already lists them.
+        let commands: &[String] = harness_cfg
+            .as_ref()
+            .and_then(|c| c.verify_commands.for_stack(stack))
+            .unwrap_or(&pack.verify_commands);
+        // Built-in formatting gates for rust/python, unless the command list already runs them.
         let format_cmd: Option<&str> = match stack.as_str() {
             "rust" => Some("cargo fmt --all -- --check"),
             "python" => Some("uv run ruff format --check ."),
             _ => None,
         };
         if let Some(fc) = format_cmd {
-            if !pack
-                .verify_commands
+            if !commands
                 .iter()
                 .any(|c| c.contains("fmt") || c.contains("format"))
             {
@@ -467,7 +481,7 @@ pub(crate) fn run_verify(
                 }
             }
         }
-        for command in &pack.verify_commands {
+        for command in commands {
             cmds_ran.push(command.clone());
             let (ok, out) = run_command_string(&work_dir, command);
             logs.push_str(&out);
@@ -488,8 +502,17 @@ pub(crate) fn run_verify(
         }
     }
 
-    let (ratchet_ok, ratchet_log) =
-        check_slop_ratchet(&repo_abs, &packs, ratchet || update_ratchet, update_ratchet);
+    let slop_budget = harness_cfg
+        .as_ref()
+        .map(|c| c.slop_budget.clone())
+        .unwrap_or_default();
+    let (ratchet_ok, ratchet_log) = check_slop_ratchet(
+        &repo_abs,
+        &packs,
+        &slop_budget,
+        ratchet || update_ratchet,
+        update_ratchet,
+    );
     if !ratchet_log.is_empty() {
         logs.push_str(&ratchet_log);
     }
@@ -613,20 +636,5 @@ fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
         stacks.to_vec()
     } else {
         filtered
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::count_test_outcomes;
-
-    #[test]
-    fn test_count_test_outcomes_parses_rust_and_pytest_summaries() {
-        let rust_out = "test result: ok. 6 passed; 0 failed; 0 ignored\ntest result: ok. 18 passed; 0 failed; 0 ignored";
-        assert_eq!(count_test_outcomes(rust_out, "failed"), (24, 0));
-        assert_eq!(
-            count_test_outcomes("7 passed, 1 failed in 1.0s", "failed"),
-            (7, 1)
-        );
     }
 }

@@ -6,8 +6,9 @@ use crate::{
 };
 use hkit_core::{
     classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
-    evaluate_laya_escalation, select_model_route, DiscoveredModel, HookState, LayaWeights,
-    ModelPool, SlopMetrics,
+    evaluate_laya_escalation, parse_orca_account_list_json, select_model_route_with_quotas,
+    synthesize_quota_models, DiscoveredModel, HookState, LayaWeights, ModelPool, QuotaSnapshot,
+    RouteOptions, SlopMetrics,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +16,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const ROUTE_CACHE_TTL_SECS: u64 = 300;
-const ROUTE_CACHE_VERSION: u32 = 2;
+const ROUTE_CACHE_VERSION: u32 = 3;
+const QUOTA_CACHE_TTL_SECS: u64 = 120;
 
 /// Load session hook state from `.storage/hook_state.json`, defaulting safely.
 fn load_hook_state(repo: &Path) -> HookState {
@@ -119,15 +121,39 @@ fn load_hit_rate_bps(repo: &Path) -> std::collections::HashMap<String, u16> {
     out
 }
 
-/// Route to a model pool, optionally with Laya escalate-only analysis.
-pub(crate) fn run_route(
-    pool: ModelPool,
-    failed_slugs: &[String],
-    discovered_json: Option<&str>,
-    repo: &Path,
-    laya_escalate: bool,
-) -> u8 {
+/// CLI arguments bundle for `hkit route`.
+pub(crate) struct RouteCliArgs<'a> {
+    pub pool: ModelPool,
+    pub failed_slugs: &'a [String],
+    pub discovered_json: Option<&'a str>,
+    pub quota_json: Option<&'a str>,
+    pub exclude_families: &'a [String],
+    pub quota_threshold: Option<u8>,
+    pub repo: &'a Path,
+    pub laya_escalate: bool,
+}
+
+/// Route to a model pool, enforcing live Orca quotas, `harness.yaml` thresholds,
+/// cross-model `--exclude-family`, and optional Laya escalate-only analysis.
+pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
+    let RouteCliArgs {
+        pool,
+        failed_slugs,
+        discovered_json,
+        quota_json,
+        exclude_families,
+        quota_threshold,
+        repo,
+        laya_escalate,
+    } = args;
     let repo_abs = canonical_repo(repo);
+    let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("FAIL [HG-CONFIG-INVALID] {err}");
+            return 2;
+        }
+    };
     let pool = if laya_escalate {
         let weights = load_laya_weights(&repo_abs);
         let state = load_hook_state(&repo_abs);
@@ -155,6 +181,16 @@ pub(crate) fn run_route(
     } else {
         pool
     };
+    let quota_snapshot = match quota_json {
+        Some(spec) => match load_quota_from_spec(spec) {
+            Ok(snap) => Some(snap),
+            Err(err) => {
+                eprintln!("failed to load --quota-json: {err}");
+                return 2;
+            }
+        },
+        None => load_live_quotas_with_cache(&repo_abs),
+    };
     let mut models = match discovered_json {
         Some(spec) => match load_discovered_from_spec(spec) {
             Ok(m) => m,
@@ -163,7 +199,17 @@ pub(crate) fn run_route(
                 return 2;
             }
         },
-        None => discover_models_with_cache(&repo_abs),
+        None => {
+            let mut list = discover_models_with_cache(&repo_abs);
+            if let Some(snap) = quota_snapshot.as_ref() {
+                for qm in synthesize_quota_models(snap) {
+                    if !list.iter().any(|m| m.slug == qm.slug) {
+                        list.push(qm);
+                    }
+                }
+            }
+            list
+        }
     };
     for model in &mut models {
         if model.slug.to_ascii_lowercase().contains("hy4") {
@@ -178,7 +224,33 @@ pub(crate) fn run_route(
             }
         }
     }
-    match select_model_route(pool, &models, failed_slugs) {
+    let mut all_excluded_families = harness_cfg
+        .as_ref()
+        .map(|c| c.routing_overrides.exclude_families.clone())
+        .unwrap_or_default();
+    for fam in exclude_families {
+        if !all_excluded_families.iter().any(|e| e == fam) {
+            all_excluded_families.push(fam.clone());
+        }
+    }
+    let opts = RouteOptions {
+        failed_slugs: failed_slugs.to_vec(),
+        exclude_families: all_excluded_families,
+        quota_threshold_pct: quota_threshold
+            .or_else(|| harness_cfg.as_ref().map(|c| c.quota_threshold_pct))
+            .unwrap_or(90),
+        prefer_providers: harness_cfg
+            .as_ref()
+            .map(|c| c.routing_overrides.prefer_providers.clone())
+            .unwrap_or_default(),
+        preferred_slug: harness_cfg.as_ref().and_then(|c| {
+            c.routing_overrides
+                .pool_models
+                .for_pool(pool)
+                .map(str::to_string)
+        }),
+    };
+    match select_model_route_with_quotas(pool, &models, quota_snapshot.as_ref(), &opts) {
         Ok(selection) => match serde_json::to_string_pretty(&selection) {
             Ok(json) => {
                 println!("{json}");
@@ -346,6 +418,50 @@ pub(crate) fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
     }
 }
 
+fn load_quota_from_spec(spec: &str) -> Result<QuotaSnapshot, String> {
+    let trimmed = spec.trim();
+    let raw = if trimmed.starts_with('{') {
+        trimmed.to_string()
+    } else {
+        fs::read_to_string(trimmed).map_err(|e| format!("cannot read '{trimmed}': {e}"))?
+    };
+    parse_orca_account_list_json(&raw, now_epoch_secs(), "quota-json")
+}
+
+fn load_live_quotas_with_cache(repo: &Path) -> Option<QuotaSnapshot> {
+    let cache_path = repo.join(".storage/quota_cache.json");
+    let now = now_epoch_secs();
+    if let Ok(raw) = fs::read_to_string(&cache_path) {
+        if let Ok(cached) = serde_json::from_str::<QuotaSnapshot>(&raw) {
+            if !cached.providers.is_empty()
+                && now.saturating_sub(cached.captured_epoch_secs) <= QUOTA_CACHE_TTL_SECS
+            {
+                return Some(cached);
+            }
+        }
+    }
+    let (ok, out) = run_cmd_in(repo, "orca", &["account", "list", "--json"]);
+    if !ok {
+        eprintln!("warning: live quota check via `orca account list --json` failed; continuing without quota filter");
+        return None;
+    }
+    match parse_orca_account_list_json(&out, now, "orca account list --json") {
+        Ok(snap) => {
+            if let Some(parent) = cache_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&snap) {
+                let _ = fs::write(&cache_path, json);
+            }
+            Some(snap)
+        }
+        Err(err) => {
+            eprintln!("warning: could not parse live Orca quotas ({err}); continuing without quota filter");
+            None
+        }
+    }
+}
+
 fn load_discovered_from_spec(spec: &str) -> Result<Vec<DiscoveredModel>, String> {
     let trimmed = spec.trim();
     let raw = if trimmed.starts_with('[') {
@@ -401,12 +517,22 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
             } else {
                 format!("{provider}/{raw_model}")
             };
-            if models.iter().any(|m| m.slug == slug) {
-                continue;
-            }
             let ctx = parse_context_window(cols[2]);
             let thinking = cols[4].eq_ignore_ascii_case("yes");
-            models.push(classify_discovered_model(provider, slug, ctx, thinking));
+            let images = cols
+                .get(5)
+                .is_some_and(|col| col.eq_ignore_ascii_case("yes"));
+            if let Some(existing) = models.iter_mut().find(|m| m.slug == slug) {
+                existing.context_window = existing.context_window.max(ctx);
+                existing.supports_vision |= images;
+                if thinking && existing.capability_tier < 5 {
+                    existing.capability_tier += 1;
+                }
+                continue;
+            }
+            let mut dm = classify_discovered_model(provider, slug, ctx, thinking);
+            dm.supports_vision = images;
+            models.push(dm);
         }
     }
     if !models.is_empty() {

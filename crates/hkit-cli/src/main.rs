@@ -1,21 +1,17 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod config;
 mod hook;
 mod route;
 mod verify;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hkit_core::{extract_public_symbols, ModelPool, MAX_FAIL_OUTPUT_BYTES};
-use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const CLAUDE_SETTINGS_TEMPLATE: &str = include_str!("../../../adapters/claude_settings.json");
-const OPENCODE_PLUGIN_TEMPLATE: &str = include_str!("../../../adapters/opencode_plugin.ts");
-const PI_EXTENSION_TEMPLATE: &str = include_str!("../../../adapters/pi_extension.ts");
 
 #[derive(Parser)]
 #[command(
@@ -61,6 +57,12 @@ enum Commands {
         failed_slugs: Vec<String>,
         #[arg(long)]
         discovered_json: Option<String>,
+        #[arg(long)]
+        quota_json: Option<String>,
+        #[arg(long = "exclude-family")]
+        exclude_families: Vec<String>,
+        #[arg(long)]
+        quota_threshold: Option<u8>,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
         #[arg(long)]
@@ -71,6 +73,10 @@ enum Commands {
     },
     Detach {
         repo_path: PathBuf,
+    },
+    Doctor {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
     },
     Curate {
         #[arg(long, default_value = ".")]
@@ -119,6 +125,8 @@ pub(crate) enum PoolArg {
     BulkCoder,
     #[value(alias = "fast-scout")]
     FastScout,
+    #[value(alias = "vision-judge")]
+    VisionJudge,
 }
 
 impl From<PoolArg> for ModelPool {
@@ -128,6 +136,7 @@ impl From<PoolArg> for ModelPool {
             PoolArg::ArchReviewer => Self::ArchReviewer,
             PoolArg::BulkCoder => Self::BulkCoder,
             PoolArg::FastScout => Self::FastScout,
+            PoolArg::VisionJudge => Self::VisionJudge,
         }
     }
 }
@@ -151,12 +160,6 @@ impl LayerArg {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct AttachManifest {
-    existed_storage_before: bool,
-    installed_files: Vec<String>,
-}
-
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let code = match cli.command {
@@ -173,17 +176,24 @@ fn main() -> ExitCode {
             pool,
             failed_slugs,
             discovered_json,
+            quota_json,
+            exclude_families,
+            quota_threshold,
             repo,
             laya_escalate,
-        } => route::run_route(
-            pool.into(),
-            &failed_slugs,
-            discovered_json.as_deref(),
-            &repo,
+        } => route::run_route(route::RouteCliArgs {
+            pool: pool.into(),
+            failed_slugs: &failed_slugs,
+            discovered_json: discovered_json.as_deref(),
+            quota_json: quota_json.as_deref(),
+            exclude_families: &exclude_families,
+            quota_threshold,
+            repo: &repo,
             laya_escalate,
-        ),
-        Commands::Attach { repo_path } => run_attach(&repo_path),
-        Commands::Detach { repo_path } => run_detach(&repo_path),
+        }),
+        Commands::Attach { repo_path } => config::run_attach(&repo_path),
+        Commands::Detach { repo_path } => config::run_detach(&repo_path),
+        Commands::Doctor { repo } => config::run_doctor(&repo),
         Commands::Curate {
             repo,
             escalate_check,
@@ -257,97 +267,6 @@ fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>) -> u8 {
     } else {
         println!("{output}");
     }
-    0
-}
-
-fn run_attach(repo_path: &Path) -> u8 {
-    if !repo_path.exists() {
-        eprintln!("target repo path does not exist: {}", repo_path.display());
-        return 1;
-    }
-    let storage_dir = repo_path.join(".storage");
-    let existed_storage_before = storage_dir.exists();
-    for sub in ["receipts", "reports"] {
-        if let Err(e) = fs::create_dir_all(storage_dir.join(sub)) {
-            eprintln!("failed to create .storage/{sub}: {e}");
-            return 1;
-        }
-    }
-    let targets = [
-        (".claude/settings.local.json", CLAUDE_SETTINGS_TEMPLATE),
-        (".opencode/plugin/hkit.ts", OPENCODE_PLUGIN_TEMPLATE),
-        (".pi/extensions/hkit.ts", PI_EXTENSION_TEMPLATE),
-    ];
-    let mut installed_files = Vec::new();
-    for (rel, content) in targets {
-        let dest = repo_path.join(rel);
-        if let Some(parent) = dest.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                eprintln!("failed to create {}: {e}", parent.display());
-                return 1;
-            }
-        }
-        if let Err(e) = fs::write(&dest, content) {
-            eprintln!("failed to write {}: {e}", dest.display());
-            return 1;
-        }
-        installed_files.push(rel.to_string());
-    }
-    let manifest = AttachManifest {
-        existed_storage_before,
-        installed_files,
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&manifest) {
-        let _ = fs::write(storage_dir.join("attached.json"), json);
-    }
-    println!(
-        "attached hkit adapters and .storage/ to {}",
-        repo_path.display()
-    );
-    0
-}
-
-fn run_detach(repo_path: &Path) -> u8 {
-    let storage_dir = repo_path.join(".storage");
-    let manifest_path = storage_dir.join("attached.json");
-    let manifest = fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<AttachManifest>(&s).ok());
-    let files_to_remove: Vec<String> = manifest
-        .as_ref()
-        .map(|m| m.installed_files.clone())
-        .unwrap_or_else(|| {
-            vec![
-                ".claude/settings.local.json".to_string(),
-                ".opencode/plugin/hkit.ts".to_string(),
-                ".pi/extensions/hkit.ts".to_string(),
-            ]
-        });
-    for rel in files_to_remove {
-        let path = repo_path.join(&rel);
-        if path.exists() {
-            let _ = fs::remove_file(&path);
-        }
-    }
-    for dir in [
-        ".opencode/plugin",
-        ".opencode",
-        ".pi/extensions",
-        ".pi",
-        ".claude",
-    ] {
-        let d = repo_path.join(dir);
-        if d.exists() {
-            let _ = fs::remove_dir(&d);
-        }
-    }
-    if let Some(m) = manifest {
-        let _ = fs::remove_file(&manifest_path);
-        if !m.existed_storage_before && storage_dir.exists() {
-            let _ = fs::remove_dir_all(&storage_dir);
-        }
-    }
-    println!("detached hkit adapters from {}", repo_path.display());
     0
 }
 
@@ -640,5 +559,15 @@ mod tests {
         assert_eq!(after.total_denies, 7, "total_denies must be preserved");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_count_test_outcomes_parses_rust_and_pytest_summaries() {
+        let rust_out = "test result: ok. 6 passed; 0 failed; 0 ignored\ntest result: ok. 18 passed; 0 failed; 0 ignored";
+        assert_eq!(verify::count_test_outcomes(rust_out, "failed"), (24, 0));
+        assert_eq!(
+            verify::count_test_outcomes("7 passed, 1 failed in 1.0s", "failed"),
+            (7, 1)
+        );
     }
 }

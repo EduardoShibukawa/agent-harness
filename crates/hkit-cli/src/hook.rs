@@ -29,15 +29,8 @@ pub(crate) fn run_hook(phase: crate::HookPhase) -> u8 {
             cmd,
             tool,
             path,
-            repo: _,
-        } => match parse_pre_tool_input(cmd, tool, path) {
-            Ok(input) => hkit_core::evaluate_pre_tool_use(&input),
-            Err(err) => deny_decision(
-                "HG-HOOK-BAD-INPUT",
-                err,
-                "Provide valid JSON or --cmd/--tool flags.",
-            ),
-        },
+            repo,
+        } => run_hook_pre(cmd, tool, path, &repo),
         crate::HookPhase::Post {
             failure_sig,
             ok,
@@ -62,6 +55,43 @@ pub(crate) fn run_hook(phase: crate::HookPhase) -> u8 {
         return 2;
     }
     0
+}
+
+/// Evaluate PreToolUse hook after loading optional `harness.yaml` `protected_paths`.
+pub(crate) fn run_hook_pre(
+    cmd: Option<String>,
+    tool: Option<String>,
+    path: Option<String>,
+    repo: &Path,
+) -> HookDecision {
+    let repo_abs = canonical_repo(repo);
+    let cfg = match crate::config::load_harness_config(&repo_abs) {
+        Ok(c) => c,
+        Err(err) => {
+            return deny_decision(
+                "HG-CONFIG-INVALID",
+                err,
+                "Fix invalid harness.yaml before running tools.",
+            )
+        }
+    };
+    match parse_pre_tool_input(cmd, tool, path) {
+        Ok(mut input) => {
+            if let Some(harness_cfg) = cfg {
+                for p in harness_cfg.protected_paths {
+                    if !input.protected_paths.iter().any(|existing| existing == &p) {
+                        input.protected_paths.push(p);
+                    }
+                }
+            }
+            hkit_core::evaluate_pre_tool_use(&input)
+        }
+        Err(err) => deny_decision(
+            "HG-HOOK-BAD-INPUT",
+            err,
+            "Provide valid JSON or --cmd/--tool flags.",
+        ),
+    }
 }
 
 /// Read stdin only when it is piped (not a terminal), returning `None` for empty input.

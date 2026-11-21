@@ -18,6 +18,7 @@ pub fn select_model_route(
             m.available
                 && !m.is_deprecated
                 && m.status_code.unwrap_or(200) < 400
+                && (pool != ModelPool::VisionJudge || m.supports_vision)
                 && !failed_slugs.iter().any(|f| slugs_match(&m.slug, f))
         })
         .collect();
@@ -26,7 +27,10 @@ pub fn select_model_route(
     }
     healthy.sort_by(|a, b| compare_models_for_pool(pool, a, b));
     let primary = healthy[0];
-    let cross_provider = matches!(pool, ModelPool::FrontierReasoner | ModelPool::ArchReviewer);
+    let cross_provider = matches!(
+        pool,
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge
+    );
     let fallback = if cross_provider {
         healthy
             .iter()
@@ -56,7 +60,7 @@ pub fn evaluate_escalation_policy(
 ) -> ModelPool {
     if matches!(
         current_pool,
-        ModelPool::FrontierReasoner | ModelPool::ArchReviewer
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge
     ) {
         return current_pool;
     }
@@ -68,7 +72,9 @@ pub fn evaluate_escalation_policy(
     match current_pool {
         ModelPool::FastScout => ModelPool::BulkCoder,
         ModelPool::BulkCoder => ModelPool::FrontierReasoner,
-        ModelPool::FrontierReasoner | ModelPool::ArchReviewer => current_pool,
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => {
+            current_pool
+        }
     }
 }
 
@@ -106,7 +112,7 @@ pub fn evaluate_laya_escalation(
         fallback_triggered || risk_score_bps >= weights.escalate_threshold_bps || touches_critical;
     let terminal = matches!(
         current_pool,
-        ModelPool::FrontierReasoner | ModelPool::ArchReviewer
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge
     );
     let (recommended_pool, escalated) = if terminal {
         (current_pool, false)
@@ -114,7 +120,9 @@ pub fn evaluate_laya_escalation(
         match current_pool {
             ModelPool::FastScout => (ModelPool::BulkCoder, true),
             ModelPool::BulkCoder => (ModelPool::FrontierReasoner, true),
-            ModelPool::FrontierReasoner | ModelPool::ArchReviewer => (current_pool, false),
+            ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => {
+                (current_pool, false)
+            }
         }
     } else {
         (current_pool, false)
@@ -218,6 +226,7 @@ pub fn classify_discovered_model(
         } else {
             2
         };
+    let supports_vision = infer_vision(&lower);
     DiscoveredModel {
         provider,
         slug,
@@ -228,7 +237,31 @@ pub fn classify_discovered_model(
         cost_tier,
         context_window,
         hit_rate_bps: None,
+        supports_vision,
     }
+}
+
+fn infer_vision(lower: &str) -> bool {
+    [
+        "vision",
+        "-vl",
+        "vl-",
+        "omni",
+        "gemini-",
+        "argon",
+        "neon",
+        "hydrogen",
+        "claude-",
+        "gpt-5",
+        "gpt-6",
+        "gemma-3",
+        "qwen3.8",
+        "step-5",
+        "glm-5.3",
+        "minimax-m3",
+    ]
+    .iter()
+    .any(|tok| lower.contains(tok))
 }
 
 fn is_standalone_token(lower: &str, token: &str) -> bool {
@@ -245,7 +278,7 @@ fn is_standalone_token(lower: &str, token: &str) -> bool {
     false
 }
 
-fn slugs_match(discovered_slug: &str, failed_slug: &str) -> bool {
+pub(crate) fn slugs_match(discovered_slug: &str, failed_slug: &str) -> bool {
     let norm = |s: &str| s.trim().to_ascii_lowercase().replace(':', "-");
     let d = norm(discovered_slug);
     let f = norm(failed_slug);
@@ -277,7 +310,7 @@ pub fn compare_models_for_pool(
     b: &DiscoveredModel,
 ) -> Ordering {
     match pool {
-        ModelPool::FrontierReasoner | ModelPool::ArchReviewer => b
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => b
             .capability_tier
             .cmp(&a.capability_tier)
             .then_with(|| (b.cost_tier >= 2).cmp(&(a.cost_tier >= 2)))
@@ -332,6 +365,7 @@ mod tests {
             cost_tier: cost,
             context_window: 128_000,
             hit_rate_bps: None,
+            supports_vision: false,
         }
     }
 

@@ -4,11 +4,15 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod config;
 pub mod hooks;
+pub mod quota;
 pub mod route;
 pub mod verify;
 
+pub use config::*;
 pub use hooks::*;
+pub use quota::*;
 pub use route::*;
 pub use verify::*;
 
@@ -18,6 +22,8 @@ pub const DEFAULT_PROTECTED_PATHS: &[&str] = &[
     "/Users/shibuka/Projetos/alti",
     "opencode.db",
     ".claude/projects",
+    ".gemini/antigravity-cli/brain",
+    ".pi/agent/sessions",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +137,7 @@ pub enum ModelPool {
     ArchReviewer,
     BulkCoder,
     FastScout,
+    VisionJudge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +153,8 @@ pub struct DiscoveredModel {
     pub context_window: u32,
     #[serde(default)]
     pub hit_rate_bps: Option<u16>,
+    #[serde(default)]
+    pub supports_vision: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +283,34 @@ mod tests {
         let node = evaluate_pre_tool_use(&bash("node -e \"require('fs').writeFileSync('/Users/shibuka/orca/workspaces/alti/grouper/x','')\""));
         assert_eq!(node.decision, Decision::Deny);
         assert_eq!(node.rule_id, "HG-BRONZE-READONLY");
+
+        let write_data = PreToolInput {
+            tool_name: "Write".to_string(),
+            command: None,
+            target_path: Some("data/bronze.csv".to_string()),
+            protected_paths: vec!["data/".to_string()],
+        };
+        assert_eq!(evaluate_pre_tool_use(&write_data).exit_code, 2);
+        let write_data_ml = PreToolInput {
+            tool_name: "Write".to_string(),
+            command: None,
+            target_path: Some("data-ml/medallion.py".to_string()),
+            protected_paths: vec!["data/".to_string()],
+        };
+        assert_eq!(
+            evaluate_pre_tool_use(&write_data_ml).decision,
+            Decision::Allow
+        );
+        let rm_data = PreToolInput {
+            protected_paths: vec!["data/".to_string()],
+            ..bash("rm -rf data/raw.parquet")
+        };
+        assert_eq!(evaluate_pre_tool_use(&rm_data).exit_code, 2);
+        let allow_meta = PreToolInput {
+            protected_paths: vec!["data/".to_string()],
+            ..bash("rm -rf metadata.json")
+        };
+        assert_eq!(evaluate_pre_tool_use(&allow_meta).decision, Decision::Allow);
     }
 
     #[test]

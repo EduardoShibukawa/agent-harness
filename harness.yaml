@@ -1,0 +1,31 @@
+version: 1
+project_name: agent-harness
+
+protected_paths:
+  - /Users/shibuka/orca/workspaces/alti/grouper
+  - /Users/shibuka/Projetos/alti
+  - opencode.db
+  - .claude/projects
+  - .gemini/antigravity-cli/brain
+  - .pi/agent/sessions
+
+stacks:
+  - rust
+  - python
+
+verify_commands:
+  rust:
+    - cargo fmt --all -- --check
+    - cargo clippy --all-targets -- -D warnings
+    - cargo test
+  python:
+    - uv run ruff format --check .
+    - uv run ruff check .
+    - uv run pytest -q
+
+slop_budget:
+  claude_md_max_lines: 80
+  max_file_lines: 750
+  max_crates: 2
+
+quota_threshold_pct: 90

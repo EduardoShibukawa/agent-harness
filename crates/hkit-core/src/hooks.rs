@@ -210,18 +210,47 @@ fn is_read_only_tool(tool_name: &str) -> bool {
 }
 
 fn path_hits_protected(candidate: &str, protected: &[String]) -> bool {
-    let clean = candidate.trim_end_matches('/');
+    let clean = candidate
+        .trim()
+        .trim_start_matches("./")
+        .trim_end_matches('/');
+    if clean.is_empty() {
+        return false;
+    }
     protected.iter().any(|prot| {
-        let p = prot.trim_end_matches('/');
+        let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
+        if p.is_empty() {
+            return false;
+        }
         if p.starts_with('/') {
             clean == p || clean.starts_with(&format!("{p}/"))
         } else {
             clean == p
+                || clean.starts_with(&format!("{p}/"))
                 || clean.ends_with(&format!("/{p}"))
                 || clean.contains(&format!("/{p}/"))
-                || clean.contains(p)
         }
     })
+}
+
+fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
+    let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
+    if p.is_empty() {
+        return false;
+    }
+    let mut rest = raw_segment;
+    while let Some(pos) = rest.find(p) {
+        let before = rest[..pos].chars().last();
+        let after = rest[pos + p.len()..].chars().next();
+        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        if p.starts_with('/')
+            || (before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)))
+        {
+            return true;
+        }
+        rest = &rest[pos + p.len()..];
+    }
+    false
 }
 
 fn split_shell_segments(cmd: &str) -> Vec<String> {
@@ -508,7 +537,9 @@ fn check_protected_shell_mutation(
     protected: &[String],
 ) -> Option<HookDecision> {
     if INLINE_INTERPRETERS.contains(&cmd_name) {
-        let raw_hit = protected.iter().any(|p| raw_segment.contains(p.as_str()));
+        let raw_hit = protected
+            .iter()
+            .any(|p| segment_mentions_protected(raw_segment, p));
         let token_hit = tokens.iter().any(|t| path_hits_protected(t, protected));
         if raw_hit || token_hit {
             return Some(HookDecision::deny(
