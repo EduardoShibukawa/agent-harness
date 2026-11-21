@@ -1,0 +1,7 @@
+{
+  "language": "typescript",
+  "extensions": [".ts", ".tsx", ".js", ".jsx"],
+  "verify_commands": ["npx tsc --noEmit"],
+  "symbol_prefixes": ["export "],
+  "suppression_markers": ["// @ts-expect-error", "// @ts-ignore"]
+}

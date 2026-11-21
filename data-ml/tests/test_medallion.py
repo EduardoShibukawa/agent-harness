@@ -13,6 +13,7 @@ import pytest
 
 from hkit_data.medallion import (
     BronzeConfig,
+    build_laya_calibration,
     compute_table_checksum,
     run_medallion,
     validate_mining_candidate,
@@ -305,3 +306,80 @@ def test_evidence_receipt_contract_and_live_hkit_hooks() -> None:
             check=False,
         )
         assert deny.returncode == 2
+
+
+def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    source = (repo_root / "data-ml/src/hkit_data/medallion.py").read_text("utf-8")
+    assert len(source.splitlines()) <= 790
+
+    # Calibration with >=200 routing outcomes yields a deterministic escalate-only
+    # payload with positive integer bps weights in both gold JSON files.
+    gold_dir = tmp_path / "gold"
+    gold_dir.mkdir(parents=True)
+    rows = []
+    for idx in range(220):
+        rows.append(
+            {
+                "http_404_count": idx % 5,
+                "model_slug": f"m{idx % 7}",
+                "avg_thrash_count": float(idx % 3),
+                "success_sessions": 8,
+                "failed_sessions": 2,
+                "avg_pain_score": float(idx % 4),
+                "total_sessions": 10,
+                "hit_rate_bps": 8000,
+                "recommended_pool": "frontier_reasoner",
+            }
+        )
+    with duckdb.connect() as conn:
+        conn.execute(
+            "CREATE TABLE routing AS SELECT * FROM (SELECT "
+            "0::BIGINT AS http_404_count, '' AS model_slug, 0.0::DOUBLE AS avg_thrash_count, "
+            "0::BIGINT AS success_sessions, 0::BIGINT AS failed_sessions, "
+            "0.0::DOUBLE AS avg_pain_score, 0::BIGINT AS total_sessions, "
+            "0::INTEGER AS hit_rate_bps, '' AS recommended_pool) WHERE FALSE"
+        )
+        for r in rows:
+            conn.execute(
+                "INSERT INTO routing VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                tuple(r.values()),
+            )
+        conn.execute(
+            f"COPY routing TO '{gold_dir / 'routing_outcomes.parquet'}' (FORMAT PARQUET)"
+        )
+    payload = build_laya_calibration(tmp_path)
+    assert payload["mode"] == "escalate_only"
+    assert payload["sample_size"] >= 200
+    for key in ("error", "thrash", "deny", "rework"):
+        assert isinstance(payload[key + "_weight"], int) and payload[key + "_weight"] > 0
+        assert payload[key + "_weight"] == payload[key + "_weight_bps"]
+    assert payload["escalate_threshold_bps"] >= 500
+    for name in ("laya_weights.json", "laya_calibration.json"):
+        written = json.loads((gold_dir / name).read_text("utf-8"))
+        assert written == payload
+
+    # run_medallion auto-generates the weights on a fresh BronzeConfig output dir.
+    cfg = _setup_canary_bronze(tmp_path)
+    run_medallion(cfg)
+    auto = json.loads((cfg.output_dir / "gold/laya_weights.json").read_text("utf-8"))
+    assert auto["mode"] == "escalate_only"
+    for key in ("error", "thrash", "deny", "rework"):
+        assert auto[key + "_weight_bps"] > 0
+
+    # All three declarative language packs exist, parse, and are within 25 lines
+    # with the required keys.
+    for lang in ("rust", "python", "typescript"):
+        pack_path = repo_root / "packs" / f"{lang}.json"
+        assert pack_path.exists()
+        pack_lines = pack_path.read_text("utf-8").splitlines()
+        assert len(pack_lines) <= 25
+        pack = json.loads("\n".join(pack_lines))
+        for key in (
+            "language",
+            "extensions",
+            "verify_commands",
+            "symbol_prefixes",
+            "suppression_markers",
+        ):
+            assert key in pack

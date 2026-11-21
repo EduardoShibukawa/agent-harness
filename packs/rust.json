@@ -1,0 +1,7 @@
+{
+  "language": "rust",
+  "extensions": [".rs"],
+  "verify_commands": ["cargo clippy --all-targets -- -D warnings", "cargo test"],
+  "symbol_prefixes": ["pub fn", "pub struct", "pub enum", "pub trait", "impl"],
+  "suppression_markers": ["#[allow("]
+}
