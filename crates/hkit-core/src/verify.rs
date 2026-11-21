@@ -1,0 +1,377 @@
+//! Fail-closed verification, anti-slop ratchet, ETL layer checks, UI/API surface
+//! inspection, and pure public-symbol extraction (Rust/Python/TypeScript).
+
+use crate::hooks::tokenize_shell;
+use crate::{
+    EtlLayerMetrics, HookDecision, LanguagePack, SlopMetrics, SymbolSignature,
+    MAX_FAIL_OUTPUT_BYTES,
+};
+
+/// Detect literal secrets/PII exposed in CLI argv or UI/API payload content.
+pub(crate) fn detect_cli_secret_exposure(cmd: &str) -> Option<String> {
+    if contains_prefixed_secret(cmd, "sk-", 10) {
+        return Some("blocked potential API key literal ('sk-...') in CLI command".to_string());
+    }
+    if contains_prefixed_secret(cmd, "ghp_", 10) {
+        return Some(
+            "blocked potential GitHub token literal ('ghp_...') in CLI command".to_string(),
+        );
+    }
+    if contains_bearer_token(cmd) {
+        return Some("blocked literal 'Bearer <token>' in CLI command".to_string());
+    }
+    for env_key in ["GITHUB_TOKEN=", "ALTPAY_INTERNAL_TOKEN="] {
+        if let Some(idx) = cmd.find(env_key) {
+            let after = &cmd[idx + env_key.len()..];
+            let val = after
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c| c == '\'' || c == '"');
+            if !val.is_empty() && !val.starts_with('$') && !val.starts_with("[REDACTED") {
+                return Some(format!(
+                    "blocked literal secret assignment '{env_key}...' in CLI argv"
+                ));
+            }
+        }
+    }
+    let tokens = tokenize_shell(cmd);
+    for (i, tok) in tokens.iter().enumerate() {
+        let kv = if let Some(rest) = tok.strip_prefix("--from-literal=") {
+            Some(rest)
+        } else if tok == "--from-literal" {
+            tokens.get(i + 1).map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(pair) = kv {
+            if let Some((k, v)) = pair.split_once('=') {
+                let kl = k.to_ascii_lowercase();
+                let is_sensitive = [
+                    "token", "secret", "password", "passwd", "api_key", "apikey", "key",
+                ]
+                .iter()
+                .any(|w| kl.contains(w));
+                if is_sensitive && !v.is_empty() && !v.starts_with('$') {
+                    return Some(format!(
+                        "blocked secret literal passed via --from-literal for '{k}'"
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn contains_prefixed_secret(s: &str, prefix: &str, min_tail: usize) -> bool {
+    let mut rest = s;
+    while let Some(pos) = rest.find(prefix) {
+        let after = &rest[pos + prefix.len()..];
+        let count = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .count();
+        if count >= min_tail {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+fn contains_bearer_token(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    let (mut rest, mut orig_rest) = (lower.as_str(), s);
+    while let Some(pos) = rest.find("bearer ") {
+        let after_orig = &orig_rest[pos + 7..].trim_start();
+        let tok: String = after_orig
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+            .collect();
+        if tok.len() >= 8 && !tok.starts_with('$') && !tok.starts_with("[REDACTED") {
+            return true;
+        }
+        rest = &rest[pos + 7..];
+        orig_rest = &orig_rest[pos + 7..];
+    }
+    false
+}
+
+/// Format a bounded, hash-stamped verification verdict. Failure output is
+/// truncated to `MAX_FAIL_OUTPUT_BYTES` on UTF-8-safe boundaries.
+pub fn format_verify_output(passed: bool, raw_output: &str, receipt_hash: &str) -> String {
+    let hex_part = receipt_hash.strip_prefix("blake3:").unwrap_or(receipt_hash);
+    let short_hash: String = hex_part.chars().take(12).collect();
+    if passed {
+        return format!("PASS [blake3:{short_hash}]");
+    }
+    let header = format!("FAIL [blake3:{short_hash}]\n");
+    let body = raw_output.trim();
+    let full = if body.is_empty() {
+        format!("{header}verification failed without diagnostic output")
+    } else {
+        format!("{header}{body}")
+    };
+    if full.len() <= MAX_FAIL_OUTPUT_BYTES {
+        return full;
+    }
+    let marker = "\n...[truncated to <= 4096 bytes]...\n";
+    let budget = MAX_FAIL_OUTPUT_BYTES.saturating_sub(header.len() + marker.len());
+    let head_budget = budget / 2;
+    let tail_budget = budget.saturating_sub(head_budget);
+    let head = floor_utf8_prefix(body, head_budget);
+    let tail = ceil_utf8_suffix(body, tail_budget);
+    format!("{header}{head}{marker}{tail}")
+}
+
+/// Fail-closed anti-slop ratchet enforcing CLAUDE.md <= 80 lines, crate_count <= 2,
+/// and non-increasing lint/type suppressions vs baseline.
+pub fn evaluate_slop_ratchet(
+    current: &SlopMetrics,
+    baseline: Option<&SlopMetrics>,
+) -> HookDecision {
+    if current.claude_md_lines > 80 {
+        return HookDecision::deny(
+            "HG-RATCHET-CLAUDE-MD",
+            format!(
+                "CLAUDE.md has {} lines (budget <= 80)",
+                current.claude_md_lines
+            ),
+            "Trim CLAUDE.md back to <= 80 lines; keep details in ARCHITECTURE.md or docs/.",
+        );
+    }
+    if current.crate_count > 2 {
+        return HookDecision::deny(
+            "HG-RATCHET-CRATE-BLOAT",
+            format!(
+                "workspace crate_count={} exceeds limit of 2 crates",
+                current.crate_count
+            ),
+            "Fold new logic into existing cohesive modules instead of adding crates.",
+        );
+    }
+    if let Some(base) = baseline {
+        if current.suppression_count > base.suppression_count {
+            return HookDecision::deny(
+                "HG-RATCHET-SUPPRESSIONS",
+                format!(
+                    "suppression_count increased from {} to {}",
+                    base.suppression_count, current.suppression_count
+                ),
+                "Remove added # noqa, # type: ignore, @ts-expect-error, or #[allow(...)] suppressions.",
+            );
+        }
+    }
+    HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
+}
+
+/// Deterministic ETL layer verifier: exact conservation, zero secret leaks, and quarantine bps cap.
+pub fn evaluate_etl_layer(metrics: &EtlLayerMetrics) -> HookDecision {
+    if metrics.bronze_rows == 0
+        || metrics.bronze_rows != metrics.silver_rows.saturating_add(metrics.quarantine_rows)
+    {
+        return HookDecision::deny(
+            "HG-LAYER-ETL-CONSERVATION",
+            format!(
+                "ETL conservation failed: bronze={} != silver={} + quarantine={}",
+                metrics.bronze_rows, metrics.silver_rows, metrics.quarantine_rows
+            ),
+            "Investigate dropped or duplicated records across Bronze -> Silver/Quarantine.",
+        );
+    }
+    if metrics.unredacted_leaks > 0 {
+        return HookDecision::deny(
+            "HG-LAYER-ETL-LEAK",
+            format!(
+                "detected {} unredacted secret/PII leaks in ETL outputs",
+                metrics.unredacted_leaks
+            ),
+            "Run mandatory redaction across Silver, Quarantine, and Gold before publishing.",
+        );
+    }
+    if metrics.quarantine_rows.saturating_mul(10_000)
+        > metrics
+            .bronze_rows
+            .saturating_mul(metrics.max_quarantine_bps)
+    {
+        return HookDecision::deny(
+            "HG-LAYER-ETL-QUARANTINE-BPS",
+            format!(
+                "quarantine rate ({} / {}) exceeds {} bps cap",
+                metrics.quarantine_rows, metrics.bronze_rows, metrics.max_quarantine_bps
+            ),
+            "Inspect quarantine.parquet error_reason before promoting Gold tables.",
+        );
+    }
+    HookDecision::allow(
+        "HG-LAYER-ETL-OK",
+        "ETL conservation, redaction, and quarantine bps verified",
+    )
+}
+
+/// Inspect UI/API surface content for unsanitized HTML injection and leaked tokens/secrets.
+pub fn evaluate_ui_api_surface(content: &str) -> HookDecision {
+    if content.contains("dangerouslySetInnerHTML")
+        && !content.contains("DOMPurify")
+        && !content.contains("sanitize")
+    {
+        return HookDecision::deny(
+            "HG-LAYER-UI-UNSANITIZED-HTML",
+            "found dangerouslySetInnerHTML without sanitization (DOMPurify/sanitize)",
+            "Sanitize rendered HTML via DOMPurify or structured JSX before rendering.",
+        );
+    }
+    if content.contains("<script>") && (content.contains("${") || content.contains("{{")) {
+        return HookDecision::deny(
+            "HG-LAYER-UI-INLINE-SCRIPT",
+            "found <script> tag with raw template interpolation",
+            "Remove raw template interpolation from inline <script> blocks.",
+        );
+    }
+    if let Some(reason) = detect_cli_secret_exposure(content) {
+        return HookDecision::deny(
+            "HG-LAYER-API-SECRET-LEAK",
+            reason,
+            "Strip literal tokens/secrets from API/UI payloads and use safe references.",
+        );
+    }
+    HookDecision::allow("HG-LAYER-SURFACE-OK", "UI/API surface checks passed")
+}
+
+/// Fail-closed validation of a language pack: all fields must be present and non-empty.
+pub fn validate_language_pack(pack: &LanguagePack) -> HookDecision {
+    let valid = !pack.language.trim().is_empty()
+        && !pack.extensions.is_empty()
+        && !pack.verify_commands.is_empty()
+        && !pack.symbol_prefixes.is_empty()
+        && !pack.suppression_markers.is_empty();
+    if valid {
+        HookDecision::allow(
+            "HG-PACK-OK",
+            format!("language pack '{}' is valid", pack.language),
+        )
+    } else {
+        HookDecision::deny(
+            "HG-PACK-INVALID",
+            format!(
+                "language pack '{}' has empty or missing required fields",
+                pack.language
+            ),
+            "Ensure language, extensions, verify_commands, symbol_prefixes and suppression_markers are all non-empty.",
+        )
+    }
+}
+
+/// Pure surgical extractor of public API signatures across Rust, Python, and TypeScript.
+pub fn extract_public_symbols(path: &str, source: &str) -> Vec<SymbolSignature> {
+    let ext = path.rsplit('.').next().unwrap_or("");
+    let mut symbols = Vec::new();
+    for (idx, raw_line) in source.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        let line_no = (idx + 1) as u32;
+        let extracted: Option<(&str, String)> = match ext {
+            "rs" => extract_rust_symbol(trimmed),
+            "py" => extract_python_symbol(raw_line, trimmed),
+            "ts" | "tsx" | "js" | "jsx" => extract_ts_symbol(trimmed),
+            _ => None,
+        };
+        if let Some((kind, signature)) = extracted {
+            symbols.push(SymbolSignature {
+                path: path.to_string(),
+                line: line_no,
+                kind: kind.to_string(),
+                signature,
+            });
+        }
+    }
+    symbols
+}
+
+fn extract_rust_symbol(trimmed: &str) -> Option<(&'static str, String)> {
+    for (prefix, kind) in [
+        ("pub async fn ", "fn"),
+        ("pub fn ", "fn"),
+        ("pub struct ", "struct"),
+        ("pub enum ", "enum"),
+        ("pub trait ", "trait"),
+        ("pub const ", "const"),
+    ] {
+        if trimmed.starts_with(prefix) {
+            let sig = trimmed
+                .split('{')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .trim_end_matches(';')
+                .to_string();
+            return Some((kind, sig));
+        }
+    }
+    None
+}
+
+fn extract_python_symbol(raw_line: &str, trimmed: &str) -> Option<(&'static str, String)> {
+    let indent = raw_line.len().saturating_sub(raw_line.trim_start().len());
+    if indent > 4 {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("class ") {
+        if !rest.starts_with('_') {
+            return Some(("class", trimmed.trim_end_matches(':').to_string()));
+        }
+    }
+    for prefix in ["async def ", "def "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if !rest.starts_with('_') {
+                return Some(("fn", trimmed.trim_end_matches(':').to_string()));
+            }
+        }
+    }
+    None
+}
+
+fn extract_ts_symbol(trimmed: &str) -> Option<(&'static str, String)> {
+    for (prefix, kind) in [
+        ("export default async function ", "fn"),
+        ("export default function ", "fn"),
+        ("export async function ", "fn"),
+        ("export function ", "fn"),
+        ("export interface ", "interface"),
+        ("export type ", "type"),
+        ("export const ", "const"),
+    ] {
+        if trimmed.starts_with(prefix) {
+            let sig = trimmed
+                .split('{')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .trim_end_matches(';')
+                .to_string();
+            return Some((kind, sig));
+        }
+    }
+    None
+}
+
+fn floor_utf8_prefix(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn ceil_utf8_suffix(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut start = s.len().saturating_sub(max_bytes);
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
+}
