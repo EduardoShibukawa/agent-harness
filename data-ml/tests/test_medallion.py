@@ -130,13 +130,16 @@ def test_medallion_idempotency_2x(tmp_path: Path) -> None:
     run_medallion(cfg)
     s1 = compute_table_checksum(cfg.output_dir / "silver/records.parquet")
     g1 = compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet")
+    m1 = compute_table_checksum(cfg.output_dir / "gold/module_health.parquet")
 
     run_medallion(cfg)
     s2 = compute_table_checksum(cfg.output_dir / "silver/records.parquet")
     g2 = compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet")
+    m2 = compute_table_checksum(cfg.output_dir / "gold/module_health.parquet")
 
     assert s1 == s2 and s1[0] > 0
     assert g1 == g2 and g1[0] > 0
+    assert m1 == m2 and m1[0] > 0
 
 
 def test_medallion_conservation(tmp_path: Path) -> None:

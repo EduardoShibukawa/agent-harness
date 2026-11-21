@@ -709,6 +709,7 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     )
     silver_n, silver_hash = compute_table_checksum(silver_path)
     gold_n, gold_hash = compute_table_checksum(gold_path)
+    health_stats = build_module_health(silver_path, cfg.output_dir)
 
     return {
         "bronze_ingested": ingested,
@@ -721,7 +722,75 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
         "noise_discarded_pct": noise_discarded_pct,
         "silver_checksum": {"count": silver_n, "sum_hash": silver_hash},
         "gold_checksum": {"count": gold_n, "sum_hash": gold_hash},
+        "module_health": health_stats,
     }
+
+
+def build_module_health(
+    silver_parquet: Path, output_dir: Path = DEFAULT_OUTPUT_DIR
+) -> dict[str, Any]:
+    """Aggregate Silver pain/rework signals into Gold module_health.parquet (Token Tax)."""
+    dest = output_dir / "gold/module_health.parquet"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    conn = duckdb.connect()
+    try:
+        conn.execute(
+            f"""
+            COPY (
+                WITH tagged AS (
+                    SELECT
+                        source_type,
+                        CASE
+                            WHEN source_type = 'feedback_ledger'
+                                 AND regexp_extract(content_redacted, 'module=([^ ]+)', 1) <> ''
+                                THEN regexp_extract(content_redacted, 'module=([^ ]+)', 1)
+                            WHEN source_type = 'opencode_session'
+                                 AND regexp_extract(content_redacted, 'dir=([^ \\n]+)', 1) <> ''
+                                THEN regexp_extract(content_redacted, 'dir=([^ \\n]+)', 1)
+                            WHEN source_type = 'governance_doc'
+                                THEN split_part(record_id, ':', 2)
+                            ELSE source_type || ':' || coalesce(nullif(agent, ''), 'unknown')
+                        END AS module_key,
+                        pain_score,
+                        error_count,
+                        thrash_count,
+                        deny_count,
+                        user_correction_count,
+                        rework_count
+                    FROM read_parquet('{silver_parquet.as_posix()}')
+                )
+                SELECT
+                    module_key,
+                    source_type,
+                    COUNT(*)::BIGINT AS record_count,
+                    SUM(pain_score)::BIGINT AS total_pain_score,
+                    ROUND(AVG(pain_score), 2)::DOUBLE AS avg_pain_score,
+                    SUM(error_count)::BIGINT AS total_errors,
+                    SUM(thrash_count)::BIGINT AS total_thrash,
+                    SUM(deny_count)::BIGINT AS total_denies,
+                    SUM(user_correction_count)::BIGINT AS total_user_corrections,
+                    SUM(rework_count)::BIGINT AS total_rework,
+                    ROUND(
+                        (SUM(error_count) + SUM(thrash_count) + SUM(rework_count))::DOUBLE
+                        / GREATEST(COUNT(*), 1),
+                        3
+                    )::DOUBLE AS defect_density,
+                    (
+                        SUM(pain_score)
+                        + SUM(thrash_count) * 3
+                        + SUM(rework_count) * 4
+                        + SUM(deny_count) * 2
+                    )::BIGINT AS token_tax_index
+                FROM tagged
+                GROUP BY module_key, source_type
+                ORDER BY token_tax_index DESC, module_key ASC, source_type ASC
+            ) TO '{dest.as_posix()}' (FORMAT PARQUET)
+            """
+        )
+    finally:
+        conn.close()
+    count, sum_hash = compute_table_checksum(dest)
+    return {"path": str(dest), "rows": count, "sum_hash": sum_hash}
 
 
 def validate_mining_candidate(
@@ -999,6 +1068,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run")
     sub.add_parser("export-shards")
+    mh = sub.add_parser("module-health")
+    mh.add_argument("--silver", default=str(DEFAULT_OUTPUT_DIR / "silver/records.parquet"))
+    mh.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     val = sub.add_parser("validate-candidates")
     val.add_argument("files", nargs="+")
     val.add_argument("--silver", default=str(DEFAULT_OUTPUT_DIR / "silver/records.parquet"))
@@ -1022,6 +1094,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "export-shards":
         print(json.dumps(export_mining_shards(), indent=2))
+        return 0
+    if args.cmd == "module-health":
+        print(json.dumps(build_module_health(Path(args.silver), Path(args.out_dir)), indent=2))
         return 0
     if args.cmd in ("validate-candidates", "reduce"):
         silver_p, schema_p = Path(args.silver), Path(args.schema)
