@@ -330,7 +330,7 @@ fn count_test_outcomes(output: &str, failed_word: &str) -> (u64, u64) {
         if !line.contains("test result:") {
             continue;
         }
-        let cleaned = line.replace(',', " ");
+        let cleaned = line.replace([',', ';'], " ");
         let parts: Vec<&str> = cleaned.split_whitespace().collect();
         for win in parts.windows(2) {
             if let Ok(n) = win[0].parse::<u64>() {
@@ -348,7 +348,7 @@ fn count_test_outcomes(output: &str, failed_word: &str) -> (u64, u64) {
     }
     if passed == 0 && failed == 0 {
         for line in output.lines().rev() {
-            let cleaned = line.replace(',', " ");
+            let cleaned = line.replace([',', ';'], " ");
             let parts: Vec<&str> = cleaned.split_whitespace().collect();
             for win in parts.windows(2) {
                 if let Ok(n) = win[0].parse::<u64>() {
@@ -613,5 +613,20 @@ fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
         stacks.to_vec()
     } else {
         filtered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_test_outcomes;
+
+    #[test]
+    fn test_count_test_outcomes_parses_rust_and_pytest_summaries() {
+        let rust_out = "test result: ok. 6 passed; 0 failed; 0 ignored\ntest result: ok. 18 passed; 0 failed; 0 ignored";
+        assert_eq!(count_test_outcomes(rust_out, "failed"), (24, 0));
+        assert_eq!(
+            count_test_outcomes("7 passed, 1 failed in 1.0s", "failed"),
+            (7, 1)
+        );
     }
 }
