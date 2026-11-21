@@ -198,51 +198,24 @@ pub fn normalize_family_name(raw: &str) -> String {
 pub fn model_family(provider: &str, slug: &str) -> &'static str {
     let s = slug.to_ascii_lowercase();
     let p = provider.to_ascii_lowercase();
-    if s.contains("claude")
-        || s.contains("opus")
-        || s.contains("sonnet")
-        || s.contains("haiku")
-        || s.contains("fable")
-    {
-        return "anthropic";
-    }
-    if s.contains("gemini")
-        || s.contains("argon")
-        || s.contains("neon")
-        || s.contains("hydrogen")
-        || s.contains("gemma")
-    {
-        return "gemini";
-    }
-    if s.contains("gpt-") || s.contains("codex") || s.contains("openai") || has_o_series(&s) {
-        return "openai";
-    }
-    if s.contains("deepseek") {
-        return "deepseek";
-    }
-    if s.contains("qwen") {
-        return "qwen";
-    }
-    if s.contains("glm") {
-        return "glm";
-    }
-    if s.contains("hy4") || s.contains("hy3") {
-        return "hy";
-    }
-    if s.contains("nemotron") {
-        return "nvidia";
-    }
-    if s.contains("step-") {
-        return "stepfun";
-    }
-    if s.contains("minimax") {
-        return "minimax";
-    }
-    if s.contains("grok") {
-        return "xai";
-    }
-    if s.contains("llama") || s.contains("muse") {
-        return "meta";
+    const HINTS: &[(&[&str], &str)] = &[
+        (&["claude", "opus", "sonnet", "haiku", "fable"], "anthropic"),
+        (&["gemini", "argon", "neon", "hydrogen", "gemma"], "gemini"),
+        (&["gpt-", "codex", "openai"], "openai"),
+        (&["deepseek"], "deepseek"),
+        (&["qwen"], "qwen"),
+        (&["glm"], "glm"),
+        (&["hy4", "hy3"], "hy"),
+        (&["nemotron"], "nvidia"),
+        (&["step-"], "stepfun"),
+        (&["minimax"], "minimax"),
+        (&["grok"], "xai"),
+        (&["llama", "muse"], "meta"),
+    ];
+    for (hints, fam) in HINTS {
+        if hints.iter().any(|h| s.contains(h)) || (*fam == "openai" && has_o_series(&s)) {
+            return fam;
+        }
     }
     match p.as_str() {
         "claude" | "anthropic" => "anthropic",
@@ -282,23 +255,11 @@ pub fn synthesize_quota_models(snapshot: &QuotaSnapshot) -> Vec<DiscoveredModel>
                     .iter()
                     .any(|b| b.group.to_ascii_lowercase().contains("claude"));
                 if has_argon {
-                    out.push(quota_model(
-                        "antigravity",
-                        "antigravity/gemini-4-argon",
-                        5,
-                        3,
-                        1_000_000,
-                    ));
+                    out.push(quota_model("antigravity", "antigravity/gemini-4-argon"));
                 }
                 if has_gemini || pq.buckets.is_empty() {
-                    out.push(quota_model(
-                        "antigravity",
-                        "antigravity/gemini-4-neon",
-                        5,
-                        3,
-                        1_000_000,
-                    ));
-                    out.push(quota_model(
+                    out.push(quota_model("antigravity", "antigravity/gemini-4-neon"));
+                    out.push(quota_model_tuned(
                         "antigravity",
                         "antigravity/gemini-4-hydrogen",
                         4,
@@ -307,18 +268,12 @@ pub fn synthesize_quota_models(snapshot: &QuotaSnapshot) -> Vec<DiscoveredModel>
                     ));
                 }
                 if has_claude {
-                    out.push(quota_model(
-                        "antigravity",
-                        "antigravity/claude-opus",
-                        5,
-                        3,
-                        1_000_000,
-                    ));
+                    out.push(quota_model("antigravity", "antigravity/claude-opus"));
                 }
             }
             "claude" => {
-                out.push(quota_model("claude", "claude/claude-opus", 5, 3, 1_000_000));
-                out.push(quota_model(
+                out.push(quota_model("claude", "claude/claude-opus"));
+                out.push(quota_model_tuned(
                     "claude",
                     "claude/claude-sonnet",
                     4,
@@ -326,25 +281,25 @@ pub fn synthesize_quota_models(snapshot: &QuotaSnapshot) -> Vec<DiscoveredModel>
                     1_000_000,
                 ));
             }
-            "codex" => {
-                out.push(quota_model("codex", "codex/gpt-5-codex", 5, 3, 256_000));
-            }
-            "gemini" => {
-                out.push(quota_model(
-                    "gemini",
-                    "gemini/gemini-3-pro",
-                    5,
-                    3,
-                    1_000_000,
-                ));
-            }
+            "codex" => out.push(quota_model_tuned(
+                "codex",
+                "codex/gpt-5-codex",
+                5,
+                3,
+                256_000,
+            )),
+            "gemini" => out.push(quota_model("gemini", "gemini/gemini-3-pro")),
             _ => {}
         }
     }
     out
 }
 
-fn quota_model(
+fn quota_model(provider: &str, slug: &str) -> DiscoveredModel {
+    quota_model_tuned(provider, slug, 5, 3, 1_000_000)
+}
+
+fn quota_model_tuned(
     provider: &str,
     slug: &str,
     capability_tier: u8,
@@ -393,35 +348,31 @@ pub fn evaluate_model_quota(
             .filter(|b| bucket_matches_slug(&b.group, &b.name, &slug_l))
             .collect();
         if !matched.is_empty() {
-            let max_pct = matched.iter().map(|b| b.used_pct).max().unwrap_or(0);
-            let bucket_label = matched
-                .iter()
-                .max_by_key(|b| b.used_pct)
-                .map(|b| b.group.clone());
+            let top = matched.iter().max_by_key(|b| b.used_pct);
+            let max_pct = top.map_or(0, |b| b.used_pct);
+            let bucket_label = top.map(|b| b.group.clone());
             if max_pct >= threshold_pct {
                 return Err(format!(
-                    "antigravity bucket '{}' used {}% >= {}%",
-                    bucket_label.unwrap_or_default(),
-                    max_pct,
-                    threshold_pct
+                    "antigravity bucket '{}' used {max_pct}% >= {threshold_pct}%",
+                    bucket_label.unwrap_or_default()
                 ));
             }
             return Ok((Some(max_pct), bucket_label));
         }
     }
+    let bucket_used = if pq.buckets.is_empty() {
+        pq.used_pct
+    } else {
+        0
+    };
     let used = pq
         .session_used_pct
         .unwrap_or(0)
         .max(pq.weekly_used_pct.unwrap_or(0))
-        .max(if pq.buckets.is_empty() {
-            pq.used_pct
-        } else {
-            0
-        });
+        .max(bucket_used);
     if used >= threshold_pct {
         return Err(format!(
-            "provider '{}' quota used {}% >= {}%",
-            key, used, threshold_pct
+            "provider '{key}' quota used {used}% >= {threshold_pct}%"
         ));
     }
     Ok((Some(used), None))
@@ -495,27 +446,21 @@ pub fn select_model_route_with_quotas(
     if candidates.is_empty() {
         return Err(RouteError::NoHealthyModel { pool });
     }
+    let pref_slug = |m: &DiscoveredModel| {
+        opts.preferred_slug
+            .as_deref()
+            .is_some_and(|s| slugs_match(&m.slug, s))
+    };
+    let pref_prov = |m: &DiscoveredModel| {
+        opts.prefer_providers
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&m.provider))
+    };
     candidates.sort_by(|(a, _, _), (b, _, _)| {
-        let a_pref_slug = opts
-            .preferred_slug
-            .as_deref()
-            .is_some_and(|s| slugs_match(&a.slug, s));
-        let b_pref_slug = opts
-            .preferred_slug
-            .as_deref()
-            .is_some_and(|s| slugs_match(&b.slug, s));
-        let a_pref_prov = opts
-            .prefer_providers
-            .iter()
-            .any(|p| p.eq_ignore_ascii_case(&a.provider));
-        let b_pref_prov = opts
-            .prefer_providers
-            .iter()
-            .any(|p| p.eq_ignore_ascii_case(&b.provider));
-        b_pref_slug
-            .cmp(&a_pref_slug)
+        pref_slug(b)
+            .cmp(&pref_slug(a))
             .then_with(|| compare_models_for_pool(pool, a, b))
-            .then_with(|| b_pref_prov.cmp(&a_pref_prov))
+            .then_with(|| pref_prov(b).cmp(&pref_prov(a)))
     });
 
     let (primary, pct, bucket) = &candidates[0];
@@ -579,29 +524,24 @@ pub fn select_model_route_with_quotas(
 mod tests {
     use super::*;
 
+    fn pick(
+        pool: ModelPool,
+        models: &[DiscoveredModel],
+        snap: Option<&QuotaSnapshot>,
+    ) -> Result<RoutingDecision, RouteError> {
+        select_model_route_with_quotas(pool, models, snap, &RouteOptions::default())
+    }
+
     fn sample_orca_json() -> &'static str {
-        r#"{
-          "ok": true,
-          "result": {
-            "rateLimits": {
-              "claude": { "provider": "claude", "status": "ok", "session": {"usedPercent": 0}, "weekly": {"usedPercent": 98} },
-              "codex": { "provider": "codex", "status": "ok", "session": {"usedPercent": 100}, "weekly": null },
-              "opencodeGo": { "provider": "opencode-go", "status": "unavailable" },
-              "antigravity": {
-                "provider": "antigravity",
-                "status": "ok",
-                "session": {"usedPercent": 84},
-                "weekly": {"usedPercent": 100},
-                "buckets": [
-                  {"name": "Gemini Models · Weekly", "group": "Gemini Models", "usedPercent": 54, "windowMinutes": 10080},
-                  {"name": "Gemini Models · Five Hour", "group": "Gemini Models", "usedPercent": 84, "windowMinutes": 300},
-                  {"name": "Claude and GPT models · Five Hour", "group": "Claude and GPT models", "usedPercent": 0, "windowMinutes": 300},
-                  {"name": "Gemini 4 Argon", "group": "Gemini 4 Argon", "usedPercent": 100, "windowMinutes": 10080}
-                ]
-              }
-            }
-          }
-        }"#
+        r#"{"ok":true,"result":{"rateLimits":{
+        "claude":{"provider":"claude","status":"ok","session":{"usedPercent":0},"weekly":{"usedPercent":98}},
+        "codex":{"provider":"codex","status":"ok","session":{"usedPercent":100},"weekly":null},
+        "opencodeGo":{"provider":"opencode-go","status":"unavailable"},
+        "antigravity":{"provider":"antigravity","status":"ok","session":{"usedPercent":84},"weekly":{"usedPercent":100},"buckets":[
+        {"name":"Gemini Models · Weekly","group":"Gemini Models","usedPercent":54,"windowMinutes":10080},
+        {"name":"Gemini Models · Five Hour","group":"Gemini Models","usedPercent":84,"windowMinutes":300},
+        {"name":"Claude and GPT models · Five Hour","group":"Claude and GPT models","usedPercent":0,"windowMinutes":300},
+        {"name":"Gemini 4 Argon","group":"Gemini 4 Argon","usedPercent":100,"windowMinutes":10080}]}}}}"#
     }
 
     #[test]
@@ -613,21 +553,10 @@ mod tests {
             models.push(DiscoveredModel {
                 provider: "opencode-go".to_string(),
                 slug: "opencode-go/gpt-6-luna".to_string(),
-                available: true,
-                is_deprecated: false,
-                status_code: Some(200),
-                capability_tier: 5,
-                cost_tier: 3,
                 context_window: 128_000,
-                hit_rate_bps: None,
-                supports_vision: true,
+                ..quota_model("opencode-go", "opencode-go/gpt-6-luna")
             });
-            let dec = select_model_route_with_quotas(
-                ModelPool::FrontierReasoner,
-                &models,
-                Some(&snap),
-                &RouteOptions::default(),
-            );
+            let dec = pick(ModelPool::FrontierReasoner, &models, Some(&snap));
             assert!(dec.is_ok());
             if let Ok(d) = dec {
                 assert!(
@@ -672,21 +601,12 @@ mod tests {
         let blind = vec![DiscoveredModel {
             provider: "cent-ai".to_string(),
             slug: "cent-ai/hy4-flash-free".to_string(),
-            available: true,
-            is_deprecated: false,
-            status_code: Some(200),
-            capability_tier: 5,
             cost_tier: 0,
-            context_window: 128_000,
             hit_rate_bps: Some(9000),
             supports_vision: false,
+            ..quota_model("cent-ai", "cent-ai/hy4-flash-free")
         }];
-        let err = select_model_route_with_quotas(
-            ModelPool::VisionJudge,
-            &blind,
-            None,
-            &RouteOptions::default(),
-        );
+        let err = pick(ModelPool::VisionJudge, &blind, None);
         assert_eq!(
             err,
             Err(RouteError::NoHealthyModel {
@@ -694,19 +614,13 @@ mod tests {
             })
         );
         let mut mixed = blind;
-        mixed.push(quota_model(
-            "nvidia",
-            "nvidia/stepfun-ai/step-5-preview",
-            5,
-            2,
-            1_000_000,
-        ));
-        let ok = select_model_route_with_quotas(
-            ModelPool::VisionJudge,
-            &mixed,
-            None,
-            &RouteOptions::default(),
-        );
+        mixed.push(DiscoveredModel {
+            provider: "nvidia".to_string(),
+            slug: "nvidia/stepfun-ai/step-5-preview".to_string(),
+            cost_tier: 2,
+            ..quota_model("nvidia", "nvidia/stepfun-ai/step-5-preview")
+        });
+        let ok = pick(ModelPool::VisionJudge, &mixed, None);
         assert!(ok.is_ok());
         if let Ok(sel) = ok {
             assert_eq!(sel.primary, "nvidia/stepfun-ai/step-5-preview");
