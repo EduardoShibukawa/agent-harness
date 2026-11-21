@@ -166,16 +166,12 @@ pub fn evaluate_escalation_policy(current_pool: ModelPool, consecutive_failures:
         ModelPool::BulkCoder => ModelPool::FrontierReasoner,
         ModelPool::FrontierReasoner | ModelPool::ArchReviewer => current_pool, } }
 /// Deterministic, Sans-IO Laya weights calibrated from >= 200 real routing outcomes.
-/// Both canonical `*_weight_bps` fields and legacy `*_weight` aliases are accepted.
+/// Reads canonical `*_weight_bps` fields; extra keys (e.g. `*_weight`, `mode`) are ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayaWeights {
-    #[serde(alias = "error_weight")]
     pub error_weight_bps: u32,
-    #[serde(alias = "thrash_weight")]
     pub thrash_weight_bps: u32,
-    #[serde(alias = "deny_weight")]
     pub deny_weight_bps: u32,
-    #[serde(alias = "rework_weight")]
     pub rework_weight_bps: u32,
     pub escalate_threshold_bps: u32,
     pub sample_size: u64, }
@@ -351,26 +347,18 @@ fn path_hits_protected(candidate: &str, protected: &[String]) -> bool {
             clean == p || clean.ends_with(&format!("/{p}")) || clean.contains(&format!("/{p}/")) || clean.contains(p) }
     }) }
 fn detect_cli_secret_exposure(cmd: &str) -> Option<String> {
-    if contains_prefixed_secret(cmd, "sk-", 10) {
-        return Some("blocked potential API key literal ('sk-...') in CLI command".to_string()); }
-    if contains_prefixed_secret(cmd, "ghp_", 10) {
-        return Some("blocked potential GitHub token literal ('ghp_...') in CLI command".to_string()); }
-    if contains_bearer_token(cmd) {
-        return Some("blocked literal 'Bearer <token>' in CLI command".to_string()); }
+    if contains_prefixed_secret(cmd, "sk-", 10) { return Some("blocked potential API key literal ('sk-...') in CLI command".to_string()); }
+    if contains_prefixed_secret(cmd, "ghp_", 10) { return Some("blocked potential GitHub token literal ('ghp_...') in CLI command".to_string()); }
+    if contains_bearer_token(cmd) { return Some("blocked literal 'Bearer <token>' in CLI command".to_string()); }
     for env_key in ["GITHUB_TOKEN=", "ALTPAY_INTERNAL_TOKEN="] {
         if let Some(idx) = cmd.find(env_key) {
             let after = &cmd[idx + env_key.len()..];
             let val = after.split_whitespace().next().unwrap_or("").trim_matches(|c| c == '\'' || c == '"');
-            if !val.is_empty() && !val.starts_with('$') && !val.starts_with("[REDACTED") {
-                return Some(format!("blocked literal secret assignment '{env_key}...' in CLI argv")); } } }
+            if !val.is_empty() && !val.starts_with('$') && !val.starts_with("[REDACTED") { return Some(format!("blocked literal secret assignment '{env_key}...' in CLI argv")); } } }
     let tokens = tokenize_shell(cmd);
     for (i, tok) in tokens.iter().enumerate() {
-        let kv = if let Some(rest) = tok.strip_prefix("--from-literal=") {
-            Some(rest)
-        } else if tok == "--from-literal" {
-            tokens.get(i + 1).map(String::as_str)
-        } else {
-            None };
+        let kv = if let Some(rest) = tok.strip_prefix("--from-literal=") { Some(rest)
+        } else if tok == "--from-literal" { tokens.get(i + 1).map(String::as_str) } else { None };
         if let Some(pair) = kv {
             if let Some((k, v)) = pair.split_once('=') {
                 let kl = k.to_ascii_lowercase();
@@ -383,60 +371,31 @@ fn contains_prefixed_secret(s: &str, prefix: &str, min_tail: usize) -> bool {
     while let Some(pos) = rest.find(prefix) {
         let after = &rest[pos + prefix.len()..];
         let count = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').count();
-        if count >= min_tail {
-            return true; }
+        if count >= min_tail { return true; }
         rest = after; }
     false }
 fn contains_bearer_token(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
-    let mut rest = lower.as_str();
-    let mut orig_rest = s;
+    let (mut rest, mut orig_rest) = (lower.as_str(), s);
     while let Some(pos) = rest.find("bearer ") {
         let after_orig = &orig_rest[pos + 7..].trim_start();
         let tok: String = after_orig.chars().take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'').collect();
-        if tok.len() >= 8 && !tok.starts_with('$') && !tok.starts_with("[REDACTED") {
-            return true; }
-        rest = &rest[pos + 7..];
-        orig_rest = &orig_rest[pos + 7..]; }
+        if tok.len() >= 8 && !tok.starts_with('$') && !tok.starts_with("[REDACTED") { return true; }
+        rest = &rest[pos + 7..]; orig_rest = &orig_rest[pos + 7..]; }
     false }
 fn split_shell_segments(cmd: &str) -> Vec<String> {
-    let mut segments = Vec::new();
-    let mut cur = String::new();
-    let mut chars = cmd.chars().peekable();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
+    let (mut segments, mut cur, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
+    let (mut in_single, mut in_double, mut escaped) = (false, false, false);
     while let Some(ch) = chars.next() {
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-            continue; }
-        if ch == '\\' && !in_single {
-            cur.push(ch);
-            escaped = true;
-            continue; }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            cur.push(ch);
-            continue; }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            cur.push(ch);
-            continue; }
+        if escaped { cur.push(ch); escaped = false; continue; }
+        if ch == '\\' && !in_single { cur.push(ch); escaped = true; continue; }
+        if ch == '\'' && !in_double { in_single = !in_single; cur.push(ch); continue; }
+        if ch == '"' && !in_single { in_double = !in_double; cur.push(ch); continue; }
         if !in_single && !in_double {
             match ch {
-                ';' | '\n' => {
-                    push_segment(&mut segments, &mut cur);
-                    continue; }
-                '&' if chars.peek() == Some(&'&') => {
-                    chars.next();
-                    push_segment(&mut segments, &mut cur);
-                    continue; }
-                '|' => {
-                    if chars.peek() == Some(&'|') {
-                        chars.next(); }
-                    push_segment(&mut segments, &mut cur);
-                    continue; }
+                ';' | '\n' => { push_segment(&mut segments, &mut cur); continue; }
+                '&' if chars.peek() == Some(&'&') => { chars.next(); push_segment(&mut segments, &mut cur); continue; }
+                '|' => { if chars.peek() == Some(&'|') { chars.next(); } push_segment(&mut segments, &mut cur); continue; }
                 _ => {} } }
         cur.push(ch); }
     push_segment(&mut segments, &mut cur);
@@ -447,39 +406,18 @@ fn push_segment(segments: &mut Vec<String>, cur: &mut String) {
         segments.push(trimmed.to_string()); }
     cur.clear(); }
 fn tokenize_shell(seg: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut cur = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut had_token = false;
+    let (mut tokens, mut cur) = (Vec::new(), String::new());
+    let (mut in_single, mut in_double, mut escaped, mut had_token) = (false, false, false, false);
     for ch in seg.chars() {
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-            had_token = true;
-            continue; }
-        if ch == '\\' && !in_single {
-            escaped = true;
-            had_token = true;
-            continue; }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            had_token = true;
-            continue; }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            had_token = true;
-            continue; }
+        if escaped { cur.push(ch); escaped = false; had_token = true; continue; }
+        if ch == '\\' && !in_single { escaped = true; had_token = true; continue; }
+        if ch == '\'' && !in_double { in_single = !in_single; had_token = true; continue; }
+        if ch == '"' && !in_single { in_double = !in_double; had_token = true; continue; }
         if !in_single && !in_double && ch.is_whitespace() {
-            if had_token || !cur.is_empty() {
-                tokens.push(std::mem::take(&mut cur));
-                had_token = false; }
+            if had_token || !cur.is_empty() { tokens.push(std::mem::take(&mut cur)); had_token = false; }
             continue; }
-        cur.push(ch);
-        had_token = true; }
-    if had_token || !cur.is_empty() {
-        tokens.push(cur); }
+        cur.push(ch); had_token = true; }
+    if had_token || !cur.is_empty() { tokens.push(cur); }
     tokens }
 fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
     for (idx, tok) in tokens.iter().enumerate() {
@@ -510,37 +448,21 @@ fn is_sleep_polling_loop(segments: &[String]) -> bool {
             return true; } }
     has_loop && has_sleep }
 fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecision> {
-    let mut i = 0;
-    let mut repo_dir: Option<&str> = None;
-    let mut subcmd_idx: Option<usize> = None;
+    let (mut i, mut repo_dir, mut subcmd_idx) = (0, None, None);
     while i < args.len() {
         let arg = args[i].as_str();
         if arg == "-C" {
-            if let Some(dir) = args.get(i + 1) {
-                repo_dir = Some(dir.as_str());
-                i += 2;
-                continue; }
+            if let Some(dir) = args.get(i + 1) { repo_dir = Some(dir.as_str()); i += 2; continue; }
         } else if let Some(dir) = arg.strip_prefix("-C") {
-            if !dir.is_empty() {
-                repo_dir = Some(dir);
-                i += 1;
-                continue; }
+            if !dir.is_empty() { repo_dir = Some(dir); i += 1; continue; }
         } else if let Some(dir) = arg.strip_prefix("--git-dir=") {
-            repo_dir = Some(dir);
-            i += 1;
-            continue;
+            repo_dir = Some(dir); i += 1; continue;
         } else if let Some(dir) = arg.strip_prefix("--work-tree=") {
-            repo_dir = Some(dir);
-            i += 1;
-            continue;
+            repo_dir = Some(dir); i += 1; continue;
         } else if matches!(arg, "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env" | "--exec-path") {
-            i += 2;
-            continue;
-        } else if arg.starts_with('-') {
-            i += 1;
-            continue; }
-        subcmd_idx = Some(i);
-        break; }
+            i += 2; continue;
+        } else if arg.starts_with('-') { i += 1; continue; }
+        subcmd_idx = Some(i); break; }
     let idx = subcmd_idx?;
     let subcmd = args[idx].as_str();
     let rest = &args[idx + 1..];
@@ -550,15 +472,10 @@ fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecisi
     if matches!(subcmd, "commit" | "push" | "merge") {
         let mut skip_next = false;
         for arg in rest {
-            if skip_next {
-                skip_next = false;
-                continue; }
+            if skip_next { skip_next = false; continue; }
             let a = arg.as_str();
-            if a == "--" {
-                break; }
-            if subcmd == "commit" && matches!(a, "-m" | "-F" | "-C" | "-c" | "-t" | "-S" | "--message" | "--file") {
-                skip_next = true;
-                continue; }
+            if a == "--" { break; }
+            if subcmd == "commit" && matches!(a, "-m" | "-F" | "-C" | "-c" | "-t" | "-S" | "--message" | "--file") { skip_next = true; continue; }
             if a == "--no-verify" {
                 return Some(HookDecision::deny("HG-NO-VERIFY-BYPASS", format!("blocked 'git {subcmd} --no-verify' harness gate bypass"), "Fix the failing hook or verification issue instead of bypassing with --no-verify.")); }
             if subcmd == "commit" && a.starts_with('-') && !a.starts_with("--") && a[1..].contains('n') {
@@ -836,6 +753,16 @@ mod tests {
     #[test]
     fn test_evaluate_laya_escalation_safe_fallback_under_200_samples_and_pack_validation() {
         use super::{evaluate_laya_escalation, validate_language_pack, LanguagePack, LayaWeights};
+        use serde::de::value::{MapDeserializer, U64Deserializer};
+        use serde::de::IntoDeserializer;
+        // Dual-key shape emitted by medallion.py: *_weight AND *_weight_bps coexist.
+        // Without aliases, unknown *_weight keys are ignored instead of duplicating fields.
+        let pairs = [("sample_size", 1920u64), ("error_weight", 760), ("error_weight_bps", 760), ("thrash_weight", 513), ("thrash_weight_bps", 513), ("deny_weight", 506), ("deny_weight_bps", 506), ("rework_weight", 500), ("rework_weight_bps", 500), ("escalate_threshold_bps", 760)];
+        let map = MapDeserializer::<_, serde::de::value::Error>::new(pairs.into_iter().map(|(k, v)| (k.into_deserializer(), U64Deserializer::<serde::de::value::Error>::new(v))));
+        let parsed = LayaWeights::deserialize(map).unwrap_or_default();
+        assert_eq!(parsed.sample_size, 1920);
+        assert_eq!(parsed.error_weight_bps, 760);
+        assert_eq!(parsed.escalate_threshold_bps, 760);
         let low_samples = LayaWeights { sample_size: 199, ..LayaWeights::default() };
         // < 200 samples forces escalation with zero risk and no criticality.
         let fast = evaluate_laya_escalation(ModelPool::FastScout, &low_samples, 0, 0, 0, 0, false);

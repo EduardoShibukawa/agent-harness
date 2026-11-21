@@ -17,74 +17,46 @@ const ROUTE_CACHE_TTL_SECS: u64 = 300;
 #[derive(Parser)]
 #[command(name = "hkit", version, about = "Thin imperative shell for agent-harness")]
 struct Cli {
-    #[command(subcommand)]
-    command: Commands, }
+    #[command(subcommand)] command: Commands, }
 #[derive(Subcommand)]
 enum Commands {
     Hook {
-        #[command(subcommand)]
-        phase: HookPhase, },
+        #[command(subcommand)] phase: HookPhase, },
     Verify {
-        #[arg(long)]
-        diff: bool,
-        #[arg(long)]
-        ratchet: bool,
-        #[arg(long)]
-        update_ratchet: bool,
-        #[arg(long, value_enum, default_value_t = LayerArg::All)]
-        layer: LayerArg,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf, },
+        #[arg(long)] diff: bool,
+        #[arg(long)] ratchet: bool,
+        #[arg(long)] update_ratchet: bool,
+        #[arg(long, value_enum, default_value_t = LayerArg::All)] layer: LayerArg,
+        #[arg(long, default_value = ".")] repo: PathBuf, },
     Intel {
-        #[arg(long)]
-        diff: bool,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long)]
-        file: Option<PathBuf>, },
+        #[arg(long)] diff: bool,
+        #[arg(long, default_value = ".")] repo: PathBuf,
+        #[arg(long)] file: Option<PathBuf>, },
     Route {
-        #[arg(long, value_enum)]
-        pool: PoolArg,
-        #[arg(long = "failed-slug")]
-        failed_slugs: Vec<String>,
-        #[arg(long)]
-        discovered_json: Option<String>,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long)]
-        laya_escalate: bool, },
-    Attach {
-        repo_path: PathBuf, },
-    Detach {
-        repo_path: PathBuf, },
+        #[arg(long, value_enum)] pool: PoolArg,
+        #[arg(long = "failed-slug")] failed_slugs: Vec<String>,
+        #[arg(long)] discovered_json: Option<String>,
+        #[arg(long, default_value = ".")] repo: PathBuf,
+        #[arg(long)] laya_escalate: bool, },
+    Attach { repo_path: PathBuf, },
+    Detach { repo_path: PathBuf, },
     Curate {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long)]
-        escalate_check: bool, }, }
+        #[arg(long, default_value = ".")] repo: PathBuf,
+        #[arg(long)] escalate_check: bool, }, }
 #[derive(Subcommand)]
 enum HookPhase {
     Pre {
-        #[arg(long)]
-        cmd: Option<String>,
-        #[arg(long)]
-        tool: Option<String>,
-        #[arg(long)]
-        path: Option<String>,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf, },
+        #[arg(long)] cmd: Option<String>,
+        #[arg(long)] tool: Option<String>,
+        #[arg(long)] path: Option<String>,
+        #[arg(long, default_value = ".")] repo: PathBuf, },
     Post {
-        #[arg(long)]
-        failure_sig: Option<String>,
-        #[arg(long)]
-        ok: bool,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf, },
+        #[arg(long)] failure_sig: Option<String>,
+        #[arg(long)] ok: bool,
+        #[arg(long, default_value = ".")] repo: PathBuf, },
     Stop {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long, default_value_t = 3600)]
-        max_age_secs: u64, }, }
+        #[arg(long, default_value = ".")] repo: PathBuf,
+        #[arg(long, default_value_t = 3600)] max_age_secs: u64, }, }
 #[derive(Clone, Copy, ValueEnum)]
 #[value(rename_all = "snake_case")]
 enum PoolArg {
@@ -155,22 +127,17 @@ fn deny_decision(rule_id: &str, reason: String, remediation: &str) -> HookDecisi
     HookDecision { decision: Decision::Deny, exit_code: 2, rule_id: rule_id.to_string(), reason, remediation: Some(remediation.to_string()) } }
 fn read_stdin_if_piped() -> Result<Option<String>, String> {
     let mut stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        return Ok(None); }
+    if stdin.is_terminal() { return Ok(None); }
     let mut buf = String::new();
     stdin.read_to_string(&mut buf).map_err(|e| format!("failed to read stdin: {e}"))?;
-    if buf.trim().is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(buf)) } }
+    if buf.trim().is_empty() { Ok(None) } else { Ok(Some(buf)) } }
 fn parse_pre_tool_input(cmd: Option<String>, tool: Option<String>, path: Option<String>) -> Result<PreToolInput, String> {
     if cmd.is_some() || tool.is_some() || path.is_some() {
         return Ok(PreToolInput { tool_name: tool.unwrap_or_else(|| "Bash".to_string()), command: cmd, target_path: path, protected_paths: Vec::new() }); }
     let raw = read_stdin_if_piped()?.ok_or_else(|| "empty stdin payload in PreToolUse hook".to_string())?;
     let val: Value = serde_json::from_str(&raw).map_err(|e| format!("malformed PreToolUse JSON: {e}"))?;
     if let Ok(direct) = serde_json::from_value::<PreToolInput>(val.clone()) {
-        if direct.command.is_some() || direct.target_path.is_some() {
-            return Ok(direct); } }
+        if direct.command.is_some() || direct.target_path.is_some() { return Ok(direct); } }
     let tool_name = val.get("tool_name").or_else(|| val.get("tool")).and_then(Value::as_str).unwrap_or("Bash").to_string();
     let nested = val.get("tool_input").or_else(|| val.get("input")).unwrap_or(&val);
     let command = nested.get("command").or_else(|| nested.get("cmd")).and_then(Value::as_str).map(str::to_string);
@@ -181,18 +148,12 @@ fn run_hook_post(repo: &Path, failure_sig: Option<String>, ok: bool) -> HookDeci
     let mut state = if state_path.exists() {
         match fs::read_to_string(&state_path).ok().and_then(|s| serde_json::from_str::<HookState>(&s).ok()) {
             Some(st) => st,
-            None => {
-                return deny_decision("HG-HOOK-CORRUPT-STATE", format!("corrupt hook state file '{}'", state_path.display()), "Remove or repair .storage/hook_state.json before continuing."); } }
-    } else {
-        HookState::default() };
-    let resolved_sig = if ok {
-        None
-    } else if let Some(sig) = failure_sig {
-        Some(sig)
-    } else if let Ok(Some(raw)) = read_stdin_if_piped() {
-        extract_post_failure_sig(&raw)
-    } else {
-        None };
+            None => return deny_decision("HG-HOOK-CORRUPT-STATE", format!("corrupt hook state file '{}'", state_path.display()), "Remove or repair .storage/hook_state.json before continuing.") }
+    } else { HookState::default() };
+    let resolved_sig = if ok { None
+    } else if let Some(sig) = failure_sig { Some(sig)
+    } else if let Ok(Some(raw)) = read_stdin_if_piped() { extract_post_failure_sig(&raw)
+    } else { None };
     let decision = update_circuit_breaker(&mut state, resolved_sig.as_deref());
     if let Some(parent) = state_path.parent() {
         let _ = fs::create_dir_all(parent); }
@@ -606,35 +567,16 @@ fn load_module_health_hotspots(repo: &Path) -> Vec<serde_json::Value> {
         } else {
             0 };
         let decision = evaluate_curation_hotspot(pain_score, rework_count, file_lines);
-        hotspots.push(serde_json::json!({
-            "module": module,
-            "pain_score": pain_score,
-            "rework_count": rework_count,
-            "file_lines": file_lines,
-            "decision": decision.decision,
-            "rule_id": decision.rule_id,
-            "reason": decision.reason,
-        })); }
+        hotspots.push(serde_json::json!({"module": module, "pain_score": pain_score, "rework_count": rework_count, "file_lines": file_lines, "decision": decision.decision, "rule_id": decision.rule_id, "reason": decision.reason})); }
     hotspots }
 fn file_line_hotspots(repo: &Path) -> Vec<serde_json::Value> {
     let mut files: Vec<(String, u32)> = collect_repo_source_files(repo).into_iter().filter_map(|path| fs::read_to_string(&path).ok().map(|src| (path.to_string_lossy().to_string(), src.lines().count() as u32))).collect();
     files.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     files.truncate(5);
-    files
-        .into_iter()
-        .map(|(path, lines)| {
-            let decision = evaluate_curation_hotspot(0, 0, lines);
-            serde_json::json!({
-                "module": path,
-                "pain_score": 0,
-                "rework_count": 0,
-                "file_lines": lines,
-                "decision": decision.decision,
-                "rule_id": decision.rule_id,
-                "reason": decision.reason,
-            })
-        })
-        .collect() }
+    files.into_iter().map(|(path, lines)| {
+        let decision = evaluate_curation_hotspot(0, 0, lines);
+        serde_json::json!({"module": path, "pain_score": 0, "rework_count": 0, "file_lines": lines, "decision": decision.decision, "rule_id": decision.rule_id, "reason": decision.reason})
+    }).collect() }
 fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
     let slop_metrics = if repo.join(".storage/slop-baseline.json").exists() { fs::read_to_string(repo.join(".storage/slop-baseline.json")).ok().and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok()).unwrap_or_else(|| collect_slop_metrics(repo)) } else { collect_slop_metrics(repo) };
     let state = if repo.join(".storage/hook_state.json").exists() { fs::read_to_string(repo.join(".storage/hook_state.json")).ok().and_then(|s| serde_json::from_str::<HookState>(&s).ok()).unwrap_or_default() } else { HookState::default() };
@@ -647,22 +589,8 @@ fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
     let laya_decision = evaluate_laya_escalation(ModelPool::BulkCoder, &weights, state.consecutive_failures, 0, state.total_denies, 0, touches_security);
     let laya_calibration = serde_json::to_value(&laya_decision).unwrap_or(serde_json::Value::Null);
     let (valid_packs, invalid_packs) = load_language_packs(repo);
-    let language_packs = serde_json::json!({
-        "valid": valid_packs,
-        "invalid": invalid_packs,
-    });
-    let output = serde_json::json!({
-        "policy_mode": "escalate_only",
-        "escalate_check": escalate_check,
-        "recommended_pool": recommended_pool,
-        "consecutive_failures": state.consecutive_failures,
-        "diff_files_count": changed.len(),
-        "touches_security_or_schema": touches_security,
-        "slop_metrics": slop_metrics,
-        "hotspots": hotspots,
-        "laya_calibration": laya_calibration,
-        "language_packs": language_packs,
-    });
+    let language_packs = serde_json::json!({"valid": valid_packs, "invalid": invalid_packs});
+    let output = serde_json::json!({"policy_mode": "escalate_only", "escalate_check": escalate_check, "recommended_pool": recommended_pool, "consecutive_failures": state.consecutive_failures, "diff_files_count": changed.len(), "touches_security_or_schema": touches_security, "slop_metrics": slop_metrics, "hotspots": hotspots, "laya_calibration": laya_calibration, "language_packs": language_packs});
     match serde_json::to_string_pretty(&output) {
         Ok(json) => {
             println!("{json}");
@@ -837,3 +765,15 @@ fn format_utc_iso(epoch_secs: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + if m <= 2 { 1 } else { 0 };
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z") }
+#[cfg(test)]
+mod tests {
+    use super::LayaWeights;
+    #[test]
+    fn dual_key_laya_weights_json_deserializes_without_duplicate_field_error() {
+        let dual_key = r#"{"mode":"escalate_only","sample_size":1920,"error_weight":760,"error_weight_bps":760,"thrash_weight":513,"thrash_weight_bps":513,"deny_weight":506,"deny_weight_bps":506,"rework_weight":500,"rework_weight_bps":500,"escalate_threshold_bps":760}"#;
+        let parsed: LayaWeights = serde_json::from_str(dual_key).unwrap_or_default();
+        assert_eq!(parsed.sample_size, 1920);
+        assert_eq!(parsed.error_weight_bps, 760);
+        assert_eq!(parsed.escalate_threshold_bps, 760);
+    }
+}
