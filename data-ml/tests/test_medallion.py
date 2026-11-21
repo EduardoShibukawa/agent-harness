@@ -11,7 +11,9 @@ from pathlib import Path
 import duckdb
 import jsonschema
 import pytest
+from jsonschema import Draft202012Validator
 
+from hkit_data.connectors import _clip_redacted
 from hkit_data.medallion import (
     BronzeConfig,
     build_laya_calibration,
@@ -94,6 +96,9 @@ def _setup_canary_bronze(tmp_path: Path) -> BronzeConfig:
         opencode_db_path=tmp_path / "missing.db",
         claude_projects_dir=tmp_path / "claude",
         claude_glob_pattern="*alti*",
+        agy_brain_dir=tmp_path / "missing-agy",
+        pi_sessions_dir=tmp_path / "missing-pi",
+        hkit_storage_dir=None,
         output_dir=tmp_path / "medallion",
         schemas_dir=Path("/Users/shibuka/orca/agent-harness/schemas"),
     )
@@ -323,6 +328,7 @@ def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     # Both deep modules and the test module must stay within the post-format budget.
     for rel in (
+        "data-ml/src/hkit_data/connectors.py",
         "data-ml/src/hkit_data/medallion.py",
         "data-ml/src/hkit_data/reporting.py",
         "data-ml/tests/test_medallion.py",
@@ -409,3 +415,242 @@ def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
             "suppression_markers",
         ):
             assert key in pack
+
+
+def test_agy_pi_hkit_connectors_canary_quarantine_conservation_and_idempotency(
+    tmp_path: Path,
+) -> None:
+    base = _setup_canary_bronze(tmp_path)
+
+    secret_canary = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    bearer_canary = "Bearer tok2_canary_abcdefgh"
+    email_canary = "bob.canary@example.org"
+    kv_canary = "api_key=supersecret_xyz987"
+    blob_canary = "a" * 300
+
+    # AGY: one flat transcript + one nested .system_generated/logs transcript,
+    # plus one corrupt transcript that must be quarantined.
+    agy = tmp_path / "agy-brain"
+    flat = agy / "conv-flat"
+    flat.mkdir(parents=True)
+    (flat / "transcript.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "created_at": "2026-11-19T10:00:00Z",
+                        "model": "gemini-3-pro",
+                        "type": "USER_INPUT",
+                        "content": f"check {secret_canary} {blob_canary}",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "ASSERTION",
+                        "status": "ERROR",
+                        "content": f"blocked: {bearer_canary} {email_canary} {kv_canary}",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "TOOL_CALL",
+                        "tool_calls": [
+                            {"name": "edit_file"},
+                            {"name": "write_file"},
+                            {"name": "edit_file"},
+                        ],
+                    }
+                ),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    nested = agy / "conv-nested" / ".system_generated" / "logs"
+    nested.mkdir(parents=True)
+    (nested / "transcript.jsonl").write_text(
+        json.dumps(
+            {"created_at": "2026-11-19T11:00:00Z", "type": "USER_INPUT", "content": "alti nested"}
+        ),
+        encoding="utf-8",
+    )
+    corrupt = agy / "conv-corrupt"
+    corrupt.mkdir()
+    (corrupt / "transcript.jsonl").write_text("{not-valid-json\n", encoding="utf-8")
+
+    # Pi: one valid session with repeated edit/write on the same file (rework)
+    # + one corrupt jsonl that must be quarantined.
+    pi = tmp_path / "pi-sessions"
+    pi_valid = pi / "proj-alti"
+    pi_valid.mkdir(parents=True)
+    pi_rows = [
+        {"type": "session", "id": "pi-sess-1", "timestamp": "2026-11-19T12:00:00Z", "cwd": "/repo"},
+        {
+            "type": "message",
+            "timestamp": "2026-11-19T12:01:00Z",
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": f"hi {secret_canary} {email_canary}"}],
+                "model": "qwen3",
+                "provider": "ollama",
+            },
+        },
+    ]
+    for _ in range(3):
+        pi_rows.append(
+            {
+                "type": "message",
+                "timestamp": "2026-11-19T12:02:00Z",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "toolCall", "name": "edit", "arguments": {"path": "/repo/a.py"}}
+                    ],
+                    "isError": True,
+                    "errorMessage": f"denied {bearer_canary} {kv_canary}",
+                },
+            }
+        )
+    (pi_valid / "session.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in pi_rows), encoding="utf-8"
+    )
+    pi_corrupt = pi / "proj-alti-bad"
+    pi_corrupt.mkdir()
+    (pi_corrupt / "bad.jsonl").write_text("{broken\n", encoding="utf-8")
+
+    # hkit telemetry: valid receipt + hook_state, plus one corrupt receipt.
+    hkit_store = tmp_path / "hkit-storage"
+    receipts = hkit_store / "receipts"
+    receipts.mkdir(parents=True)
+    (receipts / "r1.json").write_text(
+        json.dumps(
+            {
+                "receipt_id": "RCP-1",
+                "verdict": "FAIL",
+                "tests_failed": 2,
+                "ratchet_status": "FAIL",
+                "command": f"verify --token {secret_canary}",
+                "summary": f"blocked: {bearer_canary} {email_canary} {blob_canary}",
+                "timestamp_utc": "2026-11-19T13:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (receipts / "r2.json").write_text("{not-json\n", encoding="utf-8")
+    (hkit_store / "hook_state.json").write_text(
+        json.dumps(
+            {
+                "last_failure_signature": f"{kv_canary} {secret_canary}",
+                "consecutive_failures": 3,
+                "thrash_count": 2,
+                "total_denies": 4,
+                "rework_count": 5,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cfg = replace(
+        base,
+        agy_brain_dir=agy,
+        pi_sessions_dir=pi,
+        hkit_storage_dir=hkit_store,
+        all_projects=True,
+    )
+    stats = run_medallion(cfg)
+
+    assert stats["conservation_ok"] is True
+    assert stats["bronze_ingested"] == stats["silver_rows"] + stats["quarantine_rows"]
+    # base=5 ingested (3 silver + 2 quarantine); AGY 3 (2 silver+1 quarantine),
+    # Pi 2 (1 silver+1 quarantine), hkit 3 (2 silver+1 quarantine).
+    assert stats["bronze_ingested"] == 13
+    assert stats["quarantine_rows"] == 5
+
+    conn = duckdb.connect()
+    try:
+        silver_p = (cfg.output_dir / "silver/records.parquet").as_posix()
+        gold_p = (cfg.output_dir / "gold/session_signals.parquet").as_posix()
+        silver_rows = conn.execute(
+            "SELECT source_type, session_id, error_count, deny_count, rework_count, "
+            f"content_redacted FROM read_parquet('{silver_p}')"
+        ).fetchall()
+        gold_rows = conn.execute(f"SELECT source_type FROM read_parquet('{gold_p}')").fetchall()
+    finally:
+        conn.close()
+
+    types = [r[0] for r in silver_rows]
+    for expected in ("agy_session", "pi_session", "hkit_receipt", "hkit_hook_state"):
+        assert expected in types, f"{expected} not present in silver"
+
+    # Pi repeated edit/write to one file produces a positive rework count.
+    pi_silver = [r for r in silver_rows if r[0] == "pi_session"]
+    assert pi_silver and pi_silver[0][4] >= 1
+    # AGY 3 tool_calls with 2 offset yields a positive rework count.
+    agy_silver = [r for r in silver_rows if r[0] == "agy_session"]
+    assert agy_silver and any(r[4] >= 1 for r in agy_silver)
+
+    # New source types are included in Gold routing/session signals.
+    gold_types = {g[0] for g in gold_rows}
+    assert "agy_session" in gold_types and "pi_session" in gold_types
+    assert "hkit_receipt" in gold_types and "hkit_hook_state" in gold_types
+
+    # Zero secret/PII leakage across all Parquet layers, including 300-char blob.
+    canaries = [
+        secret_canary,
+        bearer_canary,
+        email_canary,
+        kv_canary,
+        blob_canary,
+        "sk-live-secret9876543210",
+        "tok_canary_abcdefgh123",
+        "alice.canary@example.com",
+        "sess_canary_99887766",
+        "supersecret_123456",
+    ]
+    for rel in (
+        "silver/records.parquet",
+        "silver/quarantine.parquet",
+        "gold/session_signals.parquet",
+    ):
+        with duckdb.connect() as leak_conn:
+            text_dump = json.dumps(
+                leak_conn.execute(
+                    f"SELECT * FROM read_parquet('{(cfg.output_dir / rel).as_posix()}')"
+                ).fetchall()
+            )
+        for canary in canaries:
+            assert canary not in text_dump, f"canary {canary!r} leaked into {rel}"
+
+    # Connector excerpt clipping is capped at 256 chars, including for a
+    # 300-char unredacted blob delivered through the hkit receipt summary.
+    assert len(_clip_redacted(blob_canary)) <= 256
+
+    # Idempotency: a second run yields byte-identical checksums for all layers.
+    s1 = compute_table_checksum(cfg.output_dir / "silver/records.parquet")
+    g1 = compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet")
+    run_medallion(cfg)
+    assert compute_table_checksum(cfg.output_dir / "silver/records.parquet") == s1
+    assert compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet") == g1
+
+
+def test_harness_config_schema_contract() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    schema = json.loads((repo_root / "schemas/harness_config.schema.json").read_text("utf-8"))
+    validator = Draft202012Validator(schema)
+
+    valid = {
+        "version": 1,
+        "project_name": "agent-harness",
+        "stacks": ["rust", "python", "typescript"],
+        "verify_commands": {"python": ["uv run pytest -q"]},
+        "quota_threshold_pct": 80,
+    }
+    validator.validate(valid)
+
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "unexpected_field": True})
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "version": 2})
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "quota_threshold_pct": 101})
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({"version": 1})  # missing required project_name
