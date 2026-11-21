@@ -1,0 +1,26 @@
+# Cross-Model Validator Rubric (`Subtraction-First`)
+
+> Execute in a **clean context** with a **distinct model family** from the implementer. Default verdict is `FAIL` until behavioral evidence proves `PASS`.
+
+## Gate 0 — Subtraction & Integrity (Blocking)
+- [ ] **Subtraction check:** Can any new file, helper, trait, or single-caller wrapper without an I/O boundary be deleted or folded? If yes -> `FAIL`.
+- [ ] **Anti Guard-and-Go:** Removed logic/tests have zero zombie fallbacks or dangling imports (`grep` verified).
+- [ ] **Anti Building-to-the-Test:** Requested architecture/module is genuinely exercised, not bypassed.
+- [ ] **Anti Test Subversion:** Zero valid tests deleted, skipped (`.skip` / `#[ignore]`), or assertions weakened.
+
+## Gate 1 — Scope, Budget & Depth (Blocking)
+- [ ] **Non-Goals respected:** Zero prohibited crates/adapters/docs; read-only repos (`alti`) untouched.
+- [ ] **Budget & Depth:** New files/LOC within brief budget; modules got deeper, not fragmented.
+- [ ] **Zero Clandestine Suppression / Error Masking:** No unapproved `# noqa`, `@ts-expect-error`, or silent fallback.
+
+## Gate 2 — Real Behavioral Test Value (Blocking)
+- [ ] **Zero Internal Mocks / Change-Detectors:** Tests verify public contracts against real state.
+- [ ] **Branch Coverage Discipline:** No redundant cases or getter/serde bloat.
+- [ ] **Mutation Sanity Check:** Flipping the primary production branch breaks at least one test.
+
+## Anti-Gaming Scorecard Rules
+- `P0_fail > 0` -> `FAIL`, `effective_score = min(S_min, 49.0)`, `F`
+- `P0_unknown > 0` -> `INCOMPLETE`, `effective_score = min(S_min, 59.0)`, `F`
+- `evidence_coverage < 0.80` -> `INCOMPLETE`, `effective_score = min(S_min, 69.0)`, `D`
+- `open_p1 > 0` -> `WARN` (Task/Epic) / `FAIL` (Release), cap `79.0`, `C`
+- `UNKNOWN` stays in denominator: `score_interval = [S_min (UNKNOWN=0), S_max (UNKNOWN=100)]`.

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/mining_candidate.schema.json",
+  "title": "MiningCandidate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "candidate_id",
+    "pain_category",
+    "scope_classification",
+    "title",
+    "summary",
+    "severity",
+    "frequency_count",
+    "proposed_mitigation",
+    "citations"
+  ],
+  "properties": {
+    "candidate_id": { "type": "string", "minLength": 1 },
+    "pain_category": { "type": "string", "minLength": 1 },
+    "scope_classification": {
+      "type": "string",
+      "enum": ["user_harness", "alti_only", "discard"]
+    },
+    "title": { "type": "string", "minLength": 3 },
+    "summary": { "type": "string", "minLength": 10 },
+    "severity": { "type": "string", "enum": ["P0", "P1", "P2"] },
+    "frequency_count": { "type": "integer", "minimum": 1 },
+    "proposed_mitigation": { "type": "string", "minLength": 5 },
+    "citations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "source_type", "verbatim_quote"],
+        "properties": {
+          "ref": { "type": "string", "minLength": 1 },
+          "source_type": { "type": "string", "minLength": 1 },
+          "verbatim_quote": { "type": "string", "minLength": 10 }
+        }
+      }
+    }
+  }
+}
