@@ -6,20 +6,46 @@ use serde_json::{Map, Value};
 
 const VALID_STACKS: &[&str] = &["rust", "python", "typescript"];
 
-fn default_quota_threshold_pct() -> u8 {
+const fn default_quota_threshold_pct() -> u8 {
     90
 }
-
-fn default_claude_md_max_lines() -> u32 {
+const fn default_claude_md_max_lines() -> u32 {
     80
 }
-
-fn default_max_file_lines() -> u32 {
+const fn default_max_file_lines() -> u32 {
     750
 }
-
-fn default_max_crates() -> u32 {
+const fn default_max_crates() -> u32 {
     2
+}
+
+/// Shared quote/escape tracker for the YAML subset scanner. `take` returns
+/// true when a character is consumed as quote or escape syntax.
+#[derive(Default)]
+struct QuoteState {
+    single: bool,
+    double: bool,
+    escaped: bool,
+}
+
+impl QuoteState {
+    fn open(&self) -> bool {
+        self.single || self.double
+    }
+    fn take(&mut self, ch: char) -> bool {
+        if self.escaped {
+            self.escaped = false;
+        } else if self.double && ch == '\\' {
+            self.escaped = true;
+        } else if ch == '\'' && !self.double {
+            self.single = !self.single;
+        } else if ch == '"' && !self.single {
+            self.double = !self.double;
+        } else {
+            return false;
+        }
+        true
+    }
 }
 
 /// Optional per-stack verification command overrides declared in `harness.yaml`.
@@ -165,12 +191,10 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
         if stacks.is_empty() {
             return invalid_cfg("stacks must be non-empty when specified".to_string());
         }
-        for s in stacks {
-            if !VALID_STACKS.contains(&s.as_str()) {
-                return invalid_cfg(format!(
-                    "unknown stack '{s}'; expected one of rust, python, typescript"
-                ));
-            }
+        if let Some(s) = stacks.iter().find(|s| !VALID_STACKS.contains(&s.as_str())) {
+            return invalid_cfg(format!(
+                "unknown stack '{s}'; expected one of rust, python, typescript"
+            ));
         }
     }
     for (stack, cmds) in [
@@ -178,12 +202,13 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
         ("python", &cfg.verify_commands.python),
         ("typescript", &cfg.verify_commands.typescript),
     ] {
-        if let Some(list) = cmds {
-            if list.is_empty() || list.iter().any(|c| c.trim().is_empty()) {
-                return invalid_cfg(format!(
-                    "verify_commands.{stack} must contain at least one non-empty command"
-                ));
-            }
+        if cmds
+            .as_ref()
+            .is_some_and(|l| l.is_empty() || l.iter().any(|c| c.trim().is_empty()))
+        {
+            return invalid_cfg(format!(
+                "verify_commands.{stack} must contain at least one non-empty command"
+            ));
         }
     }
     if !(1..=500).contains(&cfg.slop_budget.claude_md_max_lines) {
@@ -201,11 +226,11 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
             cfg.quota_threshold_pct
         ));
     }
-    if cfg
-        .routing_overrides
+    let routing = &cfg.routing_overrides;
+    if routing
         .exclude_families
         .iter()
-        .chain(cfg.routing_overrides.prefer_providers.iter())
+        .chain(routing.prefer_providers.iter())
         .any(|s| s.trim().is_empty())
     {
         return invalid_cfg("routing_overrides entries must be non-empty".to_string());
@@ -217,12 +242,12 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
         ModelPool::FastScout,
         ModelPool::VisionJudge,
     ] {
-        if let Some(slug) = cfg.routing_overrides.pool_models.for_pool(pool) {
-            if slug.trim().is_empty() {
-                return invalid_cfg(
-                    "routing_overrides.pool_models values must be non-empty".into(),
-                );
-            }
+        if routing
+            .pool_models
+            .for_pool(pool)
+            .is_some_and(|slug| slug.trim().is_empty())
+        {
+            return invalid_cfg("routing_overrides.pool_models values must be non-empty".into());
         }
     }
     HookDecision::allow(
@@ -261,10 +286,8 @@ fn parse_yaml_document(raw: &str) -> Result<Value, String> {
     let first_indent = lines[0].1;
     let value = parse_yaml_block(&lines, &mut pos, first_indent)?;
     if pos != lines.len() {
-        return Err(format!(
-            "unexpected trailing YAML content at line {}",
-            lines[pos].0
-        ));
+        let ln = lines[pos].0;
+        return Err(format!("unexpected trailing YAML content at line {ln}"));
     }
     Ok(value)
 }
@@ -274,11 +297,7 @@ fn count_indent(line: &str, line_no: usize) -> Result<usize, String> {
     for ch in line.chars() {
         match ch {
             ' ' => count += 1,
-            '\t' => {
-                return Err(format!(
-                    "tab indentation is forbidden in YAML at line {line_no}"
-                ))
-            }
+            '\t' => return Err(format!("tab indentation forbidden at line {line_no}")),
             _ => break,
         }
     }
@@ -286,35 +305,19 @@ fn count_indent(line: &str, line_no: usize) -> Result<usize, String> {
 }
 
 fn strip_yaml_comment(line: &str) -> Result<&str, String> {
-    let (mut in_single, mut in_double, mut escaped) = (false, false, false);
+    let mut quote = QuoteState::default();
     let mut prev_space = true;
     for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
+        if quote.take(ch) {
             prev_space = false;
             continue;
         }
-        if in_double && ch == '\\' {
-            escaped = true;
-            prev_space = false;
-            continue;
-        }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            prev_space = false;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            prev_space = false;
-            continue;
-        }
-        if !in_single && !in_double && ch == '#' && prev_space {
+        if !quote.open() && ch == '#' && prev_space {
             return Ok(&line[..idx]);
         }
         prev_space = ch.is_whitespace();
     }
-    if in_single || in_double {
+    if quote.open() {
         return Err("unclosed quote in YAML".to_string());
     }
     Ok(line)
@@ -362,14 +365,9 @@ fn parse_yaml_map(
         let val = match rest {
             Some(raw_val) => parse_inline_value(raw_val, *line_no)?,
             None => match lines.get(*pos) {
-                Some((_, next_indent, _)) if *next_indent > base_indent => {
-                    parse_yaml_block(lines, pos, *next_indent)?
-                }
-                Some((_, next_indent, next_text))
-                    if *next_indent == base_indent
-                        && (next_text == "-" || next_text.starts_with("- ")) =>
-                {
-                    parse_yaml_seq(lines, pos, *next_indent)?
+                Some((_, ni, _)) if *ni > base_indent => parse_yaml_block(lines, pos, *ni)?,
+                Some((_, ni, nt)) if *ni == base_indent && (nt == "-" || nt.starts_with("- ")) => {
+                    parse_yaml_seq(lines, pos, *ni)?
                 }
                 _ => Value::Null,
             },
@@ -417,41 +415,22 @@ fn parse_yaml_seq(
 }
 
 fn split_key_value(text: &str, line_no: usize) -> Result<(String, Option<&str>), String> {
-    let (mut in_single, mut in_double, mut escaped) = (false, false, false);
+    let mut quote = QuoteState::default();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (idx, (byte_pos, ch)) in chars.iter().enumerate() {
-        if escaped {
-            escaped = false;
+        if quote.take(*ch) {
             continue;
         }
-        if in_double && *ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if *ch == '\'' && !in_double {
-            in_single = !in_single;
-            continue;
-        }
-        if *ch == '"' && !in_single {
-            in_double = !in_double;
-            continue;
-        }
-        if !in_single && !in_double && *ch == ':' {
-            let next_is_sep = chars.get(idx + 1).is_none_or(|(_, nc)| nc.is_whitespace());
-            if next_is_sep {
-                let raw_key = text[..*byte_pos].trim();
-                let key = parse_scalar_string(raw_key, line_no)?;
-                if key.is_empty() {
-                    return Err(format!("empty YAML key at line {line_no}"));
-                }
-                let raw_val = text[*byte_pos + 1..].trim();
-                let rest = if raw_val.is_empty() {
-                    None
-                } else {
-                    Some(raw_val)
-                };
-                return Ok((key, rest));
+        if !quote.open()
+            && *ch == ':'
+            && chars.get(idx + 1).is_none_or(|(_, nc)| nc.is_whitespace())
+        {
+            let key = parse_scalar_string(text[..*byte_pos].trim(), line_no)?;
+            if key.is_empty() {
+                return Err(format!("empty YAML key at line {line_no}"));
             }
+            let raw_val = text[*byte_pos + 1..].trim();
+            return Ok((key, (!raw_val.is_empty()).then_some(raw_val)));
         }
     }
     Err(format!("expected 'key: value' mapping at line {line_no}"))
@@ -471,10 +450,10 @@ fn parse_inline_value(raw: &str, line_no: usize) -> Result<Value, String> {
         }
         let inner = &t[1..t.len() - 1];
         let items = split_inline_items(inner, line_no)?;
-        let mut arr = Vec::with_capacity(items.len());
-        for item in items {
-            arr.push(parse_inline_value(item, line_no)?);
-        }
+        let arr = items
+            .into_iter()
+            .map(|item| parse_inline_value(item, line_no))
+            .collect::<Result<Vec<_>, _>>()?;
         return Ok(Value::Array(arr));
     }
     if t.starts_with('"') || t.starts_with('\'') {
@@ -484,37 +463,21 @@ fn parse_inline_value(raw: &str, line_no: usize) -> Result<Value, String> {
         "true" => Ok(Value::Bool(true)),
         "false" => Ok(Value::Bool(false)),
         "null" | "~" => Ok(Value::Null),
-        _ => {
-            if let Ok(n) = t.parse::<i64>() {
-                Ok(Value::Number(n.into()))
-            } else {
-                Ok(Value::String(t.to_string()))
-            }
-        }
+        _ => Ok(t.parse::<i64>().map_or_else(
+            |_| Value::String(t.to_string()),
+            |n| Value::Number(n.into()),
+        )),
     }
 }
 
 fn split_inline_items(inner: &str, line_no: usize) -> Result<Vec<&str>, String> {
     let (mut items, mut start) = (Vec::new(), 0usize);
-    let (mut in_single, mut in_double, mut escaped, mut depth) = (false, false, false, 0usize);
+    let (mut quote, mut depth) = (QuoteState::default(), 0usize);
     for (idx, ch) in inner.char_indices() {
-        if escaped {
-            escaped = false;
+        if quote.take(ch) {
             continue;
         }
-        if in_double && ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            continue;
-        }
-        if !in_single && !in_double {
+        if !quote.open() {
             match ch {
                 '[' => depth += 1,
                 ']' => {
@@ -535,12 +498,11 @@ fn split_inline_items(inner: &str, line_no: usize) -> Result<Vec<&str>, String> 
             }
         }
     }
-    if in_single || in_double || depth != 0 {
+    if quote.open() || depth != 0 {
         return Err(format!("unclosed inline array at line {line_no}"));
     }
-    let tail = inner[start..].trim();
-    if !tail.is_empty() {
-        items.push(tail);
+    if !inner[start..].trim().is_empty() {
+        items.push(inner[start..].trim());
     }
     Ok(items)
 }
@@ -554,11 +516,11 @@ fn parse_scalar_string(raw: &str, line_no: usize) -> Result<String, String> {
         return serde_json::from_str::<String>(t)
             .map_err(|e| format!("invalid double-quoted string at line {line_no}: {e}"));
     }
-    if t.starts_with('\'') {
-        if !t.ends_with('\'') || t.len() < 2 {
-            return Err(format!("unclosed single quote at line {line_no}"));
-        }
+    if t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2 {
         return Ok(t[1..t.len() - 1].replace("''", "'"));
+    }
+    if t.starts_with('\'') {
+        return Err(format!("unclosed single quote at line {line_no}"));
     }
     Ok(t.to_string())
 }
@@ -636,13 +598,13 @@ routing_overrides:
         ] {
             assert!(
                 parse_harness_config(bad).is_err(),
-                "invalid harness config must fail closed: {bad}"
+                "must fail closed: {bad}"
             );
         }
         let invalid_struct = HarnessConfig {
             version: 1,
-            project_name: "ok".to_string(),
-            protected_paths: vec!["".to_string()],
+            project_name: "ok".into(),
+            protected_paths: vec![String::new()],
             stacks: None,
             verify_commands: VerifyCommandOverrides::default(),
             slop_budget: SlopBudget::default(),
@@ -650,8 +612,9 @@ routing_overrides:
             routing_overrides: RoutingOverrides::default(),
         };
         let dec = validate_harness_config(&invalid_struct);
-        assert_eq!(dec.decision, Decision::Deny);
-        assert_eq!(dec.exit_code, 2);
-        assert_eq!(dec.rule_id, "HG-CONFIG-INVALID");
+        assert_eq!(
+            (dec.decision, dec.exit_code, dec.rule_id.as_str()),
+            (Decision::Deny, 2, "HG-CONFIG-INVALID")
+        );
     }
 }
