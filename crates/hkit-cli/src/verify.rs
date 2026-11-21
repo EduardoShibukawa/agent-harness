@@ -116,7 +116,9 @@ fn check_slop_ratchet(
     } else {
         None
     };
-    if baseline.is_none() || update_baseline {
+    let decision = evaluate_slop_ratchet(&metrics, baseline.as_ref());
+    if baseline.is_none() || (update_baseline && (!enforce || decision.decision == Decision::Allow))
+    {
         if let Some(parent) = baseline_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
@@ -127,7 +129,6 @@ fn check_slop_ratchet(
     if !enforce {
         return (true, String::new());
     }
-    let decision = evaluate_slop_ratchet(&metrics, baseline.as_ref());
     if decision.decision == Decision::Deny {
         (
             false,
@@ -197,7 +198,7 @@ fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
         if ext == "py" {
             t.contains(m)
         } else {
-            t.starts_with(m) || t.contains(m)
+            t.starts_with(m)
         }
     }) || (ext == "rs" && (t.starts_with("#[allow(") || t.starts_with("#![allow(")))
 }
