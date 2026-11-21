@@ -1,0 +1,36 @@
+[project]
+name = "hkit-data"
+version = "0.1.0"
+description = "Minimal Medallion ETL, PII redaction, citation validation, and anti-gaming scorecards for agent-harness."
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1.0",
+    "jsonschema>=4.22.0",
+    "pydantic>=2.7.0",
+]
+
+[project.scripts]
+hkit-medallion = "hkit_data.medallion:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hkit_data"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
