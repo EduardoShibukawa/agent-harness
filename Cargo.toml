@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/hkit-core"]
+members = ["crates/hkit-core", "crates/hkit-cli"]
 resolver = "2"
 
 [workspace.package]

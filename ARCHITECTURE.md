@@ -6,7 +6,7 @@
 2. **Functional Core, Imperative Shell (Sans-IO):** Deterministic policy, scoring, routing, and citation checks live in pure functions; I/O, CLI invocation, and external stores live at thin boundaries.
 3. **Evidence-Driven Evolution:** Features enter only after real pain is measured in our own dogfooding (`agent-harness`) and benchmark corpus (`alti`).
 
-## 2. Current Physical Map (`MVP-0`)
+## 2. Current Physical Map (`MVP-1`)
 
 ```text
 ~/orca/agent-harness/
@@ -14,10 +14,19 @@
 ├── ARCHITECTURE.md           # This physical layout & dependency DAG
 ├── VISION_AND_MVP.md         # Horizon roadmap (MVP-0 -> Visão Ideal)
 ├── CONVENTIONS.md            # Minimalism, anti-test-bloat, and anti-slop rules
+├── Cargo.toml                # Rust workspace (strictly 2 crates in MVP-1)
+├── crates/
+│   ├── hkit-core/            # 100% Sans-IO pure decision core (hooks, stop gate, routing, circuit breaker)
+│   └── hkit-cli/             # Thin synchronous Rust CLI shell (`hkit hook|verify|route|attach|detach`)
+├── adapters/                 # Thin host adapters (<= 50 LOC each; installed via `hkit attach`)
+│   ├── claude_settings.json
+│   ├── opencode_plugin.ts
+│   └── pi_extension.ts
 ├── docs/
 │   ├── adr/                  # ADR-H01..H04 (only high-reversal-cost decisions)
 │   └── reports/              # Verified findings reports (e.g., alti-mining-findings.md)
 ├── schemas/                  # Draft 2020-12 JSON Schemas (additionalProperties: false)
+│   ├── evidence_receipt.schema.json
 │   ├── mining_candidate.schema.json
 │   ├── task_report.schema.json
 │   └── epic_report.schema.json
@@ -28,26 +37,23 @@
 │   │   └── medallion.py      # Deep module: Bronze RO -> Silver -> Gold -> Validator -> Reports
 │   └── tests/
 │       └── test_medallion.py # Strictly high-risk invariant tests
-└── .storage/                 # Gitignored derived artifacts (Parquet, batches, reports)
+└── .storage/                 # Gitignored derived artifacts (receipts, hook_state, Parquet, reports)
 ```
 
-## 3. Target Dependency DAG (`MVP-0` -> `MVP-1+`)
+## 3. Dependency DAG (`MVP-1`)
 
 ```mermaid
 flowchart TD
     Bronze["External Bronze (READ-ONLY): alti repo, opencode.db, ~/.claude/projects"] --> DataML["data-ml/ (Python + DuckDB)"]
     Schemas["schemas/*.schema.json"] --> DataML
-    DataML --> Storage[".storage/medallion/ (Silver + Quarantine + Gold Parquet)"]
-    DataML --> Reports[".storage/reports/ & docs/reports/"]
-
-    subgraph Future_MVP1["Future MVP-1+ (Explicitly Out of MVP-0)"]
-        Core["crates/hkit-core (Sans-IO Rust)"] --> CLI["crates/hkit-cli"]
-        CLI --> Adapters["Thin Host Adapters (.claude, .opencode, .pi)"]
-    end
-    Schemas -.-> Core
+    Schemas --> Core["crates/hkit-core (Sans-IO Rust)"]
+    Core --> CLI["crates/hkit-cli (`hkit` < 50ms)"]
+    Adapters["adapters/ (claude, opencode, pi <= 50 LOC)"] --> CLI
+    CLI --> Storage[".storage/receipts/ & .storage/hook_state.json"]
+    DataML --> Storage
 ```
 
 ## 4. Boundary Rules
-- **External Bronze Immutability:** `data-ml/` opens SQLite with `?mode=ro`, invokes `git log` read-only, and never writes into `/Users/shibuka/orca/workspaces/alti/grouper`, `/Users/shibuka/Projetos/alti`, `~/.local/share/opencode/`, or `~/.claude/`.
-- **Storage Isolation:** All Parquet datasets, worker mining shards/candidates, and machine-generated `.storage/reports/` remain untracked in `.storage/`.
-- **No Premature Splitting:** In `MVP-0`, `data-ml/src/hkit_data/medallion.py` is intentionally kept as one cohesive deep module until a second genuine consumer or compilation boundary justifies splitting (*Rule of Three*).
+- **External Bronze Immutability:** `data-ml/` opens SQLite with `?mode=ro`, `hkit-core` denies mutating Bronze paths/commands (`exit 2`), and smoke tests run only on disposable detached worktrees outside `alti/grouper`.
+- **Sans-IO Purity:** `crates/hkit-core` forbids `unsafe`, `.unwrap()`, `.expect()`, `panic!`, and performs zero filesystem, network, or subprocess I/O.
+- **Storage Isolation:** Attached host configs, `hook_state.json`, `latest.json` receipts, Parquet datasets, and machine-generated `.storage/reports/` remain untracked in `.storage/`.

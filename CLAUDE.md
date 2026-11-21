@@ -6,21 +6,25 @@
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
-- `docs/adr/ADR-H01..H04` — Expensive-to-reverse architectural decisions
-- `docs/reports/` — Verified findings reports (e.g., `alti-mining-findings.md`)
-- `schemas/` — Canonical JSON Schemas (`task_report`, `epic_report`, `mining_candidate`)
+- `crates/hkit-core/` — 100% Sans-IO Rust decision core (`hooks`, `stop gate`, `route`, `3×` breaker)
+- `crates/hkit-cli/` — Thin synchronous Rust CLI (`hkit hook|verify|route|attach|detach`)
+- `adapters/` — Thin host shims (`<= 50 LOC`: `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
+- `schemas/` — Canonical JSON Schemas (`evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`)
+- `docs/adr/ADR-H01..H04` & `docs/reports/` — Architectural decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
 - `data-ml/` — Medallion ETL (`Bronze → Silver → Gold`), citation validator, scoring
 
 ## Non-Negotiable Invariants
 1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, or `~/.claude/projects/*`.
-2. **Zero secret/PII leakage:** Mandatory redaction before writing Silver, Gold, or `quarantine`.
-3. **Design Gate first:** Every worker declares target, ≤ N files, Non-Goals, and deepest module plan in ≤ 10 lines before editing.
+2. **Zero secret/PII leakage:** Mandatory redaction in Silver/Gold and `HG-SECRET-ARGV` block in hooks.
+3. **Design Gate first:** Declare target, ≤ N files, Non-Goals, and deepest module plan in ≤ 10 lines before editing.
 4. **Subtraction-First:** No single-caller wrappers, no test bloat, no unrequested `.md` files outside `docs/`.
-5. **Fail-Closed Verification:** `0 tests executed` or stale/missing evidence is always `FAIL`/`exit 2`.
-6. **Derived state lives in `.storage/`:** Never commit `.storage/` artifacts to Git.
+5. **Fail-Closed Verification:** `0 tests executed`, missing/stale `blake3` receipt, or hook violations exit `2`/`1`.
+6. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git.
 
-## Verification Commands (`MVP-0`)
+## Verification Commands (`MVP-1`)
 ```bash
+cargo clippy --all-targets -- -D warnings && cargo test
 cd data-ml && uv run ruff check . && uv run pytest -q
+./target/release/hkit verify --diff && ./target/release/hkit hook stop
 ```
