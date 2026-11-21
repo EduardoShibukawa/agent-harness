@@ -3,9 +3,10 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hkit_core::{
-    evaluate_pre_tool_use, evaluate_stop_gate, format_verify_output, select_model_route,
-    update_circuit_breaker, Decision, DiscoveredModel, EvidenceReceipt, HookDecision, HookState,
-    ModelPool, PreToolInput,
+    evaluate_etl_layer, evaluate_pre_tool_use, evaluate_slop_ratchet, evaluate_stop_gate,
+    evaluate_ui_api_surface, extract_public_symbols, format_verify_output, select_model_route,
+    update_circuit_breaker, Decision, DiscoveredModel, EtlLayerMetrics, EvidenceReceipt,
+    HookDecision, HookState, ModelPool, PreToolInput, SlopMetrics, MAX_FAIL_OUTPUT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,8 +38,22 @@ enum Commands {
     Verify {
         #[arg(long)]
         diff: bool,
+        #[arg(long)]
+        ratchet: bool,
+        #[arg(long)]
+        update_ratchet: bool,
+        #[arg(long, value_enum, default_value_t = LayerArg::All)]
+        layer: LayerArg,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+    },
+    Intel {
+        #[arg(long)]
+        diff: bool,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
     Route {
         #[arg(long, value_enum)]
@@ -110,6 +125,25 @@ impl From<PoolArg> for ModelPool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum LayerArg {
+    All,
+    Etl,
+    Api,
+    Ui,
+}
+
+impl LayerArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Etl => "etl",
+            Self::Api => "api",
+            Self::Ui => "ui",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct RouteCache {
     epoch_secs: u64,
@@ -126,7 +160,14 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let code = match cli.command {
         Commands::Hook { phase } => run_hook(phase),
-        Commands::Verify { diff, repo } => run_verify(diff, &repo),
+        Commands::Verify {
+            diff,
+            ratchet,
+            update_ratchet,
+            layer,
+            repo,
+        } => run_verify(diff, ratchet, update_ratchet, layer, &repo),
+        Commands::Intel { diff, repo, file } => run_intel(diff, &repo, file.as_deref()),
         Commands::Route {
             pool,
             failed_slugs,
@@ -331,7 +372,13 @@ fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
     evaluate_stop_gate(receipt.as_ref(), &tree_hash, max_age_secs, now_epoch_secs())
 }
 
-fn run_verify(diff_only: bool, repo: &Path) -> u8 {
+fn run_verify(
+    diff_only: bool,
+    ratchet: bool,
+    update_ratchet: bool,
+    layer: LayerArg,
+    repo: &Path,
+) -> u8 {
     let mut stacks = detect_repo_stacks(repo);
     if stacks.is_empty() {
         eprintln!("FAIL [no-stack] no Cargo.toml or data-ml/pyproject.toml found in {}", repo.display());
@@ -412,6 +459,23 @@ fn run_verify(diff_only: bool, repo: &Path) -> u8 {
         }
     }
 
+    let (ratchet_ok, ratchet_log) = check_slop_ratchet(repo, ratchet || update_ratchet, update_ratchet);
+    if !ratchet_log.is_empty() {
+        logs.push_str(&ratchet_log);
+    }
+    if !ratchet_ok {
+        all_ok = false;
+    }
+    let ratchet_status = if ratchet_ok { "PASS" } else { "FAIL" };
+
+    let (layers_ok, layer_log) = check_layers(repo, layer);
+    if !layer_log.is_empty() {
+        logs.push_str(&layer_log);
+    }
+    if !layers_ok {
+        all_ok = false;
+    }
+
     let tests_run = total_passed + total_failed;
     let passed = all_ok && tests_run > 0 && total_failed == 0;
     let verdict = if passed { "PASS" } else { "FAIL" };
@@ -422,17 +486,18 @@ fn run_verify(diff_only: bool, repo: &Path) -> u8 {
     let timestamp_utc = format_utc_iso(epoch_secs);
     let receipt_id = format!("rcpt-{epoch_secs}-{}", &git_sha[..git_sha.len().min(7)]);
     let command = if diff_only {
-        format!("hkit verify --diff ({})", cmds_ran.join("; "))
+        format!("hkit verify --diff --layer {} ({})", layer.as_str(), cmds_ran.join("; "))
     } else {
-        format!("hkit verify ({})", cmds_ran.join("; "))
+        format!("hkit verify --layer {} ({})", layer.as_str(), cmds_ran.join("; "))
     };
     let summary = format!(
-        "verdict={verdict}, stacks={}, tests_run={tests_run}, passed={total_passed}, failed={total_failed}",
-        stacks.join("+")
+        "verdict={verdict}, stacks={}, layer={}, ratchet={ratchet_status}, tests_run={tests_run}, passed={total_passed}, failed={total_failed}",
+        stacks.join("+"),
+        layer.as_str()
     );
 
     let canonical = format!(
-        "{receipt_id}|{git_sha}|{tree_hash}|{verdict}|{tests_run}|{total_passed}|{total_failed}|{epoch_secs}|{summary}"
+        "{receipt_id}|{git_sha}|{tree_hash}|{verdict}|{tests_run}|{total_passed}|{total_failed}|{ratchet_status}|{epoch_secs}|{summary}"
     );
     let receipt_hash = format!("blake3:{}", blake3::hash(canonical.as_bytes()).to_hex());
 
@@ -446,6 +511,8 @@ fn run_verify(diff_only: bool, repo: &Path) -> u8 {
         tests_passed: total_passed,
         tests_failed: total_failed,
         stacks_checked: stacks,
+        layers_checked: vec![layer.as_str().to_string()],
+        ratchet_status: ratchet_status.to_string(),
         timestamp_utc,
         epoch_secs,
         command,
@@ -479,6 +546,274 @@ fn run_verify(diff_only: bool, repo: &Path) -> u8 {
     }
 }
 
+fn check_slop_ratchet(repo: &Path, enforce: bool, update_baseline: bool) -> (bool, String) {
+    let metrics = collect_slop_metrics(repo);
+    let baseline_path = repo.join(".storage/slop-baseline.json");
+    let baseline = if baseline_path.exists() {
+        fs::read_to_string(&baseline_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok())
+    } else {
+        None
+    };
+
+    if baseline.is_none() || update_baseline {
+        if let Some(parent) = baseline_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&metrics) {
+            let _ = fs::write(&baseline_path, json);
+        }
+    }
+
+    if !enforce {
+        return (true, String::new());
+    }
+
+    let decision = evaluate_slop_ratchet(&metrics, baseline.as_ref());
+    if decision.decision == Decision::Deny {
+        (
+            false,
+            format!(
+                "\n[{}] {} (hint: {})\n",
+                decision.rule_id,
+                decision.reason,
+                decision.remediation.unwrap_or_default()
+            ),
+        )
+    } else {
+        (true, String::new())
+    }
+}
+
+fn collect_slop_metrics(repo: &Path) -> SlopMetrics {
+    let claude_md_lines = fs::read_to_string(repo.join("CLAUDE.md"))
+        .map(|s| s.lines().count() as u32)
+        .unwrap_or(0);
+
+    let mut crate_count = 0u32;
+    if let Ok(entries) = fs::read_dir(repo.join("crates")) {
+        for entry in entries.flatten() {
+            if entry.path().join("Cargo.toml").exists() {
+                crate_count += 1;
+            }
+        }
+    }
+
+    let mut suppression_count = 0u32;
+    let mut max_file_lines = 0u32;
+    for path in collect_repo_source_files(repo) {
+        let Ok(src) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let line_count = src.lines().count() as u32;
+        if line_count > max_file_lines {
+            max_file_lines = line_count;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        for line in src.lines() {
+            let t = line.trim();
+            let is_suppressed = match ext {
+                "rs" => t.starts_with("#[allow(") || t.starts_with("#![allow("),
+                "py" => {
+                    (t.contains("# noqa") || t.contains("# type: ignore"))
+                        && !t.contains("\"# ")
+                        && !t.contains("'# ")
+                }
+                "ts" | "tsx" | "js" | "jsx" => {
+                    t.starts_with("// @ts-expect-error") || t.starts_with("// @ts-ignore")
+                }
+                _ => false,
+            };
+            if is_suppressed {
+                suppression_count += 1;
+            }
+        }
+    }
+
+    SlopMetrics {
+        claude_md_lines,
+        suppression_count,
+        max_file_lines,
+        crate_count,
+    }
+}
+
+fn check_layers(repo: &Path, layer: LayerArg) -> (bool, String) {
+    let mut ok = true;
+    let mut logs = String::new();
+
+    if matches!(layer, LayerArg::All | LayerArg::Etl) {
+        let silver_p = repo.join(".storage/medallion/silver/records.parquet");
+        let quar_p = repo.join(".storage/medallion/silver/quarantine.parquet");
+        if silver_p.exists() && quar_p.exists() {
+            let py_dir = if repo.join("data-ml/pyproject.toml").exists() {
+                repo.join("data-ml")
+            } else {
+                repo.to_path_buf()
+            };
+            let script = "import json, duckdb; from hkit_data.medallion import _contains_unredacted_secret; c=duckdb.connect(); s=c.execute(\"SELECT COUNT(*) FROM read_parquet('../.storage/medallion/silver/records.parquet')\").fetchone()[0]; q=c.execute(\"SELECT COUNT(*) FROM read_parquet('../.storage/medallion/silver/quarantine.parquet')\").fetchone()[0]; l1=sum(1 for (r,) in c.execute(\"SELECT content_redacted FROM read_parquet('../.storage/medallion/silver/records.parquet')\").fetchall() if _contains_unredacted_secret(r)); l2=sum(1 for (r,) in c.execute(\"SELECT raw_excerpt_redacted FROM read_parquet('../.storage/medallion/silver/quarantine.parquet')\").fetchall() if _contains_unredacted_secret(r)); print(json.dumps({'s':s,'q':q,'leaks':l1+l2}))";
+            let (py_ok, py_out) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", script]);
+            if py_ok {
+                if let Some(val) = py_out
+                    .lines()
+                    .rev()
+                    .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+                {
+                    let silver_rows = val.get("s").and_then(Value::as_u64).unwrap_or(0);
+                    let quarantine_rows = val.get("q").and_then(Value::as_u64).unwrap_or(0);
+                    let unredacted_leaks = val.get("leaks").and_then(Value::as_u64).unwrap_or(0);
+                    let metrics = EtlLayerMetrics {
+                        bronze_rows: silver_rows.saturating_add(quarantine_rows),
+                        silver_rows,
+                        quarantine_rows,
+                        unredacted_leaks,
+                        max_quarantine_bps: 100,
+                    };
+                    let dec = evaluate_etl_layer(&metrics);
+                    if dec.decision == Decision::Deny {
+                        ok = false;
+                        logs.push_str(&format!("\n[{}] {}\n", dec.rule_id, dec.reason));
+                    }
+                } else {
+                    ok = false;
+                    logs.push_str("\n[HG-LAYER-ETL-PARSE] failed to parse ETL metrics JSON\n");
+                }
+            } else {
+                ok = false;
+                logs.push_str(&py_out);
+            }
+        } else if layer == LayerArg::Etl {
+            ok = false;
+            logs.push_str("\n[HG-LAYER-ETL-MISSING] .storage/medallion/silver/*.parquet not found\n");
+        }
+    }
+
+    if matches!(layer, LayerArg::All | LayerArg::Api | LayerArg::Ui) {
+        for path in collect_repo_source_files(repo) {
+            let s_path = path.to_string_lossy();
+            let is_surface = s_path.ends_with(".ts")
+                || s_path.ends_with(".tsx")
+                || s_path.ends_with(".html")
+                || s_path.ends_with(".jsx");
+            if !is_surface || s_path.contains("test_") || s_path.contains("/tests/") {
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(&path) {
+                let dec = evaluate_ui_api_surface(&content);
+                if dec.decision == Decision::Deny {
+                    ok = false;
+                    logs.push_str(&format!(
+                        "\n[{}] {} in {}\n",
+                        dec.rule_id,
+                        dec.reason,
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    (ok, logs)
+}
+
+fn collect_repo_source_files(repo: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![repo.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = entry.file_name();
+            let n = name.to_string_lossy();
+            if p.is_dir() {
+                if !matches!(
+                    n.as_ref(),
+                    ".git" | "target" | ".storage" | ".venv" | "node_modules" | "__pycache__" | ".claude" | ".opencode" | ".pi"
+                ) {
+                    stack.push(p);
+                }
+            } else if matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "html")
+            ) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>) -> u8 {
+    let target_paths: Vec<PathBuf> = if let Some(rel) = single_file {
+        let joined = if rel.is_absolute() {
+            rel.to_path_buf()
+        } else {
+            repo.join(rel)
+        };
+        if !joined.exists() {
+            eprintln!("file not found: {}", joined.display());
+            return 1;
+        }
+        vec![joined]
+    } else if diff_only {
+        let mut changed = collect_changed_paths(repo);
+        if changed.is_empty() {
+            let (_, last_commit) = run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD~1..HEAD"]);
+            changed.extend(
+                last_commit
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            );
+        }
+        changed
+            .into_iter()
+            .map(|rel| repo.join(rel))
+            .filter(|p| p.exists() && p.is_file())
+            .collect()
+    } else {
+        collect_repo_source_files(repo)
+    };
+
+    let mut lines = Vec::new();
+    for path in target_paths {
+        let Ok(src) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel = path
+            .strip_prefix(repo)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string();
+        for sym in extract_public_symbols(&rel, &src) {
+            lines.push(format!("{}:{} [{}] {}", sym.path, sym.line, sym.kind, sym.signature));
+        }
+    }
+
+    let mut output = String::new();
+    for line in lines {
+        if output.len() + line.len() + 1 > MAX_FAIL_OUTPUT_BYTES {
+            break;
+        }
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str(&line);
+    }
+    if output.is_empty() {
+        println!("(no public symbols in target scope)");
+    } else {
+        println!("{output}");
+    }
+    0
+}
+
 fn detect_repo_stacks(repo: &Path) -> Vec<String> {
     let mut stacks = Vec::new();
     if repo.join("Cargo.toml").exists() {
@@ -505,6 +840,8 @@ fn collect_changed_paths(repo: &Path) -> Vec<String> {
             out.push(trimmed.to_string());
         }
     }
+    out.sort();
+    out.dedup();
     out
 }
 

@@ -72,10 +72,37 @@ pub struct EvidenceReceipt {
     pub tests_passed: u64,
     pub tests_failed: u64,
     pub stacks_checked: Vec<String>,
+    pub layers_checked: Vec<String>,
+    pub ratchet_status: String,
     pub timestamp_utc: String,
     pub epoch_secs: u64,
     pub command: String,
     pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlopMetrics {
+    pub claude_md_lines: u32,
+    pub suppression_count: u32,
+    pub max_file_lines: u32,
+    pub crate_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EtlLayerMetrics {
+    pub bronze_rows: u64,
+    pub silver_rows: u64,
+    pub quarantine_rows: u64,
+    pub unredacted_leaks: u64,
+    pub max_quarantine_bps: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolSignature {
+    pub path: String,
+    pub line: u32,
+    pub kind: String,
+    pub signature: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +382,211 @@ pub fn format_verify_output(passed: bool, raw_output: &str, receipt_hash: &str) 
     let head = floor_utf8_prefix(body, head_budget);
     let tail = ceil_utf8_suffix(body, tail_budget);
     format!("{header}{head}{marker}{tail}")
+}
+
+/// Fail-closed anti-slop ratchet enforcing CLAUDE.md <= 80 lines, crate_count <= 2,
+/// and non-increasing lint/type suppressions vs baseline.
+pub fn evaluate_slop_ratchet(
+    current: &SlopMetrics,
+    baseline: Option<&SlopMetrics>,
+) -> HookDecision {
+    if current.claude_md_lines > 80 {
+        return HookDecision::deny(
+            "HG-RATCHET-CLAUDE-MD",
+            format!("CLAUDE.md has {} lines (budget <= 80)", current.claude_md_lines),
+            "Trim CLAUDE.md back to <= 80 lines; keep details in ARCHITECTURE.md or docs/.",
+        );
+    }
+
+    if current.crate_count > 2 {
+        return HookDecision::deny(
+            "HG-RATCHET-CRATE-BLOAT",
+            format!("workspace crate_count={} exceeds limit of 2 crates", current.crate_count),
+            "Fold new logic into existing cohesive modules instead of adding crates.",
+        );
+    }
+
+    if let Some(base) = baseline {
+        if current.suppression_count > base.suppression_count {
+            return HookDecision::deny(
+                "HG-RATCHET-SUPPRESSIONS",
+                format!(
+                    "suppression_count increased from {} to {}",
+                    base.suppression_count, current.suppression_count
+                ),
+                "Remove added # noqa, # type: ignore, @ts-expect-error, or #[allow(...)] suppressions.",
+            );
+        }
+    }
+
+    HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
+}
+
+/// Deterministic ETL layer verifier: exact conservation, zero secret leaks, and quarantine bps cap.
+pub fn evaluate_etl_layer(metrics: &EtlLayerMetrics) -> HookDecision {
+    if metrics.bronze_rows == 0
+        || metrics.bronze_rows != metrics.silver_rows.saturating_add(metrics.quarantine_rows)
+    {
+        return HookDecision::deny(
+            "HG-LAYER-ETL-CONSERVATION",
+            format!(
+                "ETL conservation failed: bronze={} != silver={} + quarantine={}",
+                metrics.bronze_rows, metrics.silver_rows, metrics.quarantine_rows
+            ),
+            "Investigate dropped or duplicated records across Bronze -> Silver/Quarantine.",
+        );
+    }
+
+    if metrics.unredacted_leaks > 0 {
+        return HookDecision::deny(
+            "HG-LAYER-ETL-LEAK",
+            format!("detected {} unredacted secret/PII leaks in ETL outputs", metrics.unredacted_leaks),
+            "Run mandatory redaction across Silver, Quarantine, and Gold before publishing.",
+        );
+    }
+
+    if metrics.quarantine_rows.saturating_mul(10_000)
+        > metrics.bronze_rows.saturating_mul(metrics.max_quarantine_bps)
+    {
+        return HookDecision::deny(
+            "HG-LAYER-ETL-QUARANTINE-BPS",
+            format!(
+                "quarantine rate ({} / {}) exceeds {} bps cap",
+                metrics.quarantine_rows, metrics.bronze_rows, metrics.max_quarantine_bps
+            ),
+            "Inspect quarantine.parquet error_reason before promoting Gold tables.",
+        );
+    }
+
+    HookDecision::allow("HG-LAYER-ETL-OK", "ETL conservation, redaction, and quarantine bps verified")
+}
+
+/// Inspect UI/API surface content for unsanitized HTML injection and leaked tokens/secrets.
+pub fn evaluate_ui_api_surface(content: &str) -> HookDecision {
+    if content.contains("dangerouslySetInnerHTML")
+        && !content.contains("DOMPurify")
+        && !content.contains("sanitize")
+    {
+        return HookDecision::deny(
+            "HG-LAYER-UI-UNSANITIZED-HTML",
+            "found dangerouslySetInnerHTML without sanitization (DOMPurify/sanitize)",
+            "Sanitize rendered HTML via DOMPurify or structured JSX before rendering.",
+        );
+    }
+
+    if content.contains("<script>") && (content.contains("${") || content.contains("{{")) {
+        return HookDecision::deny(
+            "HG-LAYER-UI-INLINE-SCRIPT",
+            "found <script> tag with raw template interpolation",
+            "Remove raw template interpolation from inline <script> blocks.",
+        );
+    }
+
+    if let Some(reason) = detect_cli_secret_exposure(content) {
+        return HookDecision::deny(
+            "HG-LAYER-API-SECRET-LEAK",
+            reason,
+            "Strip literal tokens/secrets from API/UI payloads and use safe references.",
+        );
+    }
+
+    HookDecision::allow("HG-LAYER-SURFACE-OK", "UI/API surface checks passed")
+}
+
+/// Pure surgical extractor of public API signatures across Rust, Python, and TypeScript.
+pub fn extract_public_symbols(path: &str, source: &str) -> Vec<SymbolSignature> {
+    let ext = path.rsplit('.').next().unwrap_or("");
+    let mut symbols = Vec::new();
+
+    for (idx, raw_line) in source.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        let line_no = (idx + 1) as u32;
+
+        let extracted: Option<(&str, String)> = match ext {
+            "rs" => extract_rust_symbol(trimmed),
+            "py" => extract_python_symbol(raw_line, trimmed),
+            "ts" | "tsx" | "js" | "jsx" => extract_ts_symbol(trimmed),
+            _ => None,
+        };
+
+        if let Some((kind, signature)) = extracted {
+            symbols.push(SymbolSignature {
+                path: path.to_string(),
+                line: line_no,
+                kind: kind.to_string(),
+                signature,
+            });
+        }
+    }
+
+    symbols
+}
+
+fn extract_rust_symbol(trimmed: &str) -> Option<(&'static str, String)> {
+    for (prefix, kind) in [
+        ("pub async fn ", "fn"),
+        ("pub fn ", "fn"),
+        ("pub struct ", "struct"),
+        ("pub enum ", "enum"),
+        ("pub trait ", "trait"),
+        ("pub const ", "const"),
+    ] {
+        if trimmed.starts_with(prefix) {
+            let sig = trimmed
+                .split('{')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .trim_end_matches(';')
+                .to_string();
+            return Some((kind, sig));
+        }
+    }
+    None
+}
+
+fn extract_python_symbol(raw_line: &str, trimmed: &str) -> Option<(&'static str, String)> {
+    let indent = raw_line.len().saturating_sub(raw_line.trim_start().len());
+    if indent > 4 {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("class ") {
+        if !rest.starts_with('_') {
+            return Some(("class", trimmed.trim_end_matches(':').to_string()));
+        }
+    }
+    for prefix in ["async def ", "def "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if !rest.starts_with('_') {
+                return Some(("fn", trimmed.trim_end_matches(':').to_string()));
+            }
+        }
+    }
+    None
+}
+
+fn extract_ts_symbol(trimmed: &str) -> Option<(&'static str, String)> {
+    for (prefix, kind) in [
+        ("export default async function ", "fn"),
+        ("export default function ", "fn"),
+        ("export async function ", "fn"),
+        ("export function ", "fn"),
+        ("export interface ", "interface"),
+        ("export type ", "type"),
+        ("export const ", "const"),
+    ] {
+        if trimmed.starts_with(prefix) {
+            let sig = trimmed
+                .split('{')
+                .next()
+                .unwrap_or(trimmed)
+                .trim()
+                .trim_end_matches(';')
+                .to_string();
+            return Some((kind, sig));
+        }
+    }
+    None
 }
 
 fn collect_protected_paths(extra: &[String]) -> Vec<String> {
@@ -989,6 +1221,8 @@ mod tests {
             tests_passed: 5,
             tests_failed: 0,
             stacks_checked: vec!["rust".to_string()],
+            layers_checked: vec!["all".to_string()],
+            ratchet_status: "PASS".to_string(),
             timestamp_utc: "2026-11-21T15:00:00Z".to_string(),
             epoch_secs: 1000,
             command: "hkit verify --diff".to_string(),
@@ -1124,5 +1358,96 @@ mod tests {
         assert!(formatted.starts_with("FAIL [blake3:abcdef012345]"));
         assert!(formatted.contains("HEAD_ERROR: test_invariant failed"));
         assert!(formatted.contains("TAIL_CAUSE: assertion failed at line 88"));
+    }
+
+    #[test]
+    fn test_slop_ratchet_enforces_claude_budget_crate_limit_and_suppressions() {
+        let base = SlopMetrics {
+            claude_md_lines: 30,
+            suppression_count: 1,
+            max_file_lines: 400,
+            crate_count: 2,
+        };
+        assert_eq!(evaluate_slop_ratchet(&base, Some(&base)).decision, Decision::Allow);
+
+        let mut too_long = base.clone();
+        too_long.claude_md_lines = 81;
+        assert_eq!(evaluate_slop_ratchet(&too_long, Some(&base)).exit_code, 2);
+
+        let mut crate_bloat = base.clone();
+        crate_bloat.crate_count = 3;
+        assert_eq!(evaluate_slop_ratchet(&crate_bloat, Some(&base)).exit_code, 2);
+
+        let mut more_suppressions = base.clone();
+        more_suppressions.suppression_count = 2;
+        assert_eq!(evaluate_slop_ratchet(&more_suppressions, Some(&base)).exit_code, 2);
+    }
+
+    #[test]
+    fn test_layer_verifiers_etl_and_ui_api_surface() {
+        // Real alti ratio: 1 quarantine out of 2140 bronze = 4.67 bps <= 100 bps
+        let healthy_etl = EtlLayerMetrics {
+            bronze_rows: 2140,
+            silver_rows: 2139,
+            quarantine_rows: 1,
+            unredacted_leaks: 0,
+            max_quarantine_bps: 100,
+        };
+        assert_eq!(evaluate_etl_layer(&healthy_etl).decision, Decision::Allow);
+
+        let broken_conservation = EtlLayerMetrics {
+            silver_rows: 2138,
+            ..healthy_etl.clone()
+        };
+        assert_eq!(evaluate_etl_layer(&broken_conservation).exit_code, 2);
+
+        let leak_etl = EtlLayerMetrics {
+            unredacted_leaks: 1,
+            ..healthy_etl.clone()
+        };
+        assert_eq!(evaluate_etl_layer(&leak_etl).exit_code, 2);
+
+        let high_quarantine = EtlLayerMetrics {
+            silver_rows: 2100,
+            quarantine_rows: 40,
+            ..healthy_etl
+        };
+        assert_eq!(evaluate_etl_layer(&high_quarantine).exit_code, 2);
+
+        assert_eq!(
+            evaluate_ui_api_surface("<div>{DOMPurify.sanitize(html)}</div>").decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_ui_api_surface("<div dangerouslySetInnerHTML={{__html: raw}} />").exit_code,
+            2
+        );
+        assert_eq!(
+            evaluate_ui_api_surface("{\"token\": \"sk-live-secret123456\"}").exit_code,
+            2
+        );
+    }
+
+    #[test]
+    fn test_extract_public_symbols_across_rust_python_and_ts() {
+        let rs = "fn private_fn() {}\npub struct Config {\n    pub x: u32,\n}\npub fn run(a: u32) -> bool {\n    true\n}\n";
+        let rs_syms = extract_public_symbols("src/lib.rs", rs);
+        assert_eq!(rs_syms.len(), 2);
+        assert_eq!(rs_syms[0].line, 2);
+        assert_eq!(rs_syms[0].signature, "pub struct Config");
+        assert_eq!(rs_syms[1].line, 5);
+        assert_eq!(rs_syms[1].signature, "pub fn run(a: u32) -> bool");
+
+        let py = "def _helper():\n    pass\nclass Engine:\n    def run(self):\n        pass\n";
+        let py_syms = extract_public_symbols("mod.py", py);
+        assert_eq!(py_syms.len(), 2);
+        assert_eq!(py_syms[0].kind, "class");
+        assert_eq!(py_syms[1].kind, "fn");
+
+        let ts = "const internal = 1;\nexport interface Opts {\n  a: string;\n}\nexport function boot(dir: string) {\n}\n";
+        let ts_syms = extract_public_symbols("plugin.ts", ts);
+        assert_eq!(ts_syms.len(), 2);
+        assert_eq!(ts_syms[0].signature, "export interface Opts");
+        assert_eq!(ts_syms[1].signature, "export function boot(dir: string)");
     }
 }
