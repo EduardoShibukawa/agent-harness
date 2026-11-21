@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -189,8 +190,7 @@ def test_routing_outcomes_and_co_change_pairs_invariants(tmp_path: Path) -> None
             ).fetchall()
         ]
         co_rows = conn.execute(
-            f"SELECT file_a, file_b, co_change_count "
-            f"FROM read_parquet('{copairs_path.as_posix()}')"
+            f"SELECT file_a, file_b, co_change_count FROM read_parquet('{copairs_path.as_posix()}')"
         ).fetchall()
     finally:
         conn.close()
@@ -215,6 +215,17 @@ def test_medallion_conservation(tmp_path: Path) -> None:
     assert stats["quarantine_rows"] == 2
     assert stats["conservation_ok"] is True
     assert stats["bronze_ingested"] == stats["silver_rows"] + stats["quarantine_rows"]
+
+    # The on-disk ETL manifest mirrors the conservation invariants with valid
+    # checksum counts and a UTC timestamp in YYYY-MM-DDTHH:MM:SSZ form.
+    manifest = json.loads((cfg.output_dir / "manifest.json").read_text("utf-8"))
+    assert manifest["conservation_ok"] is True
+    assert manifest["bronze_ingested"] == manifest["silver_rows"] + manifest["quarantine_rows"]
+    assert manifest["silver_checksum"]["count"] == stats["silver_rows"]
+    assert manifest["gold_checksum"]["count"] == stats["gold_rows"]
+    assert manifest["silver_checksum"]["sum_hash"]
+    assert manifest["gold_checksum"]["sum_hash"]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", manifest["timestamp_utc"])
 
 
 def test_citation_validator_negative_and_positive(tmp_path: Path) -> None:
@@ -310,8 +321,14 @@ def test_evidence_receipt_contract_and_live_hkit_hooks() -> None:
 
 def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]
-    source = (repo_root / "data-ml/src/hkit_data/medallion.py").read_text("utf-8")
-    assert len(source.splitlines()) <= 790
+    # Both deep modules and the test module must stay within the post-format budget.
+    for rel in (
+        "data-ml/src/hkit_data/medallion.py",
+        "data-ml/src/hkit_data/reporting.py",
+        "data-ml/tests/test_medallion.py",
+    ):
+        source = (repo_root / rel).read_text("utf-8")
+        assert 150 <= len(source.splitlines()) <= 750, f"{rel} line budget violated"
 
     # Calibration with >=200 routing outcomes yields a deterministic escalate-only
     # payload with positive integer bps weights in both gold JSON files.
@@ -345,16 +362,20 @@ def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
                 "INSERT INTO routing VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 tuple(r.values()),
             )
-        conn.execute(
-            f"COPY routing TO '{gold_dir / 'routing_outcomes.parquet'}' (FORMAT PARQUET)"
-        )
+        conn.execute(f"COPY routing TO '{gold_dir / 'routing_outcomes.parquet'}' (FORMAT PARQUET)")
     payload = build_laya_calibration(tmp_path)
     assert payload["mode"] == "escalate_only"
     assert payload["sample_size"] >= 200
+    weights = []
     for key in ("error", "thrash", "deny", "rework"):
         assert isinstance(payload[key + "_weight"], int) and payload[key + "_weight"] > 0
         assert payload[key + "_weight"] == payload[key + "_weight_bps"]
-    assert payload["escalate_threshold_bps"] >= 500
+        weights.append(payload[key + "_weight"])
+    # Two isolated errors (or any doubled max signal) must escalate, but a
+    # single error must not: the threshold is twice the largest isolated weight.
+    assert payload["escalate_threshold_bps"] == 2 * max(weights)
+    assert payload["escalate_threshold_bps"] >= 2 * payload["error_weight_bps"]
+    assert payload["error_weight_bps"] == max(weights)
     for name in ("laya_weights.json", "laya_calibration.json"):
         written = json.loads((gold_dir / name).read_text("utf-8"))
         assert written == payload
@@ -364,8 +385,13 @@ def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
     run_medallion(cfg)
     auto = json.loads((cfg.output_dir / "gold/laya_weights.json").read_text("utf-8"))
     assert auto["mode"] == "escalate_only"
+    auto_weights = []
     for key in ("error", "thrash", "deny", "rework"):
         assert auto[key + "_weight_bps"] > 0
+        auto_weights.append(auto[key + "_weight_bps"])
+    assert auto["escalate_threshold_bps"] == 2 * max(auto_weights)
+    assert auto["escalate_threshold_bps"] >= 2 * auto["error_weight_bps"]
+    assert auto["error_weight_bps"] == max(auto_weights)
 
     # All three declarative language packs exist, parse, and are within 25 lines
     # with the required keys.
