@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import re
 import sqlite3
@@ -710,6 +711,8 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     silver_n, silver_hash = compute_table_checksum(silver_path)
     gold_n, gold_hash = compute_table_checksum(gold_path)
     health_stats = build_module_health(silver_path, cfg.output_dir)
+    routing_stats = build_routing_outcomes(silver_path, cfg.output_dir)
+    co_change_stats = build_co_change_pairs(cfg.alti_repo_dir, cfg.output_dir)
 
     return {
         "bronze_ingested": ingested,
@@ -723,6 +726,8 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
         "silver_checksum": {"count": silver_n, "sum_hash": silver_hash},
         "gold_checksum": {"count": gold_n, "sum_hash": gold_hash},
         "module_health": health_stats,
+        "routing_outcomes": routing_stats,
+        "co_change_pairs": co_change_stats,
     }
 
 
@@ -791,6 +796,192 @@ def build_module_health(
         conn.close()
     count, sum_hash = compute_table_checksum(dest)
     return {"path": str(dest), "rows": count, "sum_hash": sum_hash}
+
+
+def build_routing_outcomes(
+    silver_parquet: Path, output_dir: Path = DEFAULT_OUTPUT_DIR
+) -> dict[str, Any]:
+    """Aggregate Silver sessions into Gold routing_outcomes (model/agent hit rates)."""
+    dest = output_dir / "gold/routing_outcomes.parquet"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    conn = duckdb.connect()
+    try:
+        conn.execute(
+            f"""
+            COPY (
+                WITH sessions AS (
+                    SELECT
+                        CASE
+                            WHEN starts_with(model, '{{') AND json_valid(model)
+                                THEN coalesce(
+                                    nullif(json_extract_string(model, '$.providerID'), ''),
+                                    'unknown'
+                                )
+                                    || '/'
+                                    || CASE
+                                        WHEN contains(
+                                            coalesce(json_extract_string(model, '$.id'), ''), '/'
+                                        )
+                                            THEN json_extract_string(model, '$.id')
+                                        ELSE coalesce(
+                                            nullif(json_extract_string(model, '$.id'), ''),
+                                            'unknown'
+                                        )
+                                    END
+                            ELSE model
+                        END AS model_slug,
+                        agent,
+                        content_redacted,
+                        deny_count,
+                        pain_score,
+                        thrash_count
+                    FROM read_parquet('{silver_parquet.as_posix()}')
+                    WHERE source_type IN ('opencode_session', 'claude_session')
+                ),
+                agg AS (
+                    SELECT
+                        model_slug,
+                        agent,
+                        COUNT(*)::BIGINT AS total_sessions,
+                        SUM(
+                            CASE WHEN NOT (
+                                content_redacted ILIKE '%outcome=failed%' OR deny_count > 0
+                            ) THEN 1 ELSE 0 END
+                        )::BIGINT AS success_sessions,
+                        SUM(
+                            CASE WHEN (
+                                content_redacted ILIKE '%outcome=failed%' OR deny_count > 0
+                            ) THEN 1 ELSE 0 END
+                        )::BIGINT AS failed_sessions,
+                        SUM(
+                            CASE WHEN (
+                                content_redacted ILIKE '%404%'
+                                OR content_redacted ILIKE '%not found%'
+                                OR content_redacted ILIKE '%non 2xx%'
+                            ) THEN 1 ELSE 0 END
+                        )::BIGINT AS http_404_count,
+                        ROUND(AVG(pain_score), 2)::DOUBLE AS avg_pain_score,
+                        ROUND(AVG(thrash_count), 2)::DOUBLE AS avg_thrash_count
+                    FROM sessions
+                    GROUP BY model_slug, agent
+                )
+                SELECT
+                    model_slug,
+                    agent,
+                    total_sessions,
+                    success_sessions,
+                    failed_sessions,
+                    http_404_count,
+                    avg_pain_score,
+                    avg_thrash_count,
+                    GREATEST(
+                        0,
+                        LEAST(
+                            10000,
+                            CAST(
+                                ROUND(10000.0 * success_sessions / GREATEST(total_sessions, 1))
+                                AS INTEGER
+                            )
+                        )
+                    )::INTEGER AS hit_rate_bps,
+                    CASE
+                        WHEN lower(model_slug) LIKE '%flash%'
+                            OR lower(model_slug) LIKE '%free%'
+                            OR lower(model_slug) LIKE '%coder%'
+                        THEN 'bulk_coder'
+                        ELSE 'frontier_reasoner'
+                    END AS recommended_pool
+                FROM agg
+                ORDER BY total_sessions DESC, hit_rate_bps DESC, model_slug ASC, agent ASC
+            ) TO '{dest.as_posix()}' (FORMAT PARQUET)
+            """
+        )
+        total_sessions_sum = conn.execute(
+            "SELECT COALESCE(SUM(total_sessions), 0)::BIGINT FROM read_parquet(?)",
+            [str(dest)],
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    count, sum_hash = compute_table_checksum(dest)
+    return {
+        "path": str(dest),
+        "rows": count,
+        "total_sessions": int(total_sessions_sum),
+        "sum_hash": sum_hash,
+    }
+
+
+def build_co_change_pairs(
+    repo_dir: Path = DEFAULT_CORPUS_ROOT, output_dir: Path = DEFAULT_OUTPUT_DIR
+) -> dict[str, Any]:
+    """Mine Gold co_change_pairs from fix/revert commits touching the same files."""
+    dest = output_dir / "gold/co_change_pairs.parquet"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    pair_counts: dict[tuple[str, str], int] = {}
+    if (repo_dir / ".git").exists():
+        proc = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_dir),
+                "log",
+                "--grep=^(fix|revert)",
+                "-i",
+                "--extended-regexp",
+                "--name-only",
+                "--format=COMMIT:%H",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            files: set[str] = set()
+            for raw_line in proc.stdout.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if line.startswith("COMMIT:"):
+                    _count_co_change_pairs(files, pair_counts)
+                    files = set()
+                else:
+                    files.add(line)
+            _count_co_change_pairs(files, pair_counts)
+
+    conn = duckdb.connect()
+    try:
+        conn.execute(
+            "CREATE TABLE pairs (file_a VARCHAR, file_b VARCHAR, co_change_count BIGINT)"
+        )
+        rows = [
+            (a, b, count)
+            for (a, b), count in sorted(
+                pair_counts.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])
+            )
+        ]
+        if rows:
+            conn.executemany("INSERT INTO pairs VALUES (?, ?, ?)", rows)
+        conn.execute(
+            f"COPY (SELECT * FROM pairs "
+            f"ORDER BY co_change_count DESC, file_a ASC, file_b ASC) "
+            f"TO '{dest.as_posix()}' (FORMAT PARQUET)"
+        )
+    finally:
+        conn.close()
+    count, sum_hash = compute_table_checksum(dest)
+    return {"path": str(dest), "rows": count, "sum_hash": sum_hash}
+
+
+def _count_co_change_pairs(
+    files: set[str], pair_counts: dict[tuple[str, str], int]
+) -> None:
+    """Count sorted unique file pairs from one commit, skipping oversized merge commits."""
+    if len(files) > 25:
+        return
+    for file_a, file_b in itertools.combinations(sorted(files), 2):
+        if file_a < file_b:
+            pair_counts[(file_a, file_b)] = pair_counts.get((file_a, file_b), 0) + 1
 
 
 def validate_mining_candidate(
@@ -1071,6 +1262,10 @@ def main(argv: list[str] | None = None) -> int:
     mh = sub.add_parser("module-health")
     mh.add_argument("--silver", default=str(DEFAULT_OUTPUT_DIR / "silver/records.parquet"))
     mh.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
+    ro = sub.add_parser("routing-outcomes")
+    ro.add_argument("--silver", default=str(DEFAULT_OUTPUT_DIR / "silver/records.parquet"))
+    ro.add_argument("--repo-dir", default=str(DEFAULT_CORPUS_ROOT))
+    ro.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     val = sub.add_parser("validate-candidates")
     val.add_argument("files", nargs="+")
     val.add_argument("--silver", default=str(DEFAULT_OUTPUT_DIR / "silver/records.parquet"))
@@ -1097,6 +1292,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "module-health":
         print(json.dumps(build_module_health(Path(args.silver), Path(args.out_dir)), indent=2))
+        return 0
+    if args.cmd == "routing-outcomes":
+        out_dir = Path(args.out_dir)
+        summary = {
+            "routing_outcomes": build_routing_outcomes(Path(args.silver), out_dir),
+            "co_change_pairs": build_co_change_pairs(Path(args.repo_dir), out_dir),
+        }
+        print(json.dumps(summary, indent=2))
         return 0
     if args.cmd in ("validate-candidates", "reduce"):
         silver_p, schema_p = Path(args.silver), Path(args.schema)

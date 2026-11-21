@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import duckdb
@@ -140,6 +141,68 @@ def test_medallion_idempotency_2x(tmp_path: Path) -> None:
     assert s1 == s2 and s1[0] > 0
     assert g1 == g2 and g1[0] > 0
     assert m1 == m2 and m1[0] > 0
+
+
+def test_routing_outcomes_and_co_change_pairs_invariants(tmp_path: Path) -> None:
+    cfg = _setup_canary_bronze(tmp_path)
+
+    # Tiny local git repo (NOT the protected Bronze corpus) with one fix commit
+    # touching two files.
+    repo = tmp_path / "tiny-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("y = 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "a.py", "b.py"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.email=canary@example.com",
+            "-c",
+            "user.name=Canary",
+            "commit",
+            "-q",
+            "-m",
+            "fix: bug",
+        ],
+        check=True,
+    )
+    cfg = replace(cfg, alti_repo_dir=repo)
+
+    routing_path = cfg.output_dir / "gold/routing_outcomes.parquet"
+    copairs_path = cfg.output_dir / "gold/co_change_pairs.parquet"
+
+    stats = run_medallion(cfg)
+    assert "routing_outcomes" in stats and "co_change_pairs" in stats
+    assert routing_path.exists() and copairs_path.exists()
+
+    conn = duckdb.connect()
+    try:
+        bps = [
+            row[0]
+            for row in conn.execute(
+                f"SELECT hit_rate_bps FROM read_parquet('{routing_path.as_posix()}')"
+            ).fetchall()
+        ]
+        co_rows = conn.execute(
+            f"SELECT file_a, file_b, co_change_count "
+            f"FROM read_parquet('{copairs_path.as_posix()}')"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    assert bps, "expected at least one routing outcome from canary sessions"
+    assert all(0 <= value <= 10000 for value in bps)
+    assert co_rows == [("a.py", "b.py", 1)]
+
+    r1 = compute_table_checksum(routing_path)
+    c1 = compute_table_checksum(copairs_path)
+    run_medallion(cfg)
+    assert compute_table_checksum(routing_path) == r1 and r1[0] > 0
+    assert compute_table_checksum(copairs_path) == c1 and c1[0] > 0
 
 
 def test_medallion_conservation(tmp_path: Path) -> None:
