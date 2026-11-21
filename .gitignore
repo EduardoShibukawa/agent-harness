@@ -8,3 +8,7 @@ __pycache__/
 .DS_Store
 .env
 .env.*
+/target/
+.claude/
+.opencode/
+.pi/
