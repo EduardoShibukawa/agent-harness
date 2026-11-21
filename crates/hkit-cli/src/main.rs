@@ -3,10 +3,11 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hkit_core::{
-    evaluate_etl_layer, evaluate_pre_tool_use, evaluate_slop_ratchet, evaluate_stop_gate,
-    evaluate_ui_api_surface, extract_public_symbols, format_verify_output, select_model_route,
-    update_circuit_breaker, Decision, DiscoveredModel, EtlLayerMetrics, EvidenceReceipt,
-    HookDecision, HookState, ModelPool, PreToolInput, SlopMetrics, MAX_FAIL_OUTPUT_BYTES,
+    evaluate_curation_hotspot, evaluate_escalation_policy, evaluate_etl_layer,
+    evaluate_pre_tool_use, evaluate_slop_ratchet, evaluate_stop_gate, evaluate_ui_api_surface,
+    extract_public_symbols, format_verify_output, select_model_route, update_circuit_breaker,
+    Decision, DiscoveredModel, EtlLayerMetrics, EvidenceReceipt, HookDecision, HookState, ModelPool,
+    PreToolInput, SlopMetrics, MAX_FAIL_OUTPUT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -70,6 +71,12 @@ enum Commands {
     },
     Detach {
         repo_path: PathBuf,
+    },
+    Curate {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        escalate_check: bool,
     },
 }
 
@@ -176,6 +183,7 @@ fn main() -> ExitCode {
         } => run_route(pool.into(), &failed_slugs, discovered_json.as_deref(), &repo),
         Commands::Attach { repo_path } => run_attach(&repo_path),
         Commands::Detach { repo_path } => run_detach(&repo_path),
+        Commands::Curate { repo, escalate_check } => run_curate(&repo, escalate_check),
     };
     ExitCode::from(code)
 }
@@ -892,13 +900,56 @@ fn parse_pytest_counts(output: &str) -> (u64, u64) {
     (passed, failed)
 }
 
+/// Load per-model hit rates from the gold routing outcomes parquet, if present.
+/// Silently returns an empty map when the dataset or tooling is unavailable.
+fn load_hit_rate_bps(repo: &Path) -> std::collections::HashMap<String, u16> {
+    let mut out = std::collections::HashMap::new();
+    let parquet = repo.join(".storage/medallion/gold/routing_outcomes.parquet");
+    if !parquet.exists() {
+        return out;
+    }
+    let py_dir = if repo.join("data-ml/pyproject.toml").exists() {
+        repo.join("data-ml")
+    } else {
+        repo.to_path_buf()
+    };
+    let parquet_literal = parquet
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'");
+    let script = format!(
+        "import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT model_slug, MAX(hit_rate_bps) FROM read_parquet('{parquet_literal}') WHERE hit_rate_bps IS NOT NULL GROUP BY 1\").fetchall(); print(json.dumps([[s, int(v)] for s, v in rows if v is not None]))"
+    );
+    let (ok, raw) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", &script]);
+    if !ok {
+        return out;
+    }
+    if let Some(Value::Array(entries)) = raw
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    {
+        for entry in entries {
+            if let (Some(slug), Some(rate)) = (
+                entry.get(0).and_then(Value::as_str),
+                entry.get(1).and_then(Value::as_u64),
+            ) {
+                if rate <= u64::from(u16::MAX) {
+                    out.insert(slug.to_string(), rate as u16);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn run_route(
     pool: ModelPool,
     failed_slugs: &[String],
     discovered_json: Option<&str>,
     repo: &Path,
 ) -> u8 {
-    let models = match discovered_json {
+    let mut models = match discovered_json {
         Some(spec) => match load_discovered_from_spec(spec) {
             Ok(m) => m,
             Err(e) => {
@@ -908,6 +959,23 @@ fn run_route(
         },
         None => discover_models_with_cache(repo),
     };
+
+    // Normalize any hy4 model so cached low-tier classifications do not suppress it.
+    for model in &mut models {
+        if model.slug.to_ascii_lowercase().contains("hy4") {
+            model.capability_tier = model.capability_tier.max(3);
+        }
+    }
+
+    // Enrich models with observed hit rates from the gold layer when available.
+    let hit_rates = load_hit_rate_bps(repo);
+    if !hit_rates.is_empty() {
+        for model in &mut models {
+            if model.hit_rate_bps.is_none() {
+                model.hit_rate_bps = hit_rates.get(&model.slug).copied();
+            }
+        }
+    }
 
     match select_model_route(pool, &models, failed_slugs) {
         Ok(selection) => match serde_json::to_string_pretty(&selection) {
@@ -922,6 +990,169 @@ fn run_route(
         },
         Err(err) => {
             eprintln!("{err}");
+            2
+        }
+    }
+}
+
+fn path_touches_security_or_schema(paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        let lower = path.to_ascii_lowercase();
+        lower.contains("security")
+            || lower.contains("schema")
+            || lower.contains("auth")
+            || lower.contains("credential")
+            || lower.contains("secret")
+            || lower.contains("migration")
+            || lower.ends_with(".sql")
+    })
+}
+
+fn load_module_health_hotspots(repo: &Path) -> Vec<serde_json::Value> {
+    let mut hotspots = Vec::new();
+    let parquet = repo.join(".storage/medallion/gold/module_health.parquet");
+    if !parquet.exists() {
+        return hotspots;
+    }
+    let py_dir = if repo.join("data-ml/pyproject.toml").exists() {
+        repo.join("data-ml")
+    } else {
+        repo.to_path_buf()
+    };
+    let parquet_literal = parquet
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'");
+    let script = format!(
+        "import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT module_key, avg_pain_score, total_rework, token_tax_index FROM read_parquet('{parquet_literal}') ORDER BY token_tax_index DESC LIMIT 8\").fetchall(); print(json.dumps([[str(a), float(b or 0), int(c or 0), int(d or 0)] for a,b,c,d in rows]))"
+    );
+    let (ok, raw) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", &script]);
+    if !ok {
+        return hotspots;
+    }
+    let Some(Value::Array(rows)) = raw
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    else {
+        return hotspots;
+    };
+    for row in rows {
+        let Some(module) = row.get(0).and_then(Value::as_str) else {
+            continue;
+        };
+        let pain_score = row
+            .get(1)
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .max(0.0) as u64;
+        let rework_count = row.get(2).and_then(Value::as_u64).unwrap_or(0);
+        let file_lines = if module.ends_with(".rs")
+            || module.ends_with(".py")
+            || module.ends_with(".ts")
+            || module.ends_with(".tsx")
+        {
+            let candidate = if std::path::Path::new(module).is_absolute() {
+                std::path::PathBuf::from(module)
+            } else {
+                repo.join(module)
+            };
+            fs::read_to_string(&candidate)
+                .map(|s| s.lines().count() as u32)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let decision = evaluate_curation_hotspot(pain_score, rework_count, file_lines);
+        hotspots.push(serde_json::json!({
+            "module": module,
+            "pain_score": pain_score,
+            "rework_count": rework_count,
+            "file_lines": file_lines,
+            "decision": decision.decision,
+            "rule_id": decision.rule_id,
+            "reason": decision.reason,
+        }));
+    }
+    hotspots
+}
+
+fn file_line_hotspots(repo: &Path) -> Vec<serde_json::Value> {
+    let mut files: Vec<(String, u32)> = collect_repo_source_files(repo)
+        .into_iter()
+        .filter_map(|path| {
+            fs::read_to_string(&path)
+                .ok()
+                .map(|src| (path.to_string_lossy().to_string(), src.lines().count() as u32))
+        })
+        .collect();
+    files.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    files.truncate(5);
+    files
+        .into_iter()
+        .map(|(path, lines)| {
+            let decision = evaluate_curation_hotspot(0, 0, lines);
+            serde_json::json!({
+                "module": path,
+                "pain_score": 0,
+                "rework_count": 0,
+                "file_lines": lines,
+                "decision": decision.decision,
+                "rule_id": decision.rule_id,
+                "reason": decision.reason,
+            })
+        })
+        .collect()
+}
+
+fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
+    let slop_metrics = if repo.join(".storage/slop-baseline.json").exists() {
+        fs::read_to_string(repo.join(".storage/slop-baseline.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok())
+            .unwrap_or_else(|| collect_slop_metrics(repo))
+    } else {
+        collect_slop_metrics(repo)
+    };
+
+    let state = if repo.join(".storage/hook_state.json").exists() {
+        fs::read_to_string(repo.join(".storage/hook_state.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<HookState>(&s).ok())
+            .unwrap_or_default()
+    } else {
+        HookState::default()
+    };
+
+    let changed = collect_changed_paths(repo);
+    let touches_security = path_touches_security_or_schema(&changed);
+    let recommended_pool = evaluate_escalation_policy(
+        ModelPool::BulkCoder,
+        state.consecutive_failures,
+        changed.len() as u32,
+        touches_security,
+    );
+
+    let mut hotspots = load_module_health_hotspots(repo);
+    hotspots.extend(file_line_hotspots(repo));
+
+    let output = serde_json::json!({
+        "policy_mode": "escalate_only",
+        "escalate_check": escalate_check,
+        "recommended_pool": recommended_pool,
+        "consecutive_failures": state.consecutive_failures,
+        "diff_files_count": changed.len(),
+        "touches_security_or_schema": touches_security,
+        "slop_metrics": slop_metrics,
+        "hotspots": hotspots,
+    });
+    match serde_json::to_string_pretty(&output) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(e) => {
+            eprintln!("serialization error: {e}");
             2
         }
     }
@@ -1019,7 +1250,7 @@ fn classify_discovered_model(
 
     let mut capability_tier: u8 = if lower.contains("550b") || lower.contains("ultra") || lower.contains("step-5") {
         4
-    } else if lower.contains("120b") || lower.contains("coder") || lower.contains("35b") || lower.contains("32b") || lower.contains("30b") {
+    } else if lower.contains("120b") || lower.contains("coder") || lower.contains("35b") || lower.contains("32b") || lower.contains("30b") || lower.contains("hy4") {
         3
     } else if lower.contains("mini") || lower.contains("4b") || lower.contains("7b") || lower.contains("8b") {
         1
@@ -1039,6 +1270,7 @@ fn classify_discovered_model(
         capability_tier,
         cost_tier,
         context_window,
+        hit_rate_bps: None,
     }
 }
 

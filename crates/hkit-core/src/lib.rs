@@ -132,6 +132,8 @@ pub struct DiscoveredModel {
     pub capability_tier: u8,
     pub cost_tier: u8,
     pub context_window: u32,
+    #[serde(default)]
+    pub hit_rate_bps: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,6 +318,50 @@ pub fn select_model_route(
         fallback,
         candidates_considered: healthy.len(),
     })
+}
+
+/// Strictly escalate the active model pool on repeated failures, large diffs, or
+/// security/schema changes. FrontierReasoner and ArchReviewer are terminal and
+/// are never downgraded.
+pub fn evaluate_escalation_policy(
+    current_pool: ModelPool,
+    consecutive_failures: u32,
+    diff_files_count: u32,
+    touches_security_or_schema: bool,
+) -> ModelPool {
+    if matches!(current_pool, ModelPool::FrontierReasoner | ModelPool::ArchReviewer) {
+        return current_pool;
+    }
+    let should_escalate =
+        consecutive_failures >= 2 || diff_files_count > 6 || touches_security_or_schema;
+    if !should_escalate {
+        return current_pool;
+    }
+    match current_pool {
+        ModelPool::FastScout => ModelPool::BulkCoder,
+        ModelPool::BulkCoder => ModelPool::FrontierReasoner,
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer => current_pool,
+    }
+}
+
+/// Flag token-tax hotspots (excessive pain score, rework, or file size) for
+/// surgical de-slopping with human review; auto-merge is prohibited.
+pub fn evaluate_curation_hotspot(pain_score: u64, rework_count: u64, file_lines: u32) -> HookDecision {
+    if pain_score >= 100 || rework_count >= 10 || file_lines > 800 {
+        return HookDecision::deny(
+            "HG-CURATE-HOTSPOT",
+            format!(
+                "token-tax hotspot detected (pain={pain_score}, rework={rework_count}, lines={file_lines})"
+            ),
+            "Schedule surgical de-slop / module split with human review; auto-merge is prohibited.",
+        );
+    }
+    HookDecision::allow(
+        "HG-CURATE-OK",
+        format!(
+            "module within token-tax thresholds (pain={pain_score}, rework={rework_count}, lines={file_lines})"
+        ),
+    )
 }
 
 /// Track consecutive identical failures and trip a 3x circuit breaker (`exit 2`),
@@ -1044,6 +1090,23 @@ fn slugs_match(discovered_slug: &str, failed_slug: &str) -> bool {
     !f.is_empty() && (d == f || d.ends_with(&format!("/{f}")))
 }
 
+fn is_hy4(m: &DiscoveredModel) -> bool {
+    m.cost_tier == 0 && m.slug.to_ascii_lowercase().contains("hy4")
+}
+
+fn is_cloud_free(m: &DiscoveredModel) -> bool {
+    m.cost_tier == 0 && m.provider != "ollama" && m.slug.to_ascii_lowercase().contains("-free")
+}
+
+fn hy4_provider_rank(m: &DiscoveredModel) -> u8 {
+    match m.provider.as_str() {
+        "cent-ai" => 3,
+        "opencode" => 2,
+        "opencode-go" => 1,
+        _ => 0,
+    }
+}
+
 fn compare_models_for_pool(
     pool: ModelPool,
     a: &DiscoveredModel,
@@ -1062,6 +1125,14 @@ fn compare_models_for_pool(
             b_capable
                 .cmp(&a_capable)
                 .then_with(|| a.cost_tier.cmp(&b.cost_tier))
+                .then_with(|| is_hy4(b).cmp(&is_hy4(a)))
+                .then_with(|| {
+                    b.hit_rate_bps
+                        .unwrap_or(0)
+                        .cmp(&a.hit_rate_bps.unwrap_or(0))
+                })
+                .then_with(|| hy4_provider_rank(b).cmp(&hy4_provider_rank(a)))
+                .then_with(|| is_cloud_free(b).cmp(&is_cloud_free(a)))
                 .then_with(|| b.capability_tier.cmp(&a.capability_tier))
                 .then_with(|| b.context_window.cmp(&a.context_window))
                 .then_with(|| a.slug.cmp(&b.slug))
@@ -1283,6 +1354,7 @@ mod tests {
                 capability_tier: 3,
                 cost_tier: 0,
                 context_window: 128_000,
+                hit_rate_bps: None,
             },
             DiscoveredModel {
                 provider: "cent-ai".to_string(),
@@ -1293,6 +1365,7 @@ mod tests {
                 capability_tier: 2,
                 cost_tier: 0,
                 context_window: 128_000,
+                hit_rate_bps: None,
             },
             DiscoveredModel {
                 provider: "anthropic".to_string(),
@@ -1303,6 +1376,7 @@ mod tests {
                 capability_tier: 5,
                 cost_tier: 4,
                 context_window: 200_000,
+                hit_rate_bps: None,
             },
             DiscoveredModel {
                 provider: "openai".to_string(),
@@ -1313,6 +1387,7 @@ mod tests {
                 capability_tier: 4,
                 cost_tier: 3,
                 context_window: 256_000,
+                hit_rate_bps: None,
             },
         ];
 
@@ -1341,6 +1416,118 @@ mod tests {
             Err(RouteError::NoHealthyModel {
                 pool: ModelPool::FastScout
             })
+        );
+    }
+
+    #[test]
+    fn test_bulk_coder_prioritizes_hy4_flash_free_and_hit_rate_bps() {
+        let models = vec![
+            DiscoveredModel {
+                provider: "ollama".to_string(),
+                slug: "ollama/deepseek-coder-v2:16b".to_string(),
+                available: true,
+                is_deprecated: false,
+                status_code: Some(200),
+                capability_tier: 3,
+                cost_tier: 0,
+                context_window: 128_000,
+                hit_rate_bps: None,
+            },
+            DiscoveredModel {
+                provider: "opencode".to_string(),
+                slug: "opencode/hy4-flash-free".to_string(),
+                available: true,
+                is_deprecated: false,
+                status_code: Some(200),
+                capability_tier: 3,
+                cost_tier: 0,
+                context_window: 128_000,
+                hit_rate_bps: None,
+            },
+            DiscoveredModel {
+                provider: "cent-ai".to_string(),
+                slug: "cent-ai/hy4-flash-free".to_string(),
+                available: true,
+                is_deprecated: false,
+                status_code: Some(200),
+                capability_tier: 3,
+                cost_tier: 0,
+                context_window: 128_000,
+                hit_rate_bps: Some(8489),
+            },
+        ];
+
+        let sel = select_model_route(ModelPool::BulkCoder, &models, &[]);
+        assert!(sel.is_ok());
+        if let Ok(sel) = sel {
+            assert_eq!(sel.primary, "cent-ai/hy4-flash-free");
+            assert_eq!(sel.fallback.as_deref(), Some("opencode/hy4-flash-free"));
+        }
+
+        // A higher hit_rate_bps wins when both are hy4 from the same provider tier.
+        let mut tie = models.clone();
+        tie[1].hit_rate_bps = Some(9000);
+        let sel2 = select_model_route(ModelPool::BulkCoder, &tie, &[]);
+        assert!(sel2.is_ok());
+        if let Ok(sel2) = sel2 {
+            assert_eq!(sel2.primary, "opencode/hy4-flash-free");
+        }
+    }
+
+    #[test]
+    fn test_evaluate_escalation_policy_is_strictly_escalate_only_and_curation_hotspot() {
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::FastScout, 2, 0, false),
+            ModelPool::BulkCoder
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::FastScout, 0, 7, false),
+            ModelPool::BulkCoder
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::FastScout, 0, 0, true),
+            ModelPool::BulkCoder
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::BulkCoder, 2, 0, false),
+            ModelPool::FrontierReasoner
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::BulkCoder, 0, 7, false),
+            ModelPool::FrontierReasoner
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::BulkCoder, 0, 0, true),
+            ModelPool::FrontierReasoner
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::FastScout, 1, 6, false),
+            ModelPool::FastScout
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::FrontierReasoner, 9, 99, true),
+            ModelPool::FrontierReasoner
+        );
+        assert_eq!(
+            evaluate_escalation_policy(ModelPool::ArchReviewer, 9, 99, true),
+            ModelPool::ArchReviewer
+        );
+
+        assert_eq!(
+            evaluate_curation_hotspot(100, 0, 100).decision,
+            Decision::Deny
+        );
+        assert_eq!(
+            evaluate_curation_hotspot(0, 10, 100).decision,
+            Decision::Deny
+        );
+        assert_eq!(
+            evaluate_curation_hotspot(0, 0, 801).decision,
+            Decision::Deny
+        );
+        assert_eq!(
+            evaluate_curation_hotspot(99, 9, 800).decision,
+            Decision::Allow
         );
     }
 
