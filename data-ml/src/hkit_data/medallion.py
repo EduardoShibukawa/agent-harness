@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -15,14 +14,26 @@ from typing import Any
 import duckdb
 from pydantic import BaseModel, ConfigDict, Field
 
+from hkit_data.connectors import (
+    _ingest_antigravity_sessions,
+    _ingest_claude_sessions,
+    _ingest_hkit_telemetry,
+    _ingest_opencode_db,
+    _ingest_pi_sessions,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CORPUS_ROOT = Path("/Users/shibuka/orca/workspaces/alti/grouper")
 DEFAULT_OPENCODE_DB = Path.home() / ".local/share/opencode/opencode.db"
 DEFAULT_CLAUDE_PROJECTS = Path.home() / ".claude/projects"
-DEFAULT_OUTPUT_DIR = Path("/Users/shibuka/orca/agent-harness/.storage/medallion")
-DEFAULT_SCHEMAS_DIR = Path("/Users/shibuka/orca/agent-harness/schemas")
+DEFAULT_AGY_BRAIN = Path.home() / ".gemini/antigravity-cli/brain"
+DEFAULT_PI_SESSIONS = Path.home() / ".pi/agent/sessions"
+DEFAULT_OUTPUT_DIR = _REPO_ROOT / ".storage/medallion"
+DEFAULT_SCHEMAS_DIR = _REPO_ROOT / "schemas"
 EPOCH0 = "1970-01-01T00:00:00Z"
 _SECRETS = [
     (re.compile(r"sk-[A-Za-z0-9_\-]{10,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"ghp_[A-Za-z0-9_\-]{10,}"), "[REDACTED_GITHUB_TOKEN]"),
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"), "Bearer [REDACTED_TOKEN]"),
     (
         re.compile(
@@ -57,6 +68,11 @@ class BronzeConfig:
     opencode_db_path: Path = DEFAULT_OPENCODE_DB
     claude_projects_dir: Path = DEFAULT_CLAUDE_PROJECTS
     claude_glob_pattern: str = "*alti*"
+    agy_brain_dir: Path = DEFAULT_AGY_BRAIN
+    pi_sessions_dir: Path = DEFAULT_PI_SESSIONS
+    hkit_storage_dir: Path | None = None
+    project_filter: str | None = "alti"
+    all_projects: bool = False
     output_dir: Path = DEFAULT_OUTPUT_DIR
     schemas_dir: Path = DEFAULT_SCHEMAS_DIR
 
@@ -100,7 +116,7 @@ def redact_text(text: str) -> tuple[str, int]:
 
 
 def _contains_unredacted_secret(text: str) -> bool:
-    return any(p.search(text) for p, _ in _SECRETS[:4])
+    return any(p.search(text) for p, _ in _SECRETS[:5])
 
 
 def _epoch_ms_to_utc(ms: Any) -> str:
@@ -347,245 +363,6 @@ def _ingest_git_commits(
     return ingested
 
 
-def _ingest_opencode_db(
-    db_path: Path,
-    silver: list[SilverRecord],
-    quarantine: list[QuarantineRecord],
-) -> int:
-    if not db_path.exists():
-        return 0
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
-        sessions = conn.execute(
-            "SELECT id, directory, title, agent, model, time_created, idle_outcome, "
-            "resume_attempts FROM session_v2 WHERE directory LIKE '%alti%' ORDER BY id"
-        ).fetchall()
-        msg_rows = conn.execute(
-            "SELECT m.session_id, m.type, m.seq, m.data FROM session_message m "
-            "JOIN session_v2 s ON s.id = m.session_id WHERE s.directory LIKE '%alti%' "
-            "ORDER BY m.session_id, m.seq"
-        ).fetchall()
-    finally:
-        conn.close()
-    by_session: dict[str, list[tuple[str, int, str]]] = {}
-    for row in msg_rows:
-        by_session.setdefault(row["session_id"], []).append((row["type"], row["seq"], row["data"]))
-    ingested = 0
-    for s in sessions:
-        ingested += 1
-        sid = s["id"]
-        counts = dict(
-            errors=1 if s["idle_outcome"] == "failed" else 0,
-            thrash=int(s["resume_attempts"] or 0) + (s["idle_outcome"] == "interrupted"),
-            deny=0,
-            corr=0,
-            rework=0,
-        )
-        excerpts: list[str] = []
-        seen_err: dict[str, int] = {}
-        edited: dict[str, int] = {}
-        user_turns = 0
-        try:
-            for mtype, _seq, raw_data in by_session.get(sid, []):
-                payload = json.loads(raw_data)
-                if not isinstance(payload, dict):
-                    raise ValueError("message payload is not JSON object")
-                if mtype == "compaction":
-                    counts["thrash"] += 1
-                if payload.get("finish") == "error" or payload.get("error"):
-                    counts["errors"] += 1
-                    err = payload.get("error") or "assistant_error"
-                    excerpts.append(f"[ERR] {json.dumps(err)[:280]}")
-                if mtype == "user":
-                    utext = str(payload.get("text") or "").strip()
-                    if user_turns > 0 and utext and _CORRECTION.search(utext):
-                        counts["corr"] += 1
-                        excerpts.append(f"[USER_CORR] {utext[:320]}")
-                    elif user_turns == 0 and utext:
-                        excerpts.append(f"[PROMPT] {utext[:220]}")
-                    user_turns += 1
-                for item in payload.get("content") or []:
-                    if not isinstance(item, dict):
-                        continue
-                    ctype = item.get("type")
-                    if ctype == "tool":
-                        tname = str(item.get("name") or "")
-                        st = item.get("state") or {}
-                        inp = st.get("input") if isinstance(st, dict) else {}
-                        if isinstance(inp, dict):
-                            fpath = inp.get("filePath") or inp.get("path")
-                            if isinstance(fpath, str) and tname in ("edit", "write"):
-                                edited[fpath] = edited.get(fpath, 0) + 1
-                                if edited[fpath] >= 3:
-                                    counts["rework"] += 1
-                        status = st.get("status") if isinstance(st, dict) else None
-                        err_obj = st.get("error") if isinstance(st, dict) else None
-                        meta = st.get("metadata") if isinstance(st, dict) else {}
-                        exit_code = meta.get("exit") if isinstance(meta, dict) else None
-                        out_txt = str(st.get("output") or "") if isinstance(st, dict) else ""
-                        bad_exit = isinstance(exit_code, int) and exit_code
-                        if status == "error" or err_obj or bad_exit:
-                            counts["errors"] += 1
-                            msg = json.dumps(err_obj) if err_obj else out_txt[:280]
-                            sig = msg[:80]
-                            seen_err[sig] = seen_err.get(sig, 0) + 1
-                            if seen_err[sig] >= 2:
-                                counts["thrash"] += 1
-                            if _DENY.search(msg):
-                                counts["deny"] += 1
-                            excerpts.append(f"[TOOL:{tname}] {msg[:320]}")
-                    elif ctype == "text":
-                        txt = str(item.get("text") or "")
-                        if _DENY.search(txt):
-                            counts["deny"] += 1
-                            excerpts.append(f"[TEXT_DENY] {txt[:280]}")
-        except Exception as exc:
-            quarantine.append(
-                _make_quarantine(
-                    f"opencode:{sid}",
-                    "opencode_session",
-                    _epoch_ms_to_utc(s["time_created"]),
-                    f"corrupt opencode message: {exc}",
-                    str(s["title"] or sid),
-                )
-            )
-            continue
-        body = (
-            f"dir={s['directory']} outcome={s['idle_outcome']} title={s['title'] or ''}\n"
-            + "\n".join(excerpts)
-        )
-        silver.append(
-            _make_record(
-                f"opencode:{sid}",
-                "opencode_session",
-                sid,
-                _epoch_ms_to_utc(s["time_created"]),
-                str(s["agent"] or "opencode"),
-                str(s["model"] or "unknown"),
-                str(s["title"] or sid),
-                body,
-                error_count=counts["errors"],
-                thrash_count=counts["thrash"],
-                deny_count=counts["deny"],
-                user_correction_count=counts["corr"],
-                rework_count=counts["rework"],
-            )
-        )
-    return ingested
-
-
-def _ingest_claude_sessions(
-    claude_dir: Path,
-    glob_pattern: str,
-    silver: list[SilverRecord],
-    quarantine: list[QuarantineRecord],
-) -> int:
-    if not claude_dir.exists():
-        return 0
-    files = [
-        p
-        for proj in sorted(claude_dir.glob(glob_pattern))
-        if proj.is_dir()
-        for p in sorted(proj.glob("*.jsonl"))
-    ]
-    ingested = 0
-    for fpath in files:
-        ingested += 1
-        sid = fpath.stem
-        counts = dict(errors=0, thrash=0, deny=0, corr=0, rework=0)
-        excerpts: list[str] = []
-        first_ts: str | None = None
-        title = sid
-        user_turns = 0
-        seen: dict[str, int] = {}
-        try:
-            lines = fpath.read_text(encoding="utf-8").splitlines()
-            if not lines:
-                raise ValueError("empty jsonl file")
-            for raw_line in lines:
-                if not raw_line.strip():
-                    continue
-                entry = json.loads(raw_line)
-                if not isinstance(entry, dict):
-                    raise ValueError("non-object JSONL row")
-                if first_ts is None and entry.get("timestamp"):
-                    first_ts = _normalize_iso_utc(str(entry["timestamp"]))
-                etype, msg = entry.get("type"), entry.get("message")
-                if not isinstance(msg, dict):
-                    continue
-                content = msg.get("content")
-                if etype == "user":
-                    if isinstance(content, str):
-                        if user_turns == 0:
-                            title = content.splitlines()[0][:120]
-                            excerpts.append(f"[PROMPT] {content[:220]}")
-                        elif _CORRECTION.search(content):
-                            counts["corr"] += 1
-                            excerpts.append(f"[USER_CORR] {content[:320]}")
-                        user_turns += 1
-                    elif isinstance(content, list):
-                        for item in content:
-                            if not isinstance(item, dict):
-                                continue
-                            if item.get("type") == "text":
-                                txt = str(item.get("text") or "")
-                                if user_turns == 0 and title == sid and txt.strip():
-                                    title = txt.splitlines()[0][:120]
-                                    excerpts.append(f"[PROMPT] {txt[:220]}")
-                                elif user_turns > 0 and _CORRECTION.search(txt):
-                                    counts["corr"] += 1
-                                    excerpts.append(f"[USER_CORR] {txt[:320]}")
-                            elif item.get("type") == "tool_result" and item.get("is_error"):
-                                counts["errors"] += 1
-                                cerr = str(item.get("content") or "")
-                                sig = cerr[:80]
-                                seen[sig] = seen.get(sig, 0) + 1
-                                if seen[sig] >= 2:
-                                    counts["thrash"] += 1
-                                if _DENY.search(cerr):
-                                    counts["deny"] += 1
-                                excerpts.append(f"[TOOL_ERR] {cerr[:320]}")
-                        user_turns += 1
-                elif etype == "assistant" and isinstance(content, list):
-                    for item in content:
-                        if isinstance(item, dict) and item.get("type") == "text":
-                            txt = str(item.get("text") or "")
-                            if _ERROR.search(txt) and "hook error" in txt.lower():
-                                counts["rework"] += 1
-        except Exception as exc:
-            quarantine.append(
-                _make_quarantine(
-                    f"claude:{sid}",
-                    "claude_session",
-                    first_ts or EPOCH0,
-                    f"invalid claude jsonl: {exc}",
-                    fpath.name,
-                )
-            )
-            continue
-        if title.startswith("Name this chat from the user's first request"):
-            counts = dict.fromkeys(counts, 0)
-        silver.append(
-            _make_record(
-                f"claude:{sid}",
-                "claude_session",
-                sid,
-                first_ts or EPOCH0,
-                "claude",
-                "claude",
-                title,
-                f"file={fpath.parent.name}/{fpath.name}\n" + "\n".join(excerpts),
-                error_count=counts["errors"],
-                thrash_count=counts["thrash"],
-                deny_count=counts["deny"],
-                user_correction_count=counts["corr"],
-                rework_count=counts["rework"],
-            )
-        )
-    return ingested
-
-
 def compute_table_checksum(parquet_path: Path) -> tuple[int, str]:
     with duckdb.connect() as conn:
         row = conn.execute(
@@ -638,6 +415,12 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
         (_ingest_git_commits, (cfg.alti_repo_dir,)),
         (_ingest_opencode_db, (cfg.opencode_db_path,)),
         (_ingest_claude_sessions, (cfg.claude_projects_dir, cfg.claude_glob_pattern)),
+        (
+            _ingest_antigravity_sessions,
+            (cfg.agy_brain_dir, cfg.project_filter, cfg.all_projects),
+        ),
+        (_ingest_pi_sessions, (cfg.pi_sessions_dir, cfg.project_filter, cfg.all_projects)),
+        (_ingest_hkit_telemetry, (cfg.hkit_storage_dir,)),
     ):
         ingested += fn(*args, silver, quarantine)
     silver_path = cfg.output_dir / "silver/records.parquet"
@@ -650,13 +433,15 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
         conn.execute(
             f"COPY (SELECT * FROM read_parquet('{silver_path.as_posix()}') "
             "WHERE pain_score > 0 OR source_type IN "
-            "('feedback_ledger', 'git_commit', 'governance_doc') "
+            "('feedback_ledger', 'git_commit', 'governance_doc', 'hkit_receipt', "
+            "'hkit_hook_state') "
             f"ORDER BY pain_score DESC, record_id ASC) TO '{gold_path.as_posix()}' "
             "(FORMAT PARQUET)"
         )
         session_ct = (
             "SELECT COUNT(*) FROM read_parquet(?) "
-            "WHERE source_type IN ('opencode_session', 'claude_session')"
+            "WHERE source_type IN ('opencode_session', 'claude_session', 'agy_session', "
+            "'pi_session')"
         )
         raw_sessions = conn.execute(session_ct, [str(silver_path)]).fetchone()[0]
         signal_sessions = conn.execute(session_ct, [str(gold_path)]).fetchone()[0]

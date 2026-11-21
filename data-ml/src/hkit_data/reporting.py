@@ -89,7 +89,7 @@ WITH sessions AS (
            END AS model_slug,
            agent, content_redacted, deny_count, pain_score, thrash_count
     FROM read_parquet({0})
-    WHERE source_type IN ('opencode_session', 'claude_session')
+    WHERE source_type IN ('opencode_session', 'claude_session', 'agy_session', 'pi_session')
 ), agg AS (
     SELECT model_slug, agent,
            COUNT(*)::BIGINT AS total_sessions,
@@ -506,7 +506,9 @@ def build_laya_calibration(output_dir: Path = DEFAULT_OUTPUT_DIR) -> dict[str, A
     with duckdb.connect() as conn:
         if signals.exists():
             row = conn.execute(
-                session_query + " WHERE source_type IN ('opencode_session', 'claude_session')",
+                session_query
+                + " WHERE source_type IN ('opencode_session', 'claude_session', 'agy_session', "
+                "'pi_session')",
                 [str(signals)],
             ).fetchone()
             if not row or row[0] == 0:
@@ -557,7 +559,11 @@ def _build_parser() -> argparse.ArgumentParser:
     """Build the ``hkit-medallion`` CLI argument parser."""
     parser = argparse.ArgumentParser(prog="hkit-medallion")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("run")
+    run = sub.add_parser("run")
+    run.add_argument("--all-projects", action="store_true")
+    run.add_argument("--project-filter", default="alti")
+    run.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
+    run.add_argument("--hkit-storage", default=None)
     sub.add_parser("export-shards")
     sub.add_parser("laya-calibrate").add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     silver = str(DEFAULT_OUTPUT_DIR / "silver/records.parquet")
@@ -612,8 +618,20 @@ def _score_epic_command(args: argparse.Namespace) -> int:
 def run_cli(argv: list[str] | None = None) -> int:
     """Parse ``argv`` and dispatch a reporting/ETL subcommand; return exit code."""
     args = _build_parser().parse_args(argv)
-    if args.cmd in ("run", "laya-calibrate"):
-        out = run_medallion() if args.cmd == "run" else build_laya_calibration(Path(args.out_dir))
+    if args.cmd == "run":
+        from hkit_data.medallion import BronzeConfig
+
+        cfg = BronzeConfig(
+            output_dir=Path(args.out_dir),
+            project_filter=args.project_filter,
+            all_projects=args.all_projects,
+            hkit_storage_dir=Path(args.hkit_storage) if args.hkit_storage else None,
+        )
+        out = run_medallion(cfg)
+        print(json.dumps(out, indent=2))
+        return 0
+    if args.cmd == "laya-calibrate":
+        out = build_laya_calibration(Path(args.out_dir))
         print(json.dumps(out, indent=2))
         return 0
     if args.cmd == "export-shards":

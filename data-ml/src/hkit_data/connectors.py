@@ -6,7 +6,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from hkit_data.medallion import QuarantineRecord, SilverRecord
@@ -166,10 +166,10 @@ def _ingest_claude_sessions(
     quarantine: list[QuarantineRecord],
 ) -> int:
     from hkit_data.medallion import (
-        EPOCH0,
         _CORRECTION,
         _DENY,
         _ERROR,
+        EPOCH0,
         _make_quarantine,
         _make_record,
         _normalize_iso_utc,
@@ -302,9 +302,9 @@ def _ingest_antigravity_sessions(
     quarantine: list[QuarantineRecord],
 ) -> int:
     from hkit_data.medallion import (
-        EPOCH0,
         _CORRECTION,
         _DENY,
+        EPOCH0,
         _make_quarantine,
         _make_record,
         _normalize_iso_utc,
@@ -405,9 +405,9 @@ def _ingest_pi_sessions(
     quarantine: list[QuarantineRecord],
 ) -> int:
     from hkit_data.medallion import (
-        EPOCH0,
         _CORRECTION,
         _DENY,
+        EPOCH0,
         _make_quarantine,
         _make_record,
         _normalize_iso_utc,
@@ -431,6 +431,7 @@ def _ingest_pi_sessions(
         cwd = ""
         user_turns = 0
         seen_err: dict[str, int] = {}
+        seen_edit: dict[str, int] = {}
         try:
             lines = [ln for ln in raw_text.splitlines() if ln.strip()]
             if not lines:
@@ -460,8 +461,28 @@ def _ingest_pi_sessions(
                         text_parts.append(content)
                     elif isinstance(content, list):
                         for item in content:
-                            if isinstance(item, dict) and item.get("text"):
+                            if not isinstance(item, dict):
+                                continue
+                            if item.get("text"):
                                 text_parts.append(str(item["text"]))
+                            if item.get("type") == "toolCall" and item.get("name") in (
+                                "edit",
+                                "write",
+                            ):
+                                args = item.get("arguments")
+                                target = ""
+                                if isinstance(args, dict):
+                                    target = str(
+                                        args.get("path")
+                                        or args.get("file_path")
+                                        or args.get("filename")
+                                        or ""
+                                    )
+                                if target:
+                                    seen_edit[target] = seen_edit.get(target, 0) + 1
+                                    # ≥3 edits/writes to one file signal rework.
+                                    if seen_edit[target] >= 3:
+                                        counts["rework"] += 1
                     joined = "\n".join(text_parts).strip()
                     if role == "user" and joined:
                         if user_turns == 0:
@@ -548,7 +569,7 @@ def _ingest_hkit_telemetry(
                         "hkit",
                         "verifier",
                         f"{data['receipt_id']} ({verdict})",
-                        _clip_redacted(summary, 500),
+                        _clip_redacted(summary),
                         error_count=errors,
                         deny_count=denies,
                     )
