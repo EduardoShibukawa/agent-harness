@@ -6,13 +6,14 @@
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
-- `crates/hkit-core/` — 100% Sans-IO Rust core (`hooks`, `stop`, `route`, `ratchet`, `layers`, `intel`, `curate`)
+- `crates/hkit-core/` — 100% Sans-IO Rust core (`hooks`, `stop`, `route`, `laya`, `packs`, `ratchet`, `layers`, `intel`, `curate`)
 - `crates/hkit-cli/` — Thin synchronous Rust CLI (`hkit hook|verify|intel|route|curate|attach|detach`)
+- `packs/` — Declarative Language Packs (`<= 25` lines: `rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
 - `schemas/` — Canonical JSON Schemas (`evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`)
 - `docs/adr/ADR-H01..H04` & `docs/reports/` — Architectural decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
-- `data-ml/` — Medallion ETL (`Bronze → Silver → Gold module_health/routing_outcomes/co_change_pairs`), scoring
+- `data-ml/` — Medallion ETL (`Bronze → Silver → Gold`, `laya-calibrate` weights), scoring
 
 ## Non-Negotiable Invariants
 1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, or `~/.claude/projects/*`.

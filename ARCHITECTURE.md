@@ -6,7 +6,7 @@
 2. **Functional Core, Imperative Shell (Sans-IO):** Deterministic policy, scoring, routing, ratchet, layer checks, and code-intel live in pure functions; I/O, CLI invocation, and DuckDB/Parquet stores live at thin boundaries.
 3. **Evidence-Driven Evolution:** Features enter only after real pain is measured in our own dogfooding (`agent-harness`) and benchmark corpus (`alti`).
 
-## 2. Current Physical Map (`MVP-1+ / V1 Unified / V2`)
+## 2. Current Physical Map (`MVP-1+ / V1 / V2 / Visão Ideal`)
 
 ```text
 ~/orca/agent-harness/
@@ -16,15 +16,16 @@
 ├── CONVENTIONS.md            # Minimalism, anti-test-bloat, and anti-slop rules
 ├── Cargo.toml                # Rust workspace (strictly 2 crates)
 ├── crates/
-│   ├── hkit-core/            # 100% Sans-IO pure decision core (hooks, stop, route, escalate, curate, ratchet, layers, intel)
+│   ├── hkit-core/            # 100% Sans-IO pure decision core (hooks, stop, route, laya, packs, curate, ratchet, layers, intel)
 │   └── hkit-cli/             # Thin synchronous Rust CLI shell (`hkit hook|verify|intel|route|curate|attach|detach`)
+├── packs/                    # Declarative Language Packs (<= 25 lines: `rust.json`, `python.json`, `typescript.json`)
 ├── adapters/                 # Thin host adapters (<= 50 LOC each; installed via `hkit attach`)
 │   ├── claude_settings.json
 │   ├── opencode_plugin.ts
 │   └── pi_extension.ts
 ├── docs/
 │   ├── adr/                  # ADR-H01..H04 (only high-reversal-cost decisions)
-│   └── reports/              # Verified findings reports (alti-mining-findings.md, v2-self-improvement-findings.md)
+│   └── reports/              # Verified findings (`alti-mining`, `v2-self-improvement`, `v3-visao-ideal`)
 ├── schemas/                  # Draft 2020-12 JSON Schemas (additionalProperties: false)
 │   ├── evidence_receipt.schema.json
 │   ├── mining_candidate.schema.json
@@ -34,23 +35,24 @@
 ├── data-ml/                  # Python + uv + DuckDB Medallion & deterministic verifiers
 │   ├── pyproject.toml
 │   ├── src/hkit_data/
-│   │   └── medallion.py      # Deep module: Bronze RO -> Silver -> Gold (session_signals, module_health, routing_outcomes, co_change_pairs) -> Reports
+│   │   └── medallion.py      # Deep module (<= 790L): Bronze RO -> Silver -> Gold + `laya-calibrate` -> Reports
 │   └── tests/
 │       └── test_medallion.py # Strictly high-risk invariant tests
-└── .storage/                 # Gitignored derived artifacts (receipts, slop-baseline, hook_state, Parquet, reports)
+└── .storage/                 # Gitignored derived artifacts (receipts, slop-baseline, hook_state, Parquet, laya_weights.json, reports)
 ```
 
-## 3. Dependency DAG (`MVP-1+ / V1 Unified / V2`)
+## 3. Dependency DAG (`MVP-1+ / V1 / V2 / Visão Ideal`)
 
 ```mermaid
 flowchart TD
     Bronze["External Bronze (READ-ONLY): alti repo, opencode.db, ~/.claude/projects"] --> DataML["data-ml/ (Python + DuckDB)"]
     Schemas["schemas/*.schema.json"] --> DataML
     Schemas --> Core["crates/hkit-core (Sans-IO Rust)"]
-    Core --> CLI["crates/hkit-cli (`hkit` < 50ms)"]
+    Packs["packs/{rust,python,typescript}.json"] --> CLI["crates/hkit-cli (`hkit` < 50ms)"]
+    Core --> CLI
     Adapters["adapters/ (claude, opencode, pi <= 50 LOC)"] --> CLI
     CLI --> Storage[".storage/receipts/, slop-baseline.json, hook_state.json"]
-    DataML --> Gold["Gold Parquet (session_signals, learnings_catalog, module_health, routing_outcomes, co_change_pairs)"]
+    DataML --> Gold["Gold Parquet + laya_weights.json (`escalate_only`, 1,920 sessions)"]
     Gold --> CLI
 ```
 
