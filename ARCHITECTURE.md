@@ -6,7 +6,7 @@
 2. **Functional Core, Imperative Shell (Sans-IO):** Deterministic policy, scoring, routing, LSP framing, ratchet, layer checks, and code-intel live in pure functions; I/O, CLI invocation, and DuckDB/Parquet stores live at thin boundaries.
 3. **Evidence-Driven Evolution:** Features enter only after real pain is measured in our own dogfooding (`agent-harness`) and benchmark corpus (`alti`).
 
-## 2. Current Physical Map (`Wave 6 — Multi-Layer Verifiers: ETL/UI/API + Visual Judge`)
+## 2. Current Physical Map (`Wave 8 — Closing Vision: Warm LSP, Roles/Skills, Live L3, Bot Governance`)
 
 ```text
 ~/orca/agent-harness/
@@ -32,7 +32,16 @@
 │       ├── intel.rs          # On-demand bounded `rust-analyzer` probe + static fallback, `ruff` diagnostics, JIT delta
 │       ├── verify.rs         # `harness.yaml` + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
-│       └── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
+│       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
+│       ├── curate.rs         # `curate --digest` curator digest (+ <= 1 KB Bots section)
+│       ├── codeintel.rs      # `intel --refs/--impact/--rename`, Gold `co_change_pairs.parquet` blast radius
+│       ├── tia.rs            # Test Impact Analysis (`pytest --testmon` / `vitest related` / deterministic fallback)
+│       ├── lsp.rs            # Warm LSP daemon on `.storage/harness/lsp.sock` (15 min idle), delta-only diagnostics
+│       ├── bots.rs           # `curate --bots` / `--approve-bots`: SOUL.md anti-bloat, blake3 drift, Gold pi telemetry
+│       ├── skills.rs         # Embedded `skills/*/SKILL.md` install/uninstall for `install-user`
+│       └── mutation.rs       # `verify --tier3`: diff-scoped `cargo-mutants`/`mutmut`, >= 80% on critical paths
+├── roles.json                # Role -> pool catalog (`orchestrator`, `implementer`, `reviewer`, `vision_judge`, `curator`)
+├── skills/                   # 5 universal skills (`orchestrate`, `reflect`, `review`, `verify`, `release`)
 ├── packs/                    # Declarative Language Packs (<= 25 lines: `rust.json`, `python.json`, `typescript.json`)
 ├── adapters/                 # Thin host shims (<= 50 LOC each; installed via `hkit attach` or `hkit install-user`)
 │   ├── antigravity_hooks.json
@@ -49,7 +58,9 @@
 │   ├── task_report.schema.json
 │   ├── epic_report.schema.json
 │   ├── verify_report.schema.json          # `verify/2` unified layer report
-│   └── visual_judge_verdict.schema.json   # L3 PASS|FAIL|SKIPPED_OFFLINE verdict
+│   ├── visual_judge_verdict.schema.json   # L3 PASS|FAIL|SKIPPED_OFFLINE verdict
+│   ├── worker_result.schema.json          # Worker hand-off contract (`worker_result/1`)
+│   └── validation_verdict.schema.json     # Gate 0/1/2 validator verdict (`validation_verdict/1`)
 ├── templates/                # Worker brief (10-line Design Gate) & Validator rubric
 ├── data-ml/                  # Multi-project Python + uv + DuckDB Medallion & deterministic verifiers
 │   ├── pyproject.toml
@@ -59,7 +70,8 @@
 │   │   ├── reporting.py      # Citation validation, shard export, Laya calibration, EpicReport scoring, CLI (`--repo-dir`)
 │   │   ├── verify_common.py  # `verify/2` report build/validate/persist + scalar metric flattening
 │   │   ├── verify_etl.py     # DuckDB schema/checksum/PK/anti-join/NULL diff, APFS sandbox, conservation, idempotency
-│   │   ├── verify_ui.py      # Playwright trace.zip extractor, L0/L1 invariants, stdlib PNG L2 diff, L3 offline judge
+│   │   ├── verify_ui.py      # Playwright trace.zip extractor, L0/L1 invariants, stdlib PNG L2 diff
+│   │   ├── vision_judge.py   # L3 judge: `hkit route --pool vision_judge` + live `opencode run` (opt-in), fail-closed, SKIPPED_OFFLINE
 │   │   └── verify_api.py     # OpenAPI breaking diff + OTel span secret/N+1/p95 budgets
 │   └── tests/
 │       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
@@ -67,7 +79,7 @@
 └── .storage/                 # Gitignored derived artifacts (`receipts/`, `verify/runs/`, `verify-etl/`, `verify-ui/`, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `manifest.json`, Parquet, reports)
 ```
 
-## 3. Dependency DAG (`Wave 6`)
+## 3. Dependency DAG (`Wave 8`)
 
 ```mermaid
 flowchart TD
@@ -77,7 +89,8 @@ flowchart TD
     HarnessYAML["harness.yaml + packs/*.json"] --> CLI["crates/hkit-cli (`hkit` on PATH)"]
     Core --> CLI
     Orca["orca account list --json"] --> CLI
-    LSP["On-demand rust-analyzer / ruff + fallback:static"] --> CLI
+    LSP["Warm LSP daemon (lsp.sock): rust-analyzer / ruff / biome, delta-only"] --> CLI
+    Bots["~/.orca/bots/*/SOUL.md (READ-ONLY)"] --> CLI
     Adapters["adapters/ (antigravity, claude, opencode, pi <= 50 LOC)"] --> CLI
     CLI --> UserShims["Global User Shims (gated by harness.yaml): ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/, ~/.pi/agent/extensions/"]
     CLI --> Storage[".storage/receipts/ (latest+history), jit_context.json, hook_state.json, quota_cache.json, reports"]
@@ -91,4 +104,5 @@ flowchart TD
 - **External Bronze Immutability:** `data-ml/` opens SQLite with `?mode=ro` and reads `~/.claude`, `~/.gemini`, `~/.pi`, and `.storage` strictly read-only; `hkit-core` denies mutating Bronze paths and inline-interpreter commands (`exit 2` standard / exit `0` JSON `deny` for AGY); smoke tests run only on disposable detached worktrees outside `alti/grouper`.
 - **Sans-IO Purity:** `crates/hkit-core` forbids `unsafe`, `.unwrap()`, `.expect()`, `panic!`, and performs zero filesystem, network, or subprocess I/O.
 - **Zero Crate Bloat & Mandatory Formatting:** Strictly 2 Rust crates (`hkit-core`, `hkit-cli`, each `.rs <= 650L` formatted under `cargo fmt`) and cohesive Python modules (`150..=750L` formatted under `ruff format`).
+- **Bot Governance:** `hkit` never writes `~/.orca/bots/*`; drift is detected against `.storage/bots_baseline.json`, which only the owner refreshes with `hkit curate --approve-bots`.
 - **Storage & User-Shim Isolation:** Attached host configs, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `latest.json`/`history.jsonl` receipts, `manifest.json`, Parquet datasets, and machine-generated `.storage/reports/` remain untracked in `.storage/`. User-global shims (`hkit install-user`) preserve non-`hkit` keys (e.g., `"orca-status"`) and no-op in `< 6ms` when `harness.yaml` is absent.

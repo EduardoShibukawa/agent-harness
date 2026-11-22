@@ -24,6 +24,6 @@
 7. **Small Surfaces & Anti-God-File:** Keep public APIs tight and cognitive complexity low without fragmenting into shallow files. *[gate: `ruff` + subtraction audit]*
 8. **Zero Copy-Paste Duplication:** Reuse canonical helpers; do not duplicate redaction, hashing, or schema checks. *[gate: validator Gate 0/1]*
 9. **Architectural Boundaries & Living Map:** Every module and directory must match `ARCHITECTURE.md`. *[gate: Gate 1 scope check]*
-10. **Zero Doc-Sprawl & Prose Budget:** `CLAUDE.md` stays `<= 80` lines; no stray `.md` files outside `docs/` and `templates/`. *[gate: `wc -l CLAUDE.md` + diff check]*
+10. **Zero Doc-Sprawl & Prose Budget:** `CLAUDE.md` stays `<= 80` lines; no stray `.md` files outside `docs/`, `templates/`, and `skills/*/SKILL.md`. *[gate: `wc -l CLAUDE.md` + diff check]*
 11. **Bronze Read-Only & Secret Hygiene:** External Bronze sources (`alti`, `opencode.db`, `~/.claude/`) are strictly read-only; secrets/PII are redacted before writing Silver, Gold, or `quarantine`. *[gate: canary test + `git status`]*
 12. **Evidence-Based Self-Improvement:** Rules or refactors enter only from verified data and are evaluated via hierarchical `TaskReport` / `EpicReport` scorecards. *[gate: `EpicReport` receipts]*

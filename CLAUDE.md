@@ -7,13 +7,14 @@
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
 - `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `intel`, `quota`, `route`, `verify`, `<= 650L` formatted)
-- `crates/hkit-cli/` — Thin synchronous Rust CLI (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `~/.local/bin/hkit`)
+- `crates/hkit-cli/` — Thin synchronous Rust CLI (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `bots`, `lsp`, `tia`, `skills`, `mutation`, `~/.local/bin/hkit`)
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
-- `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`)
+- `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`)
 - `docs/adr/ADR-H01..H04` & `docs/reports/` — Architectural decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
-- `data-ml/` — Medallion ETL & verifiers (`connectors`, `medallion`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `verify_api`, `<= 750L` formatted)
+- `roles.json` & `skills/` — Role→pool catalog + 5 universal skills (`orchestrate`, `reflect`, `review`, `verify`, `release`) installed by `hkit install-user`
+- `data-ml/` — Medallion ETL & verifiers (`connectors`, `medallion`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `vision_judge`, `verify_api`, `<= 750L` formatted)
 
 ## Non-Negotiable Invariants
 1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`.
@@ -21,11 +22,12 @@
 3. **Design Gate first:** Declare target, <= N files, Non-Goals, and deepest module plan in <= 10 lines before editing.
 4. **Subtraction-First:** Strictly 2 Rust crates (`<= 650L`/file formatted), Python modules `<= 750L`/file formatted, `CLAUDE.md <= 80` lines.
 5. **Fail-Closed Verification:** Invalid `harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
-6. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `harness.yaml`).
+6. **Bots are owner-governed:** `~/.orca/bots/*` is READ-ONLY; `hkit curate --bots` only reports drift vs `.storage/bots_baseline.json`, and only the owner runs `--approve-bots`.
+7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `harness.yaml`).
 
-## Verification Commands (`Wave 6`)
+## Verification Commands (`Wave 8`)
 ```bash
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
-hkit doctor --repo . && hkit intel --diff --jit --repo . && hkit verify --diff --ratchet --layer all && hkit hook stop
+hkit doctor --repo . && hkit intel --diff --jit --repo . && hkit verify --diff --ratchet --layer all && hkit hook stop   # opt-in: --tier3 mutation
 ```
