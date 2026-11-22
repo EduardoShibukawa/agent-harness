@@ -1,7 +1,7 @@
 # Wave 8 — Fechamento Final da Visão (Warm LSP · Bot Steward · Skills · Live L3)
 
 **epic_id**: `wave8-closing-vision`
-**git_sha**: `fd04ccf4809209429d30e6b607b2001602262caf`
+**git_sha**: `752cc7552455aa9567a3c66abb6f18fa2df486e0`
 **worktree**: `wave8-closing-vision`
 **cost**: `$0 (opencode/cent-ai/hy4-flash-free)`
 **verdict**: PASS
@@ -80,7 +80,7 @@ alti/grouper status --porcelain                           0 lines (head a944551)
 bots SOUL.md blake3                                       match baseline
 ```
 
-- Receipt `rcpt-1795321637-fd04ccf` bound to the verified HEAD above; content-bound `working_tree_hash` matched at verification time, `ratchet_status=PASS`, `tests_run=124`, `2026-11-22T04:27:17Z`.
+- Receipt `rcpt-1795321713-752cc75` bound to the verified HEAD above; content-bound `working_tree_hash` matched at verification time, `ratchet_status=PASS`, `tests_run=124`, `2026-11-22T04:28:33Z`.
 - Slop baseline: `duplicate_blocks=23`, `max_function_lines=98`, `max_file_lines=748`, `suppression_count=0`, `metrics_version=2`.
 - All touched `.rs` files `<= 650L` (max 650 `quota.rs`, 648 `route.rs`, 647 `hook.rs`/`util.rs`, 630 `main.rs`). Python files `<= 750L` (max 699 `reporting.py`, 685 `connectors.py`, 584 `verify_ui.py`). `CLAUDE.md` 33L. `.storage/` untracked. Zero real suppressions.
 
