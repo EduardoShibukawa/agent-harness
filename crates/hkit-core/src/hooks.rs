@@ -202,10 +202,30 @@ fn collect_protected_paths(extra: &[String]) -> Vec<String> {
     paths
 }
 
+/// Decide whether an Antigravity `Stop` hook may force the agent to continue.
+pub fn should_agy_stop_continue(
+    termination_reason: &str,
+    continuation_active: bool,
+    tree_dirty: bool,
+) -> bool {
+    termination_reason == "NO_TOOL_CALL" && !continuation_active && tree_dirty
+}
+
 fn is_read_only_tool(tool_name: &str) -> bool {
     matches!(
         tool_name.to_ascii_lowercase().as_str(),
-        "read" | "read_file" | "view" | "grep" | "glob" | "search"
+        "read"
+            | "read_file"
+            | "view"
+            | "view_file"
+            | "view_file_outline"
+            | "view_code_item"
+            | "list_dir"
+            | "find_by_name"
+            | "grep_search"
+            | "grep"
+            | "glob"
+            | "search"
     )
 }
 
