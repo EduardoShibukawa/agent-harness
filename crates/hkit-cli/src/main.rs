@@ -269,23 +269,7 @@ fn main() -> ExitCode {
             layer,
             layers,
             repo,
-        } => {
-            let code = verify::run_verify_with(
-                verify::VerifyOptions {
-                    diff,
-                    ratchet,
-                    update_ratchet,
-                    layer,
-                    layers,
-                },
-                &repo,
-            );
-            if tier3 {
-                code.max(mutation::run_tier3(&repo))
-            } else {
-                code
-            }
-        }
+        } => run_verify(diff, ratchet, update_ratchet, tier3, layer, layers, &repo),
         Commands::Intel {
             diff,
             repo,
@@ -358,6 +342,34 @@ fn main() -> ExitCode {
         Commands::Lsp { action } => run_lsp(action),
     };
     ExitCode::from(code)
+}
+
+/// Run verification and, when opted in, the Tier-3 mutation gate. Kept out of
+/// `main()` so the top-level match stays within the slop-ratchet line budget.
+fn run_verify(
+    diff: bool,
+    ratchet: bool,
+    update_ratchet: bool,
+    tier3: bool,
+    layer: LayerArg,
+    layers: layers::LayerInputs,
+    repo: &std::path::Path,
+) -> u8 {
+    let code = verify::run_verify_with(
+        verify::VerifyOptions {
+            diff,
+            ratchet,
+            update_ratchet,
+            layer,
+            layers,
+        },
+        repo,
+    );
+    if tier3 {
+        code.max(mutation::run_tier3(repo))
+    } else {
+        code
+    }
 }
 
 /// Dispatch an `hkit lsp` subcommand. Kept out of `main()` so the top-level
