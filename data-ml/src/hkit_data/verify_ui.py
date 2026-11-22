@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import struct
-import subprocess
 import time
 import zipfile
 import zlib
@@ -22,6 +20,7 @@ from hkit_data.verify_common import (
     validate_payload,
     write_report,
 )
+from hkit_data.vision_judge import build_visual_judge_request, run_visual_judge
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PIXEL_DELTA = 8.0
@@ -420,71 +419,6 @@ def _trace_network(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[st
         if rid:
             ids.append(rid)
     return http, ids
-
-
-def build_visual_judge_request(
-    contact_sheet: str, diff_ratio: float, affected: list[str], failures: list[str]
-) -> dict[str, Any]:
-    return {
-        "schema": "visual_judge_verdict.schema.json",
-        "images": [contact_sheet] if contact_sheet else [],
-        "diff_ratio": diff_ratio,
-        "affected_selectors": affected,
-        "structure_failures": failures,
-        "prompt": "Compare before/after/diff panes; PASS only when intentional and unclipped.",
-    }
-
-
-def _resolve_vision_model(repo: Path) -> str:
-    """Ask the local CLI router for the vision-judge model (CLI boundary, never network)."""
-    try:
-        done = subprocess.run(
-            ["hkit", "route", "--pool", "vision_judge", "--repo", str(repo)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=15,
-        )
-        if done.returncode == 0:
-            return str(json.loads(done.stdout).get("primary") or "unresolved")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return "unresolved"
-
-
-def run_visual_judge(
-    request: dict[str, Any],
-    *,
-    repo: Path,
-    offline: bool,
-    affected: list[str],
-    failures: list[str],
-) -> dict[str, Any]:
-    """Deterministic, network-free L3: skip unless a model resolves and an endpoint exists."""
-    forced = (
-        offline
-        or os.environ.get("LLM_MODE") == "deterministic"
-        or not os.environ.get("HKIT_VISION_ENDPOINT")
-    )
-    model = "offline:model" if forced else _resolve_vision_model(repo)
-    ratio = float(request.get("diff_ratio") or 0.0)
-    skipped = forced or model == "unresolved"
-    feedback = (
-        f"diff_ratio={ratio:.4f}; visual judge skipped "
-        f"({'offline' if forced else 'model unresolved'}); L2 artifacts preserved"
-        if skipped
-        else "resolved model review; no HTTP call is made in-process"
-    )
-    verdict = {
-        "status": "SKIPPED_OFFLINE" if skipped else ("FAIL" if failures else "PASS"),
-        "confidence": 0.0 if skipped else 0.5,
-        "failure_modes": [f[:256] for f in failures[:10]],
-        "affected_selectors": [s[:512] for s in affected[:20]],
-        "corrective_feedback": feedback,
-        "model_used": model,
-    }
-    validate_payload("visual_judge_verdict.schema.json", verdict)
-    return verdict
 
 
 def _affected_selectors(elements: list[Any], bbox: list[int] | None) -> list[str]:
