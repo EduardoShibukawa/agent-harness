@@ -7,8 +7,8 @@ use crate::{
 };
 use hkit_core::{
     compute_canonical_receipt_hash, evaluate_pre_tool_use, evaluate_stop_gate,
-    should_agy_stop_continue, update_circuit_breaker, Decision, EvidenceReceipt, HookDecision,
-    HookState, PreToolInput,
+    should_agy_stop_continue, update_circuit_breaker, validate_struct_decision, Decision,
+    EvidenceReceipt, HookDecision, HookState, PreToolInput,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -55,17 +55,19 @@ pub(crate) fn run_hook(phase: crate::HookPhase) -> u8 {
             max_age_secs,
             host,
             require_harness_yaml,
+            validate_struct,
         } => dispatch_stop(
             &repo,
             max_age_secs,
             host,
             require_harness_yaml,
+            validate_struct.as_deref(),
             payload.as_ref(),
         ),
     }
 }
 
-const AGY_FINGERPRINTS: &[&str] = &[
+const AGY_KEYS: &[&str] = &[
     "hookEventName",
     "toolCall",
     "terminationReason",
@@ -74,13 +76,10 @@ const AGY_FINGERPRINTS: &[&str] = &[
 
 /// Resolve the host from the explicit flag or Antigravity payload fingerprints.
 fn is_antigravity(host: HookHost, payload: Option<&Value>) -> bool {
-    let fingerprints = AGY_FINGERPRINTS;
     match host {
         HookHost::Antigravity => true,
         HookHost::Standard => false,
-        HookHost::Auto => {
-            payload.is_some_and(|val| fingerprints.iter().any(|key| val.get(key).is_some()))
-        }
+        HookHost::Auto => payload.is_some_and(|val| AGY_KEYS.iter().any(|k| val.get(k).is_some())),
     }
 }
 
@@ -119,19 +118,25 @@ fn resolve_repo_root(repo: &Path, payload: Option<&Value>) -> PathBuf {
     start
 }
 
+fn deny_reason(d: &HookDecision) -> String {
+    let hint = d.remediation.as_deref().unwrap_or("resolve gate failure");
+    format!("[hkit {}] {} | Hint: {}", d.rule_id, d.reason, hint)
+}
+
+fn bad_input(err: String) -> HookDecision {
+    HookDecision::deny(
+        "HG-HOOK-BAD-INPUT",
+        err,
+        "Provide valid JSON or --cmd/--tool flags.",
+    )
+}
+
 fn emit_standard(decision: &HookDecision) -> u8 {
     if let Ok(json) = serde_json::to_string(decision) {
         println!("{json}");
     }
     if decision.decision == Decision::Deny {
-        let hint = decision
-            .remediation
-            .as_deref()
-            .unwrap_or("resolve gate failure");
-        eprintln!(
-            "[hkit {}] {} | Hint: {}",
-            decision.rule_id, decision.reason, hint
-        );
+        eprintln!("{}", deny_reason(decision));
         return 2;
     }
     0
@@ -180,11 +185,7 @@ pub(crate) fn dispatch_pre(
     } else {
         match parse_pre_tool_input(cmd, tool, path.clone(), payload) {
             Ok(input) => evaluate_pre(input, &root),
-            Err(err) => HookDecision::deny(
-                "HG-HOOK-BAD-INPUT",
-                err,
-                "Provide valid JSON or --cmd/--tool flags.",
-            ),
+            Err(err) => bad_input(err),
         }
     };
     let touched = path.clone().or_else(|| extract_touched_path(payload));
@@ -224,6 +225,7 @@ pub(crate) fn dispatch_stop(
     max_age_secs: u64,
     host: HookHost,
     require_harness_yaml: bool,
+    validate_struct: Option<&Path>,
     payload: Option<&Value>,
 ) -> u8 {
     let agy = is_antigravity(host, payload);
@@ -236,6 +238,22 @@ pub(crate) fn dispatch_stop(
         false,
     ) {
         return code;
+    }
+    // Optional structural gate: fail closed on an unknown-field/invalid-status payload.
+    if let Some(candidate) = validate_struct {
+        let path = root.join(candidate); // Path::join replaces base for absolute candidates.
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let decision = match fs::read_to_string(&path) {
+            Ok(raw) => validate_struct_decision(name, &raw),
+            Err(e) => HookDecision::deny(
+                "HG-STOP-INVALID-STRUCT",
+                format!("cannot read '{}': {e}", path.display()),
+                "Provide a readable JSON file at --validate-struct.",
+            ),
+        };
+        if decision.decision == Decision::Deny {
+            return emit_standard(&decision);
+        }
     }
     if agy {
         let decision = agy_stop_decision(&root, payload, max_age_secs);
@@ -271,11 +289,7 @@ pub(crate) fn run_hook_pre(
     let repo_abs = canonical_repo(repo);
     match parse_pre_tool_input(cmd, tool, path, None) {
         Ok(input) => evaluate_pre(input, &repo_abs),
-        Err(err) => HookDecision::deny(
-            "HG-HOOK-BAD-INPUT",
-            err,
-            "Provide valid JSON or --cmd/--tool flags.",
-        ),
+        Err(err) => bad_input(err),
     }
 }
 
@@ -310,11 +324,7 @@ fn read_stdin_if_piped() -> Result<Option<String>, String> {
     stdin
         .read_to_string(&mut buf)
         .map_err(|e| format!("failed to read stdin: {e}"))?;
-    if buf.trim().is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(buf))
-    }
+    Ok((!buf.trim().is_empty()).then_some(buf))
 }
 
 /// Parse a PreToolUse payload from flags or the single piped JSON document.
@@ -382,15 +392,7 @@ fn agy_json(decision: &HookDecision, deny: &str) -> Value {
     if decision.decision == Decision::Allow {
         return agy_allow_json(&decision.reason);
     }
-    let hint = decision
-        .remediation
-        .as_deref()
-        .unwrap_or("resolve gate failure");
-    let reason = format!(
-        "[hkit {}] {} | Hint: {}",
-        decision.rule_id, decision.reason, hint
-    );
-    json!({"decision": deny, "reason": reason})
+    json!({"decision": deny, "reason": deny_reason(decision)})
 }
 
 fn load_hook_state(state_path: &Path) -> Result<HookState, String> {
@@ -497,25 +499,24 @@ fn extract_post_failure_sig(val: &Value) -> Option<String> {
     })
 }
 
-fn tampered_receipt(reason: String) -> HookDecision {
-    HookDecision::deny(
-        "HG-STOP-TAMPERED-RECEIPT",
-        reason,
-        "Re-run `hkit verify` to regenerate a valid receipt.",
-    )
-}
-
 /// Stop hook: verify receipt integrity before delegating to the stop gate.
 pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
+    let tampered = |reason: String| {
+        HookDecision::deny(
+            "HG-STOP-TAMPERED-RECEIPT",
+            reason,
+            "Re-run `hkit verify` to regenerate a valid receipt.",
+        )
+    };
     let tree_hash = compute_working_tree_hash(repo);
     let receipt_path = repo.join(".storage/receipts/latest.json");
     let receipt: Option<EvidenceReceipt> = if receipt_path.exists() {
         match fs::read_to_string(&receipt_path) {
             Ok(raw) => match serde_json::from_str::<EvidenceReceipt>(&raw) {
                 Ok(r) => Some(r),
-                Err(e) => return tampered_receipt(format!("latest.json failed JSON parse: {e}")),
+                Err(e) => return tampered(format!("latest.json failed JSON parse: {e}")),
             },
-            Err(e) => return tampered_receipt(format!("latest.json unreadable: {e}")),
+            Err(e) => return tampered(format!("latest.json unreadable: {e}")),
         }
     } else {
         None
@@ -523,7 +524,7 @@ pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
     if let Some(r) = receipt.as_ref() {
         let expected = compute_canonical_receipt_hash(r);
         if r.receipt_hash != expected {
-            return tampered_receipt(format!(
+            return tampered(format!(
                 "receipt hash mismatch: stored '{}' != computed '{expected}'",
                 r.receipt_hash
             ));
@@ -546,12 +547,10 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
     untracked_paths.sort_unstable();
     untracked_paths.dedup();
     let mut hasher = blake3::Hasher::new();
-    hasher.update(sha.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(status.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(diff.as_bytes());
-    hasher.update(b"\0");
+    for part in [&sha, &status, &diff] {
+        hasher.update(part.as_bytes());
+        hasher.update(b"\0");
+    }
     for rel in untracked_paths {
         hasher.update(rel.as_bytes());
         hasher.update(b"\0");
