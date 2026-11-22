@@ -438,7 +438,28 @@ fn run_hook_post(
     };
     let decision = update_circuit_breaker(&mut state, resolved_sig.as_deref());
     write_hook_state(&state_path, &state);
+    if resolved_sig.is_none() {
+        crate::intel::refresh_jit_delta(repo, extract_touched_path(payload).as_deref());
+    }
     decision
+}
+
+const TOUCHED_PATH_KEYS: &[&str] = &["Path", "TargetFile", "file_path", "path"];
+
+/// Extract an optional touched file path from a PostToolUse payload.
+fn extract_touched_path(payload: Option<&Value>) -> Option<String> {
+    let val = payload?;
+    let args = val
+        .get("toolCall")
+        .and_then(|c| c.get("args"))
+        .or_else(|| val.get("tool_input"))
+        .or_else(|| val.get("input"))
+        .unwrap_or(val);
+    TOUCHED_PATH_KEYS
+        .iter()
+        .find_map(|key| args.get(*key).and_then(Value::as_str))
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
 }
 
 /// Extract an optional failure signature from a PostToolUse payload.

@@ -1,0 +1,480 @@
+//! `hkit intel`: on-demand LSP probe, static symbols, co-change hotspots, JIT delta.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::{
+    canonical_repo, collect_changed_paths, collect_repo_source_files, enhanced_path, run_cmd_in,
+};
+use hkit_core::{
+    build_lsp_did_open_notification, build_lsp_document_symbol_request,
+    build_lsp_initialize_request, decode_lsp_frames, encode_lsp_frame, extract_public_symbols,
+    format_jit_context, parse_lsp_document_symbols, CoChangeHotspot, JitContextBundle,
+    LspDiagnostic, SymbolSignature, MAX_FAIL_OUTPUT_BYTES,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const LSP_TIMEOUT_MS: u64 = 2500;
+const MAX_LSP_FILES: usize = 3;
+const MAX_CO_CHANGE: usize = 8;
+const MAX_DIAGNOSTICS: usize = 12;
+const MAX_RUFF_FILES: usize = 20;
+
+fn rel_path(repo: &Path, path: &Path) -> String {
+    path.strip_prefix(repo)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .to_string()
+}
+
+fn has_ext(path: &Path, ext: &str) -> bool {
+    path.extension().and_then(|e| e.to_str()) == Some(ext)
+}
+
+fn uri_for(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
+/// Resolve the file scope: explicit `--file`, git diff (`--diff`), or whole repo.
+fn target_paths(repo: &Path, diff_only: bool, single_file: Option<&Path>) -> Option<Vec<PathBuf>> {
+    if let Some(rel) = single_file {
+        let joined = if rel.is_absolute() {
+            rel.to_path_buf()
+        } else {
+            repo.join(rel)
+        };
+        if !joined.exists() {
+            eprintln!("file not found: {}", joined.display());
+            return None;
+        }
+        return Some(vec![joined]);
+    }
+    if diff_only {
+        let mut changed = collect_changed_paths(repo);
+        if changed.is_empty() {
+            let (_, last) = run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD~1..HEAD"]);
+            changed.extend(
+                last.lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            );
+        }
+        return Some(
+            changed
+                .into_iter()
+                .map(|rel| repo.join(rel))
+                .filter(|p| p.exists() && p.is_file())
+                .collect(),
+        );
+    }
+    Some(collect_repo_source_files(repo))
+}
+
+fn static_symbols(repo: &Path, targets: &[PathBuf]) -> Vec<SymbolSignature> {
+    let mut out = Vec::new();
+    for path in targets {
+        let Ok(src) = fs::read_to_string(path) else {
+            continue;
+        };
+        out.extend(extract_public_symbols(&rel_path(repo, path), &src));
+    }
+    out
+}
+
+fn push_line(output: &mut String, line: String) {
+    if output.len() + line.len() + 1 > MAX_FAIL_OUTPUT_BYTES {
+        return;
+    }
+    if !output.is_empty() {
+        output.push('\n');
+    }
+    output.push_str(&line);
+}
+
+fn persist_bundle(repo: &Path, bundle: &JitContextBundle) {
+    let path = repo.join(".storage/jit_context.json");
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(bundle) {
+        let _ = fs::write(&path, json);
+    }
+}
+
+fn load_previous_bundle(repo: &Path) -> Option<JitContextBundle> {
+    let raw = fs::read_to_string(repo.join(".storage/jit_context.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Run `hkit intel`. Returns the process exit code (1 on missing `--file` target).
+pub(crate) fn run_intel(
+    diff_only: bool,
+    repo: &Path,
+    single_file: Option<&Path>,
+    use_lsp: bool,
+    jit: bool,
+) -> u8 {
+    let repo_abs = canonical_repo(repo);
+    let Some(targets) = target_paths(&repo_abs, diff_only, single_file) else {
+        return 1;
+    };
+    let changed_files: Vec<String> = targets.iter().map(|p| rel_path(&repo_abs, p)).collect();
+    let rust_files: Vec<PathBuf> = targets
+        .iter()
+        .filter(|p| has_ext(p, "rs"))
+        .cloned()
+        .collect();
+    let py_files: Vec<PathBuf> = targets
+        .iter()
+        .filter(|p| has_ext(p, "py"))
+        .cloned()
+        .collect();
+    let probed = if use_lsp && !rust_files.is_empty() {
+        probe_rust_analyzer(&repo_abs, &rust_files)
+    } else {
+        None
+    };
+    let (symbols, lsp_backend) = match probed.filter(|s| !s.is_empty()) {
+        Some(lsp_symbols) => (lsp_symbols, "rust-analyzer".to_string()),
+        None => (
+            static_symbols(&repo_abs, &targets),
+            "fallback:static".to_string(),
+        ),
+    };
+    let diagnostics = if (use_lsp || jit) && !py_files.is_empty() {
+        python_diagnostics(&repo_abs, &py_files)
+    } else {
+        Vec::new()
+    };
+    let co_change_hotspots = load_co_change_hotspots(&repo_abs, &changed_files);
+    let bundle = JitContextBundle {
+        changed_files,
+        symbols,
+        diagnostics,
+        co_change_hotspots,
+        lsp_backend,
+    };
+    if jit {
+        persist_bundle(&repo_abs, &bundle);
+        println!("{}", format_jit_context(&bundle, MAX_FAIL_OUTPUT_BYTES));
+        return 0;
+    }
+    let mut output = String::new();
+    for sym in &bundle.symbols {
+        push_line(
+            &mut output,
+            format!("{}:{} [{}] {}", sym.path, sym.line, sym.kind, sym.signature),
+        );
+    }
+    if use_lsp {
+        for diag in &bundle.diagnostics {
+            push_line(
+                &mut output,
+                format!(
+                    "{}:{} [{}] {}",
+                    diag.path, diag.line, diag.severity, diag.message
+                ),
+            );
+        }
+    }
+    if output.is_empty() {
+        println!("(no public symbols in target scope)");
+    } else {
+        println!("{output}");
+    }
+    0
+}
+
+/// Refresh `.storage/jit_context.json` quickly from static extraction plus the
+/// previously cached co-change hotspots (no heavy subprocess spawn, no LSP).
+pub(crate) fn refresh_jit_delta(repo: &Path, touched_path: Option<&str>) {
+    let repo_abs = canonical_repo(repo);
+    let previous = load_previous_bundle(&repo_abs);
+    let changed_files = match touched_path {
+        Some(path) => vec![path.to_string()],
+        None => previous
+            .as_ref()
+            .map(|b| b.changed_files.clone())
+            .unwrap_or_default(),
+    };
+    let targets: Vec<PathBuf> = changed_files
+        .iter()
+        .map(|rel| {
+            let candidate = Path::new(rel);
+            if candidate.is_absolute() {
+                candidate.to_path_buf()
+            } else {
+                repo_abs.join(candidate)
+            }
+        })
+        .filter(|p| p.is_file())
+        .collect();
+    let bundle = JitContextBundle {
+        changed_files,
+        symbols: static_symbols(&repo_abs, &targets),
+        diagnostics: Vec::new(),
+        co_change_hotspots: previous.map(|b| b.co_change_hotspots).unwrap_or_default(),
+        lsp_backend: "fallback:static".to_string(),
+    };
+    persist_bundle(&repo_abs, &bundle);
+}
+
+/// Best-effort on-demand `rust-analyzer` probe with a hard bounded timeout.
+/// Runs a minimal initialize -> didOpen -> documentSymbol -> shutdown handshake.
+fn probe_rust_analyzer(repo: &Path, rust_files: &[PathBuf]) -> Option<Vec<SymbolSignature>> {
+    let mut child = Command::new("rust-analyzer")
+        .current_dir(repo)
+        .env("PATH", enhanced_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(chunk[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_millis(LSP_TIMEOUT_MS);
+    let mut buffer = Vec::new();
+    let initialized = encode_lsp_frame(&build_lsp_initialize_request(1, &uri_for(repo)));
+    let mut session = Vec::new();
+    let mut targets: Vec<(u64, String)> = Vec::new();
+    for (idx, path) in rust_files.iter().take(MAX_LSP_FILES).enumerate() {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        let uri = uri_for(path);
+        let id = 100 + idx as u64;
+        session.extend(encode_lsp_frame(&build_lsp_did_open_notification(
+            &uri, "rust", &text,
+        )));
+        session.extend(encode_lsp_frame(&build_lsp_document_symbol_request(
+            id, &uri,
+        )));
+        targets.push((id, rel_path(repo, path)));
+    }
+    let ids: Vec<u64> = targets.iter().map(|(id, _)| *id).collect();
+    let ready_ok = stdin
+        .write_all(&initialized)
+        .and_then(|_| stdin.flush())
+        .is_ok()
+        && collect_frames(&rx, &mut buffer, deadline, |frames| has_id(frames, 1))
+            .iter()
+            .any(|frame| frame.get("id").and_then(Value::as_u64) == Some(1));
+    let mut symbols = Vec::new();
+    if ready_ok {
+        let mut payload =
+            encode_lsp_frame(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+        payload.extend_from_slice(&session);
+        if stdin
+            .write_all(&payload)
+            .and_then(|_| stdin.flush())
+            .is_ok()
+        {
+            let frames = collect_frames(&rx, &mut buffer, deadline, |frames| {
+                ids.iter().all(|id| has_id(frames, *id))
+            });
+            for frame in frames {
+                let Some(id) = frame.get("id").and_then(Value::as_u64) else {
+                    continue;
+                };
+                if let Some((_, rel)) = targets.iter().find(|(target_id, _)| *target_id == id) {
+                    symbols.extend(parse_lsp_document_symbols(rel, &frame));
+                }
+            }
+        }
+    }
+    let mut shutdown =
+        encode_lsp_frame(&json!({"jsonrpc": "2.0", "id": 999, "method": "shutdown"}));
+    shutdown.extend(encode_lsp_frame(
+        &json!({"jsonrpc": "2.0", "method": "exit"}),
+    ));
+    let _ = stdin.write_all(&shutdown);
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    symbols.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+    Some(symbols)
+}
+
+fn has_id(frames: &[Value], id: u64) -> bool {
+    frames
+        .iter()
+        .any(|frame| frame.get("id").and_then(Value::as_u64) == Some(id))
+}
+
+fn collect_frames(
+    rx: &mpsc::Receiver<Vec<u8>>,
+    buffer: &mut Vec<u8>,
+    deadline: Instant,
+    done: impl Fn(&[Value]) -> bool,
+) -> Vec<Value> {
+    loop {
+        let frames = decode_lsp_frames(buffer);
+        if done(&frames) {
+            return frames;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return frames;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(chunk) => buffer.extend_from_slice(&chunk),
+            Err(_) => return decode_lsp_frames(buffer),
+        }
+    }
+}
+
+/// Best-effort `ruff check --output-format json` diagnostics; never fails intel.
+fn python_diagnostics(repo: &Path, py_files: &[PathBuf]) -> Vec<LspDiagnostic> {
+    let work_dir = if repo.join("data-ml/pyproject.toml").exists() {
+        repo.join("data-ml")
+    } else {
+        repo.to_path_buf()
+    };
+    let base = [
+        "run",
+        "ruff",
+        "check",
+        "--output-format",
+        "json",
+        "--no-cache",
+    ];
+    let mut args: Vec<String> = base.iter().map(|s| s.to_string()).collect();
+    args.extend(
+        py_files
+            .iter()
+            .take(MAX_RUFF_FILES)
+            .map(|p| rel_path(&work_dir, p)),
+    );
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (_, out) = run_cmd_in(&work_dir, "uv", &refs);
+    let Some(Value::Array(entries)) = out
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .take(MAX_DIAGNOSTICS)
+        .filter_map(|entry| {
+            let filename = entry.get("filename").and_then(Value::as_str)?;
+            let line = entry
+                .get("location")
+                .and_then(|l| l.get("row"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let code = entry.get("code").and_then(Value::as_str).unwrap_or("ruff");
+            let message = entry
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("ruff finding");
+            Some(LspDiagnostic {
+                path: rel_path(repo, Path::new(filename)),
+                line: u32::try_from(line).unwrap_or(u32::MAX).max(1),
+                severity: "warning".to_string(),
+                message: format!("{code}: {message}"),
+                source: "ruff".to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Query the gold co-change pairs parquet (bounded `LIMIT 8`) when present.
+fn load_co_change_hotspots(repo: &Path, changed_files: &[String]) -> Vec<CoChangeHotspot> {
+    let parquet = repo.join(".storage/medallion/gold/co_change_pairs.parquet");
+    if changed_files.is_empty() || !parquet.exists() {
+        return Vec::new();
+    }
+    let work_dir = if repo.join("data-ml/pyproject.toml").exists() {
+        repo.join("data-ml")
+    } else {
+        repo.to_path_buf()
+    };
+    let literal = parquet
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'");
+    let files = serde_json::to_string(changed_files).unwrap_or_else(|_| "[]".to_string());
+    let script = format!(
+        "import json, duckdb; files=json.loads(r'''{files}'''); lit=','.join(\"'\"+f.replace(\"'\",\"''\")+\"'\" for f in files); c=duckdb.connect(); rows=c.execute(\"SELECT file_a, file_b, co_change_count FROM read_parquet('{literal}') WHERE file_a IN (\"+lit+\") OR file_b IN (\"+lit+\") ORDER BY co_change_count DESC, file_a ASC, file_b ASC LIMIT {MAX_CO_CHANGE}\").fetchall(); print(json.dumps([[str(a), str(b), int(n)] for a, b, n in rows]))"
+    );
+    let (ok, out) = run_cmd_in(&work_dir, "uv", &["run", "python", "-c", &script]);
+    if !ok {
+        return Vec::new();
+    }
+    let Some(Value::Array(rows)) = out
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let file = row.get(0).and_then(Value::as_str)?;
+            let partner = row.get(1).and_then(Value::as_str)?;
+            Some(CoChangeHotspot {
+                file: file.to_string(),
+                partner: partner.to_string(),
+                count: row.get(2).and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_run_intel_jit_writes_bundle_and_bounds_output() {
+        let dir = std::env::temp_dir().join(format!("hkit-intel-jit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn run(a: u32) -> bool {\n    true\n}\n",
+        );
+
+        let code = run_intel(true, &dir, Some(Path::new("src/lib.rs")), false, true);
+        assert_eq!(code, 0, "jit run on a temp repo must succeed");
+        let raw = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+        let bundle: JitContextBundle = serde_json::from_str(&raw).unwrap_or_default();
+        assert_eq!(bundle.lsp_backend, "fallback:static");
+        assert!(bundle
+            .changed_files
+            .iter()
+            .any(|f| f.ends_with("src/lib.rs")));
+        assert!(bundle
+            .symbols
+            .iter()
+            .any(|s| s.signature.contains("pub fn run")));
+        let rendered = format_jit_context(&bundle, MAX_FAIL_OUTPUT_BYTES);
+        assert!(rendered.len() <= MAX_FAIL_OUTPUT_BYTES);
+
+        refresh_jit_delta(&dir, Some("src/lib.rs"));
+        let refreshed =
+            fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+        assert!(refreshed.contains("pub fn run"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
