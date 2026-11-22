@@ -200,3 +200,59 @@ def test_project_isolated_idempotency(tmp_path: Path) -> None:
     assert first == second, "project-isolated rerun must be byte-stable"
     # co_change_pairs is legitimately empty (fixture has no git history).
     assert all(count > 0 for count, _ in first[:3]), "expected non-empty core tables"
+
+
+def test_bot_pi_session_bypasses_project_filter(tmp_path: Path) -> None:
+    """Bot-telemetry Pi sessions ingest under a non-matching project filter."""
+    pi_dir = tmp_path / "pi"
+    pi_dir.mkdir()
+
+    def _write(name: str, sid: str, prompt: str) -> None:
+        rows = [
+            {
+                "type": "session",
+                "id": sid,
+                "timestamp": "2026-11-22T10:00:00Z",
+                "cwd": "/work/proj-alti",
+            },
+            {"type": "message", "message": {"role": "user", "content": prompt}},
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "content": "failed",
+                    "stopReason": "error",
+                    "errorMessage": "boom",
+                },
+            },
+        ]
+        (pi_dir / f"{name}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+        )
+
+    _write("bot", "bot-session", "Review /.orca/bots/oracle/SOUL.md please")
+    _write("plain", "plain-session", "Just ordinary work on the widget")
+
+    cfg = BronzeConfig(
+        **{
+            **_setup_canary_bronze(tmp_path).__dict__,
+            "project_name": "agent-harness",
+            "pi_sessions_dir": pi_dir,
+            "project_filter": "zzz-no-match",
+        }
+    )
+    run_medallion(cfg)
+    root = cfg.output_dir / "projects" / "agent-harness"
+    conn = duckdb.connect()
+    try:
+        ids = {
+            r[0]
+            for r in conn.execute(
+                "SELECT record_id FROM read_parquet('"
+                f"{(root / 'gold/session_signals.parquet').as_posix()}')"
+            ).fetchall()
+        }
+    finally:
+        conn.close()
+    assert "pi:bot-session" in ids, "bot session must bypass the non-matching project filter"
+    assert "pi:plain-session" not in ids, "unrelated session must be skipped by the filter"
