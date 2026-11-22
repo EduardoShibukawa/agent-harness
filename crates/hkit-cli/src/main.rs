@@ -208,6 +208,8 @@ pub(crate) enum HookPhase {
         host: HookHost,
         #[arg(long)]
         require_harness_yaml: bool,
+        #[arg(long)]
+        validate_struct: Option<PathBuf>,
     },
 }
 

@@ -532,7 +532,7 @@ mod tests {
             0
         );
         assert_eq!(
-            hook::dispatch_stop(repo, 3600, host, true, Some(&payload)),
+            hook::dispatch_stop(repo, 3600, host, true, None, Some(&payload)),
             0
         );
         assert!(!dir.join(".storage/hook_state.json").exists());
