@@ -6,7 +6,7 @@
 2. **Functional Core, Imperative Shell (Sans-IO):** Deterministic policy, scoring, routing, LSP framing, ratchet, layer checks, and code-intel live in pure functions; I/O, CLI invocation, and DuckDB/Parquet stores live at thin boundaries.
 3. **Evidence-Driven Evolution:** Features enter only after real pain is measured in our own dogfooding (`agent-harness`) and benchmark corpus (`alti`).
 
-## 2. Current Physical Map (`Wave 5 — Auto-Dogfooding, V1-A LSP/JIT, PAYG-Guarded Router & Multi-Project Medallion`)
+## 2. Current Physical Map (`Wave 6 — Multi-Layer Verifiers: ETL/UI/API + Visual Judge`)
 
 ```text
 ~/orca/agent-harness/
@@ -30,7 +30,8 @@
 │       ├── config.rs         # `harness.yaml` loader, `init`, `attach`/`detach`, global `install-user`/`uninstall-user`, `doctor`
 │       ├── hook.rs           # Standard + AGY `--host` hook runner, `--require-harness-yaml`, deny tracking, `blake3` tree hash
 │       ├── intel.rs          # On-demand bounded `rust-analyzer` probe + static fallback, `ruff` diagnostics, JIT delta
-│       ├── verify.rs         # `harness.yaml` + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet, layers
+│       ├── verify.rs         # `harness.yaml` + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
+│       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
 │       └── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
 ├── packs/                    # Declarative Language Packs (<= 25 lines: `rust.json`, `python.json`, `typescript.json`)
 ├── adapters/                 # Thin host shims (<= 50 LOC each; installed via `hkit attach` or `hkit install-user`)
@@ -46,20 +47,27 @@
 │   ├── evidence_receipt.schema.json
 │   ├── mining_candidate.schema.json
 │   ├── task_report.schema.json
-│   └── epic_report.schema.json
+│   ├── epic_report.schema.json
+│   ├── verify_report.schema.json          # `verify/2` unified layer report
+│   └── visual_judge_verdict.schema.json   # L3 PASS|FAIL|SKIPPED_OFFLINE verdict
 ├── templates/                # Worker brief (10-line Design Gate) & Validator rubric
 ├── data-ml/                  # Multi-project Python + uv + DuckDB Medallion & deterministic verifiers
 │   ├── pyproject.toml
 │   ├── src/hkit_data/        # Deep Python modules (150..=750L each formatted)
 │   │   ├── connectors.py     # Parameterized Bronze RO connectors (OpenCode, Claude, AGY, Pi, `hkit` receipts/history/hook_state)
 │   │   ├── medallion.py      # Redaction, schemas, Bronze RO -> Silver -> Gold + manifest.json orchestration
-│   │   └── reporting.py      # Citation validation, shard export, Laya calibration, EpicReport scoring, CLI (`--repo-dir`)
+│   │   ├── reporting.py      # Citation validation, shard export, Laya calibration, EpicReport scoring, CLI (`--repo-dir`)
+│   │   ├── verify_common.py  # `verify/2` report build/validate/persist + scalar metric flattening
+│   │   ├── verify_etl.py     # DuckDB schema/checksum/PK/anti-join/NULL diff, APFS sandbox, conservation, idempotency
+│   │   ├── verify_ui.py      # Playwright trace.zip extractor, L0/L1 invariants, stdlib PNG L2 diff, L3 offline judge
+│   │   └── verify_api.py     # OpenAPI breaking diff + OTel span secret/N+1/p95 budgets
 │   └── tests/
-│       └── test_medallion.py # High-risk invariant tests (<= 750L formatted)
-└── .storage/                 # Gitignored derived artifacts (`receipts/latest.json` + `history.jsonl`, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `manifest.json`, Parquet, reports)
+│       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
+│       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
+└── .storage/                 # Gitignored derived artifacts (`receipts/`, `verify/runs/`, `verify-etl/`, `verify-ui/`, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `manifest.json`, Parquet, reports)
 ```
 
-## 3. Dependency DAG (`Wave 5`)
+## 3. Dependency DAG (`Wave 6`)
 
 ```mermaid
 flowchart TD
@@ -75,6 +83,8 @@ flowchart TD
     CLI --> Storage[".storage/receipts/ (latest+history), jit_context.json, hook_state.json, quota_cache.json, reports"]
     DataML --> Gold["Gold Parquet + manifest.json + laya_weights.json"]
     Gold --> CLI
+    VerifyCLI["hkit-verify-etl / -ui / -api (`verify/2`)"] --> Runs[".storage/verify/runs/<run_id>.json"]
+    CLI --> VerifyCLI
 ```
 
 ## 4. Boundary Rules

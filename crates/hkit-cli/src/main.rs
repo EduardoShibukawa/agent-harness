@@ -3,6 +3,7 @@
 mod config;
 mod hook;
 mod intel;
+mod layers;
 mod route;
 mod verify;
 
@@ -40,6 +41,8 @@ enum Commands {
         update_ratchet: bool,
         #[arg(long, value_enum, default_value_t = LayerArg::All)]
         layer: LayerArg,
+        #[command(flatten)]
+        layers: layers::LayerInputs,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
@@ -205,8 +208,18 @@ fn main() -> ExitCode {
             ratchet,
             update_ratchet,
             layer,
+            layers,
             repo,
-        } => verify::run_verify(diff, ratchet, update_ratchet, layer, &repo),
+        } => verify::run_verify_with(
+            verify::VerifyOptions {
+                diff,
+                ratchet,
+                update_ratchet,
+                layer,
+                layers,
+            },
+            &repo,
+        ),
         Commands::Intel {
             diff,
             repo,
@@ -392,6 +405,16 @@ mod tests {
         dir
     }
 
+    fn verify_options(layer: LayerArg) -> verify::VerifyOptions {
+        verify::VerifyOptions {
+            diff: false,
+            ratchet: false,
+            update_ratchet: false,
+            layer,
+            layers: crate::layers::LayerInputs::default(),
+        }
+    }
+
     fn valid_ts_pack() -> LanguagePack {
         LanguagePack {
             language: "typescript".to_string(),
@@ -490,7 +513,8 @@ mod tests {
     #[test]
     fn test_etl_layer_requires_manifest() {
         let dir = temp_dir("etl-layer");
-        let (ok, log) = verify::check_layers(&dir, LayerArg::Etl);
+        let (ok, log) =
+            verify::check_layers(&dir, LayerArg::Etl, &crate::layers::LayerInputs::default());
         assert!(!ok, "ETL layer must fail closed without a manifest");
         assert!(
             log.contains("HG-LAYER-ETL-MANIFEST"),
@@ -522,7 +546,7 @@ mod tests {
             serde_json::to_string_pretty(&state).unwrap_or_default(),
         );
 
-        let code = verify::run_verify(false, false, false, LayerArg::All, &dir);
+        let code = verify::run_verify_with(verify_options(LayerArg::All), &dir);
         assert_eq!(code, 0, "verify on a valid TypeScript fixture must pass");
 
         let raw_receipt =
@@ -573,7 +597,7 @@ mod tests {
             "version: 1\nproject_name: history\nverify_commands:\n  python:\n    - echo 1 passed format\n",
         );
         for expected in [1, 2] {
-            let code = verify::run_verify(false, false, false, LayerArg::Ui, &dir);
+            let code = verify::run_verify_with(verify_options(LayerArg::Ui), &dir);
             assert_eq!(code, 0, "python fixture verify must pass");
             let history =
                 fs::read_to_string(dir.join(".storage/receipts/history.jsonl")).unwrap_or_default();

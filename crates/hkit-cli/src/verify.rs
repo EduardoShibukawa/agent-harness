@@ -2,20 +2,30 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::hook::compute_working_tree_hash;
+pub(crate) use crate::layers::{check_layers, find_manifest_dir, LayerInputs};
 use crate::{
     canonical_repo, collect_changed_paths, collect_repo_source_files, format_utc_iso, git_head_sha,
     now_epoch_secs, run_cmd_in, LayerArg,
 };
 use hkit_core::{
-    compute_canonical_receipt_hash, evaluate_etl_layer, evaluate_slop_ratchet_with_budget,
-    evaluate_ui_api_surface, format_verify_output, validate_language_pack, Decision,
-    EtlLayerMetrics, EvidenceReceipt, HookState, LanguagePack, SlopBudget, SlopMetrics,
+    compute_canonical_receipt_hash, evaluate_slop_ratchet_with_budget, format_verify_output,
+    validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack, SlopBudget,
+    SlopMetrics,
 };
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// All `hkit verify` inputs, threaded as one value to keep the signature compact.
+#[derive(Clone)]
+pub(crate) struct VerifyOptions {
+    pub diff: bool,
+    pub ratchet: bool,
+    pub update_ratchet: bool,
+    pub layer: LayerArg,
+    pub layers: LayerInputs,
+}
 
 /// A loaded and validated language pack keyed by its `language` field.
 #[derive(Debug, Clone)]
@@ -84,40 +94,6 @@ pub(crate) fn load_active_packs(repo: &Path) -> Result<Vec<ActivePack>, Vec<Stri
         return Err(invalid);
     }
     Ok(packs)
-}
-
-/// Directories never scanned for manifests or source files.
-const SKIP_DIRS: &[&str] = &[
-    ".git",
-    "target",
-    ".storage",
-    ".venv",
-    "node_modules",
-    "__pycache__",
-    ".claude",
-    ".opencode",
-    ".pi",
-];
-
-/// Shared fail-closed ETL manifest diagnostic.
-const HG_ETL_MISSING: &str = "\n[HG-LAYER-ETL-MANIFEST] manifest.json missing or unreadable\n";
-
-/// Locate a manifest at the repo root or in a 1-level subdirectory, preferring `data-ml`.
-fn find_manifest_dir(repo: &Path, manifest: &str) -> Option<PathBuf> {
-    if repo.join("data-ml").join(manifest).exists() {
-        return Some(repo.join("data-ml"));
-    }
-    if repo.join(manifest).exists() {
-        return Some(repo.to_path_buf());
-    }
-    let mut dirs: Vec<PathBuf> = fs::read_dir(repo)
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    dirs.sort();
-    dirs.into_iter().find(|dir| {
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        dir.is_dir() && !SKIP_DIRS.contains(&name) && dir.join(manifest).exists()
-    })
 }
 
 /// Detect stacks from manifest files present at the root or one level down.
@@ -217,14 +193,6 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     }
 }
 
-/// Cheap prefilter so only secret-bearing source literals reach surface checks.
-fn has_secret_marker(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    ["sk-", "ghp_", "bearer ", "token="]
-        .iter()
-        .any(|marker| lower.contains(marker))
-}
-
 fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
     // Python: skip quoted-string false positives and require a comment marker.
     if ext == "py" && (t.contains("\"# ") || t.contains("'# ")) {
@@ -237,113 +205,6 @@ fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
             t.starts_with(m)
         }
     }) || (ext == "rs" && (t.starts_with("#[allow(") || t.starts_with("#![allow(")))
-}
-
-/// Check ETL + UI/API layers; fails closed on missing/inconsistent ETL artifacts.
-pub(crate) fn check_layers(repo: &Path, layer: LayerArg) -> (bool, String) {
-    let mut ok = true;
-    let mut logs = String::new();
-    if matches!(layer, LayerArg::All | LayerArg::Etl) {
-        let manifest_p = repo.join(".storage/medallion/manifest.json");
-        let silver_p = repo.join(".storage/medallion/silver/records.parquet");
-        let quar_p = repo.join(".storage/medallion/silver/quarantine.parquet");
-        let etl_present = manifest_p.exists() || silver_p.exists() || quar_p.exists();
-        if etl_present || layer == LayerArg::Etl {
-            let manifest = fs::read_to_string(&manifest_p)
-                .ok()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
-            let Some(manifest) = manifest else {
-                return (false, HG_ETL_MISSING.to_string());
-            };
-            let bronze = manifest.get("bronze_ingested").and_then(Value::as_u64);
-            let Some(bronze_ingested) = bronze.filter(|_| silver_p.exists() && quar_p.exists())
-            else {
-                return (false, HG_ETL_MISSING.to_string());
-            };
-            let py_dir =
-                find_manifest_dir(repo, "pyproject.toml").unwrap_or_else(|| repo.to_path_buf());
-            let silver_lit = silver_p
-                .to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('\'', "\\'");
-            let quar_lit = quar_p
-                .to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('\'', "\\'");
-            let script = format!(
-                "import json, duckdb; from hkit_data.medallion import _contains_unredacted_secret; c=duckdb.connect(); s=c.execute(\"SELECT COUNT(*) FROM read_parquet('{silver_lit}')\").fetchone()[0]; q=c.execute(\"SELECT COUNT(*) FROM read_parquet('{quar_lit}')\").fetchone()[0]; l1=sum(1 for (r,) in c.execute(\"SELECT content_redacted FROM read_parquet('{silver_lit}')\").fetchall() if _contains_unredacted_secret(r)); l2=sum(1 for (r,) in c.execute(\"SELECT raw_excerpt_redacted FROM read_parquet('{quar_lit}')\").fetchall() if _contains_unredacted_secret(r)); print(json.dumps({{'s':s,'q':q,'leaks':l1+l2}}))"
-            );
-            let (py_ok, py_out) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", &script]);
-            if py_ok {
-                if let Some(val) = py_out
-                    .lines()
-                    .rev()
-                    .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
-                {
-                    let metrics = EtlLayerMetrics {
-                        bronze_rows: bronze_ingested,
-                        silver_rows: val.get("s").and_then(Value::as_u64).unwrap_or(0),
-                        quarantine_rows: val.get("q").and_then(Value::as_u64).unwrap_or(0),
-                        unredacted_leaks: val.get("leaks").and_then(Value::as_u64).unwrap_or(0),
-                        max_quarantine_bps: 100,
-                    };
-                    let dec = evaluate_etl_layer(&metrics);
-                    if dec.decision == Decision::Deny {
-                        ok = false;
-                        logs.push_str(&format!("\n[{}] {}\n", dec.rule_id, dec.reason));
-                    }
-                } else {
-                    ok = false;
-                    logs.push_str("\n[HG-LAYER-ETL-PARSE] failed to parse ETL metrics JSON\n");
-                }
-            } else {
-                ok = false;
-                logs.push_str(&py_out);
-            }
-        }
-    }
-    if matches!(layer, LayerArg::All | LayerArg::Api | LayerArg::Ui) {
-        let api_layer = matches!(layer, LayerArg::All | LayerArg::Api);
-        for path in collect_repo_source_files(repo) {
-            let s_path = path.to_string_lossy();
-            let ext = s_path.rsplit('.').next().unwrap_or_default();
-            let is_surface = matches!(ext, "ts" | "tsx" | "html" | "jsx")
-                || (api_layer && matches!(ext, "py" | "rs"));
-            if !is_surface || s_path.contains("test_") || s_path.contains("/tests/") {
-                continue;
-            }
-            if let Ok(mut content) = fs::read_to_string(&path) {
-                if let Some(idx) = content.find("#[cfg(test)]") {
-                    content.truncate(idx);
-                }
-                let is_code = matches!(ext, "rs" | "py");
-                let pieces: Vec<&str> = if is_code {
-                    // Secret-bearing literals only, so detector source never self-trips.
-                    content
-                        .lines()
-                        .flat_map(|line| line.split(['"', '\'']).skip(1).step_by(2))
-                        .filter(|literal| has_secret_marker(literal))
-                        .collect()
-                } else {
-                    vec![content.as_str()]
-                };
-                for piece in pieces {
-                    let dec = evaluate_ui_api_surface(piece);
-                    if dec.decision == Decision::Deny {
-                        ok = false;
-                        logs.push_str(&format!(
-                            "\n[{}] {} in {}\n",
-                            dec.rule_id,
-                            dec.reason,
-                            path.display()
-                        ));
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    (ok, logs)
 }
 
 /// Run a whitespace-split shell command string in `dir`, returning per-command outcome.
@@ -414,14 +275,15 @@ fn reset_hook_state_on_pass(repo: &Path) {
     }
 }
 
-/// Main verify entry point. Returns process exit code (0 pass, 1 fail).
-pub(crate) fn run_verify(
-    diff_only: bool,
-    ratchet: bool,
-    update_ratchet: bool,
-    layer: LayerArg,
-    repo: &Path,
-) -> u8 {
+/// Main verify entry point carrying the full CLI option set.
+pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
+    let VerifyOptions {
+        diff: diff_only,
+        ratchet,
+        update_ratchet,
+        layer,
+        layers,
+    } = options;
     let repo_abs = canonical_repo(repo);
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
         Ok(cfg) => cfg,
@@ -532,7 +394,7 @@ pub(crate) fn run_verify(
     } else {
         "FAIL"
     };
-    let (layers_ok, layer_log) = check_layers(&repo_abs, layer);
+    let (layers_ok, layer_log) = check_layers(&repo_abs, layer, &layers);
     logs.push_str(&layer_log);
     all_ok &= layers_ok;
     let tests_run = total_passed + total_failed;

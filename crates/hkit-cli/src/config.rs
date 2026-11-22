@@ -472,7 +472,16 @@ mod tests {
         assert_eq!(run_attach(&dir), 1, "invalid harness.yaml must fail attach");
         assert_eq!(run_doctor(&dir), 1, "invalid harness.yaml must fail doctor");
         assert_eq!(
-            verify::run_verify(false, false, false, crate::LayerArg::All, &dir),
+            verify::run_verify_with(
+                verify::VerifyOptions {
+                    diff: false,
+                    ratchet: false,
+                    update_ratchet: false,
+                    layer: crate::LayerArg::All,
+                    layers: crate::layers::LayerInputs::default(),
+                },
+                &dir,
+            ),
             1,
             "invalid harness.yaml must fail verify"
         );
