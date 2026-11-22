@@ -75,6 +75,15 @@ class BronzeConfig:
     all_projects: bool = False
     output_dir: Path = DEFAULT_OUTPUT_DIR
     schemas_dir: Path = DEFAULT_SCHEMAS_DIR
+    project_name: str | None = None
+
+
+def _project_output_dir(base: Path, project_name: str | None) -> Path:
+    """Resolve the derived output root; None/blank keeps the legacy flat layout."""
+    if not project_name or not project_name.strip():
+        return base
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", project_name.strip()).strip(".-") or "default"
+    return base / "projects" / safe
 
 
 class SilverRecord(BaseModel):
@@ -119,6 +128,11 @@ def _contains_unredacted_secret(text: str) -> bool:
     return any(p.search(text) for p, _ in _SECRETS[:5])
 
 
+def _count_redactions(text: str) -> int:
+    """Count redaction/ellipsis markers present in an input slice."""
+    return text.count("[REDACTED_") + text.count("[TRUNCATED_BLOB]")
+
+
 def _epoch_ms_to_utc(ms: Any) -> str:
     if isinstance(ms, (int, float)) and ms > 0:
         sec = ms / 1000.0 if ms > 1e11 else float(ms)
@@ -161,8 +175,10 @@ def _make_record(
     base_pain: int = 0,
     max_chars: int = 24000,
 ) -> SilverRecord:
-    ct, r1 = redact_text(title[:300])
-    cr, r2 = redact_text(content[:max_chars])
+    title_slice, content_slice = title[:300], content[:max_chars]
+    ct, r1 = redact_text(title_slice)
+    cr, r2 = redact_text(content_slice)
+    redaction_count = r1 + r2 + _count_redactions(title_slice) + _count_redactions(content_slice)
     pain = (
         base_pain
         + error_count * 2
@@ -186,7 +202,7 @@ def _make_record(
         user_correction_count=user_correction_count,
         rework_count=rework_count,
         pain_score=pain,
-        redaction_count=r1 + r2,
+        redaction_count=redaction_count,
     )
 
 
@@ -406,6 +422,7 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     )
 
     cfg = config or BronzeConfig()
+    out_dir = _project_output_dir(cfg.output_dir, cfg.project_name)
     silver: list[SilverRecord] = []
     quarantine: list[QuarantineRecord] = []
     ingested = 0
@@ -434,9 +451,9 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
         cfg.pi_sessions_dir, cfg.project_filter, cfg.all_projects, silver, quarantine
     )
     ingested += _ingest_hkit_telemetry(cfg.hkit_storage_dir, silver, quarantine)
-    silver_path = cfg.output_dir / "silver/records.parquet"
+    silver_path = out_dir / "silver/records.parquet"
     quarantine_path = silver_path.parent / "quarantine.parquet"
-    gold_path = cfg.output_dir / "gold/session_signals.parquet"
+    gold_path = out_dir / "gold/session_signals.parquet"
     _write_parquet_models(silver, _SILVER_SCHEMA, silver_path)
     _write_parquet_models(quarantine, _QUARANTINE_SCHEMA, quarantine_path)
     gold_path.parent.mkdir(parents=True, exist_ok=True)
@@ -464,6 +481,8 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     silver_n, silver_hash = compute_table_checksum(silver_path)
     gold_n, gold_hash = compute_table_checksum(gold_path)
     manifest = {
+        "project_name": cfg.project_name,
+        "output_dir": str(out_dir),
         "bronze_ingested": ingested,
         "silver_rows": len(silver),
         "quarantine_rows": len(quarantine),
@@ -472,13 +491,13 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
         "gold_checksum": {"count": gold_n, "sum_hash": gold_hash},
         "timestamp_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    manifest_path = cfg.output_dir / "manifest.json"
+    manifest_path = out_dir / "manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    health = build_module_health(silver_path, cfg.output_dir)
-    routing = build_routing_outcomes(silver_path, cfg.output_dir)
-    copairs = build_co_change_pairs(cfg.alti_repo_dir, cfg.output_dir)
-    laya = build_laya_calibration(cfg.output_dir)
+    health = build_module_health(silver_path, out_dir)
+    routing = build_routing_outcomes(silver_path, out_dir)
+    copairs = build_co_change_pairs(cfg.alti_repo_dir, out_dir)
+    laya = build_laya_calibration(out_dir)
     return {
         **manifest,
         "gold_rows": gold_n,

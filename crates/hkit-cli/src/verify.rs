@@ -8,9 +8,9 @@ use crate::{
     now_epoch_secs, run_cmd_in, LayerArg,
 };
 use hkit_core::{
-    compute_canonical_receipt_hash, evaluate_slop_ratchet_with_budget, format_verify_output,
-    validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack, SlopBudget,
-    SlopMetrics,
+    analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
+    evaluate_slop_ratchet_with_budget, format_verify_output, validate_language_pack, Decision,
+    EvidenceReceipt, HookState, LanguagePack, SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -127,14 +127,24 @@ fn check_slop_ratchet(
         .flatten()
         .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok());
     let decision = evaluate_slop_ratchet_with_budget(&metrics, baseline.as_ref(), budget);
-    if baseline.is_none() || (update_baseline && (!enforce || decision.decision == Decision::Allow))
-    {
+    let allowed = !enforce || decision.decision == Decision::Allow;
+    // Migrate a legacy (pre-v2) baseline once the current metrics pass, so the
+    // new structural metrics become the ratified floor going forward. Never
+    // rewrite on a deny decision.
+    let legacy_migration = decision.decision == Decision::Allow
+        && baseline
+            .as_ref()
+            .is_some_and(|b| b.metrics_version < SLOP_METRICS_VERSION);
+    let should_write = baseline.is_none()
+        || legacy_migration
+        || (update_baseline && (!enforce || decision.decision == Decision::Allow));
+    if should_write {
         let _ = fs::create_dir_all(repo.join(".storage"));
         if let Ok(json) = serde_json::to_string_pretty(&metrics) {
             let _ = fs::write(&baseline_path, json);
         }
     }
-    if !enforce || decision.decision == Decision::Allow {
+    if allowed {
         return (true, String::new());
     }
     (
@@ -163,6 +173,9 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     }
     let mut suppression_count = 0u32;
     let mut max_file_lines = 0u32;
+    let mut max_function_lines = 0u32;
+    let mut max_nesting_depth = 0u32;
+    let mut sources: Vec<(String, String)> = Vec::new();
     for path in collect_repo_source_files(repo) {
         let Ok(src) = fs::read_to_string(&path) else {
             continue;
@@ -184,14 +197,27 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
                 suppression_count += 1;
             }
         }
+        // Both pure analyzers consume the same in-memory source; no second read.
+        let complexity = analyze_source_complexity(&path.to_string_lossy(), &src);
+        max_function_lines = max_function_lines.max(complexity.max_function_lines);
+        max_nesting_depth = max_nesting_depth.max(complexity.max_nesting_depth);
+        sources.push((path.to_string_lossy().into_owned(), src));
     }
+    let duplicate_blocks = count_duplicate_blocks(&sources, DUPLICATE_BLOCK_MIN_LINES);
     SlopMetrics {
         claude_md_lines,
         suppression_count,
         max_file_lines,
         crate_count,
+        max_function_lines,
+        max_nesting_depth,
+        duplicate_blocks,
+        metrics_version: SLOP_METRICS_VERSION,
     }
 }
+
+/// Minimum number of consecutive normalized lines that form a duplicate block.
+const DUPLICATE_BLOCK_MIN_LINES: usize = 8;
 
 fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
     // Python: skip quoted-string false positives and require a comment marker.
@@ -502,5 +528,74 @@ fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
         stacks.to_vec()
     } else {
         filtered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LayerArg;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hkit-verify-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn ratchet_options() -> VerifyOptions {
+        VerifyOptions {
+            diff: false,
+            ratchet: true,
+            update_ratchet: false,
+            layer: LayerArg::All,
+            layers: LayerInputs::default(),
+        }
+    }
+
+    #[test]
+    fn test_ratchet_baseline_migration_and_second_run_denies_regression() {
+        let dir = temp_dir("ratchet");
+        // Pack emits one synthetic passing test and self-identifies as formatting
+        // so the CLI skips an unrelated `cargo fmt` check in this temp repo.
+        let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
+        let _ = fs::create_dir_all(dir.join("packs"));
+        let _ = fs::write(dir.join("packs/rust.json"), pack);
+        let _ = fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='0.1.0'\n",
+        );
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("src/main.rs"), "fn main() {\n    let x = 1;\n}\n");
+
+        assert_eq!(
+            run_verify_with(ratchet_options(), &dir),
+            0,
+            "first run must establish a passing v2 baseline"
+        );
+        let raw = fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default();
+        let baseline: SlopMetrics = serde_json::from_str(&raw).unwrap_or_default();
+        assert_eq!(baseline.metrics_version, SLOP_METRICS_VERSION);
+        let baseline_function_lines = baseline.max_function_lines;
+
+        // Plant a function far larger than the ratified baseline.
+        let mut giant = String::from("fn giant() {\n");
+        for _ in 0..(baseline_function_lines + 60) {
+            giant.push_str("    let value = 1;\n");
+        }
+        giant.push_str("}\n");
+        let _ = fs::write(dir.join("src/main.rs"), giant);
+        assert_eq!(
+            run_verify_with(ratchet_options(), &dir),
+            1,
+            "second run with a giant function must exit 1 (fail-closed)"
+        );
+        let receipt: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(receipt["verdict"], "FAIL");
+        assert_eq!(receipt["ratchet_status"], "FAIL");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, collect_changed_paths, collect_repo_source_files, enhanced_path, run_cmd_in,
+    canonical_repo,
+    codeintel::{run_impact, run_refs, run_rename},
+    collect_changed_paths, collect_repo_source_files, enhanced_path, run_cmd_in,
+    util::gold_dir,
 };
 use hkit_core::{
     build_lsp_did_open_notification, build_lsp_document_symbol_request,
@@ -399,7 +402,7 @@ fn python_diagnostics(repo: &Path, py_files: &[PathBuf]) -> Vec<LspDiagnostic> {
 
 /// Query the gold co-change pairs parquet (bounded `LIMIT 8`) when present.
 fn load_co_change_hotspots(repo: &Path, changed_files: &[String]) -> Vec<CoChangeHotspot> {
-    let parquet = repo.join(".storage/medallion/gold/co_change_pairs.parquet");
+    let parquet = gold_dir(repo).join("co_change_pairs.parquet");
     if changed_files.is_empty() || !parquet.exists() {
         return Vec::new();
     }
@@ -438,6 +441,42 @@ fn load_co_change_hotspots(repo: &Path, changed_files: &[String]) -> Vec<CoChang
             })
         })
         .collect()
+}
+
+/// Dispatch `hkit intel` sub-modes. The new code-intel modes take precedence
+/// over the legacy diff/LSP/JIT behavior so old invocations remain unchanged.
+pub(crate) struct IntelArgs<'a> {
+    pub(crate) diff_only: bool,
+    pub(crate) repo: &'a Path,
+    pub(crate) single_file: Option<&'a Path>,
+    pub(crate) use_lsp: bool,
+    pub(crate) jit: bool,
+    pub(crate) refs: Option<&'a str>,
+    pub(crate) impact: bool,
+    pub(crate) rename: Option<&'a [String]>,
+    pub(crate) apply: bool,
+}
+
+pub(crate) fn run_intel_dispatch(args: IntelArgs<'_>) -> u8 {
+    if let Some(symbol) = args.refs {
+        return run_refs(args.repo, symbol);
+    }
+    if args.impact {
+        return run_impact(args.repo);
+    }
+    if let Some(pair) = args.rename {
+        if pair.len() == 2 {
+            return run_rename(args.repo, &pair[0], &pair[1], args.apply);
+        }
+        return 1;
+    }
+    run_intel(
+        args.diff_only,
+        args.repo,
+        args.single_file,
+        args.use_lsp,
+        args.jit,
+    )
 }
 
 #[cfg(test)]

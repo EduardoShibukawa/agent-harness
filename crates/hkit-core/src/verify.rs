@@ -4,7 +4,7 @@
 use crate::hooks::tokenize_shell;
 use crate::{
     EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics, SymbolSignature,
-    MAX_FAIL_OUTPUT_BYTES,
+    MAX_FAIL_OUTPUT_BYTES, SLOP_METRICS_VERSION,
 };
 
 /// Detect literal secrets/PII exposed in CLI argv or UI/API payload content.
@@ -187,6 +187,40 @@ pub fn evaluate_slop_ratchet_with_budget(
                 ),
                 "Remove added # noqa, # type: ignore, @ts-expect-error, or #[allow(...)] suppressions.",
             );
+        }
+        // New structural metrics are only enforced once the baseline opts in via
+        // `metrics_version`. Legacy (version 0) baselines are never denied here.
+        if base.metrics_version >= SLOP_METRICS_VERSION {
+            if current.max_function_lines > base.max_function_lines {
+                return HookDecision::deny(
+                    "HG-RATCHET-FUNCTION-LINES",
+                    format!(
+                        "max_function_lines increased from {} to {}",
+                        base.max_function_lines, current.max_function_lines
+                    ),
+                    "Split the oversized function into smaller cohesive helpers.",
+                );
+            }
+            if current.max_nesting_depth > base.max_nesting_depth {
+                return HookDecision::deny(
+                    "HG-RATCHET-NESTING",
+                    format!(
+                        "max_nesting_depth increased from {} to {}",
+                        base.max_nesting_depth, current.max_nesting_depth
+                    ),
+                    "Flatten deep nesting by extracting guards or early returns.",
+                );
+            }
+            if current.duplicate_blocks > base.duplicate_blocks {
+                return HookDecision::deny(
+                    "HG-RATCHET-DUPLICATE-BLOCKS",
+                    format!(
+                        "duplicate_blocks increased from {} to {}",
+                        base.duplicate_blocks, current.duplicate_blocks
+                    ),
+                    "Extract the duplicated block into a shared helper or constant.",
+                );
+            }
         }
     }
     HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
@@ -401,4 +435,72 @@ fn ceil_utf8_suffix(s: &str, max_bytes: usize) -> &str {
         start += 1;
     }
     &s[start..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Decision;
+
+    fn v2_baseline() -> SlopMetrics {
+        SlopMetrics {
+            claude_md_lines: 30,
+            suppression_count: 0,
+            max_file_lines: 600,
+            crate_count: 2,
+            max_function_lines: 60,
+            max_nesting_depth: 8,
+            duplicate_blocks: 1,
+            metrics_version: SLOP_METRICS_VERSION,
+        }
+    }
+
+    #[test]
+    fn test_new_metrics_deny_with_v2_baseline() {
+        let base = v2_baseline();
+        let mut cur = base.clone();
+        cur.max_function_lines = 61;
+        assert_eq!(
+            evaluate_slop_ratchet(&cur, Some(&base)).rule_id,
+            "HG-RATCHET-FUNCTION-LINES"
+        );
+        let mut cur = base.clone();
+        cur.max_nesting_depth = 9;
+        assert_eq!(
+            evaluate_slop_ratchet(&cur, Some(&base)).rule_id,
+            "HG-RATCHET-NESTING"
+        );
+        let mut cur = base.clone();
+        cur.duplicate_blocks = 2;
+        assert_eq!(
+            evaluate_slop_ratchet(&cur, Some(&base)).rule_id,
+            "HG-RATCHET-DUPLICATE-BLOCKS"
+        );
+    }
+
+    #[test]
+    fn test_legacy_and_equal_new_metrics_not_denied() {
+        let legacy = serde_json::from_str::<SlopMetrics>(
+            r#"{"claude_md_lines":30,"suppression_count":0,"max_file_lines":600,"crate_count":2}"#,
+        );
+        assert!(legacy.is_ok(), "legacy JSON must parse via serde(default)");
+        let Ok(legacy) = legacy else {
+            return;
+        };
+        assert_eq!(legacy.metrics_version, 0);
+        let mut huge = legacy.clone();
+        huge.max_function_lines = 5000;
+        huge.max_nesting_depth = 200;
+        huge.duplicate_blocks = 999;
+        assert_eq!(
+            evaluate_slop_ratchet(&huge, Some(&legacy)).decision,
+            Decision::Allow
+        );
+        let base = v2_baseline();
+        let equal = base.clone();
+        assert_eq!(
+            evaluate_slop_ratchet(&equal, Some(&base)).decision,
+            Decision::Allow
+        );
+    }
 }

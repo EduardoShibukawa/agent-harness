@@ -3,6 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
     canonical_repo, collect_changed_paths, collect_repo_source_files, now_epoch_secs, run_cmd_in,
+    util::gold_dir,
 };
 use hkit_core::{
     classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
@@ -38,7 +39,7 @@ struct RouteCache {
 
 /// Load calibrated Laya weights from the gold layer, defaulting safely if absent.
 fn load_laya_weights(repo: &Path) -> LayaWeights {
-    let path = repo.join(".storage/medallion/gold/laya_weights.json");
+    let path = gold_dir(repo).join("laya_weights.json");
     fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str::<LayaWeights>(&s).ok())
@@ -50,7 +51,7 @@ fn load_hit_rate_bps(repo: &Path) -> std::collections::HashMap<String, u16> {
     let repo_abs = canonical_repo(repo);
     let repo = repo_abs.as_path();
     let mut out = std::collections::HashMap::new();
-    let parquet = repo.join(".storage/medallion/gold/routing_outcomes.parquet");
+    let parquet = gold_dir(repo).join("routing_outcomes.parquet");
     if !parquet.exists() {
         return out;
     }
@@ -253,7 +254,7 @@ pub(crate) fn load_module_health_hotspots(repo: &Path) -> Vec<Value> {
     let repo_abs = canonical_repo(repo);
     let repo = repo_abs.as_path();
     let mut hotspots = Vec::new();
-    let parquet = repo.join(".storage/medallion/gold/module_health.parquet");
+    let parquet = gold_dir(repo).join("module_health.parquet");
     if !parquet.exists() {
         return hotspots;
     }
@@ -306,7 +307,7 @@ pub(crate) fn load_module_health_hotspots(repo: &Path) -> Vec<Value> {
     hotspots
 }
 
-fn file_line_hotspots(repo: &Path) -> Vec<Value> {
+pub(crate) fn file_line_hotspots(repo: &Path) -> Vec<Value> {
     let mut files: Vec<(String, u32)> = collect_repo_source_files(repo)
         .into_iter()
         .filter_map(|path| {

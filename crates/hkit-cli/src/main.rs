@@ -1,19 +1,28 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod codeintel;
 mod config;
+mod curate;
 mod hook;
 mod intel;
 mod layers;
 mod route;
+mod util;
 mod verify;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hkit_core::ModelPool;
-use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+pub(crate) use route::{file_line_hotspots, load_module_health_hotspots};
+pub(crate) use util::{
+    agy_allow_json, augment_pre_decision, canonical_repo, collect_changed_paths,
+    collect_repo_source_files, enhanced_path, format_utc_iso, git_head_sha, in_comment_or_string,
+    now_epoch_secs, project_name, rel, renameable, run_cmd_bounded, run_cmd_in, source_ext,
+    word_match_ranges,
+};
+pub(crate) use verify::{collect_slop_metrics, load_active_packs};
 
 #[derive(Parser)]
 #[command(
@@ -57,6 +66,14 @@ enum Commands {
         lsp: bool,
         #[arg(long)]
         jit: bool,
+        #[arg(long)]
+        refs: Option<String>,
+        #[arg(long)]
+        impact: bool,
+        #[arg(long, num_args = 2, value_names = ["OLD", "NEW"])]
+        rename: Option<Vec<String>>,
+        #[arg(long)]
+        apply: bool,
     },
     Route {
         #[arg(long, value_enum)]
@@ -95,6 +112,8 @@ enum Commands {
         repo: PathBuf,
         #[arg(long)]
         escalate_check: bool,
+        #[arg(long)]
+        digest: bool,
     },
     InstallUser,
     UninstallUser,
@@ -226,7 +245,21 @@ fn main() -> ExitCode {
             file,
             lsp,
             jit,
-        } => intel::run_intel(diff, &repo, file.as_deref(), lsp, jit),
+            refs,
+            impact,
+            rename,
+            apply,
+        } => intel::run_intel_dispatch(intel::IntelArgs {
+            diff_only: diff,
+            repo: &repo,
+            single_file: file.as_deref(),
+            use_lsp: lsp,
+            jit,
+            refs: refs.as_deref(),
+            impact,
+            rename: rename.as_deref(),
+            apply,
+        }),
         Commands::Route {
             pool,
             failed_slugs,
@@ -256,138 +289,19 @@ fn main() -> ExitCode {
         Commands::Curate {
             repo,
             escalate_check,
-        } => route::run_curate(&repo, escalate_check),
+            digest,
+        } => {
+            if digest {
+                curate::run_curate_digest(&repo)
+            } else {
+                route::run_curate(&repo, escalate_check)
+            }
+        }
         Commands::InstallUser => config::run_install_user(None),
         Commands::UninstallUser => config::run_uninstall_user(None),
         Commands::Init { repo, force } => config::run_init(&repo, force),
     };
     ExitCode::from(code)
-}
-
-pub(crate) fn canonical_repo(repo: &Path) -> PathBuf {
-    fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf())
-}
-
-pub(crate) fn collect_changed_paths(repo: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
-    for line in status.lines() {
-        if line.len() > 3 {
-            out.push(line[3..].trim().to_string());
-        }
-    }
-    let (_, diff_names) = run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD"]);
-    for line in diff_names.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            out.push(trimmed.to_string());
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-pub(crate) fn collect_repo_source_files(repo: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![repo.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            let name = entry.file_name();
-            let n = name.to_string_lossy();
-            if p.is_dir() {
-                if !matches!(
-                    n.as_ref(),
-                    ".git"
-                        | "target"
-                        | ".storage"
-                        | ".venv"
-                        | "node_modules"
-                        | "__pycache__"
-                        | ".claude"
-                        | ".opencode"
-                        | ".pi"
-                ) {
-                    stack.push(p);
-                }
-            } else if matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "html")
-            ) {
-                out.push(p);
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-pub(crate) fn enhanced_path() -> String {
-    let home = env::var("HOME").unwrap_or_default();
-    let existing = env::var("PATH").unwrap_or_default();
-    format!("{home}/.cargo/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:{existing}")
-}
-
-pub(crate) fn run_cmd_in(dir: &Path, bin: &str, args: &[&str]) -> (bool, String) {
-    let output = Command::new(bin)
-        .args(args)
-        .current_dir(dir)
-        .env("PATH", enhanced_path())
-        .output();
-    match output {
-        Ok(out) => {
-            let mut combined = String::from_utf8_lossy(&out.stdout).to_string();
-            let err = String::from_utf8_lossy(&out.stderr);
-            if !err.is_empty() {
-                if !combined.is_empty() && !combined.ends_with('\n') {
-                    combined.push('\n');
-                }
-                combined.push_str(&err);
-            }
-            (out.status.success(), combined)
-        }
-        Err(e) => (false, format!("failed to spawn '{bin}': {e}\n")),
-    }
-}
-
-pub(crate) fn git_head_sha(repo: &Path) -> String {
-    let (ok, out) = run_cmd_in(repo, "git", &["rev-parse", "HEAD"]);
-    let trimmed = out.trim();
-    if ok && trimmed.len() >= 7 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-        trimmed.to_string()
-    } else {
-        "0000000".to_string()
-    }
-}
-
-pub(crate) fn now_epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-pub(crate) fn format_utc_iso(epoch_secs: u64) -> String {
-    let secs_of_day = epoch_secs % 86_400;
-    let hour = secs_of_day / 3600;
-    let minute = (secs_of_day % 3600) / 60;
-    let second = secs_of_day % 60;
-    let days = (epoch_secs / 86_400) as i64 + 719_468;
-    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
-    let doe = (days - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 #[cfg(test)]

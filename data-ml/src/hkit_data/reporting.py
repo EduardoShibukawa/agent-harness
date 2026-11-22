@@ -562,6 +562,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run")
     run.add_argument("--all-projects", action="store_true")
     run.add_argument("--project-filter", default="alti")
+    run.add_argument("--project-name", default=None)
     run.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     run.add_argument("--hkit-storage", default=None)
     run.add_argument("--repo-dir", default=None)
@@ -633,6 +634,7 @@ def run_cli(argv: list[str] | None = None) -> int:
         cfg = BronzeConfig(
             output_dir=Path(args.out_dir),
             project_filter=args.project_filter,
+            project_name=args.project_name,
             all_projects=args.all_projects,
             hkit_storage_dir=Path(args.hkit_storage) if args.hkit_storage else None,
             **overrides,

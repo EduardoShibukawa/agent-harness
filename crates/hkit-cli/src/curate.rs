@@ -1,0 +1,274 @@
+//! `hkit curate --digest`: best-effort curator digest for automated curators.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::{
+    canonical_repo, collect_slop_metrics, file_line_hotspots, load_active_packs,
+    load_module_health_hotspots, now_epoch_secs, project_name, run_cmd_bounded,
+};
+use hkit_core::{SlopBudget, SlopMetrics};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+const DIGEST_MAX_BYTES: usize = 4096;
+const HOTSPOT_LIMIT: usize = 5;
+const MEDALLION_BUDGET: Duration = Duration::from_secs(20);
+
+/// Best-effort medallion refresh; never fails the digest. Returns a short status string.
+fn refresh_medallion(repo: &Path, project: &str) -> String {
+    if project.is_empty() {
+        return "skipped (no project_name)".to_string();
+    }
+    let py_dir = repo.join("data-ml");
+    if !py_dir.join("pyproject.toml").exists() {
+        return "skipped (no data-ml)".to_string();
+    }
+    let storage = format!("{}/.storage", repo.to_string_lossy());
+    let args = [
+        "run",
+        "hkit-medallion",
+        "run",
+        "--project-name",
+        project,
+        "--repo-dir",
+        &repo.to_string_lossy(),
+        "--hkit-storage",
+        &storage,
+    ];
+    let (ok, raw) = run_cmd_bounded(&py_dir, "uv", &args, MEDALLION_BUDGET);
+    if ok {
+        "refreshed".to_string()
+    } else {
+        let detail = raw.lines().last().unwrap_or("unknown error").trim();
+        let mut short: String = detail.chars().take(120).collect();
+        if short.is_empty() {
+            short = "unknown error".to_string();
+        }
+        format!("failed: {short}")
+    }
+}
+
+/// Load a human-readable quota note from `.storage/quota_cache.json`.
+fn quota_note(repo: &Path) -> String {
+    let path = repo.join(".storage/quota_cache.json");
+    let Ok(raw) = fs::read_to_string(path) else {
+        return "no quota snapshot available".to_string();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+        return "quota snapshot unreadable".to_string();
+    };
+    let providers = value.get("providers").and_then(Value::as_array);
+    let Some(providers) = providers else {
+        return "no provider quota data".to_string();
+    };
+    let mut parts = Vec::new();
+    for p in providers.iter().take(3) {
+        let name = p.get("provider").and_then(Value::as_str).unwrap_or("?");
+        let pct = p
+            .get("remaining_pct")
+            .and_then(Value::as_u64)
+            .or_else(|| p.get("used_pct").and_then(Value::as_u64))
+            .unwrap_or(0);
+        parts.push(format!("{name} {pct}%"));
+    }
+    if parts.is_empty() {
+        "no provider quota data".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// Ratchet metrics/status from the current tree and any stored baseline.
+fn ratchet_line(repo: &Path, metrics: &SlopMetrics) -> String {
+    let baseline_path = repo.join(".storage/slop-baseline.json");
+    let baseline = baseline_path
+        .exists()
+        .then(|| fs::read_to_string(&baseline_path).ok())
+        .flatten()
+        .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok());
+    let status = match baseline {
+        None => "no baseline",
+        Some(b)
+            if metrics.claude_md_lines <= b.claude_md_lines
+                && metrics.suppression_count <= b.suppression_count
+                && metrics.max_file_lines <= b.max_file_lines =>
+        {
+            "within baseline"
+        }
+        Some(_) => "regressed vs baseline",
+    };
+    format!(
+        "ratchet: {status} (claude_md={}, suppressions={}, max_file={}, crates={})",
+        metrics.claude_md_lines,
+        metrics.suppression_count,
+        metrics.max_file_lines,
+        metrics.crate_count
+    )
+}
+
+fn de_slop_actions(metrics: &SlopMetrics) -> Vec<String> {
+    let mut actions = Vec::new();
+    if metrics.claude_md_lines > 80 {
+        actions.push(format!(
+            "Trim CLAUDE.md from {} to <= 80 lines (move detail to docs/).",
+            metrics.claude_md_lines
+        ));
+    }
+    if metrics.suppression_count > 0 {
+        actions.push(format!(
+            "Remove {} clippy/allow suppressions; fix root causes.",
+            metrics.suppression_count
+        ));
+    }
+    let file_budget = SlopBudget::default().max_file_lines;
+    if metrics.max_file_lines > file_budget {
+        actions.push(format!(
+            "Split the {} line file down to <= {} lines.",
+            metrics.max_file_lines, file_budget
+        ));
+    }
+    if actions.is_empty() {
+        actions.push("No de-slop action needed; metrics within budget.".to_string());
+    }
+    actions
+}
+
+fn truncate_utf8(mut s: String, max: usize) -> String {
+    if s.len() <= max {
+        return s;
+    }
+    s.truncate(max);
+    while !s.is_char_boundary(s.len()) {
+        s.pop();
+    }
+    s.push_str("\n... (truncated)");
+    s
+}
+
+/// Emit the curator digest: a bounded Markdown file plus a hotspots JSON under `.storage/`.
+pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
+    let repo_abs = canonical_repo(repo);
+    let repo = repo_abs.as_path();
+    let project = project_name(repo);
+    let display_project = if project.is_empty() {
+        "(unknown)".to_string()
+    } else {
+        project.clone()
+    };
+
+    let medallion_status = refresh_medallion(repo, &project);
+
+    let mut hotspots = load_module_health_hotspots(repo);
+    if hotspots.is_empty() {
+        hotspots = file_line_hotspots(repo);
+    }
+    hotspots.truncate(HOTSPOT_LIMIT);
+
+    let packs = load_active_packs(repo).unwrap_or_default();
+    let metrics = collect_slop_metrics(repo, &packs);
+
+    let mut out = String::new();
+    out.push_str(&format!("# Curator digest — {display_project}\n\n"));
+    out.push_str(&format!("generated_epoch_secs: {}\n\n", now_epoch_secs()));
+    out.push_str(&format!("medallion: {medallion_status}\n\n"));
+    out.push_str("## Hotspots\n\n");
+    if hotspots.is_empty() {
+        out.push_str("- none detected\n\n");
+    } else {
+        for h in &hotspots {
+            let module = h.get("module").and_then(Value::as_str).unwrap_or("?");
+            let lines = h.get("file_lines").and_then(Value::as_u64).unwrap_or(0);
+            let decision = h.get("decision").and_then(Value::as_str).unwrap_or("?");
+            out.push_str(&format!("- {module} ({lines} lines, {decision})\n"));
+        }
+        out.push('\n');
+    }
+    out.push_str("## Ratchet\n\n");
+    out.push_str(&ratchet_line(repo, &metrics));
+    out.push_str("\n\n## Quota\n\n");
+    out.push_str(&quota_note(repo));
+    out.push_str("\n\n## Suggested de-slop actions\n\n");
+    for action in de_slop_actions(&metrics) {
+        out.push_str(&format!("- {action}\n"));
+    }
+    let out = truncate_utf8(out, DIGEST_MAX_BYTES);
+
+    write_digest_artifacts(repo, &out, &hotspots);
+
+    println!(
+        "curator digest: .storage/reports/curator_digest_latest.md ({} bytes)",
+        out.len()
+    );
+    0
+}
+
+fn write_digest_artifacts(repo: &Path, digest: &str, hotspots: &[Value]) {
+    let reports = repo.join(".storage/reports");
+    if fs::create_dir_all(&reports).is_ok() {
+        let _ = fs::write(reports.join("curator_digest_latest.md"), digest);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({"hotspots": hotspots})) {
+        let _ = fs::write(repo.join(".storage/curator_hotspots.json"), json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_digest_writes_bounded_md_and_hotspots_without_external_writes() {
+        let dir = std::env::temp_dir().join(format!("hkit-curate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("harness.yaml"), "project_name: testproj\n");
+        let _ = fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn run(a: u32) -> bool {\n    true\n}\n",
+        );
+        let before = snapshot_non_storage(&dir);
+
+        let code = run_curate_digest(&dir);
+        assert_eq!(code, 0);
+        let digest_path = dir.join(".storage/reports/curator_digest_latest.md");
+        let digest = fs::read_to_string(&digest_path).unwrap_or_default();
+        assert!(!digest.is_empty());
+        assert!(digest.len() <= DIGEST_MAX_BYTES);
+        assert!(digest.contains("# Curator digest"));
+        assert!(digest.contains("testproj"));
+        assert!(digest.contains("## Ratchet"));
+        let hotspots =
+            fs::read_to_string(dir.join(".storage/curator_hotspots.json")).unwrap_or_default();
+        assert!(!hotspots.is_empty());
+        assert!(hotspots.contains("hotspots"));
+        assert_eq!(before, snapshot_non_storage(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Snapshot (relative path, bytes) of every non-`.storage` file under dir.
+    fn snapshot_non_storage(root: &Path) -> Vec<(String, Vec<u8>)> {
+        fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(entries) = fs::read_dir(at) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                let rel_s = rel.to_string_lossy().replace('\\', "/");
+                if rel_s == ".storage" || rel_s.starts_with(".storage/") {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else if let Ok(bytes) = fs::read(&path) {
+                    out.push((rel_s, bytes));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+}

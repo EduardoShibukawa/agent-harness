@@ -1,7 +1,10 @@
 //! Hook subcommands, working-tree hashing, and receipt integrity checks.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{canonical_repo, git_head_sha, now_epoch_secs, run_cmd_in, HookHost};
+use crate::{
+    agy_allow_json, augment_pre_decision, canonical_repo, git_head_sha, now_epoch_secs, run_cmd_in,
+    HookHost,
+};
 use hkit_core::{
     compute_canonical_receipt_hash, evaluate_pre_tool_use, evaluate_stop_gate,
     should_agy_stop_continue, update_circuit_breaker, Decision, EvidenceReceipt, HookDecision,
@@ -168,24 +171,30 @@ pub(crate) fn dispatch_pre(
     if let Some(code) = no_harness(&root, require_harness_yaml, agy, "HG-PRE-NO-HARNESS", false) {
         return code;
     }
-    if agy {
-        let input = agy_pre_input(payload);
-        let decision = evaluate_pre(input, &root);
-        if decision.decision == Decision::Deny {
+    let mut decision = if agy {
+        let d = evaluate_pre(agy_pre_input(payload), &root);
+        if d.decision == Decision::Deny {
             record_deny(&root);
         }
-        println!("{}", agy_json(&decision, "deny"));
-        return 0;
-    }
-    let decision = match parse_pre_tool_input(cmd, tool, path, payload) {
-        Ok(input) => evaluate_pre(input, &root),
-        Err(err) => HookDecision::deny(
-            "HG-HOOK-BAD-INPUT",
-            err,
-            "Provide valid JSON or --cmd/--tool flags.",
-        ),
+        d
+    } else {
+        match parse_pre_tool_input(cmd, tool, path.clone(), payload) {
+            Ok(input) => evaluate_pre(input, &root),
+            Err(err) => HookDecision::deny(
+                "HG-HOOK-BAD-INPUT",
+                err,
+                "Provide valid JSON or --cmd/--tool flags.",
+            ),
+        }
     };
-    emit_standard(&decision)
+    let touched = path.clone().or_else(|| extract_touched_path(payload));
+    augment_pre_decision(&root, payload, touched.as_deref(), &mut decision);
+    if agy {
+        println!("{}", agy_json(&decision, "deny"));
+        0
+    } else {
+        emit_standard(&decision)
+    }
 }
 
 pub(crate) fn dispatch_post(
@@ -371,7 +380,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
 /// Render an Antigravity hook response (`allow`, or `deny`/`continue` with the gate reason).
 fn agy_json(decision: &HookDecision, deny: &str) -> Value {
     if decision.decision == Decision::Allow {
-        return json!({"decision": "allow"});
+        return agy_allow_json(&decision.reason);
     }
     let hint = decision
         .remediation

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod complexity;
 pub mod config;
 pub mod hooks;
 pub mod intel;
@@ -11,6 +12,7 @@ pub mod quota;
 pub mod route;
 pub mod verify;
 
+pub use complexity::*;
 pub use config::*;
 pub use hooks::*;
 pub use intel::*;
@@ -94,12 +96,24 @@ pub struct EvidenceReceipt {
     pub summary: String,
 }
 
+/// Current metrics schema version. Baselines below this version are legacy and
+/// are not held to the newer structural complexity metrics.
+pub const SLOP_METRICS_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlopMetrics {
     pub claude_md_lines: u32,
     pub suppression_count: u32,
     pub max_file_lines: u32,
     pub crate_count: u32,
+    #[serde(default)]
+    pub max_function_lines: u32,
+    #[serde(default)]
+    pub max_nesting_depth: u32,
+    #[serde(default)]
+    pub duplicate_blocks: u32,
+    #[serde(default)]
+    pub metrics_version: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,6 +450,7 @@ mod tests {
             suppression_count: 1,
             max_file_lines: 400,
             crate_count: 2,
+            ..Default::default()
         };
         assert_eq!(
             evaluate_slop_ratchet(&base, Some(&base)).decision,

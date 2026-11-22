@@ -1,0 +1,29 @@
+{
+  "name": "hkit-curator-bot",
+  "description": "Weekly, opt-in digest for the hkit curator. Disabled by default; never auto-merges anything.",
+  "enabled": false,
+  "schedule": {
+    "kind": "cron",
+    "cron": "0 9 * * 1",
+    "timezone": "UTC"
+  },
+  "workspace": {
+    "repo": "${REPO_ROOT}",
+    "workspace": "${WORKSPACE_ROOT}"
+  },
+  "steps": [
+    {
+      "name": "curator-digest",
+      "command": "hkit curate --digest --repo .",
+      "cwd": "${REPO_ROOT}"
+    }
+  ],
+  "outputs": [
+    ".storage/reports/curator_digest_latest.md",
+    ".storage/curator_hotspots.json"
+  ],
+  "safety": {
+    "auto_merge": false,
+    "note": "Read-only digest generation only. This automation never commits, pushes, merges, or mutates Bronze sources. All writes stay under .storage/. Enable manually after review."
+  }
+}
