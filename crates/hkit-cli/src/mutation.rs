@@ -151,7 +151,7 @@ pub(crate) fn run_tier3(repo: &Path) -> u8 {
         .collect();
     let critical: Vec<String> = changed.iter().filter(|p| is_critical(p)).cloned().collect();
 
-    let (tool, (caught, missed)) = if has_rs {
+    let (tool, counts) = if has_rs {
         match mutants {
             Some(_) => ("cargo-mutants".to_string(), run_cargo_mutants(&repo)),
             None => return finish(&repo, skipped_tool_missing("cargo-mutants")),
@@ -162,7 +162,21 @@ pub(crate) fn run_tier3(repo: &Path) -> u8 {
             None => return finish(&repo, skipped_tool_missing("mutmut")),
         }
     } else {
-        ("none".to_string(), (0, 0)) // non-code diff: no mutants expected
+        ("none".to_string(), Some((0, 0))) // non-code diff: no mutants expected
+    };
+    let Some((caught, missed)) = counts else {
+        // Fail closed: the mutation tool ran but produced no parseable outcomes.
+        return finish(
+            &repo,
+            Tier3Result {
+                status: "TOOL_ERROR".to_string(),
+                tool,
+                critical_files: critical,
+                elapsed_ms: elapsed(),
+                code: 1,
+                ..Tier3Result::default()
+            },
+        );
     };
 
     let total = caught + missed;
@@ -192,16 +206,16 @@ pub(crate) fn run_tier3(repo: &Path) -> u8 {
     )
 }
 
-fn run_cargo_mutants(repo: &Path) -> (u64, u64) {
+fn run_cargo_mutants(repo: &Path) -> Option<(u64, u64)> {
     let out_dir = repo.join(".storage/verify/tier3");
     let _ = fs::create_dir_all(&out_dir);
     let (ok, diff) = run_cmd_in(repo, "git", &["diff", "HEAD"]);
     if !ok {
-        return (0, 0);
+        return None;
     }
     let patch = out_dir.join("diff.patch");
     if fs::write(&patch, diff).is_err() {
-        return (0, 0);
+        return None;
     }
     let patch_arg = patch.to_string_lossy().to_string();
     let out_arg = out_dir.to_string_lossy().to_string();
@@ -220,20 +234,22 @@ fn run_cargo_mutants(repo: &Path) -> (u64, u64) {
         ],
         Duration::from_secs(budget_secs()),
     );
-    let raw = fs::read_to_string(out_dir.join("mutants.out/outcomes.json")).unwrap_or_default();
-    parse_outcomes(&raw)
+    // cargo-mutants exits non-zero when mutants are missed; a missing outcomes.json is the real error.
+    let raw = fs::read_to_string(out_dir.join("mutants.out/outcomes.json")).ok()?;
+    Some(parse_outcomes(&raw))
 }
 
-fn run_mutmut(repo: &Path, python_files: &[String]) -> (u64, u64) {
+fn run_mutmut(repo: &Path, python_files: &[String]) -> Option<(u64, u64)> {
     let paths = python_files.join(",");
-    let _ = run_cmd_bounded(
+    let (ran, _) = run_cmd_bounded(
         repo,
         "mutmut",
         &["run", "--paths-to-mutate", &paths],
         Duration::from_secs(budget_secs()),
     );
-    let (_, results) = run_cmd_in(repo, "mutmut", &["results"]);
-    parse_mutmut_results(&results)
+    let (listed, results) = run_cmd_in(repo, "mutmut", &["results"]);
+    let counts = parse_mutmut_results(&results);
+    (listed && (ran || counts != (0, 0))).then_some(counts)
 }
 
 /// Parse `mutmut results` lines such as `1 killed`, `2 survived`.

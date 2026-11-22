@@ -292,11 +292,11 @@ fn telemetry_for_bot(slug: &str, approved_at: Option<u64>, rows: &[TelemetryRow]
     Value::Object(obj)
 }
 
-fn suggestions(findings: &[Finding]) -> Vec<Value> {
+fn suggestions(findings: &[Finding], telemetry: &Map<String, Value>) -> Vec<Value> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for f in findings {
-        if !seen.insert(f.code) {
+        if !seen.insert((f.code, f.slug.as_str())) {
             continue;
         }
         let text = match f.code {
@@ -318,6 +318,30 @@ fn suggestions(findings: &[Finding]) -> Vec<Value> {
             ),
         };
         out.push(json!({"text": text, "requires_human_approval": true}));
+    }
+    for (slug, value) in telemetry {
+        let pain = |k: &str| {
+            value
+                .get(k)
+                .and_then(|m| m.get("avg_pain_score"))
+                .and_then(Value::as_f64)
+        };
+        let sessions = |k: &str| {
+            value
+                .get(k)
+                .and_then(|m| m.get("sessions"))
+                .and_then(Value::as_u64)
+        };
+        if let (Some(before), Some(after), Some(1..)) =
+            (pain("before"), pain("after"), sessions("after"))
+        {
+            if after > before {
+                let text = format!(
+                    "TEXT ONLY: bot '{slug}' avg pain rose after its last approved SOUL.md ({before:.2} -> {after:.2}); ask a human to review that edit."
+                );
+                out.push(json!({"text": text, "requires_human_approval": true}));
+            }
+        }
     }
     out
 }
@@ -344,7 +368,7 @@ pub(crate) fn run_bots(repo: &Path, dir: &Path) -> u8 {
         "bots": bots,
         "findings": findings,
         "telemetry": telemetry,
-        "suggestions": suggestions(&findings),
+        "suggestions": suggestions(&findings, &telemetry),
     });
     println!("{report}");
     let path = repo.join(".storage/reports/bots_report.json");
