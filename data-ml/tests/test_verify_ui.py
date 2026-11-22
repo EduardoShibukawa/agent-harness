@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -282,4 +284,109 @@ class TestLiveJudge:
 
         assert verdict["status"] == "SKIPPED_OFFLINE"
         assert verdict["confidence"] == 0.0
+        validate_payload("visual_judge_verdict.schema.json", verdict)
+
+
+class TestLocalVisionJudge:
+    def _request(self, sheet: str) -> dict[str, Any]:
+        return vision_judge.build_visual_judge_request(
+            sheet, 0.2, ["#panel"], ["HG-UI-CONSOLE: boom"]
+        )
+
+    def test_llamacpp_local_mock_returns_pass_validated_against_schema(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sheet = tmp_path / "contact_sheet.png"
+        sheet.write_bytes(b"\x89PNG\r\n\x1a\nlocal-sheet")
+        seen: dict[str, Any] = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length))
+                seen["body"] = body
+                reply = {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '{"status":"PASS","confidence":0.9,"failure_modes":[],'
+                                    '"corrective_feedback":"ok"}'
+                                )
+                            }
+                        }
+                    ]
+                }
+                out = json.dumps(reply).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+            monkeypatch.setenv(vision_judge.LOCAL_VISION_URL_ENV, url)
+            monkeypatch.delenv("LLM_MODE", raising=False)
+            monkeypatch.setattr(
+                vision_judge, "_resolve_vision_model", lambda _repo: "llamacpp/inkling-2-mini"
+            )
+
+            verdict = vision_judge.run_visual_judge(
+                self._request(str(sheet)),
+                repo=tmp_path,
+                offline=False,
+                affected=["#panel"],
+                failures=["HG-UI-CONSOLE: boom"],
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        content = seen["body"]["messages"][0]["content"]
+        assert seen["body"]["temperature"] == 0
+        assert seen["body"]["model"] == "llamacpp/inkling-2-mini"
+        assert any(part.get("type") == "image_url" for part in content)
+        assert verdict["status"] == "PASS"
+        assert verdict["confidence"] == 0.9
+        assert verdict["model_used"] == "llamacpp/inkling-2-mini"
+        assert verdict["affected_selectors"] == ["#panel"]
+        validate_payload("visual_judge_verdict.schema.json", verdict)
+
+    def test_unreachable_local_endpoint_skips_offline_cleanly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Reserve a port, then release it so nothing answers on it.
+        probe = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        dead_port = probe.server_port
+        probe.server_close()
+        monkeypatch.setenv(
+            vision_judge.LOCAL_VISION_URL_ENV,
+            f"http://127.0.0.1:{dead_port}/v1/chat/completions",
+        )
+        monkeypatch.delenv("LLM_MODE", raising=False)
+        monkeypatch.setattr(
+            vision_judge, "_resolve_vision_model", lambda _repo: "llamacpp/inkling-2-mini"
+        )
+
+        verdict = vision_judge.run_visual_judge(
+            self._request("sheet.png"),
+            repo=tmp_path,
+            offline=False,
+            affected=["#panel"],
+            failures=["HG-UI-CONSOLE: boom"],
+        )
+
+        assert verdict["status"] == "SKIPPED_OFFLINE"
+        assert verdict["confidence"] == 0.0
+        assert "unreachable" in verdict["corrective_feedback"]
+        assert "refused" not in json.dumps(verdict).lower()
+        assert "error" not in json.dumps(verdict).lower()
         validate_payload("visual_judge_verdict.schema.json", verdict)
