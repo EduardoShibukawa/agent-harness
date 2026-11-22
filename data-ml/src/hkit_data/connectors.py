@@ -12,6 +12,17 @@ if TYPE_CHECKING:
     from hkit_data.medallion import QuarantineRecord, SilverRecord
 
 _USER_REQ_RE = re.compile(r"</?USER_REQUEST>", re.IGNORECASE)
+_BOT_PATH_RE = re.compile(r"\.orca/bots/([A-Za-z0-9][A-Za-z0-9._-]*)")
+_BOT_DIRNAME_RE = re.compile(r"\.orca-bots-([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _detect_bot_slug(text: str) -> str | None:
+    """Extract the `<slug>` from a Pi path/cwd referencing ~/.orca/bots/<slug>."""
+    for pattern in (_BOT_PATH_RE, _BOT_DIRNAME_RE):
+        match = pattern.search(text)
+        if match:
+            return match.group(1)
+    return None
 
 
 def _clip_redacted(text: str, limit: int = 256) -> str:
@@ -439,7 +450,8 @@ def _ingest_pi_sessions(
     for fpath in sorted(pi_dir.rglob("*.jsonl")):
         raw_text = fpath.read_text(encoding="utf-8", errors="replace")
         scope_blob = f"{fpath.parent.name}\n{raw_text}"
-        is_bot_session = ".orca-bots-" in scope_blob or "/.orca/bots/" in scope_blob
+        bot_slug = _detect_bot_slug(scope_blob)
+        is_bot_session = bot_slug is not None
         if (
             not all_projects
             and project_filter
@@ -547,7 +559,7 @@ def _ingest_pi_sessions(
                 "pi_session",
                 sid,
                 first_ts or EPOCH0,
-                "pi",
+                f"bot:{bot_slug}" if bot_slug else "pi",
                 model,
                 title,
                 f"cwd={cwd or fpath.parent.name}\n" + "\n".join(excerpts),

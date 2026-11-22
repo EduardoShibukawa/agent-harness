@@ -185,6 +185,7 @@ pub(crate) fn run_approve(repo: &Path, dir: &Path) -> u8 {
 }
 
 struct TelemetryRow {
+    agent: String,
     content: String,
     timestamp: String,
     pain: i64,
@@ -200,11 +201,12 @@ fn parse_rows(value: &Value) -> Vec<TelemetryRow> {
                 .filter_map(|v| {
                     let a = v.as_array()?;
                     Some(TelemetryRow {
-                        content: a.first()?.as_str()?.to_string(),
-                        timestamp: a.get(1)?.as_str()?.to_string(),
-                        pain: a.get(2)?.as_i64().unwrap_or(0),
-                        corrections: a.get(3)?.as_i64().unwrap_or(0),
-                        errors: a.get(4)?.as_i64().unwrap_or(0),
+                        agent: a.first()?.as_str()?.to_string(),
+                        content: a.get(1)?.as_str()?.to_string(),
+                        timestamp: a.get(2)?.as_str()?.to_string(),
+                        pain: a.get(3)?.as_i64().unwrap_or(0),
+                        corrections: a.get(4)?.as_i64().unwrap_or(0),
+                        errors: a.get(5)?.as_i64().unwrap_or(0),
                     })
                 })
                 .collect()
@@ -227,7 +229,7 @@ fn load_telemetry(repo: &Path) -> Option<Vec<TelemetryRow>> {
         .to_string_lossy()
         .replace('\\', "\\\\")
         .replace('\'', "\\'");
-    let script = format!("import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT content_redacted, timestamp_utc, pain_score, user_correction_count, error_count FROM read_parquet('{literal}') WHERE source_type='pi_session'\").fetchall(); print(json.dumps([[str(a), str(b or ''), int(c or 0), int(d or 0), int(e or 0)] for a,b,c,d,e in rows]))");
+    let script = format!("import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT agent, content_redacted, timestamp_utc, pain_score, user_correction_count, error_count FROM read_parquet('{literal}') WHERE source_type='pi_session'\").fetchall(); print(json.dumps([[str(a), str(b), str(c or ''), int(d or 0), int(e or 0), int(f or 0)] for a,b,c,d,e,f in rows]))");
     let (ok, raw) = run_cmd_bounded(
         &py_dir,
         "uv",
@@ -266,11 +268,15 @@ fn metrics(rows: &[&TelemetryRow]) -> Map<String, Value> {
 }
 
 fn telemetry_for_bot(slug: &str, approved_at: Option<u64>, rows: &[TelemetryRow]) -> Value {
+    let agent = format!("bot:{slug}");
     let needle = format!("/.orca/bots/{slug}");
     let matched: Vec<&TelemetryRow> = rows
         .iter()
-        .filter(|r| r.content.contains(&needle))
+        .filter(|r| r.agent == agent || r.content.contains(&needle))
         .collect();
+    if matched.is_empty() {
+        return json!({"status": "unavailable"});
+    }
     let mut obj = metrics(&matched);
     obj.insert("status".to_string(), json!("ok"));
     let (before, after) = match approved_at {
