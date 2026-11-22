@@ -7,9 +7,11 @@ mod curate;
 mod hook;
 mod intel;
 mod layers;
+mod lsp;
 mod mutation;
 mod route;
 mod skills;
+mod tia;
 mod util;
 mod verify;
 
@@ -133,6 +135,32 @@ enum Commands {
         repo: PathBuf,
         #[arg(long)]
         force: bool,
+    },
+    Lsp {
+        #[command(subcommand)]
+        action: LspAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum LspAction {
+    Serve {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    Status {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    Stop {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    Query {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        file: String,
     },
 }
 
@@ -327,6 +355,24 @@ fn main() -> ExitCode {
         Commands::InstallUser => config::run_install_user(None),
         Commands::UninstallUser => config::run_uninstall_user(None),
         Commands::Init { repo, force } => config::run_init(&repo, force),
+        Commands::Lsp { action } => match action {
+            LspAction::Serve { repo } => lsp::run_serve(&repo),
+            LspAction::Status { repo } => lsp::status(&repo),
+            LspAction::Stop { repo } => lsp::stop(&repo),
+            LspAction::Query { repo, file } => match lsp::query_delta(&repo, &file, true) {
+                Some(diags) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "file": file,
+                            "diagnostics": diags,
+                        })
+                    );
+                    0
+                }
+                None => 0,
+            },
+        },
     };
     ExitCode::from(code)
 }

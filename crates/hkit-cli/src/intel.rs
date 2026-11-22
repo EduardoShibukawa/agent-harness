@@ -217,12 +217,20 @@ pub(crate) fn refresh_jit_delta(repo: &Path, touched_path: Option<&str>) {
         })
         .filter(|p| p.is_file())
         .collect();
+    // Best-effort warm LSP delta for the first changed file. The daemon is
+    // detached and fail-open; if it is not reachable we keep static-only JIT.
+    let (diagnostics, lsp_backend) = changed_files
+        .first()
+        .and_then(|file| crate::lsp::query_delta(&repo_abs, file, !cfg!(test)))
+        .filter(|diags| !diags.is_empty())
+        .map(|diags| (diags, "warm:lsp".to_string()))
+        .unwrap_or_else(|| (Vec::new(), "fallback:static".to_string()));
     let bundle = JitContextBundle {
         changed_files,
         symbols: static_symbols(&repo_abs, &targets),
-        diagnostics: Vec::new(),
+        diagnostics,
         co_change_hotspots: previous.map(|b| b.co_change_hotspots).unwrap_or_default(),
-        lsp_backend: "fallback:static".to_string(),
+        lsp_backend,
     };
     persist_bundle(&repo_abs, &bundle);
 }
