@@ -355,26 +355,29 @@ fn main() -> ExitCode {
         Commands::InstallUser => config::run_install_user(None),
         Commands::UninstallUser => config::run_uninstall_user(None),
         Commands::Init { repo, force } => config::run_init(&repo, force),
-        Commands::Lsp { action } => match action {
-            LspAction::Serve { repo } => lsp::run_serve(&repo),
-            LspAction::Status { repo } => lsp::status(&repo),
-            LspAction::Stop { repo } => lsp::stop(&repo),
-            LspAction::Query { repo, file } => match lsp::query_delta(&repo, &file, true) {
-                Some(diags) => {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "file": file,
-                            "diagnostics": diags,
-                        })
-                    );
-                    0
-                }
-                None => 0,
-            },
-        },
+        Commands::Lsp { action } => run_lsp(action),
     };
     ExitCode::from(code)
+}
+
+/// Dispatch an `hkit lsp` subcommand. Kept out of `main()` so the top-level
+/// match stays within the slop-ratchet function-line budget.
+fn run_lsp(action: LspAction) -> u8 {
+    match action {
+        LspAction::Serve { repo } => lsp::run_serve(&repo),
+        LspAction::Status { repo } => lsp::status(&repo),
+        LspAction::Stop { repo } => lsp::stop(&repo),
+        LspAction::Query { repo, file } => match lsp::query_delta(&repo, &file, true) {
+            Some(diags) => {
+                println!(
+                    "{}",
+                    serde_json::json!({ "file": file, "diagnostics": diags })
+                );
+                0
+            }
+            None => 0,
+        },
+    }
 }
 
 #[cfg(test)]
