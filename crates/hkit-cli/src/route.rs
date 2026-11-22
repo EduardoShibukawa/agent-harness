@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const ROUTE_CACHE_TTL_SECS: u64 = 300;
-const ROUTE_CACHE_VERSION: u32 = 3;
+const ROUTE_CACHE_VERSION: u32 = 4;
 const QUOTA_CACHE_TTL_SECS: u64 = 120;
 
 /// Load session hook state from `.storage/hook_state.json`, defaulting safely.
@@ -43,40 +43,6 @@ fn load_laya_weights(repo: &Path) -> LayaWeights {
         .ok()
         .and_then(|s| serde_json::from_str::<LayaWeights>(&s).ok())
         .unwrap_or_default()
-}
-
-/// Load and validate every `packs/*.json` language pack; returns (valid, invalid) names.
-fn load_language_packs(repo: &Path) -> (Vec<String>, Vec<String>) {
-    let mut valid = Vec::new();
-    let mut invalid = Vec::new();
-    let mut paths: Vec<PathBuf> = fs::read_dir(repo.join("packs"))
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-                .collect()
-        })
-        .unwrap_or_default();
-    paths.sort();
-    for path in paths {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("?")
-            .to_string();
-        let pack = fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<hkit_core::LanguagePack>(&s).ok());
-        match pack {
-            Some(p)
-                if hkit_core::validate_language_pack(&p).decision == hkit_core::Decision::Allow =>
-            {
-                valid.push(name)
-            }
-            _ => invalid.push(name),
-        }
-    }
-    (valid, invalid)
 }
 
 /// Load per-model hit rates from the gold routing outcomes parquet, if present.
@@ -211,11 +177,6 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
             list
         }
     };
-    for model in &mut models {
-        if model.slug.to_ascii_lowercase().contains("hy4") {
-            model.capability_tier = model.capability_tier.max(3);
-        }
-    }
     let hit_rates = load_hit_rate_bps(&repo_abs);
     if !hit_rates.is_empty() {
         for model in &mut models {
@@ -249,6 +210,8 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
                 .for_pool(pool)
                 .map(str::to_string)
         }),
+        free_only: false,
+        runtime_filter: None,
     };
     match select_model_route_with_quotas(pool, &models, quota_snapshot.as_ref(), &opts) {
         Ok(selection) => match serde_json::to_string_pretty(&selection) {
@@ -403,7 +366,10 @@ pub(crate) fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
         touches_security,
     );
     let laya_calibration = serde_json::to_value(&laya_decision).unwrap_or(serde_json::Value::Null);
-    let (valid_packs, invalid_packs) = load_language_packs(&repo_abs);
+    let (valid_packs, invalid_packs) = match crate::verify::load_active_packs(&repo_abs) {
+        Ok(packs) => (packs.into_iter().map(|p| p.language).collect(), Vec::new()),
+        Err(invalid) => (Vec::new(), invalid),
+    };
     let language_packs = serde_json::json!({"valid": valid_packs, "invalid": invalid_packs});
     let output = serde_json::json!({"policy_mode": "escalate_only", "escalate_check": escalate_check, "recommended_pool": recommended_pool, "consecutive_failures": state.consecutive_failures, "diff_files_count": changed.len(), "touches_security_or_schema": touches_security, "slop_metrics": slop_metrics, "hotspots": hotspots, "laya_calibration": laya_calibration, "language_packs": language_packs});
     match serde_json::to_string_pretty(&output) {
@@ -495,12 +461,14 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
                 continue;
             }
             let provider = slug.split('/').next().unwrap_or("unknown").to_string();
-            models.push(classify_discovered_model(
-                provider,
-                slug.to_string(),
-                128_000,
-                false,
-            ));
+            let runtime = if provider == "ollama" {
+                "ollama"
+            } else {
+                "opencode"
+            };
+            let mut model = classify_discovered_model(provider, slug.to_string(), 128_000, false);
+            model.runtime = runtime.to_string();
+            models.push(model);
         }
     }
     let (ok_pi, pi_out) = run_cmd_in(repo, "pi", &["--list-models"]);
@@ -512,11 +480,12 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
             }
             let provider = cols[0].to_string();
             let raw_model = cols[1];
-            let slug = if raw_model.contains('/') {
-                raw_model.to_string()
-            } else {
+            let slug = if provider == "openrouter" || !raw_model.contains('/') {
                 format!("{provider}/{raw_model}")
+            } else {
+                raw_model.to_string()
             };
+            let runtime = if provider == "ollama" { "ollama" } else { "pi" };
             let ctx = parse_context_window(cols[2]);
             let thinking = cols[4].eq_ignore_ascii_case("yes");
             let images = cols
@@ -528,10 +497,14 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
                 if thinking && existing.capability_tier < 5 {
                     existing.capability_tier += 1;
                 }
+                if existing.runtime.is_empty() {
+                    existing.runtime = runtime.to_string();
+                }
                 continue;
             }
             let mut dm = classify_discovered_model(provider, slug, ctx, thinking);
             dm.supports_vision = images;
+            dm.runtime = runtime.to_string();
             models.push(dm);
         }
     }

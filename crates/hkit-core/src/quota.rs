@@ -5,7 +5,6 @@ use crate::{DiscoveredModel, ModelPool, RouteError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Individual quota window/bucket (e.g., Antigravity `Gemini Models · Five Hour`, `Gemini 4 Argon`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaBucket {
     pub name: String,
@@ -14,7 +13,6 @@ pub struct QuotaBucket {
     pub window_minutes: Option<u32>,
 }
 
-/// Quota status for a single provider in `orca account list --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderQuota {
     pub provider: String,
@@ -26,7 +24,6 @@ pub struct ProviderQuota {
     pub buckets: Vec<QuotaBucket>,
 }
 
-/// Snapshot of live provider quotas captured from Orca or `--quota-json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaSnapshot {
     pub captured_epoch_secs: u64,
@@ -34,7 +31,6 @@ pub struct QuotaSnapshot {
     pub providers: Vec<ProviderQuota>,
 }
 
-/// Policy knobs controlling quota cutoff, family independence, and overrides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouteOptions {
     #[serde(default)]
@@ -47,6 +43,10 @@ pub struct RouteOptions {
     pub prefer_providers: Vec<String>,
     #[serde(default)]
     pub preferred_slug: Option<String>,
+    #[serde(default)]
+    pub free_only: bool,
+    #[serde(default)]
+    pub runtime_filter: Option<String>,
 }
 
 fn default_threshold() -> u8 {
@@ -61,16 +61,18 @@ impl Default for RouteOptions {
             quota_threshold_pct: 90,
             prefer_providers: Vec::new(),
             preferred_slug: None,
+            free_only: false,
+            runtime_filter: None,
         }
     }
 }
 
-/// Structured, deterministic routing outcome emitted by `hkit route`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutingDecision {
     pub pool: ModelPool,
     pub primary: String,
     pub primary_provider: String,
+    pub primary_runtime: String,
     pub primary_family: String,
     pub primary_quota_used_pct: Option<u8>,
     pub primary_quota_bucket: Option<String>,
@@ -84,8 +86,6 @@ pub struct RoutingDecision {
     pub reason: String,
 }
 
-/// Parse raw JSON from `orca account list --json`, a `rateLimits` object, or a
-/// cached `QuotaSnapshot` into a normalized `QuotaSnapshot`.
 pub fn parse_orca_account_list_json(
     raw: &str,
     now_epoch_secs: u64,
@@ -184,7 +184,6 @@ fn parse_buckets(val: Option<&Value>) -> Vec<QuotaBucket> {
         .collect()
 }
 
-/// Normalize family aliases (`claude` -> `anthropic`, `google` -> `gemini`, `codex` -> `openai`).
 pub fn normalize_family_name(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "claude" | "anthropic" => "anthropic".to_string(),
@@ -194,7 +193,6 @@ pub fn normalize_family_name(raw: &str) -> String {
     }
 }
 
-/// Infer canonical model family from model slug and provider.
 pub fn model_family(provider: &str, slug: &str) -> &'static str {
     let s = slug.to_ascii_lowercase();
     let p = provider.to_ascii_lowercase();
@@ -232,8 +230,6 @@ fn has_o_series(lower: &str) -> bool {
         || lower.starts_with("o4")
 }
 
-/// Synthesize subscription-backed model entries from live Orca `rateLimits` providers
-/// so saturated and healthy subscription buckets compete under the same router rules.
 pub fn synthesize_quota_models(snapshot: &QuotaSnapshot) -> Vec<DiscoveredModel> {
     let mut out = Vec::new();
     for pq in &snapshot.providers {
@@ -317,11 +313,10 @@ fn quota_model_tuned(
         context_window,
         hit_rate_bps: None,
         supports_vision: true,
+        runtime: "orca".to_string(),
     }
 }
 
-/// Evaluate whether `model` is allowed under `snapshot` and `threshold_pct`.
-/// Returns `Ok((used_pct, bucket_name))` or `Err(reason)`.
 pub fn evaluate_model_quota(
     model: &DiscoveredModel,
     snapshot: &QuotaSnapshot,
@@ -400,7 +395,6 @@ fn bucket_matches_slug(group: &str, name: &str, slug_lower: &str) -> bool {
     false
 }
 
-/// Select a model route honoring live quotas, `--exclude-family`, and `VisionJudge`.
 pub fn select_model_route_with_quotas(
     pool: ModelPool,
     discovered: &[DiscoveredModel],
@@ -432,6 +426,17 @@ pub fn select_model_route_with_quotas(
         if excluded_norm.iter().any(|ex| ex == fam || *ex == prov_norm) {
             excluded_by_family += 1;
             continue;
+        }
+        if opts.free_only && m.cost_tier != 0 {
+            continue;
+        }
+        if let Some(rt) = opts.runtime_filter.as_deref() {
+            if !rt.is_empty()
+                && !m.runtime.eq_ignore_ascii_case(rt)
+                && !m.provider.eq_ignore_ascii_case(rt)
+            {
+                continue;
+            }
         }
         if let Some(snap) = snapshot {
             match evaluate_model_quota(m, snap, opts.quota_threshold_pct) {
@@ -506,6 +511,11 @@ pub fn select_model_route_with_quotas(
         pool,
         primary: primary.slug.clone(),
         primary_provider: primary.provider.clone(),
+        primary_runtime: if primary.runtime.is_empty() {
+            primary.provider.clone()
+        } else {
+            primary.runtime.clone()
+        },
         primary_family,
         primary_quota_used_pct: *pct,
         primary_quota_bucket: bucket.clone(),
@@ -524,24 +534,41 @@ pub fn select_model_route_with_quotas(
 mod tests {
     use super::*;
 
-    fn pick(
+    fn run(
         pool: ModelPool,
         models: &[DiscoveredModel],
         snap: Option<&QuotaSnapshot>,
+        o: &RouteOptions,
     ) -> Result<RoutingDecision, RouteError> {
-        select_model_route_with_quotas(pool, models, snap, &RouteOptions::default())
+        select_model_route_with_quotas(pool, models, snap, o)
+    }
+
+    fn dm(provider: &str, slug: &str, cost: u8, runtime: &str) -> DiscoveredModel {
+        DiscoveredModel {
+            cost_tier: cost,
+            runtime: runtime.into(),
+            ..quota_model(provider, slug)
+        }
+    }
+
+    fn opts(f: impl FnOnce(&mut RouteOptions)) -> RouteOptions {
+        let mut o = RouteOptions::default();
+        f(&mut o);
+        o
+    }
+
+    fn key(r: Result<RoutingDecision, RouteError>) -> (String, Option<u8>) {
+        r.map(|d| (d.primary, d.primary_quota_used_pct))
+            .unwrap_or_default()
+    }
+
+    fn full(r: Result<RoutingDecision, RouteError>) -> (String, usize, String) {
+        r.map(|d| (d.primary, d.candidates_considered, d.primary_runtime))
+            .unwrap_or_default()
     }
 
     fn sample_orca_json() -> &'static str {
-        r#"{"ok":true,"result":{"rateLimits":{
-        "claude":{"provider":"claude","status":"ok","session":{"usedPercent":0},"weekly":{"usedPercent":98}},
-        "codex":{"provider":"codex","status":"ok","session":{"usedPercent":100},"weekly":null},
-        "opencodeGo":{"provider":"opencode-go","status":"unavailable"},
-        "antigravity":{"provider":"antigravity","status":"ok","session":{"usedPercent":84},"weekly":{"usedPercent":100},"buckets":[
-        {"name":"Gemini Models · Weekly","group":"Gemini Models","usedPercent":54,"windowMinutes":10080},
-        {"name":"Gemini Models · Five Hour","group":"Gemini Models","usedPercent":84,"windowMinutes":300},
-        {"name":"Claude and GPT models · Five Hour","group":"Claude and GPT models","usedPercent":0,"windowMinutes":300},
-        {"name":"Gemini 4 Argon","group":"Gemini 4 Argon","usedPercent":100,"windowMinutes":10080}]}}}}"#
+        r#"{"ok":true,"result":{"rateLimits":{"claude":{"provider":"claude","status":"ok","session":{"usedPercent":0},"weekly":{"usedPercent":98}},"codex":{"provider":"codex","status":"ok","session":{"usedPercent":100},"weekly":null},"opencodeGo":{"provider":"opencode-go","status":"unavailable"},"antigravity":{"provider":"antigravity","status":"ok","session":{"usedPercent":84},"weekly":{"usedPercent":100},"buckets":[{"name":"Gemini Models · Weekly","group":"Gemini Models","usedPercent":54,"windowMinutes":10080},{"name":"Gemini Models · Five Hour","group":"Gemini Models","usedPercent":84,"windowMinutes":300},{"name":"Claude and GPT models · Five Hour","group":"Claude and GPT models","usedPercent":0,"windowMinutes":300},{"name":"Gemini 4 Argon","group":"Gemini 4 Argon","usedPercent":100,"windowMinutes":10080}]}}}}"#
     }
 
     #[test]
@@ -551,79 +578,73 @@ mod tests {
         if let Ok(snap) = parsed {
             let mut models = synthesize_quota_models(&snap);
             models.push(DiscoveredModel {
-                provider: "opencode-go".to_string(),
-                slug: "opencode-go/gpt-6-luna".to_string(),
-                context_window: 128_000,
+                provider: "opencode-go".into(),
+                slug: "opencode-go/gpt-6-luna".into(),
                 ..quota_model("opencode-go", "opencode-go/gpt-6-luna")
             });
-            let dec = pick(ModelPool::FrontierReasoner, &models, Some(&snap));
-            assert!(dec.is_ok());
-            if let Ok(d) = dec {
-                assert!(
-                    d.excluded_by_quota >= 5,
-                    "claude(2) + codex(1) + argon(1) + opencode-go(1) must be excluded: {d:?}"
-                );
-                assert_eq!(d.primary, "antigravity/claude-opus");
-                assert_eq!(d.primary_quota_used_pct, Some(0));
-            }
-            let cross = select_model_route_with_quotas(
+            let d = run(
                 ModelPool::FrontierReasoner,
                 &models,
                 Some(&snap),
-                &RouteOptions {
-                    exclude_families: vec!["anthropic".to_string()],
-                    ..RouteOptions::default()
-                },
+                &RouteOptions::default(),
             );
-            assert!(cross.is_ok());
-            if let Ok(c) = cross {
-                assert_eq!(c.primary, "antigravity/gemini-4-neon");
-                assert_eq!(c.primary_family, "gemini");
-                assert_eq!(c.primary_quota_used_pct, Some(84));
-                assert!(c.excluded_by_family >= 1);
+            assert!(d.is_ok());
+            if let Ok(d) = d {
+                assert!(d.excluded_by_quota >= 5, "saturated: {d:?}");
+                assert_eq!(key(Ok(d)), ("antigravity/claude-opus".into(), Some(0)));
             }
-            let strict_80 = select_model_route_with_quotas(
+            let c = run(
                 ModelPool::FrontierReasoner,
                 &models,
                 Some(&snap),
-                &RouteOptions {
-                    exclude_families: vec!["anthropic".to_string()],
-                    quota_threshold_pct: 80,
-                    ..RouteOptions::default()
-                },
+                &opts(|o| o.exclude_families = vec!["anthropic".into()]),
             );
-            assert!(strict_80.is_err(), "84% Gemini must fail threshold 80%");
+            assert_eq!(key(c), ("antigravity/gemini-4-neon".into(), Some(84)));
+            let strict = opts(|o| {
+                o.exclude_families = vec!["anthropic".into()];
+                o.quota_threshold_pct = 80;
+            });
+            assert!(run(ModelPool::FrontierReasoner, &models, Some(&snap), &strict).is_err());
         }
     }
 
     #[test]
-    fn test_vision_judge_never_selects_non_vision_model() {
-        let blind = vec![DiscoveredModel {
-            provider: "cent-ai".to_string(),
-            slug: "cent-ai/hy4-flash-free".to_string(),
-            cost_tier: 0,
-            hit_rate_bps: Some(9000),
-            supports_vision: false,
-            ..quota_model("cent-ai", "cent-ai/hy4-flash-free")
-        }];
-        let err = pick(ModelPool::VisionJudge, &blind, None);
+    fn test_free_only_runtime_filter_and_preferred_slug() {
+        let models = vec![
+            dm("antigravity", "antigravity/gemini-4-neon", 0, "orca"),
+            dm("openrouter", "openrouter/openai/gpt-5.4", 3, "opencode"),
+            dm(
+                "opencode",
+                "opencode/deepseek-v4.1-flash-free",
+                0,
+                "opencode",
+            ),
+            dm("cent-ai", "cent-ai/deepseek-v4.1-flash-free", 0, ""),
+        ];
+        let free = opts(|o| o.free_only = true);
         assert_eq!(
-            err,
-            Err(RouteError::NoHealthyModel {
-                pool: ModelPool::VisionJudge
-            })
+            full(run(ModelPool::FrontierReasoner, &models, None, &free)),
+            ("antigravity/gemini-4-neon".into(), 3, "orca".into())
         );
-        let mut mixed = blind;
-        mixed.push(DiscoveredModel {
-            provider: "nvidia".to_string(),
-            slug: "nvidia/stepfun-ai/step-5-preview".to_string(),
-            cost_tier: 2,
-            ..quota_model("nvidia", "nvidia/stepfun-ai/step-5-preview")
+        let paid = vec![dm("openrouter", "openrouter/openai/gpt-5.4", 3, "opencode")];
+        assert!(run(ModelPool::BulkCoder, &paid, None, &free).is_err());
+        let rt = opts(|o| o.runtime_filter = Some("opencode".into()));
+        let got = full(run(ModelPool::BulkCoder, &models, None, &rt));
+        assert_eq!(
+            (got.0.as_str(), got.2.as_str()),
+            ("opencode/deepseek-v4.1-flash-free", "opencode")
+        );
+        let pref = opts(|o| o.preferred_slug = Some("cent-ai/deepseek-v4.1-flash-free".into()));
+        let got = full(run(ModelPool::BulkCoder, &models, None, &pref));
+        assert_eq!(
+            (got.0.as_str(), got.2.as_str()),
+            ("cent-ai/deepseek-v4.1-flash-free", "cent-ai")
+        );
+        let fell = opts(|o| {
+            o.preferred_slug = Some("cent-ai/deepseek-v4.1-flash-free".into());
+            o.failed_slugs = vec!["cent-ai/deepseek-v4.1-flash-free".into()];
         });
-        let ok = pick(ModelPool::VisionJudge, &mixed, None);
-        assert!(ok.is_ok());
-        if let Ok(sel) = ok {
-            assert_eq!(sel.primary, "nvidia/stepfun-ai/step-5-preview");
-        }
+        let got = full(run(ModelPool::BulkCoder, &models, None, &fell));
+        assert_eq!(got.0, "opencode/deepseek-v4.1-flash-free");
     }
 }

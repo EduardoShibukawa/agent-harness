@@ -155,6 +155,8 @@ pub struct DiscoveredModel {
     pub hit_rate_bps: Option<u16>,
     #[serde(default)]
     pub supports_vision: bool,
+    #[serde(default)]
+    pub runtime: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

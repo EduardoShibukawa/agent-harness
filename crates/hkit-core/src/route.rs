@@ -5,8 +5,7 @@ use crate::{
 };
 use std::cmp::Ordering;
 
-/// Dynamically select primary and fallback models for a pool from discovered models,
-/// excluding failed, deprecated, unavailable, or 4xx/5xx endpoints without hardcoded slugs.
+/// Select primary and fallback models for a pool without hardcoded slugs.
 pub fn select_model_route(
     pool: ModelPool,
     discovered: &[DiscoveredModel],
@@ -49,9 +48,7 @@ pub fn select_model_route(
     })
 }
 
-/// Strictly escalate the active model pool on repeated failures, large diffs, or
-/// security/schema changes. FrontierReasoner and ArchReviewer are terminal and
-/// are never downgraded.
+/// Escalate on failures, large diffs, or security changes; terminal pools never downgrade.
 pub fn evaluate_escalation_policy(
     current_pool: ModelPool,
     consecutive_failures: u32,
@@ -91,8 +88,7 @@ impl Default for LayaWeights {
     }
 }
 
-/// Strictly `escalate_only`: escalate on risk/criticality or when calibration
-/// data is insufficient (< 200 samples), never downgrade terminal pools.
+/// Escalate-only on risk/criticality or insufficient samples; never downgrade terminal pools.
 pub fn evaluate_laya_escalation(
     current_pool: ModelPool,
     weights: &LayaWeights,
@@ -138,8 +134,7 @@ pub fn evaluate_laya_escalation(
     }
 }
 
-/// Flag token-tax hotspots (excessive pain score, rework, or file size) for
-/// surgical de-slopping with human review; auto-merge is prohibited.
+/// Flag token-tax hotspots for de-slopping with human review; auto-merge is prohibited.
 pub fn evaluate_curation_hotspot(
     pain_score: u64,
     rework_count: u64,
@@ -162,9 +157,7 @@ pub fn evaluate_curation_hotspot(
     )
 }
 
-/// Classify a discovered model into capability/cost tiers using its provider,
-/// slug, context window, and thinking flag. Substrings like `30b` must not be
-/// mistaken for frontier tokens (`o3`, `gpt-5`).
+/// Classify a model by provider, slug, context, and thinking; `30b` is not frontier.
 pub fn classify_discovered_model(
     provider: String,
     slug: String,
@@ -193,7 +186,7 @@ pub fn classify_discovered_model(
         "step-5",
         "deepseek-r1",
     ];
-    let mid_tokens = ["120b", "coder", "35b", "32b", "30b", "hy4"];
+    let mid_tokens = ["120b", "coder", "35b", "32b", "30b", "hy4", "deepseek"];
     let small_tokens = ["mini", "4b", "7b", "8b"];
     let mut capability_tier: u8 = if lower.contains("gpt-5")
         || lower.contains("gpt-6")
@@ -238,6 +231,7 @@ pub fn classify_discovered_model(
         context_window,
         hit_rate_bps: None,
         supports_vision,
+        runtime: String::new(),
     }
 }
 
@@ -285,57 +279,52 @@ pub(crate) fn slugs_match(discovered_slug: &str, failed_slug: &str) -> bool {
     !f.is_empty() && (d == f || d.ends_with(&format!("/{f}")))
 }
 
-fn is_hy4(m: &DiscoveredModel) -> bool {
-    m.cost_tier == 0 && m.slug.to_ascii_lowercase().contains("hy4")
-}
-
 fn is_cloud_free(m: &DiscoveredModel) -> bool {
     m.cost_tier == 0 && m.provider != "ollama" && m.slug.to_ascii_lowercase().contains("-free")
 }
 
-fn hy4_provider_rank(m: &DiscoveredModel) -> u8 {
-    match m.provider.as_str() {
-        "cent-ai" => 3,
-        "opencode" => 2,
-        "opencode-go" => 1,
-        _ => 0,
-    }
+/// Unverified pay-per-token entries never outrank quota-backed or `$0` models.
+pub(crate) fn is_unverified_payg(m: &DiscoveredModel) -> bool {
+    m.cost_tier > 0
+        && matches!(
+            m.provider.to_ascii_lowercase().as_str(),
+            "openrouter" | "opencode" | "nvidia"
+        )
 }
 
-/// Order two models for a given pool; the frontier pools prefer the strongest
-/// subscription/frontier model, then hit rate, context, cost and slug.
+/// Order two models for a pool: subscription/frontier first, then hit rate, context, cost, slug.
 pub fn compare_models_for_pool(
     pool: ModelPool,
     a: &DiscoveredModel,
     b: &DiscoveredModel,
 ) -> Ordering {
     match pool {
-        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => b
-            .capability_tier
-            .cmp(&a.capability_tier)
-            .then_with(|| (b.cost_tier >= 2).cmp(&(a.cost_tier >= 2)))
-            .then_with(|| {
-                b.hit_rate_bps
-                    .unwrap_or(0)
-                    .cmp(&a.hit_rate_bps.unwrap_or(0))
-            })
-            .then_with(|| b.context_window.cmp(&a.context_window))
-            .then_with(|| b.cost_tier.cmp(&a.cost_tier))
-            .then_with(|| a.slug.cmp(&b.slug)),
+        ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => {
+            is_unverified_payg(a)
+                .cmp(&is_unverified_payg(b))
+                .then_with(|| b.capability_tier.cmp(&a.capability_tier))
+                .then_with(|| (b.cost_tier >= 2).cmp(&(a.cost_tier >= 2)))
+                .then_with(|| {
+                    b.hit_rate_bps
+                        .unwrap_or(0)
+                        .cmp(&a.hit_rate_bps.unwrap_or(0))
+                })
+                .then_with(|| b.context_window.cmp(&a.context_window))
+                .then_with(|| b.cost_tier.cmp(&a.cost_tier))
+                .then_with(|| a.slug.cmp(&b.slug))
+        }
         ModelPool::BulkCoder => {
             let a_capable = a.capability_tier >= 2;
             let b_capable = b.capability_tier >= 2;
             b_capable
                 .cmp(&a_capable)
                 .then_with(|| a.cost_tier.cmp(&b.cost_tier))
-                .then_with(|| is_hy4(b).cmp(&is_hy4(a)))
+                .then_with(|| is_cloud_free(b).cmp(&is_cloud_free(a)))
                 .then_with(|| {
                     b.hit_rate_bps
                         .unwrap_or(0)
                         .cmp(&a.hit_rate_bps.unwrap_or(0))
                 })
-                .then_with(|| hy4_provider_rank(b).cmp(&hy4_provider_rank(a)))
-                .then_with(|| is_cloud_free(b).cmp(&is_cloud_free(a)))
                 .then_with(|| b.capability_tier.cmp(&a.capability_tier))
                 .then_with(|| b.context_window.cmp(&a.context_window))
                 .then_with(|| a.slug.cmp(&b.slug))
@@ -366,6 +355,7 @@ mod tests {
             context_window: 128_000,
             hit_rate_bps: None,
             supports_vision: false,
+            runtime: String::new(),
         }
     }
 
@@ -421,6 +411,41 @@ mod tests {
     }
 
     #[test]
+    fn test_vision_judge_never_selects_non_vision_model() {
+        let mut blind = dm("cent-ai", "cent-ai/hy4-flash-free", 3, 0);
+        blind.hit_rate_bps = Some(9000);
+        assert_eq!(
+            select_model_route(ModelPool::VisionJudge, &[blind.clone()], &[]),
+            Err(RouteError::NoHealthyModel {
+                pool: ModelPool::VisionJudge
+            })
+        );
+        let mut seen = dm("nvidia", "nvidia/stepfun-ai/step-5-preview", 5, 2);
+        seen.supports_vision = true;
+        let ok = select_model_route(ModelPool::VisionJudge, &[blind, seen], &[]);
+        assert_eq!(
+            ok.map(|s| s.primary),
+            Ok("nvidia/stepfun-ai/step-5-preview".into())
+        );
+    }
+
+    #[test]
+    fn test_unverified_payg_never_outranks_subscription_models() {
+        let mut payg = dm("openrouter", "openrouter/openai/gpt-5.4", 5, 3);
+        payg.supports_vision = true;
+        let mut neon = dm("antigravity", "antigravity/gemini-4-neon", 4, 0);
+        neon.supports_vision = true;
+        let mut opus = dm("antigravity", "antigravity/claude-opus", 5, 0);
+        opus.supports_vision = true;
+        let models = vec![payg, neon, opus];
+        assert!(is_unverified_payg(&models[0]));
+        for pool in [ModelPool::FrontierReasoner, ModelPool::VisionJudge] {
+            let sel = select_model_route(pool, &models, &[]);
+            assert_eq!(sel.map(|s| s.primary), Ok("antigravity/claude-opus".into()));
+        }
+    }
+
+    #[test]
     fn test_bulk_coder_prioritizes_hy4_flash_free_and_hit_rate_bps() {
         let models = vec![
             dm("ollama", "ollama/deepseek-coder-v2:16b", 3, 0),
@@ -430,18 +455,20 @@ mod tests {
         let mut ranked = models.clone();
         ranked[2].hit_rate_bps = Some(8489);
         let sel = select_model_route(ModelPool::BulkCoder, &ranked, &[]);
-        assert!(sel.is_ok());
-        if let Ok(sel) = sel {
-            assert_eq!(sel.primary, "cent-ai/hy4-flash-free");
-            assert_eq!(sel.fallback.as_deref(), Some("opencode/hy4-flash-free"));
-        }
+        assert_eq!(
+            sel.map(|s| (s.primary, s.fallback)),
+            Ok((
+                "cent-ai/hy4-flash-free".into(),
+                Some("opencode/hy4-flash-free".into())
+            ))
+        );
         let mut tie = ranked.clone();
         tie[1].hit_rate_bps = Some(9000);
         let sel2 = select_model_route(ModelPool::BulkCoder, &tie, &[]);
-        assert!(sel2.is_ok());
-        if let Ok(sel2) = sel2 {
-            assert_eq!(sel2.primary, "opencode/hy4-flash-free");
-        }
+        assert_eq!(
+            sel2.map(|s| s.primary),
+            Ok("opencode/hy4-flash-free".into())
+        );
     }
 
     #[test]
