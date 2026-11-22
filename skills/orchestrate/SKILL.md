@@ -1,0 +1,39 @@
+---
+name: hkit-orchestrate
+description: Use when splitting a task into disjoint worker slices and dispatching them to a pool.
+---
+
+# Orchestrate — Design Gate, Disjoint Slices, Dispatch
+
+## 1. Draft the 10-line Design Gate (before any edits)
+Reproduce the `templates/worker_brief.md` Design Gate in ≤10 lines:
+1. Edit / Delete: what changes and what gets deleted.
+2. Simplest Deep Module: how to avoid single-caller wrappers/traits/files.
+3. Open Ambiguities: none, or the exact blocking question.
+
+## 2. Declare ownership and non-goals
+- List each worker's exact owned paths (must be disjoint across slices).
+- List forbidden crates, docs, harness.yaml, and read-only repos explicitly.
+
+## 3. Pick a pool per slice
+```
+hkit route --pool bulk_coder --repo .
+hkit route --pool arch_reviewer --repo .
+hkit route --pool frontier_reasoner --repo .
+```
+Match `roles.json`: implementer→bulk_coder, reviewer→arch_reviewer, orchestrator→frontier_reasoner.
+
+## 4. Assess blast radius before dispatch
+```
+hkit intel --impact --repo .
+```
+
+## 5. Dispatch with a worker brief
+- One brief per slice from `templates/worker_brief.md`.
+- Each worker emits a `worker_result` JSON validated against `schemas/worker_result.schema.json`.
+
+## 6. Gate the merge
+```
+hkit verify --diff --ratchet --layer all
+```
+Only merge slices whose `status == DONE` and whose evidence refs pass. Then hand off to `hkit-release`.

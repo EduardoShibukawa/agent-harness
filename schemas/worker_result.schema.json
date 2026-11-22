@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/worker_result.schema.json",
+  "title": "WorkerResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "role",
+    "pool",
+    "model_slug",
+    "status",
+    "branch",
+    "commit_sha",
+    "files_changed",
+    "tests_added",
+    "commands",
+    "summary",
+    "blockers"
+  ],
+  "properties": {
+    "schema_version": { "const": "worker_result/1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "role": { "type": "string", "enum": ["orchestrator", "implementer", "reviewer", "vision_judge", "curator"] },
+    "pool": { "type": "string", "enum": ["frontier_reasoner", "arch_reviewer", "bulk_coder", "fast_scout", "vision_judge"] },
+    "model_slug": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["DONE", "PARTIAL", "BLOCKED", "FAILED"] },
+    "branch": { "type": "string", "minLength": 1 },
+    "commit_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$" },
+    "files_changed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "lines_after"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "lines_after": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "tests_added": { "type": "integer", "minimum": 0 },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cmd", "exit_code"],
+        "properties": {
+          "cmd": { "type": "string", "minLength": 1 },
+          "exit_code": { "type": "integer" }
+        }
+      }
+    },
+    "summary": { "type": "string", "maxLength": 1200 },
+    "blockers": { "type": "array", "items": { "type": "string" } }
+  }
+}

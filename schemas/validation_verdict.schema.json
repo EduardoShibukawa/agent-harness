@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/validation_verdict.schema.json",
+  "title": "ValidationVerdict",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "gate",
+    "validator_model",
+    "verdict",
+    "findings",
+    "scope_ok",
+    "slop_budget_ok",
+    "evidence_refs"
+  ],
+  "properties": {
+    "schema_version": { "const": "validation_verdict/1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "gate": { "type": "string", "enum": ["G0", "G1", "G2"] },
+    "validator_model": { "type": "string", "minLength": 1 },
+    "verdict": { "type": "string", "enum": ["PASS", "FAIL", "NEEDS_CHANGES"] },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "path", "line", "message"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "severity": { "type": "string", "enum": ["info", "warn", "error"] },
+          "path": { "type": "string", "minLength": 1 },
+          "line": { "type": ["integer", "null"], "minimum": 0 },
+          "message": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "scope_ok": { "type": "boolean" },
+    "slop_budget_ok": { "type": "boolean" },
+    "evidence_refs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+  }
+}
