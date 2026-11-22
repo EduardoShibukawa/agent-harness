@@ -27,6 +27,9 @@ def _ingest_opencode_db(
     db_path: Path,
     silver: list[SilverRecord],
     quarantine: list[QuarantineRecord],
+    *,
+    project_filter: str | None = "alti",
+    all_projects: bool = False,
 ) -> int:
     from hkit_data.medallion import (
         _CORRECTION,
@@ -38,18 +41,24 @@ def _ingest_opencode_db(
 
     if not db_path.exists():
         return 0
+    session_sql = (
+        "SELECT id, directory, title, agent, model, time_created, idle_outcome, "
+        "resume_attempts FROM session_v2"
+    )
+    message_sql = (
+        "SELECT m.session_id, m.type, m.seq, m.data FROM session_message m "
+        "JOIN session_v2 s ON s.id = m.session_id"
+    )
+    params: list[str] = []
+    if not all_projects and project_filter:
+        session_sql += " WHERE lower(directory) LIKE ?"
+        message_sql += " WHERE lower(s.directory) LIKE ?"
+        params = [f"%{project_filter.lower()}%"]
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        sessions = conn.execute(
-            "SELECT id, directory, title, agent, model, time_created, idle_outcome, "
-            "resume_attempts FROM session_v2 WHERE directory LIKE '%alti%' ORDER BY id"
-        ).fetchall()
-        msg_rows = conn.execute(
-            "SELECT m.session_id, m.type, m.seq, m.data FROM session_message m "
-            "JOIN session_v2 s ON s.id = m.session_id WHERE s.directory LIKE '%alti%' "
-            "ORDER BY m.session_id, m.seq"
-        ).fetchall()
+        sessions = conn.execute(session_sql + " ORDER BY id", params).fetchall()
+        msg_rows = conn.execute(message_sql + " ORDER BY m.session_id, m.seq", params).fetchall()
     finally:
         conn.close()
     by_session: dict[str, list[tuple[str, int, str]]] = {}
@@ -161,9 +170,12 @@ def _ingest_opencode_db(
 
 def _ingest_claude_sessions(
     claude_dir: Path,
-    glob_pattern: str,
+    glob_pattern: str | None,
     silver: list[SilverRecord],
     quarantine: list[QuarantineRecord],
+    *,
+    project_filter: str | None = None,
+    all_projects: bool = False,
 ) -> int:
     from hkit_data.medallion import (
         _CORRECTION,
@@ -177,9 +189,17 @@ def _ingest_claude_sessions(
 
     if not claude_dir.exists():
         return 0
+    if all_projects:
+        effective_glob = "*"
+    elif glob_pattern:
+        effective_glob = glob_pattern
+    elif project_filter:
+        effective_glob = f"*{project_filter}*"
+    else:
+        effective_glob = "*"
     files = [
         p
-        for proj in sorted(claude_dir.glob(glob_pattern))
+        for proj in sorted(claude_dir.glob(effective_glob))
         if proj.is_dir()
         for p in sorted(proj.glob("*.jsonl"))
     ]
@@ -582,6 +602,44 @@ def _ingest_hkit_telemetry(
                         EPOCH0,
                         f"invalid hkit receipt: {exc}",
                         raw_text[:1000],
+                    )
+                )
+    history_path = receipts_dir / "history.jsonl"
+    if history_path.exists():
+        lines = history_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line_no, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            ingested += 1
+            try:
+                data = json.loads(line)
+                if not isinstance(data, dict) or not data.get("receipt_id"):
+                    raise ValueError("missing receipt_id")
+                verdict = str(data.get("verdict") or "UNKNOWN")
+                failed = int(data.get("tests_failed") or 0)
+                summary = f"{data.get('command', '')} :: {data.get('summary', '')}"
+                silver.append(
+                    _make_record(
+                        f"hkit:history:{line_no}:{data['receipt_id']}",
+                        "hkit_receipt",
+                        str(data["receipt_id"]),
+                        _normalize_iso_utc(str(data.get("timestamp_utc") or "")),
+                        "hkit",
+                        "verifier",
+                        f"{data['receipt_id']} ({verdict})",
+                        _clip_redacted(summary),
+                        error_count=failed + (1 if verdict != "PASS" and failed == 0 else 0),
+                        deny_count=1 if str(data.get("ratchet_status") or "") == "FAIL" else 0,
+                    )
+                )
+            except Exception as exc:
+                quarantine.append(
+                    _make_quarantine(
+                        f"hkit:history:line:{line_no}",
+                        "hkit_receipt",
+                        EPOCH0,
+                        f"invalid hkit receipt history line: {exc}",
+                        line,
                     )
                 )
     hook_state_path = storage_dir / "hook_state.json"

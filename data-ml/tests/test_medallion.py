@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +14,7 @@ import jsonschema
 import pytest
 from jsonschema import Draft202012Validator
 
-from hkit_data.connectors import _clip_redacted
+from hkit_data.connectors import _clip_redacted, _ingest_opencode_db
 from hkit_data.medallion import (
     BronzeConfig,
     build_laya_calibration,
@@ -654,3 +655,94 @@ def test_harness_config_schema_contract() -> None:
         validator.validate({**valid, "quota_threshold_pct": 101})
     with pytest.raises(jsonschema.ValidationError):
         validator.validate({"version": 1})  # missing required project_name
+
+
+def _seed_opencode_db(db_path: Path, secret: str) -> None:
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        "CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, agent TEXT, model TEXT, "
+        "time_created INTEGER, idle_outcome TEXT, resume_attempts INTEGER);"
+        "CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, data TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("ses-alti", "/repo/alti", "alti", "build", "m1", 1700000000000, "ok", 0),
+            ("ses-harness", "/repo/agent-harness", "h", "build", "m2", 1700000001000, "o", 0),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO session_message VALUES (?, ?, ?, ?)",
+        [
+            ("ses-alti", "user", 1, json.dumps({"text": f"alti {secret}"})),
+            ("ses-alti", "assistant", 2, f"{{bad json {secret}"),
+            ("ses-harness", "user", 1, json.dumps({"text": f"harness {secret}"})),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_opencode_db_project_filter_all_projects_redaction_quarantine(tmp_path: Path) -> None:
+    secret, db_path = "sk-live-opencode9876543210", tmp_path / "opencode.db"
+    _seed_opencode_db(db_path, secret)
+    silver: list = []
+    quarantine: list = []
+    assert _ingest_opencode_db(db_path, silver, quarantine, project_filter="agent-harness") == 1
+    assert [r.session_id for r in silver] == ["ses-harness"] and not quarantine
+    assert secret not in silver[0].content_redacted
+    silver, quarantine = [], []
+    assert _ingest_opencode_db(db_path, silver, quarantine, all_projects=True) == 2
+    assert [r.session_id for r in silver] == ["ses-harness"]
+    assert [q.raw_id for q in quarantine] == ["opencode:ses-alti"]
+    assert secret not in quarantine[0].raw_excerpt_redacted
+
+
+def test_hkit_history_jsonl_conservation_redaction_idempotency(tmp_path: Path) -> None:
+    secret = "sk-live-history9876543210"
+    token, email = "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "history.canary@example.com"
+    store = tmp_path / "hkit-store"
+    receipts = store / "receipts"
+    receipts.mkdir(parents=True)
+    rows = [
+        {"receipt_id": "RCP-H1", "verdict": "PASS", "summary": f"verify --token {secret}"},
+        {"receipt_id": "RCP-H2", "verdict": "FAIL", "summary": f"blocked {token} {email}"},
+    ]
+    body = "\n".join([json.dumps(r) for r in rows] + [f"{{not-json {email} {secret}"]) + "\n\n"
+    (receipts / "history.jsonl").write_text(body, encoding="utf-8")
+    cfg = replace(
+        _setup_canary_bronze(tmp_path),
+        hkit_storage_dir=store,
+        output_dir=tmp_path / "history-medallion",
+    )
+    stats = run_medallion(cfg)
+    assert stats["bronze_ingested"] == 8
+    assert stats["silver_rows"] == 5 and stats["quarantine_rows"] == 3
+    assert stats["conservation_ok"] is True
+
+    silver_rel = "silver/records.parquet"
+    with duckdb.connect() as conn:
+
+        def dump(rel: str) -> str:
+            sql = f"SELECT * FROM read_parquet('{(cfg.output_dir / rel).as_posix()}')"
+            return json.dumps(conn.execute(sql).fetchall())
+
+        ids = sorted(
+            r[0]
+            for r in conn.execute(
+                f"SELECT record_id FROM read_parquet('{cfg.output_dir / silver_rel}')"
+                " WHERE source_type = 'hkit_receipt'"
+            ).fetchall()
+        )
+        rels = (silver_rel, "silver/quarantine.parquet", "gold/session_signals.parquet")
+        dumps = [dump(rel) for rel in rels]
+    assert ids == ["hkit:history:1:RCP-H1", "hkit:history:2:RCP-H2"]
+    for dump_text in dumps:
+        for canary in (secret, token, email):
+            assert canary not in dump_text, "canary leaked into a medallion layer"
+
+    s1 = compute_table_checksum(cfg.output_dir / silver_rel)
+    g1 = compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet")
+    run_medallion(cfg)
+    assert compute_table_checksum(cfg.output_dir / silver_rel) == s1
+    assert compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet") == g1
