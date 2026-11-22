@@ -32,4 +32,4 @@ quota_threshold_pct: 90
 
 routing_overrides:
   pool_models:
-    bulk_coder: cent-ai/deepseek-v4.1-flash-free
+    bulk_coder: opencode/deepseek-v4.1-flash-free
