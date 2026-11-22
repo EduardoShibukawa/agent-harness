@@ -6,12 +6,14 @@ use std::fmt;
 
 pub mod config;
 pub mod hooks;
+pub mod intel;
 pub mod quota;
 pub mod route;
 pub mod verify;
 
 pub use config::*;
 pub use hooks::*;
+pub use intel::*;
 pub use quota::*;
 pub use route::*;
 pub use verify::*;

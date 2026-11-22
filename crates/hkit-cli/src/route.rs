@@ -97,6 +97,8 @@ pub(crate) struct RouteCliArgs<'a> {
     pub quota_threshold: Option<u8>,
     pub repo: &'a Path,
     pub laya_escalate: bool,
+    pub free_only: bool,
+    pub runtime_filter: Option<&'a str>,
 }
 
 /// Route to a model pool, enforcing live Orca quotas, `harness.yaml` thresholds,
@@ -111,6 +113,8 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
         quota_threshold,
         repo,
         laya_escalate,
+        free_only,
+        runtime_filter,
     } = args;
     let repo_abs = canonical_repo(repo);
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
@@ -210,8 +214,8 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
                 .for_pool(pool)
                 .map(str::to_string)
         }),
-        free_only: false,
-        runtime_filter: None,
+        free_only,
+        runtime_filter: runtime_filter.map(str::to_string),
     };
     match select_model_route_with_quotas(pool, &models, quota_snapshot.as_ref(), &opts) {
         Ok(selection) => match serde_json::to_string_pretty(&selection) {

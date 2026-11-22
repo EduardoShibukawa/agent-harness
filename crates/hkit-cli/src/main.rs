@@ -2,11 +2,12 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod config;
 mod hook;
+mod intel;
 mod route;
 mod verify;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use hkit_core::{extract_public_symbols, ModelPool, MAX_FAIL_OUTPUT_BYTES};
+use hkit_core::ModelPool;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,10 @@ enum Commands {
         repo: PathBuf,
         #[arg(long)]
         file: Option<PathBuf>,
+        #[arg(long)]
+        lsp: bool,
+        #[arg(long)]
+        jit: bool,
     },
     Route {
         #[arg(long, value_enum)]
@@ -67,6 +72,10 @@ enum Commands {
         repo: PathBuf,
         #[arg(long)]
         laya_escalate: bool,
+        #[arg(long)]
+        free_only: bool,
+        #[arg(long)]
+        runtime: Option<String>,
     },
     Attach {
         repo_path: PathBuf,
@@ -198,7 +207,13 @@ fn main() -> ExitCode {
             layer,
             repo,
         } => verify::run_verify(diff, ratchet, update_ratchet, layer, &repo),
-        Commands::Intel { diff, repo, file } => run_intel(diff, &repo, file.as_deref()),
+        Commands::Intel {
+            diff,
+            repo,
+            file,
+            lsp,
+            jit,
+        } => intel::run_intel(diff, &repo, file.as_deref(), lsp, jit),
         Commands::Route {
             pool,
             failed_slugs,
@@ -208,6 +223,8 @@ fn main() -> ExitCode {
             quota_threshold,
             repo,
             laya_escalate,
+            free_only,
+            runtime,
         } => route::run_route(route::RouteCliArgs {
             pool: pool.into(),
             failed_slugs: &failed_slugs,
@@ -217,6 +234,8 @@ fn main() -> ExitCode {
             quota_threshold,
             repo: &repo,
             laya_escalate,
+            free_only,
+            runtime_filter: runtime.as_deref(),
         }),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),
@@ -230,74 +249,6 @@ fn main() -> ExitCode {
         Commands::Init { repo, force } => config::run_init(&repo, force),
     };
     ExitCode::from(code)
-}
-
-fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>) -> u8 {
-    let target_paths: Vec<PathBuf> = if let Some(rel) = single_file {
-        let joined = if rel.is_absolute() {
-            rel.to_path_buf()
-        } else {
-            repo.join(rel)
-        };
-        if !joined.exists() {
-            eprintln!("file not found: {}", joined.display());
-            return 1;
-        }
-        vec![joined]
-    } else if diff_only {
-        let mut changed = collect_changed_paths(repo);
-        if changed.is_empty() {
-            let (_, last_commit) =
-                run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD~1..HEAD"]);
-            changed.extend(
-                last_commit
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            );
-        }
-        changed
-            .into_iter()
-            .map(|rel| repo.join(rel))
-            .filter(|p| p.exists() && p.is_file())
-            .collect()
-    } else {
-        collect_repo_source_files(repo)
-    };
-    let mut lines = Vec::new();
-    for path in target_paths {
-        let Ok(src) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let rel = path
-            .strip_prefix(repo)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .to_string();
-        for sym in extract_public_symbols(&rel, &src) {
-            lines.push(format!(
-                "{}:{} [{}] {}",
-                sym.path, sym.line, sym.kind, sym.signature
-            ));
-        }
-    }
-    let mut output = String::new();
-    for line in lines {
-        if output.len() + line.len() + 1 > MAX_FAIL_OUTPUT_BYTES {
-            break;
-        }
-        if !output.is_empty() {
-            output.push('\n');
-        }
-        output.push_str(&line);
-    }
-    if output.is_empty() {
-        println!("(no public symbols in target scope)");
-    } else {
-        println!("{output}");
-    }
-    0
 }
 
 pub(crate) fn canonical_repo(repo: &Path) -> PathBuf {
@@ -588,6 +539,56 @@ mod tests {
         assert_eq!(after.rework_count, 0);
         assert_eq!(after.total_denies, 7, "total_denies must be preserved");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_verify_appends_receipt_history_and_one_level_pyproject_detection() {
+        let dir = temp_dir("receipt-history");
+        let _ = fs::create_dir_all(dir.join("backend"));
+        let _ = fs::write(
+            dir.join("backend/pyproject.toml"),
+            "[project]\nname='backend'\n",
+        );
+        let _ = fs::create_dir_all(dir.join("packs"));
+        let python = LanguagePack {
+            language: "python".to_string(),
+            extensions: vec![".py".to_string()],
+            verify_commands: vec!["echo 1 passed format".to_string()],
+            symbol_prefixes: vec!["def ".to_string()],
+            suppression_markers: vec!["# noqa".to_string()],
+        };
+        let _ = fs::write(
+            dir.join("packs/python.json"),
+            serde_json::to_string_pretty(&python).unwrap_or_default(),
+        );
+        assert!(
+            verify::detect_repo_stacks(&dir)
+                .iter()
+                .any(|s| s == "python"),
+            "1-level backend/pyproject.toml must be detected"
+        );
+        let _ = fs::write(
+            dir.join("harness.yaml"),
+            "version: 1\nproject_name: history\nverify_commands:\n  python:\n    - echo 1 passed format\n",
+        );
+        for expected in [1, 2] {
+            let code = verify::run_verify(false, false, false, LayerArg::Ui, &dir);
+            assert_eq!(code, 0, "python fixture verify must pass");
+            let history =
+                fs::read_to_string(dir.join(".storage/receipts/history.jsonl")).unwrap_or_default();
+            assert_eq!(
+                history.lines().count(),
+                expected,
+                "history must be append-only"
+            );
+        }
+        let history =
+            fs::read_to_string(dir.join(".storage/receipts/history.jsonl")).unwrap_or_default();
+        let last: serde_json::Value =
+            serde_json::from_str(history.lines().last().unwrap_or("{}")).unwrap_or_default();
+        assert_eq!(last["verdict"], "PASS");
+        assert_eq!(last["tests_run"], 1);
         let _ = fs::remove_dir_all(&dir);
     }
 
