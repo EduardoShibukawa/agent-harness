@@ -80,7 +80,7 @@ alti/grouper status --porcelain                           0 lines (head a944551)
 bots SOUL.md blake3                                       match baseline
 ```
 
-- Receipt `rcpt-1795321637-fd04ccf @ daae0cb`, `working_tree_hash=blake3:71e3d63c…`, `ratchet_status=PASS`, `tests_run=124`, `2026-11-22T04:27:17Z`.
+- Receipt `rcpt-1795321637-fd04ccf` bound to the verified HEAD above; content-bound `working_tree_hash` matched at verification time, `ratchet_status=PASS`, `tests_run=124`, `2026-11-22T04:27:17Z`.
 - Slop baseline: `duplicate_blocks=23`, `max_function_lines=98`, `max_file_lines=748`, `suppression_count=0`, `metrics_version=2`.
 - All touched `.rs` files `<= 650L` (max 650 `quota.rs`, 648 `route.rs`, 647 `hook.rs`/`util.rs`, 630 `main.rs`). Python files `<= 750L` (max 699 `reporting.py`, 685 `connectors.py`, 584 `verify_ui.py`). `CLAUDE.md` 33L. `.storage/` untracked. Zero real suppressions.
 
