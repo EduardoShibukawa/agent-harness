@@ -3,7 +3,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
     canonical_repo, collect_changed_paths, collect_repo_source_files, in_comment_or_string, rel,
-    renameable, source_ext, word_match_ranges,
+    renameable, source_ext,
+    tia::{load_co_change_parquet, select_tests},
+    word_match_ranges,
 };
 use hkit_core::MAX_FAIL_OUTPUT_BYTES;
 use serde::{Deserialize, Serialize};
@@ -184,6 +186,12 @@ fn find_co_change_json(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 }
 
 fn load_co_change_json(repo: &Path, changed: &BTreeSet<String>) -> Vec<Value> {
+    // Prefer the Gold parquet table (LIMIT 10). Fall back to legacy JSON only
+    // when the parquet is absent or unreadable.
+    let parquet_pairs = load_co_change_parquet(repo, changed, IMPACT_MAX_CO_CHANGE);
+    if !parquet_pairs.is_empty() {
+        return parquet_pairs;
+    }
     let mut candidates = Vec::new();
     find_co_change_json(&repo.join(".storage/medallion"), &mut candidates, 0);
     let changed_vec: Vec<&str> = changed.iter().map(String::as_str).collect();
@@ -389,6 +397,7 @@ pub(crate) fn run_impact(repo: &Path) -> u8 {
     let blast = blast_radius(&all_paths);
     let command = recommended_command(&all_paths);
     let co_change = load_co_change_json(&repo_abs, &changed);
+    let tia = select_tests(&repo_abs, &changed_vec);
 
     let value = json!({
         "changed": changed_vec,
@@ -396,6 +405,7 @@ pub(crate) fn run_impact(repo: &Path) -> u8 {
         "blast_radius": blast,
         "recommended_command": command,
         "co_change": co_change,
+        "tia": tia,
     });
     println!("{}", bounded_json(&value));
     0
