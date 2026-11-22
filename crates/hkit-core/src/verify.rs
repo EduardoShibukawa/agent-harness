@@ -88,7 +88,15 @@ fn contains_bearer_token(s: &str) -> bool {
             .chars()
             .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
             .collect();
-        if tok.len() >= 8 && !tok.starts_with('$') && !tok.starts_with("[REDACTED") {
+        if tok.len() >= 8
+            && !tok.starts_with(['$', '{', '<', '['])
+            && !tok.starts_with("[REDACTED")
+            && tok.chars().any(|c| {
+                c.is_ascii_digit()
+                    || c.is_ascii_uppercase()
+                    || matches!(c, '_' | '-' | '.' | '/' | '+' | '=')
+            })
+        {
             return true;
         }
         rest = &rest[pos + 7..];

@@ -467,25 +467,26 @@ pub(crate) fn run_verify(
         let Some(pack) = pack_by_language.get(stack.as_str()) else {
             continue;
         };
-        let work_dir = if stack == "python" {
-            find_manifest_dir(&repo_abs, "pyproject.toml").unwrap_or_else(|| repo_abs.clone())
-        } else {
-            repo_abs.clone()
-        };
-        let commands: &[String] = harness_cfg
+        let work_dir = match stack.as_str() {
+            "python" => find_manifest_dir(&repo_abs, "pyproject.toml"),
+            "typescript" => find_manifest_dir(&repo_abs, "tsconfig.json"),
+            _ => None,
+        }
+        .unwrap_or_else(|| repo_abs.clone());
+        let override_cmds = harness_cfg
             .as_ref()
-            .and_then(|c| c.verify_commands.for_stack(stack))
-            .unwrap_or(&pack.verify_commands);
-        // Built-in formatting gates for rust/python, unless the command list already runs them.
-        let format_cmd: Option<&str> = match stack.as_str() {
+            .and_then(|c| c.verify_commands.for_stack(stack));
+        let commands = override_cmds.unwrap_or(&pack.verify_commands);
+        let format_cmd = match stack.as_str() {
             "rust" => Some("cargo fmt --all -- --check"),
             "python" => Some("uv run ruff format --check ."),
             _ => None,
         };
-        let needs_format = !commands
-            .iter()
-            .any(|c| c.contains("fmt") || c.contains("format"));
-        if let Some(fc) = format_cmd.filter(|_| needs_format) {
+        let needs_fmt = override_cmds.is_none()
+            && !commands
+                .iter()
+                .any(|c| c.contains("fmt") || c.contains("format"));
+        if let Some(fc) = format_cmd.filter(|_| needs_fmt) {
             cmds_ran.push(fc.to_string());
             let (ok, out) = run_command_string(&work_dir, fc);
             logs.push_str(&out);

@@ -499,6 +499,18 @@ mod tests {
             evaluate_ui_api_surface("{\"token\": \"sk-live-secret123456\"}").exit_code,
             2
         );
+        assert_eq!(
+            evaluate_ui_api_surface(r#"f"Bearer {self._settings.api_key}""#).decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_ui_api_surface("bearer credential in trace").decision,
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_ui_api_surface("Authorization: Bearer tok_canary_12345678").exit_code,
+            2
+        );
     }
 
     #[test]
