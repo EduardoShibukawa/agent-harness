@@ -69,6 +69,66 @@ pub(crate) fn canonical_repo(repo: &Path) -> PathBuf {
     fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf())
 }
 
+/// Resolve the working directory for `uv run python`: the data-ml project when
+/// it declares a pyproject, otherwise the repo root. Shared by the JIT, TIA and
+/// co-change readers so the three call sites stay byte-identical.
+pub(crate) fn uv_work_dir(repo: &Path) -> PathBuf {
+    if repo.join("data-ml/pyproject.toml").is_file() {
+        repo.join("data-ml")
+    } else {
+        repo.to_path_buf()
+    }
+}
+
+/// Truncate `s` to at most `max` bytes, backing off to a UTF-8 char boundary,
+/// then append `suffix` (only when truncation actually occurred). Shared by the
+/// bots and curator digests.
+pub(crate) fn truncate_utf8(mut s: String, max: usize, suffix: &str) -> String {
+    if s.len() <= max {
+        return s;
+    }
+    s.truncate(max);
+    while !s.is_char_boundary(s.len()) {
+        s.pop();
+    }
+    s.push_str(suffix);
+    s
+}
+
+/// Run `uv run python -c <script>` in `work_dir` and parse the last stdout line
+/// as a JSON array. Returns an empty vector on any failure. Shared by the JIT
+/// and TIA co-change parquet readers so the subprocess/parse handshake lives once.
+pub(crate) fn run_uv_json_array(work_dir: &Path, script: &str) -> Vec<Value> {
+    let (ok, out) = run_cmd_in(work_dir, "uv", &["run", "python", "-c", script]);
+    if !ok {
+        return Vec::new();
+    }
+    let Some(Value::Array(rows)) = out
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    else {
+        return Vec::new();
+    };
+    rows
+}
+
+/// Drain a child's stdout into an mpsc channel in bounded chunks. Shared by the
+/// LSP daemon and the on-demand rust-analyzer probe.
+pub(crate) fn pump_stdout(mut stdout: impl Read, tx: mpsc::Sender<Vec<u8>>) {
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stdout.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if tx.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn collect_changed_paths(repo: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);

@@ -3,7 +3,10 @@
 //! Never writes to the bots directory. Only `.storage/` receives derived state.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{canonical_repo, format_utc_iso, now_epoch_secs, run_cmd_bounded, util::gold_dir};
+use crate::{
+    canonical_repo, format_utc_iso, now_epoch_secs, run_cmd_bounded,
+    util::{gold_dir, truncate_utf8},
+};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -385,17 +388,6 @@ pub(crate) fn run_bots(repo: &Path, dir: &Path) -> u8 {
     }
 }
 
-fn truncate_utf8(mut s: String, max: usize) -> String {
-    if s.len() <= max {
-        return s;
-    }
-    s.truncate(max);
-    while !s.is_char_boundary(s.len()) {
-        s.pop();
-    }
-    s
-}
-
 /// Short, telemetry-free Bots section for the curator digest.
 pub(crate) fn digest_section(repo: &Path, dir: &Path) -> String {
     let bots = scan_bots(dir);
@@ -415,7 +407,7 @@ pub(crate) fn digest_section(repo: &Path, dir: &Path) -> String {
         errors,
         findings.len() - errors
     ));
-    truncate_utf8(out, DIGEST_BOTS_MAX_BYTES)
+    truncate_utf8(out, DIGEST_BOTS_MAX_BYTES, "")
 }
 
 #[cfg(test)]

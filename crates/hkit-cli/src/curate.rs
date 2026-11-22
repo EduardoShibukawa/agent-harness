@@ -4,6 +4,7 @@
 use crate::{
     canonical_repo, collect_slop_metrics, file_line_hotspots, load_active_packs,
     load_module_health_hotspots, now_epoch_secs, project_name, run_cmd_bounded,
+    util::truncate_utf8,
 };
 use hkit_core::{SlopBudget, SlopMetrics};
 use serde_json::Value;
@@ -134,18 +135,6 @@ fn de_slop_actions(metrics: &SlopMetrics) -> Vec<String> {
     actions
 }
 
-fn truncate_utf8(mut s: String, max: usize) -> String {
-    if s.len() <= max {
-        return s;
-    }
-    s.truncate(max);
-    while !s.is_char_boundary(s.len()) {
-        s.pop();
-    }
-    s.push_str("\n... (truncated)");
-    s
-}
-
 /// Emit the curator digest: a bounded Markdown file plus a hotspots JSON under `.storage/`.
 pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
     let repo_abs = canonical_repo(repo);
@@ -197,7 +186,7 @@ pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
         out.push_str("\n\n## Bots\n\n");
         out.push_str(&crate::bots::digest_section(repo, &bots_dir));
     }
-    let out = truncate_utf8(out, DIGEST_MAX_BYTES);
+    let out = truncate_utf8(out, DIGEST_MAX_BYTES, "\n... (truncated)");
 
     write_digest_artifacts(repo, &out, &hotspots);
 

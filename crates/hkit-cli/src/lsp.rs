@@ -4,12 +4,12 @@
 //! block. Protocol is one JSON object per line over the socket.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{canonical_repo, enhanced_path, run_cmd_in};
+use crate::{canonical_repo, enhanced_path, run_cmd_in, util::pump_stdout};
 use hkit_core::{parse_lsp_diagnostics, LspDiagnostic};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -386,20 +386,6 @@ impl Drop for AnalyzerSession {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
-        }
-    }
-}
-
-fn pump_stdout(mut stdout: impl Read, tx: mpsc::Sender<Vec<u8>>) {
-    let mut chunk = [0u8; 8192];
-    loop {
-        match stdout.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if tx.send(chunk[..n].to_vec()).is_err() {
-                    break;
-                }
-            }
         }
     }
 }

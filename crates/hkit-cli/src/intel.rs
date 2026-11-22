@@ -5,7 +5,7 @@ use crate::{
     canonical_repo,
     codeintel::{run_impact, run_refs, run_rename},
     collect_changed_paths, collect_repo_source_files, enhanced_path, run_cmd_in,
-    util::gold_dir,
+    util::{gold_dir, pump_stdout, run_uv_json_array, uv_work_dir},
 };
 use hkit_core::{
     build_lsp_did_open_notification, build_lsp_document_symbol_request,
@@ -15,7 +15,7 @@ use hkit_core::{
 };
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -247,21 +247,9 @@ fn probe_rust_analyzer(repo: &Path, rust_files: &[PathBuf]) -> Option<Vec<Symbol
         .spawn()
         .ok()?;
     let mut stdin = child.stdin.take()?;
-    let mut stdout = child.stdout.take()?;
+    let stdout = child.stdout.take()?;
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut chunk = [0u8; 8192];
-        loop {
-            match stdout.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if tx.send(chunk[..n].to_vec()).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
+    std::thread::spawn(move || pump_stdout(stdout, tx));
     let deadline = Instant::now() + Duration::from_millis(LSP_TIMEOUT_MS);
     let mut buffer = Vec::new();
     let initialized = encode_lsp_frame(&build_lsp_initialize_request(1, &uri_for(repo)));
@@ -414,11 +402,7 @@ fn load_co_change_hotspots(repo: &Path, changed_files: &[String]) -> Vec<CoChang
     if changed_files.is_empty() || !parquet.exists() {
         return Vec::new();
     }
-    let work_dir = if repo.join("data-ml/pyproject.toml").exists() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
-    };
+    let work_dir = uv_work_dir(repo);
     let literal = parquet
         .to_string_lossy()
         .replace('\\', "\\\\")
@@ -427,17 +411,7 @@ fn load_co_change_hotspots(repo: &Path, changed_files: &[String]) -> Vec<CoChang
     let script = format!(
         "import json, duckdb; files=json.loads(r'''{files}'''); lit=','.join(\"'\"+f.replace(\"'\",\"''\")+\"'\" for f in files); c=duckdb.connect(); rows=c.execute(\"SELECT file_a, file_b, co_change_count FROM read_parquet('{literal}') WHERE file_a IN (\"+lit+\") OR file_b IN (\"+lit+\") ORDER BY co_change_count DESC, file_a ASC, file_b ASC LIMIT {MAX_CO_CHANGE}\").fetchall(); print(json.dumps([[str(a), str(b), int(n)] for a, b, n in rows]))"
     );
-    let (ok, out) = run_cmd_in(&work_dir, "uv", &["run", "python", "-c", &script]);
-    if !ok {
-        return Vec::new();
-    }
-    let Some(Value::Array(rows)) = out
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-    else {
-        return Vec::new();
-    };
+    let rows = run_uv_json_array(&work_dir, &script);
     rows.iter()
         .filter_map(|row| {
             let file = row.get(0).and_then(Value::as_str)?;

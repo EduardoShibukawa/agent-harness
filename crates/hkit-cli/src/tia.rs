@@ -3,7 +3,10 @@
 //! reader here is shared with `codeintel` so the Gold table is read in one place.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{collect_repo_source_files, rel, run_cmd_in, util::gold_dir};
+use crate::{
+    collect_repo_source_files, rel,
+    util::{gold_dir, run_uv_json_array, uv_work_dir},
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -28,11 +31,7 @@ pub(crate) fn load_co_change_parquet(
     if !parquet.is_file() {
         return Vec::new();
     }
-    let work_dir = if repo.join("data-ml/pyproject.toml").is_file() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
-    };
+    let work_dir = uv_work_dir(repo);
     let literal = parquet
         .to_string_lossy()
         .replace('\\', "\\\\")
@@ -42,17 +41,7 @@ pub(crate) fn load_co_change_parquet(
     let script = format!(
         "import json, duckdb; ch=json.loads(r'''{files}'''); lit=','.join(\"'\"+f.replace(\"'\",\"''\")+\"'\" for f in ch); c=duckdb.connect(); rows=c.execute(\"SELECT file_a, file_b, co_change_count FROM read_parquet('{literal}') WHERE file_a IN (\"+lit+\") OR file_b IN (\"+lit+\") ORDER BY co_change_count DESC, file_a ASC, file_b ASC LIMIT {limit}\").fetchall(); print(json.dumps([[str(a), str(b), int(n)] for a, b, n in rows]))"
     );
-    let (ok, out) = run_cmd_in(&work_dir, "uv", &["run", "python", "-c", &script]);
-    if !ok {
-        return Vec::new();
-    }
-    let Some(Value::Array(rows)) = out
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-    else {
-        return Vec::new();
-    };
+    let rows = run_uv_json_array(&work_dir, &script);
     rows.iter()
         .filter_map(|row| {
             let file = row.get(0)?.as_str()?;
