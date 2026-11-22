@@ -1,6 +1,7 @@
 //! Thin imperative CLI shell for `harness.yaml`, `attach`/`detach`, and `doctor`.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::skills::{install_skills, uninstall_skills};
 use crate::{canonical_repo, run_cmd_in};
 use hkit_core::{parse_harness_config, parse_orca_account_list_json, Decision, HarnessConfig};
 use serde::{Deserialize, Serialize};
@@ -317,6 +318,17 @@ pub(crate) fn run_install_user(home_override: Option<&Path>) -> u8 {
             return 1;
         }
     }
+    match install_skills(&home) {
+        Ok(paths) => println!(
+            "installed {} hkit skills under {}",
+            paths.len(),
+            home.display()
+        ),
+        Err(e) => {
+            eprintln!("FAIL [HG-INSTALL-USER] {e}");
+            return 1;
+        }
+    }
     println!("installed hkit user adapters under {}", home.display());
     0
 }
@@ -344,6 +356,13 @@ pub(crate) fn run_uninstall_user(home_override: Option<&Path>) -> u8 {
                 );
                 return 1;
             }
+        }
+    }
+    match uninstall_skills(&home) {
+        Ok(n) => println!("removed {n} hkit skills from {}", home.display()),
+        Err(e) => {
+            eprintln!("FAIL [HG-UNINSTALL-USER] {e}");
+            return 1;
         }
     }
     println!("uninstalled hkit user adapters from {}", home.display());

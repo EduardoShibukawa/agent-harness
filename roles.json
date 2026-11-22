@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "roles": {
+    "orchestrator": {
+      "pool": "frontier_reasoner",
+      "emits": "epic_report",
+      "skills": ["orchestrate", "release"]
+    },
+    "implementer": {
+      "pool": "bulk_coder",
+      "emits": "worker_result",
+      "skills": ["verify"]
+    },
+    "reviewer": {
+      "pool": "arch_reviewer",
+      "emits": "validation_verdict",
+      "skills": ["review"]
+    },
+    "vision_judge": {
+      "pool": "vision_judge",
+      "emits": "visual_judge_verdict",
+      "skills": ["verify"]
+    },
+    "curator": {
+      "pool": "fast_scout",
+      "emits": "worker_result",
+      "skills": ["reflect"]
+    }
+  }
+}

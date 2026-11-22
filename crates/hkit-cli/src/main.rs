@@ -7,6 +7,7 @@ mod hook;
 mod intel;
 mod layers;
 mod route;
+mod skills;
 mod util;
 mod verify;
 
