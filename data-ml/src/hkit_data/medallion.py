@@ -67,7 +67,7 @@ class BronzeConfig:
     alti_repo_dir: Path = DEFAULT_CORPUS_ROOT
     opencode_db_path: Path = DEFAULT_OPENCODE_DB
     claude_projects_dir: Path = DEFAULT_CLAUDE_PROJECTS
-    claude_glob_pattern: str = "*alti*"
+    claude_glob_pattern: str | None = None
     agy_brain_dir: Path = DEFAULT_AGY_BRAIN
     pi_sessions_dir: Path = DEFAULT_PI_SESSIONS
     hkit_storage_dir: Path | None = None
@@ -409,20 +409,31 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     silver: list[SilverRecord] = []
     quarantine: list[QuarantineRecord] = []
     ingested = 0
-    for fn, args in (
-        (_ingest_feedback_ledger, (cfg.feedback_ledger_path,)),
-        (_ingest_governance_docs, (cfg.governance_dir,)),
-        (_ingest_git_commits, (cfg.alti_repo_dir,)),
-        (_ingest_opencode_db, (cfg.opencode_db_path,)),
-        (_ingest_claude_sessions, (cfg.claude_projects_dir, cfg.claude_glob_pattern)),
-        (
-            _ingest_antigravity_sessions,
-            (cfg.agy_brain_dir, cfg.project_filter, cfg.all_projects),
-        ),
-        (_ingest_pi_sessions, (cfg.pi_sessions_dir, cfg.project_filter, cfg.all_projects)),
-        (_ingest_hkit_telemetry, (cfg.hkit_storage_dir,)),
-    ):
-        ingested += fn(*args, silver, quarantine)
+    ingested += _ingest_feedback_ledger(cfg.feedback_ledger_path, silver, quarantine)
+    ingested += _ingest_governance_docs(cfg.governance_dir, silver, quarantine)
+    ingested += _ingest_git_commits(cfg.alti_repo_dir, silver, quarantine)
+    ingested += _ingest_opencode_db(
+        cfg.opencode_db_path,
+        silver,
+        quarantine,
+        project_filter=cfg.project_filter,
+        all_projects=cfg.all_projects,
+    )
+    ingested += _ingest_claude_sessions(
+        cfg.claude_projects_dir,
+        cfg.claude_glob_pattern,
+        silver,
+        quarantine,
+        project_filter=cfg.project_filter,
+        all_projects=cfg.all_projects,
+    )
+    ingested += _ingest_antigravity_sessions(
+        cfg.agy_brain_dir, cfg.project_filter, cfg.all_projects, silver, quarantine
+    )
+    ingested += _ingest_pi_sessions(
+        cfg.pi_sessions_dir, cfg.project_filter, cfg.all_projects, silver, quarantine
+    )
+    ingested += _ingest_hkit_telemetry(cfg.hkit_storage_dir, silver, quarantine)
     silver_path = cfg.output_dir / "silver/records.parquet"
     quarantine_path = silver_path.parent / "quarantine.parquet"
     gold_path = cfg.output_dir / "gold/session_signals.parquet"

@@ -564,6 +564,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--project-filter", default="alti")
     run.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     run.add_argument("--hkit-storage", default=None)
+    run.add_argument("--repo-dir", default=None)
     sub.add_parser("export-shards")
     sub.add_parser("laya-calibrate").add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     silver = str(DEFAULT_OUTPUT_DIR / "silver/records.parquet")
@@ -621,11 +622,20 @@ def run_cli(argv: list[str] | None = None) -> int:
     if args.cmd == "run":
         from hkit_data.medallion import BronzeConfig
 
+        overrides: dict[str, Any] = {}
+        if args.repo_dir:
+            repo_dir = Path(args.repo_dir)
+            overrides = {
+                "alti_repo_dir": repo_dir,
+                "feedback_ledger_path": repo_dir / "harness/governance/feedback_ledger.jsonl",
+                "governance_dir": repo_dir / "harness/governance",
+            }
         cfg = BronzeConfig(
             output_dir=Path(args.out_dir),
             project_filter=args.project_filter,
             all_projects=args.all_projects,
             hkit_storage_dir=Path(args.hkit_storage) if args.hkit_storage else None,
+            **overrides,
         )
         out = run_medallion(cfg)
         print(json.dumps(out, indent=2))
