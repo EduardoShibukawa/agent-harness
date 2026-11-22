@@ -256,3 +256,65 @@ def test_bot_pi_session_bypasses_project_filter(tmp_path: Path) -> None:
         conn.close()
     assert "pi:bot-session" in ids, "bot session must bypass the non-matching project filter"
     assert "pi:plain-session" not in ids, "unrelated session must be skipped by the filter"
+
+
+def test_bot_steward_slug_detection_zero_leak_and_gold_read(tmp_path: Path) -> None:
+    """Synthetic bot-steward Pi session: agent=botslug, no secret leak, Gold read-back."""
+    pi_dir = tmp_path / "pi"
+    pi_dir.mkdir()
+    bot_cwd = "/Users/shibuka/.orca/bots/bot-steward"
+    rows = [
+        {
+            "type": "session",
+            "id": "steward-session",
+            "timestamp": "2026-11-22T12:00:00Z",
+            "cwd": bot_cwd,
+        },
+        {
+            "type": "message",
+            "message": {
+                "role": "user",
+                "content": f"Review {bot_cwd}/SOUL.md using key {_SECRET}",
+            },
+        },
+        {
+            "type": "message",
+            "message": {
+                "role": "assistant",
+                "content": "failed",
+                "stopReason": "error",
+                "errorMessage": "boom",
+            },
+        },
+    ]
+    (pi_dir / "steward.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+    cfg = BronzeConfig(
+        **{
+            **_setup_canary_bronze(tmp_path).__dict__,
+            "project_name": "agent-harness",
+            "pi_sessions_dir": pi_dir,
+            "project_filter": "zzz-no-match",
+        }
+    )
+    run_medallion(cfg)
+    root = cfg.output_dir / "projects" / "agent-harness"
+    conn = duckdb.connect()
+    try:
+        agent = conn.execute(
+            "SELECT agent FROM read_parquet('"
+            f"{(root / 'gold/session_signals.parquet').as_posix()}') "
+            "WHERE record_id='pi:steward-session'"
+        ).fetchone()
+        gold_sql = (
+            f"SELECT * FROM read_parquet('{(root / 'gold/session_signals.parquet').as_posix()}')"
+        )
+        gold_text = json.dumps(conn.execute(gold_sql).fetchall())
+    finally:
+        conn.close()
+    assert agent is not None and agent[0] == "bot:bot-steward", (
+        "bot-steward session must be tagged with its slug as the agent"
+    )
+    for canary in _CANARIES:
+        assert canary not in gold_text, f"canary {canary[:24]!r} leaked into bot Gold row"

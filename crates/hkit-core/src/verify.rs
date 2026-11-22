@@ -6,6 +6,7 @@ use crate::{
     EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics, SymbolSignature,
     MAX_FAIL_OUTPUT_BYTES, SLOP_METRICS_VERSION,
 };
+use serde_json::{Map, Value};
 
 /// Detect literal secrets/PII exposed in CLI argv or UI/API payload content.
 pub(crate) fn detect_cli_secret_exposure(cmd: &str) -> Option<String> {
@@ -437,6 +438,89 @@ fn ceil_utf8_suffix(s: &str, max_bytes: usize) -> &str {
     &s[start..]
 }
 
+/// Which canonical contract a structural payload must satisfy (maps 1:1 to the
+/// two schemas, both `additionalProperties: false` with closed status enums).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructKind {
+    WorkerResult,
+    ValidationVerdict,
+}
+
+// Required keys (space-separated) and closed enums as "field:v1|v2" rules.
+const WORKER_KEYS: &str = "schema_version task_id role pool model_slug status branch commit_sha \
+    files_changed tests_added commands summary blockers";
+const VERDICT_KEYS: &str =
+    "schema_version task_id gate validator_model verdict findings scope_ok slop_budget_ok evidence_refs";
+
+/// Fail-closed Sans-IO validator: `Ok(())` only when `raw` is an object with
+/// exactly the schema's keys (no unknowns), the exact `schema_version`, and
+/// closed enum values. Anything else produces `Err`; the CLI maps it to exit 2.
+pub fn validate_struct_payload(kind: StructKind, raw: &str) -> Result<(), String> {
+    let (keys, version, enums): (&str, &str, &[&str]) = match kind {
+        StructKind::WorkerResult => (
+            WORKER_KEYS,
+            "worker_result/1",
+            &[
+                "role:orchestrator|implementer|reviewer|vision_judge|curator",
+                "pool:frontier_reasoner|arch_reviewer|bulk_coder|fast_scout|vision_judge",
+                "status:DONE|PARTIAL|BLOCKED|FAILED",
+            ],
+        ),
+        StructKind::ValidationVerdict => (
+            VERDICT_KEYS,
+            "validation_verdict/1",
+            &["gate:G0|G1|G2", "verdict:PASS|FAIL|NEEDS_CHANGES"],
+        ),
+    };
+    let keys: Vec<&str> = keys.split_whitespace().collect();
+    let obj: Map<String, Value> =
+        serde_json::from_str(raw).map_err(|e| format!("{kind:?}: invalid JSON object: {e}"))?;
+    for key in &keys {
+        if !obj.contains_key(*key) {
+            return Err(format!("{kind:?}: missing required field '{key}'"));
+        }
+    }
+    if let Some(unknown) = obj.keys().find(|k| !keys.contains(&k.as_str())) {
+        return Err(format!("{kind:?}: unknown field '{unknown}'"));
+    }
+    let s = |key: &str| obj.get(key).and_then(Value::as_str).unwrap_or("");
+    if s("schema_version") != version {
+        return Err(format!("{kind:?}: invalid schema_version"));
+    }
+    for rule in enums {
+        let (field, allowed) = rule.split_once(':').unwrap_or((rule, ""));
+        if !allowed.split('|').any(|v| v == s(field)) {
+            return Err(format!("{kind:?}: invalid {field}"));
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a contract from a canonical filename and map strict validation to a
+/// fail-closed `HookDecision` (`HG-STOP-INVALID-STRUCT` / exit 2 on violation).
+/// Sans-IO: callers supply the already-read JSON text.
+pub fn validate_struct_decision(filename: &str, raw: &str) -> HookDecision {
+    let kind = match filename {
+        "worker_result.json" => StructKind::WorkerResult,
+        "validation_verdict.json" => StructKind::ValidationVerdict,
+        _ => {
+            return HookDecision::deny(
+                "HG-STOP-INVALID-STRUCT",
+                format!("unknown contract '{filename}'"),
+                "Expected worker_result.json or validation_verdict.json.",
+            )
+        }
+    };
+    match validate_struct_payload(kind, raw) {
+        Ok(()) => HookDecision::allow("HG-STOP-STRUCT-OK", format!("valid {filename} payload")),
+        Err(e) => HookDecision::deny(
+            "HG-STOP-INVALID-STRUCT",
+            e,
+            "Fix the payload to match the canonical schema (no unknown fields, valid status).",
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,5 +586,28 @@ mod tests {
             evaluate_slop_ratchet(&equal, Some(&base)).decision,
             Decision::Allow
         );
+    }
+
+    const VALID_VERDICT: &str = r#"{
+        "schema_version":"validation_verdict/1","task_id":"T-1","gate":"G1",
+        "validator_model":"m","verdict":"PASS","findings":[],
+        "scope_ok":true,"slop_budget_ok":true,"evidence_refs":["e1"]
+    }"#;
+
+    #[test]
+    fn test_validate_struct_valid_pass_allows() {
+        let d = validate_struct_decision("validation_verdict.json", VALID_VERDICT);
+        assert_eq!(d.decision, Decision::Allow);
+        assert_eq!(d.exit_code, 0);
+        assert_eq!(d.rule_id, "HG-STOP-STRUCT-OK");
+    }
+
+    #[test]
+    fn test_validate_struct_unknown_field_denies() {
+        let bad = VALID_VERDICT.replace("\"task_id\"", "\"task_id\",\"surprise\":true");
+        let d = validate_struct_decision("validation_verdict.json", &bad);
+        assert_eq!(d.decision, Decision::Deny);
+        assert_eq!(d.exit_code, 2);
+        assert_eq!(d.rule_id, "HG-STOP-INVALID-STRUCT");
     }
 }

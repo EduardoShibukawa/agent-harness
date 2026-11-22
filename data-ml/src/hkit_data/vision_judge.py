@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
 import subprocess
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,10 @@ from hkit_data.verify_common import validate_payload
 
 LIVE_TIMEOUT_SECS = 120
 ROUTE_TIMEOUT_SECS = 15
+LOCAL_TIMEOUT_SECS = 30
+LOCAL_PREFIX = "llamacpp/"
+LOCAL_VISION_URL_ENV = "HKIT_LOCAL_VISION_URL"
+DEFAULT_LOCAL_VISION_URL = "http://127.0.0.1:8090/v1/chat/completions"
 VERDICT_SCHEMA = "visual_judge_verdict.schema.json"
 
 
@@ -113,9 +119,10 @@ def _event_text(raw: str) -> str:
     return "\n".join(parts)
 
 
-def _parse_live_verdict(raw: str, model: str, request: dict[str, Any]) -> dict[str, Any]:
-    """Parse a live response into a schema-valid verdict; failure -> confident-zero FAIL."""
-    candidate = _last_json_object(_event_text(raw))
+def _parse_verdict_object(
+    candidate: dict[str, Any] | None, model: str, request: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate a candidate object into a strict verdict; failure -> confident-zero FAIL."""
     status = str(candidate.get("status") or "") if candidate else ""
     if candidate and status in {"PASS", "FAIL"}:
         try:
@@ -141,7 +148,12 @@ def _parse_live_verdict(raw: str, model: str, request: dict[str, Any]) -> dict[s
             return verdict
         except Exception:
             pass  # fail closed on any schema violation
-    return _fail_verdict(model, request, "unparseable or schema-invalid live output")
+    return _fail_verdict(model, request, "unparseable or schema-invalid judge output")
+
+
+def _parse_live_verdict(raw: str, model: str, request: dict[str, Any]) -> dict[str, Any]:
+    """Parse an opencode event stream into a schema-valid verdict."""
+    return _parse_verdict_object(_last_json_object(_event_text(raw)), model, request)
 
 
 def _fail_verdict(model: str, request: dict[str, Any], reason: str) -> dict[str, Any]:
@@ -178,23 +190,75 @@ def _run_live(request: dict[str, Any], model: str, contact_sheet: str) -> dict[s
     return _parse_live_verdict(done.stdout, model, request)
 
 
-def run_visual_judge(
-    request: dict[str, Any],
-    *,
-    repo: Path,
-    offline: bool,
-    affected: list[str],
-    failures: list[str],
-) -> dict[str, Any]:
-    """L3: offline skip by default; live judge only under explicit opt-in env."""
+def _use_local(model: str) -> bool:
+    """Local OpenAI-compatible vision path: llamacpp model or explicit URL override."""
+    return model.startswith(LOCAL_PREFIX) or bool(os.environ.get(LOCAL_VISION_URL_ENV))
+
+
+def _local_url() -> str:
+    return os.environ.get(LOCAL_VISION_URL_ENV) or DEFAULT_LOCAL_VISION_URL
+
+
+def _local_payload(request: dict[str, Any], contact_sheet: str, model: str) -> dict[str, Any]:
+    """Build an OpenAI-compatible chat request embedding the PNG as a base64 image_url."""
+    encoded = ""
+    sheet = Path(contact_sheet)
+    if contact_sheet and sheet.is_file():
+        encoded = base64.b64encode(sheet.read_bytes()).decode("ascii")
+    content: list[dict[str, Any]] = [{"type": "text", "text": _live_prompt(request)}]
+    if encoded:
+        content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{encoded}"},
+            }
+        )
+    return {
+        "model": model,
+        "messages": [{"role": "user", "content": content}],
+        "temperature": 0,
+        "max_tokens": 512,
+    }
+
+
+def _local_response_text(body: dict[str, Any]) -> str:
+    choices = body.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return ""
+    message = choices[0].get("message") or {}
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    return ""
+
+
+def _run_local(request: dict[str, Any], model: str, contact_sheet: str) -> dict[str, Any] | None:
+    """POST to the local endpoint; return a strict verdict or None when unreachable."""
+    payload = json.dumps(_local_payload(request, contact_sheet, model)).encode("utf-8")
+    req = urllib.request.Request(
+        _local_url(), data=payload, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=LOCAL_TIMEOUT_SECS) as response:
+            raw = response.read()
+        text = _local_response_text(json.loads(raw))
+    except Exception:
+        return None  # offline / unreachable: fall through to a clean SKIPPED_OFFLINE
+    if not text:
+        return None
+    return _parse_verdict_object(_last_json_object(text), model, request)
+
+
+def _skipped(request: dict[str, Any], model: str, reason: str) -> dict[str, Any]:
     ratio = float(request.get("diff_ratio") or 0.0)
-    model = "offline:model" if offline else _resolve_vision_model(repo)
-
-    if not offline and _live_requested(model):
-        contact_sheet = str((request.get("images") or [""])[0])
-        return _run_live(request, model, contact_sheet)
-
-    reason = "offline" if offline else "live not enabled"
+    affected = request.get("affected_selectors") or []
+    failures = request.get("structure_failures") or []
     verdict = {
         "status": "SKIPPED_OFFLINE",
         "confidence": 0.0,
@@ -207,3 +271,32 @@ def run_visual_judge(
     }
     validate_payload(VERDICT_SCHEMA, verdict)
     return verdict
+
+
+def run_visual_judge(
+    request: dict[str, Any],
+    *,
+    repo: Path,
+    offline: bool,
+    affected: list[str],
+    failures: list[str],
+) -> dict[str, Any]:
+    """L3: offline skip by default; live judge only under explicit opt-in env."""
+    model = "offline:model" if offline else _resolve_vision_model(repo)
+    deterministic = os.environ.get("LLM_MODE") == "deterministic"
+    if deterministic:
+        return _skipped(request, model, "LLM_MODE=deterministic")
+
+    if not offline and _use_local(model):
+        contact_sheet = str((request.get("images") or [""])[0])
+        verdict = _run_local(request, model, contact_sheet)
+        if verdict is not None:
+            return verdict
+        return _skipped(request, model, "local vision endpoint unreachable")
+
+    if not offline and _live_requested(model):
+        contact_sheet = str((request.get("images") or [""])[0])
+        return _run_live(request, model, contact_sheet)
+
+    reason = "offline" if offline else "live not enabled"
+    return _skipped(request, model, reason)
