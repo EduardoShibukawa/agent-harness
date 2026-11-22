@@ -84,6 +84,21 @@ enum Commands {
         #[arg(long)]
         escalate_check: bool,
     },
+    InstallUser,
+    UninstallUser,
+    Init {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum HookHost {
+    Auto,
+    Standard,
+    Antigravity,
 }
 
 #[derive(Subcommand)]
@@ -97,6 +112,10 @@ pub(crate) enum HookPhase {
         path: Option<String>,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+        #[arg(long, value_enum, default_value_t = HookHost::Auto)]
+        host: HookHost,
+        #[arg(long)]
+        require_harness_yaml: bool,
     },
     Post {
         #[arg(long)]
@@ -105,12 +124,20 @@ pub(crate) enum HookPhase {
         ok: bool,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+        #[arg(long, value_enum, default_value_t = HookHost::Auto)]
+        host: HookHost,
+        #[arg(long)]
+        require_harness_yaml: bool,
     },
     Stop {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
         #[arg(long, default_value_t = 3600)]
         max_age_secs: u64,
+        #[arg(long, value_enum, default_value_t = HookHost::Auto)]
+        host: HookHost,
+        #[arg(long)]
+        require_harness_yaml: bool,
     },
 }
 
@@ -198,6 +225,9 @@ fn main() -> ExitCode {
             repo,
             escalate_check,
         } => route::run_curate(&repo, escalate_check),
+        Commands::InstallUser => config::run_install_user(None),
+        Commands::UninstallUser => config::run_uninstall_user(None),
+        Commands::Init { repo, force } => config::run_init(&repo, force),
     };
     ExitCode::from(code)
 }
