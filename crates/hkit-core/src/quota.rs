@@ -209,6 +209,7 @@ pub fn model_family(provider: &str, slug: &str) -> &'static str {
         (&["minimax"], "minimax"),
         (&["grok"], "xai"),
         (&["llama", "muse"], "meta"),
+        (&["inkling"], "inkling"),
     ];
     for (hints, fam) in HINTS {
         if hints.iter().any(|h| s.contains(h)) || (*fam == "openai" && has_o_series(&s)) {
@@ -607,7 +608,6 @@ mod tests {
             assert!(run(ModelPool::FrontierReasoner, &models, Some(&snap), &strict).is_err());
         }
     }
-
     #[test]
     fn test_free_only_runtime_filter_and_preferred_slug() {
         let models = vec![
