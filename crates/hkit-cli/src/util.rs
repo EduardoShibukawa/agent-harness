@@ -69,9 +69,7 @@ pub(crate) fn canonical_repo(repo: &Path) -> PathBuf {
     fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf())
 }
 
-/// Resolve the working directory for `uv run python`: the data-ml project when
-/// it declares a pyproject, otherwise the repo root. Shared by the JIT, TIA and
-/// co-change readers so the three call sites stay byte-identical.
+/// Resolve `uv run python` cwd: the data-ml project when it has a pyproject, else the repo root.
 pub(crate) fn uv_work_dir(repo: &Path) -> PathBuf {
     if repo.join("data-ml/pyproject.toml").is_file() {
         repo.join("data-ml")
@@ -80,9 +78,7 @@ pub(crate) fn uv_work_dir(repo: &Path) -> PathBuf {
     }
 }
 
-/// Truncate `s` to at most `max` bytes, backing off to a UTF-8 char boundary,
-/// then append `suffix` (only when truncation actually occurred). Shared by the
-/// bots and curator digests.
+/// Truncate `s` to `max` bytes at a UTF-8 boundary, then append `suffix` if truncated.
 pub(crate) fn truncate_utf8(mut s: String, max: usize, suffix: &str) -> String {
     if s.len() <= max {
         return s;
@@ -95,9 +91,7 @@ pub(crate) fn truncate_utf8(mut s: String, max: usize, suffix: &str) -> String {
     s
 }
 
-/// Run `uv run python -c <script>` in `work_dir` and parse the last stdout line
-/// as a JSON array. Returns an empty vector on any failure. Shared by the JIT
-/// and TIA co-change parquet readers so the subprocess/parse handshake lives once.
+/// Run `uv run python -c <script>` and parse the last stdout line as a JSON array, else empty.
 pub(crate) fn run_uv_json_array(work_dir: &Path, script: &str) -> Vec<Value> {
     let (ok, out) = run_cmd_in(work_dir, "uv", &["run", "python", "-c", script]);
     if !ok {
@@ -113,8 +107,7 @@ pub(crate) fn run_uv_json_array(work_dir: &Path, script: &str) -> Vec<Value> {
     rows
 }
 
-/// Drain a child's stdout into an mpsc channel in bounded chunks. Shared by the
-/// LSP daemon and the on-demand rust-analyzer probe.
+/// Drain a child's stdout into an mpsc channel in bounded chunks.
 pub(crate) fn pump_stdout(mut stdout: impl Read, tx: mpsc::Sender<Vec<u8>>) {
     let mut chunk = [0u8; 8192];
     loop {
