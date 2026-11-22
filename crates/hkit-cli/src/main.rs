@@ -7,6 +7,7 @@ mod curate;
 mod hook;
 mod intel;
 mod layers;
+mod mutation;
 mod route;
 mod skills;
 mod util;
@@ -50,6 +51,8 @@ enum Commands {
         ratchet: bool,
         #[arg(long)]
         update_ratchet: bool,
+        #[arg(long)]
+        tier3: bool,
         #[arg(long, value_enum, default_value_t = LayerArg::All)]
         layer: LayerArg,
         #[command(flatten)]
@@ -234,19 +237,27 @@ fn main() -> ExitCode {
             diff,
             ratchet,
             update_ratchet,
+            tier3,
             layer,
             layers,
             repo,
-        } => verify::run_verify_with(
-            verify::VerifyOptions {
-                diff,
-                ratchet,
-                update_ratchet,
-                layer,
-                layers,
-            },
-            &repo,
-        ),
+        } => {
+            let code = verify::run_verify_with(
+                verify::VerifyOptions {
+                    diff,
+                    ratchet,
+                    update_ratchet,
+                    layer,
+                    layers,
+                },
+                &repo,
+            );
+            if tier3 {
+                code.max(mutation::run_tier3(&repo))
+            } else {
+                code
+            }
+        }
         Commands::Intel {
             diff,
             repo,

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from hkit_data import vision_judge
 from hkit_data.verify_common import validate_payload, write_report
 from hkit_data.verify_ui import (
     analyze_structure,
@@ -188,3 +192,94 @@ class TestOfflineJudge:
         assert (work / "contact_sheet.png").exists()
         target = write_report(report, tmp_path / "report.json", tmp_path)
         assert json.loads(target.read_text(encoding="utf-8"))["schema_version"] == "verify/2"
+
+
+class TestLiveJudge:
+    def _request(self, sheet: str = "sheet.png") -> dict[str, Any]:
+        return vision_judge.build_visual_judge_request(
+            sheet, 0.2, ["#panel"], ["HG-UI-CONSOLE: boom"]
+        )
+
+    def _live_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HKIT_JUDGE_LIVE", "1")
+        monkeypatch.delenv("HKIT_DETERMINISTIC", raising=False)
+        monkeypatch.setattr("hkit_data.vision_judge.shutil.which", lambda _: "/bin/opencode")
+        monkeypatch.setattr(vision_judge, "_resolve_vision_model", lambda _repo: "offline:model")
+
+    def test_live_valid_json_validates_and_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._live_env(monkeypatch)
+        events = (
+            '{"type":"text","text":"thinking"}\n'
+            '{"type":"text","text":"{\\"status\\":\\"PASS\\",'
+            '\\"confidence\\":0.9,\\"failure_modes\\":[],'
+            '\\"corrective_feedback\\":\\"ok\\"}"}\n'
+        )
+        seen: dict[str, Any] = {}
+
+        def fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            seen["args"] = args
+            seen["timeout"] = kwargs.get("timeout")
+            return subprocess.CompletedProcess(args, 0, stdout=events, stderr="")
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        verdict = vision_judge.run_visual_judge(
+            self._request(),
+            repo=Path("."),
+            offline=False,
+            affected=["#panel"],
+            failures=["HG-UI-CONSOLE: boom"],
+        )
+
+        assert seen["args"][:8] == [
+            "opencode",
+            "run",
+            "-m",
+            "offline:model",
+            "-f",
+            "sheet.png",
+            "--format",
+            "json",
+        ]
+        assert seen["timeout"] == vision_judge.LIVE_TIMEOUT_SECS
+        assert verdict["status"] == "PASS"
+        assert verdict["confidence"] == 0.9
+        assert verdict["affected_selectors"] == ["#panel"]
+        assert verdict["model_used"] == "offline:model"
+        validate_payload("visual_judge_verdict.schema.json", verdict)
+
+    def test_live_garbage_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._live_env(monkeypatch)
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda args, **kwargs: subprocess.CompletedProcess(
+                args, 0, stdout="not json", stderr=""
+            ),
+        )
+
+        verdict = vision_judge.run_visual_judge(
+            self._request(), repo=Path("."), offline=False, affected=[], failures=[]
+        )
+
+        assert verdict["status"] == "FAIL"
+        assert verdict["confidence"] == 0.0
+        validate_payload("visual_judge_verdict.schema.json", verdict)
+
+    def test_default_env_skips_offline_without_calling_subprocess(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("HKIT_JUDGE_LIVE", raising=False)
+        monkeypatch.setattr(vision_judge, "_resolve_vision_model", lambda _repo: "unresolved")
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda *a, **k: pytest.fail("must not invoke subprocess in default env"),
+        )
+
+        verdict = vision_judge.run_visual_judge(
+            self._request(), repo=Path("."), offline=False, affected=[], failures=[]
+        )
+
+        assert verdict["status"] == "SKIPPED_OFFLINE"
+        assert verdict["confidence"] == 0.0
+        validate_payload("visual_judge_verdict.schema.json", verdict)
