@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod bots;
 mod codeintel;
 mod config;
 mod curate;
@@ -114,6 +115,12 @@ enum Commands {
         escalate_check: bool,
         #[arg(long)]
         digest: bool,
+        #[arg(long)]
+        bots: bool,
+        #[arg(long)]
+        approve_bots: bool,
+        #[arg(long)]
+        bots_dir: Option<PathBuf>,
     },
     InstallUser,
     UninstallUser,
@@ -290,8 +297,16 @@ fn main() -> ExitCode {
             repo,
             escalate_check,
             digest,
+            bots: bots_flag,
+            approve_bots,
+            bots_dir,
         } => {
-            if digest {
+            let dir = bots_dir.unwrap_or_else(bots::default_bots_dir);
+            if approve_bots {
+                bots::run_approve(&repo, &dir)
+            } else if bots_flag {
+                bots::run_bots(&repo, &dir)
+            } else if digest {
                 curate::run_curate_digest(&repo)
             } else {
                 route::run_curate(&repo, escalate_check)

@@ -439,7 +439,13 @@ def _ingest_pi_sessions(
     for fpath in sorted(pi_dir.rglob("*.jsonl")):
         raw_text = fpath.read_text(encoding="utf-8", errors="replace")
         scope_blob = f"{fpath.parent.name}\n{raw_text}"
-        if not all_projects and project_filter and project_filter.lower() not in scope_blob.lower():
+        is_bot_session = ".orca-bots-" in scope_blob or "/.orca/bots/" in scope_blob
+        if (
+            not all_projects
+            and project_filter
+            and not is_bot_session
+            and project_filter.lower() not in scope_blob.lower()
+        ):
             continue
         ingested += 1
         sid = fpath.stem

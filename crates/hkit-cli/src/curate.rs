@@ -192,6 +192,11 @@ pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
     for action in de_slop_actions(&metrics) {
         out.push_str(&format!("- {action}\n"));
     }
+    let bots_dir = crate::bots::default_bots_dir();
+    if bots_dir.is_dir() {
+        out.push_str("\n\n## Bots\n\n");
+        out.push_str(&crate::bots::digest_section(repo, &bots_dir));
+    }
     let out = truncate_utf8(out, DIGEST_MAX_BYTES);
 
     write_digest_artifacts(repo, &out, &hotspots);
