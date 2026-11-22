@@ -78,3 +78,10 @@ def test_roles_keys_equal_worker_result_role_enum() -> None:
     roles = json.loads((REPO_ROOT / "roles.json").read_text(encoding="utf-8"))
     role_enum = load_schema("worker_result.schema.json")["properties"]["role"]["enum"]
     assert set(roles["roles"]) == set(role_enum)
+
+
+def test_roles_contain_expected_pools() -> None:
+    roles = json.loads((REPO_ROOT / "roles.json").read_text(encoding="utf-8"))
+    pools = {entry["pool"] for entry in roles["roles"].values()}
+    expected = {"bulk_coder", "frontier_reasoner", "arch_reviewer", "vision_judge"}
+    assert expected <= pools
