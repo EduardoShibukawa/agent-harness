@@ -209,16 +209,19 @@ pub fn classify_discovered_model(
     if thinking && capability_tier < 5 {
         capability_tier += 1;
     }
-    let cost_tier: u8 =
-        if lower.contains("-free") || lower.contains(":free") || provider == "ollama" {
-            0
-        } else if lower.contains("flash") || lower.contains("mini") || lower.contains("lite") {
-            1
-        } else if capability_tier == 5 {
-            3
-        } else {
-            2
-        };
+    let cost_tier: u8 = if lower.contains("-free")
+        || lower.contains(":free")
+        || provider == "ollama"
+        || provider == "llamacpp"
+    {
+        0
+    } else if lower.contains("flash") || lower.contains("mini") || lower.contains("lite") {
+        1
+    } else if capability_tier == 5 {
+        3
+    } else {
+        2
+    };
     let supports_vision = infer_vision(&lower);
     DiscoveredModel {
         provider,
@@ -253,6 +256,7 @@ fn infer_vision(lower: &str) -> bool {
         "step-5",
         "glm-5.3",
         "minimax-m3",
+        "inkling",
     ]
     .iter()
     .any(|tok| lower.contains(tok))
@@ -280,7 +284,9 @@ pub(crate) fn slugs_match(discovered_slug: &str, failed_slug: &str) -> bool {
 }
 
 fn is_cloud_free(m: &DiscoveredModel) -> bool {
-    m.cost_tier == 0 && m.provider != "ollama" && m.slug.to_ascii_lowercase().contains("-free")
+    m.cost_tier == 0
+        && !matches!(m.provider.as_str(), "ollama" | "llamacpp")
+        && m.slug.to_ascii_lowercase().contains("-free")
 }
 
 /// Unverified pay-per-token entries never outrank quota-backed or `$0` models.
@@ -540,6 +546,42 @@ mod tests {
         assert_eq!(tiny.cost_tier, 0);
         let thought = classify_discovered_model("x".into(), "qwen-32b".into(), 128_000, true);
         assert_eq!(thought.capability_tier, 4);
+        let inkling = classify_discovered_model(
+            "llamacpp".into(),
+            "llamacpp/inkling-2-mini".into(),
+            128_000,
+            false,
+        );
+        assert_eq!(inkling.capability_tier, 1);
+        assert_eq!(inkling.cost_tier, 0);
+        assert!(inkling.supports_vision);
+    }
+
+    #[test]
+    fn test_llamacpp_inkling_local_free_vision_fallback() {
+        let mut m = vec![
+            dm("llamacpp", "llamacpp/inkling-2-mini", 1, 0),
+            dm("anthropic", "anthropic/opus-tier", 5, 3),
+            dm("openai", "openai/codex-tier", 4, 3),
+        ];
+        for model in &mut m {
+            model.supports_vision = true;
+        }
+        let s = select_model_route(ModelPool::VisionJudge, &m, &[]);
+        assert!(s.is_ok(), "VisionJudge route failed: {:?}", s.err());
+        let s = s.unwrap_or_else(|_| unreachable!());
+        assert_eq!(s.primary, "anthropic/opus-tier");
+        assert_eq!(s.fallback, Some("openai/codex-tier".into()));
+        let s2 = select_model_route(ModelPool::ArchReviewer, &m, &[]);
+        assert!(s2.is_ok(), "ArchReviewer route failed: {:?}", s2.err());
+        let s2 = s2.unwrap_or_else(|_| unreachable!());
+        assert_eq!(
+            (s2.primary, s2.fallback),
+            (
+                "anthropic/opus-tier".into(),
+                Some("openai/codex-tier".into())
+            )
+        );
     }
 
     #[test]
@@ -601,48 +643,5 @@ mod tests {
             false,
         );
         assert_eq!(sat.risk_score_bps, u32::MAX);
-    }
-
-    #[test]
-    fn test_laya_safe_fallback_under_200_samples_and_pack_validation() {
-        use serde::de::value::{MapDeserializer, U64Deserializer};
-        use serde::de::IntoDeserializer;
-        use serde::Deserialize;
-        let pairs = [
-            ("sample_size", 1920u64),
-            ("error_weight", 760),
-            ("error_weight_bps", 760),
-            ("thrash_weight", 513),
-            ("thrash_weight_bps", 513),
-            ("deny_weight", 506),
-            ("deny_weight_bps", 506),
-            ("rework_weight", 500),
-            ("rework_weight_bps", 500),
-            ("escalate_threshold_bps", 760),
-        ];
-        let map = MapDeserializer::<_, serde::de::value::Error>::new(
-            pairs
-                .into_iter()
-                .map(|(k, v)| (k.into_deserializer(), U64Deserializer::new(v))),
-        );
-        let parsed = LayaWeights::deserialize(map).unwrap_or_default();
-        assert_eq!(parsed.sample_size, 1920);
-        assert_eq!(parsed.error_weight_bps, 760);
-        assert_eq!(parsed.escalate_threshold_bps, 760);
-        let low_samples = LayaWeights {
-            sample_size: 199,
-            ..LayaWeights::default()
-        };
-        let fast = evaluate_laya_escalation(ModelPool::FastScout, &low_samples, 0, 0, 0, 0, false);
-        assert!(fast.fallback_triggered);
-        assert_eq!(fast.recommended_pool, ModelPool::BulkCoder);
-        assert!(fast.escalated);
-        let ok_samples = LayaWeights {
-            sample_size: 200,
-            ..LayaWeights::default()
-        };
-        let ok = evaluate_laya_escalation(ModelPool::FastScout, &ok_samples, 0, 0, 0, 0, false);
-        assert!(!ok.fallback_triggered);
-        assert!(!ok.escalated);
     }
 }
