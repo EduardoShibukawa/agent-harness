@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 2,
+  "id": "harness-observer",
+  "name": "Harness Observer",
+  "version": "0.1.0",
+  "description": "Real-time observability panel for agent-harness hooks. Watches .storage/harness/hook_events.jsonl and displays tool calls, decisions, allows/denies, and hkit hook pre/post/stop events.",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "harness-observer",
+        "title": "Harness Observer",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

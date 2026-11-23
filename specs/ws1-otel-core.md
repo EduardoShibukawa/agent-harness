@@ -1,0 +1,107 @@
+# WS1: OTel Core & Collector
+
+## Objetivo
+- hkit-core/hkit-cli: adicionar `opentelemetry` + `opentelemetry-otlp` (Rust)
+- CLI `hkit run start/end` que cria trace root, injeta TRACEPARENT/TRACESTATE
+- Collector sidecar config (`.storage/harness/otelcol/config.yaml`)
+- FileExporter OTLP JSON para `.storage/harness/runs/<run_id>/trace.otlp.json`
+
+## Entregáveis
+- [ ] Cargo.toml updates (opentelemetry, opentelemetry-otlp, opentelemetry-sdk)
+- [ ] `hkit run start --spec "..." --agent <x> --worktree <y>` → meta.json + traceparent
+- [ ] `hkit run end --run-id <id>` → lê trace, correla, gera verdict.json
+- [ ] Collector systemd/script para iniciar por worktree
+- [ ] Testes: `cargo test` + integração com Jaeger local
+
+## Contexto
+- Repo: /Users/shibuka/orca/agent-harness
+- hkit-core/src/lib.rs, hkit-cli/src/main.rs, hkit-cli/src/hook.rs
+- Semantic conventions: gen_ai, code, hkit custom attributes
+
+## Arquivos a modificar/criar
+- crates/hkit-core/Cargo.toml
+- crates/hkit-cli/Cargo.toml
+- crates/hkit-core/src/otel.rs (novo - OTel SDK init, span creation)
+- crates/hkit-cli/src/run.rs (novo - run start/end commands)
+- crates/hkit-cli/src/main.rs (adicionar subcommand run)
+- .storage/harness/otelcol/config.yaml (template)
+- scripts/start_otelcol.sh (script para iniciar collector por worktree)
+
+## Semantic Conventions (atributos obrigatórios)
+```rust
+// Span: agent.task (root)
+attributes: {
+  "orca.run_id": "<uuid>",
+  "orca.worktree": "<name>",
+  "orca.agent": "<type>",
+  "orca.dispatch_id": "<uuid>",
+  "gen_ai.system": "centai|ollama|anthropic|openai|deepseek",
+  "gen_ai.request.model": "<model_id>",
+  "hkit.version": "0.1.0"
+}
+
+// Span: tool.call
+attributes: {
+  "code.function": "<tool_name>",
+  "code.namespace": "agent.tools",
+  "hkit.phase": "pre|post|stop"
+}
+events: [
+  {"name": "hook.pre", "attributes": {"hkit.rule_id": "...", "hkit.decision": "allow|deny"}},
+  {"name": "hook.post", "attributes": {"hkit.circuit_breaker": "..."}}
+]
+
+// Span: llm.call
+attributes: {
+  "gen_ai.system": "...",
+  "gen_ai.request.model": "...",
+  "gen_ai.operation.name": "chat",
+  "gen_ai.usage.input_tokens": N,
+  "gen_ai.usage.output_tokens": N,
+  "gen_ai.response.finish_reason": "stop|length|tool_calls"
+}
+events: [
+  {"name": "gen_ai.prompt", "attributes": {"content": "..."}},
+  {"name": "gen_ai.completion", "attributes": {"content": "..."}}
+]
+
+// Span: hkit.verify
+attributes: {
+  "hkit.verdict": "PASS|FAIL",
+  "hkit.tests_run": N,
+  "hkit.tests_passed": N,
+  "hkit.tests_failed": N,
+  "hkit.receipt_hash": "..."
+}
+
+// Span: resource.profile (ptop)
+attributes: {
+  "cpu.utilization_percent": N,
+  "memory.rss_gb": N,
+  "gpu.vram_gb": N,
+  "heap.allocations_per_sec": N
+}
+```
+
+## CLI Interface
+```bash
+# Inicia run
+hkit run start \
+  --spec "Task description" \
+  --agent opencode|pi|dsh|centai|ornith|qwen \
+  --worktree alti-mvp1 \
+  --model qwen3:8b-flash-free \
+  --budget-cents 5000 \
+  --output .storage/harness/runs/run_abc123/
+
+# Finaliza run
+hkit run end --run-id run_abc123
+# → lê trace.otlp.json, computa métricas, escreve verdict.json + resource_profile.json
+```
+
+## Critérios de Aceite
+- [ ] `cargo test` passa (incluindo novos testes OTel)
+- [ ] `hkit run start` cria trace root com TRACEPARENT/TRACESTATE no env
+- [ ] Collector recebe spans de hkit, adapters, ptop
+- [ ] `hkit run end` gera verdict.json com métricas completas
+- [ ] Trace visualizável no Jaeger local (docker run jaegertracing/all-in-one)
