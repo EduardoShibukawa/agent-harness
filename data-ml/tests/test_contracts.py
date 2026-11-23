@@ -83,5 +83,13 @@ def test_roles_keys_equal_worker_result_role_enum() -> None:
 def test_roles_contain_expected_pools() -> None:
     roles = json.loads((REPO_ROOT / "roles.json").read_text(encoding="utf-8"))
     pools = {entry["pool"] for entry in roles["roles"].values()}
-    expected = {"bulk_coder", "arch_reviewer", "vision_judge", "orchestrator", "dreamer", "lucid", "architect"}
+    expected = {
+        "bulk_coder",
+        "arch_reviewer",
+        "vision_judge",
+        "orchestrator",
+        "dreamer",
+        "lucid",
+        "architect",
+    }
     assert expected <= pools
