@@ -1,5 +1,14 @@
 # WS1: OTel Core & Collector
 
+> **Status (verified 2026-11): implemented, with deviations.** No `opentelemetry-otlp`
+> crate: `hkit-core` emits OTLP/JSONL directly via a custom `SpanExporter`
+> (`crates/hkit-core/src/otel.rs`); no network client is needed. The collector
+> config is a versioned template at `harness/otelcol/config.yaml`, rendered by
+> `scripts/start_otelcol.ts` (TypeScript, repo standard — not `.sh`). Collector
+> and Jaeger are optional sidecars; `hkit run` does not depend on them.
+> `tracestate` keys are compact (`orcarun`, `orcawt`, `orcaagent`) because
+> tracestate keys do not allow dots.
+
 ## Objetivo
 - hkit-core/hkit-cli: adicionar `opentelemetry` + `opentelemetry-otlp` (Rust)
 - CLI `hkit run start/end` que cria trace root, injeta TRACEPARENT/TRACESTATE
@@ -7,14 +16,14 @@
 - FileExporter OTLP JSON para `.storage/harness/runs/<run_id>/trace.otlp.json`
 
 ## Entregáveis
-- [ ] Cargo.toml updates (opentelemetry, opentelemetry-otlp, opentelemetry-sdk)
-- [ ] `hkit run start --spec "..." --agent <x> --worktree <y>` → meta.json + traceparent
-- [ ] `hkit run end --run-id <id>` → lê trace, correla, gera verdict.json
-- [ ] Collector systemd/script para iniciar por worktree
-- [ ] Testes: `cargo test` + integração com Jaeger local
+- [x] Cargo.toml updates (`opentelemetry` + `opentelemetry_sdk`; **sem** `opentelemetry-otlp` — ver nota acima)
+- [x] `hkit run start --spec "..." --agent <x> --worktree <y>` → meta.json + traceparent (verificado por smoke test)
+- [x] `hkit run end --run-id <id>` → lê trace, correla, gera verdict.json (fail-closed sem receipt)
+- [x] Collector por worktree: `scripts/start_otelcol.ts` + template versionado `harness/otelcol/config.yaml` (dry-run e boot verificados; template corrigido: `send_batch_size` obrigatório e telemetria do collector movida para a porta 8889 para não colidir com o Jaeger)
+- [x] Testes: `cargo test` (122 pass). Integração com Jaeger **verificada** (2026-11): `otelcol-contrib` v0.165.0 + Jaeger v2.23.0 (binários em `~/.local/bin/`, instalados a partir dos releases oficiais; não são dependências do repo). Fluxo completo verificado: plugin opencode → OTLP/HTTP :4318 → collector → Jaeger (`:4317`) → span `agent.task`/`tool.call` visível na API do Jaeger (`/api/traces/<traceId>`), parented ao span-raiz do hkit via TRACEPARENT. Jaeger fica atrás de flag no template (bloco `otlp/jaeger` comentado por padrão)
 
 ## Contexto
-- Repo: /Users/shibuka/orca/agent-harness
+- Repo: /Users/shibuka/orca/workspaces/agent-harness/squid
 - hkit-core/src/lib.rs, hkit-cli/src/main.rs, hkit-cli/src/hook.rs
 - Semantic conventions: gen_ai, code, hkit custom attributes
 
@@ -24,8 +33,8 @@
 - crates/hkit-core/src/otel.rs (novo - OTel SDK init, span creation)
 - crates/hkit-cli/src/run.rs (novo - run start/end commands)
 - crates/hkit-cli/src/main.rs (adicionar subcommand run)
-- .storage/harness/otelcol/config.yaml (template)
-- scripts/start_otelcol.sh (script para iniciar collector por worktree)
+- harness/otelcol/config.yaml (template versionado; renderizado para .storage/harness/otelcol/)
+- scripts/start_otelcol.ts (TS; renderiza o template e inicia o collector por worktree)
 
 ## Semantic Conventions (atributos obrigatórios)
 ```rust

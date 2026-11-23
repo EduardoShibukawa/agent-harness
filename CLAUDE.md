@@ -27,7 +27,11 @@
 
 ## Verification Commands (`Wave 8`)
 ```bash
+mise run test-all        # cargo test + pytest (tests/) + data-ml + catalogs (bun)
+mise run ci-gate         # eval pipeline + PASS/FAIL gate (mise run eval-pipeline)
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
 hkit doctor --repo . && hkit intel --diff --jit --repo . && hkit verify --diff --ratchet --layer all && hkit hook stop   # opt-in: --tier3 mutation
 ```
+
+Note: `cargo fmt --check` currently reports pre-existing drift at HEAD (not introduced by recent changes). Python tests requiring the product packages (`altpay`, `etl`, `scripts/*`) are skipped with a printed reason — see `tests/conftest.py`.

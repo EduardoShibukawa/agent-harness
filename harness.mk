@@ -1,9 +1,11 @@
 # harness/harness.mk — the AI-agent delivery harness (GOV-004, wave-4 decision D2).
 #
-# Included by the root Makefile via `-include harness/harness.mk`; reuses the variables
-# defined at the top of that file (VENV_PY, VENV_PYTEST, MISE, ...). Everything in this
-# file is OPTIONAL for the submission: it is tooling used to build and review this repo
-# with AI agents — `make run`, `make test-all` and the product never need it.
+# NOTE: this repo no longer has a root Makefile. The canonical task runner is
+# `mise` (see mise.toml: `mise run test`, `test-python`, `eval-pipeline`, ...).
+# This file is kept for reference and for the GOV-004 gate definitions; the
+# eval-pipeline/ci-gate targets documented here are mirrored as `mise run`
+# tasks. It reuses the variables defined by the including Makefile
+# (VENV_PY, VENV_PYTEST, MISE, ...) when one exists.
 #
 # D3 (no silent install): nothing here runs implicitly. `make sync`/`make run` never touch
 # `.git/hooks` or the agent runtime config; `make harness-install` / `make harness-uninstall`

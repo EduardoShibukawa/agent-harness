@@ -1,16 +1,28 @@
 # WS4: Agent Catalogs (Cent AI, dsh, DeepSeek)
 
+> **Status (2026-11): catalogs implemented and tested; Orca registration NOT done.**
+> Files live in `harness/agent-catalogs/` (not `extensions/`). Contract tests
+> `harness/agent-catalogs/catalog.test.js` pass under both `bun test` and
+> `node --test` (11/11). Registration in the agent-launch picker was not done:
+> Orca has no CLI for registering catalogs (`orca plugin ...` manages plugins, not
+> agent-launch catalogs), and the built-in catalogs live inside the signed app
+> bundle (`/Applications/Orca.app/.../catalog-providers/`). Options: (a) copy the
+> three catalogs into the app bundle (invasive, lost on Orca upgrade, may trip
+> code-signature checks), or (b) wait for/request a user-level catalog directory
+> or plugin-based catalog support in Orca. Decision needed from the owner.
+
 ## Objetivo
 - Criar catálogos de modelos para Cent AI, dsh, DeepSeek
 - Registro no Orca: adicionar ao agent-launch picker
 - Model discovery via API/CLI
 
 ## Entregáveis
-- [ ] agent-session-option-catalog-centai.js
-- [ ] agent-session-option-catalog-dsh.js
-- [ ] agent-session-option-catalog-deepseek.js
-- [ ] Registro no Orca agent-launch
-- [ ] Testes: `orca agent list` mostra novos providers
+- [x] agent-session-option-catalog-centai.js
+- [x] agent-session-option-catalog-dsh.js
+- [x] agent-session-option-catalog-deepseek.js
+- [ ] Registro no Orca agent-launch (não verificado)
+- [ ] Testes: `orca agent list` mostra novos providers (não verificado)
+- [x] Testes de contrato: `bun test harness/agent-catalogs/catalog.test.js` (11/11 pass)
 
 ## Contexto
 - Catálogos existentes em: `/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/shared/agent-session/options/catalog-providers/`
@@ -65,7 +77,7 @@ exports.CENTAI_SESSION_OPTION_CATALOG = {
 ```
 
 ### Localização
-- Agent-harness: `/Users/shibuka/orca/agent-harness/extensions/centai-catalog.js`
+- Agent-harness: `harness/agent-catalogs/` (este repo)
 - Ou via plugin Orca em `.pi/agent/extensions/`
 
 ---

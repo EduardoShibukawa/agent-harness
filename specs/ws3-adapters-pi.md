@@ -1,5 +1,18 @@
 # WS3b: Pi Adapter OTel
 
+> **Status (2026-11): implemented, differently from the sketch below.**
+> No `opentelemetry-*` packages are used. The Pi runtime lacks `@opentelemetry/api`,
+> so `adapters/pi_extension.ts` emits OTLP/HTTP JSON spans by hand (see its header),
+> honoring `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (default `http://localhost:4318/v1/traces`)
+> and an optional `HKIT_OTEL_JSONL` file sink. The Python side lives in
+> `common/tracing.py` (no-op by default; OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set;
+> `AGENT_RUN` span exported via `install_agent_exporter`), wired into
+> `src/copilot/{app,llm_client,agent,turn_telemetry,tools/registry}.py`.
+> `tests/test_tracing.py` covers the flow but **cannot run in this repo** (product
+> package `altpay/` is not vendored) — it passes only in the product repo.
+> Python deps are declared in the root `pyproject.toml` (`otel` group), not in
+> `pyproject.toml` of a sub-project as sketched below.
+
 ## Objetivo
 - adapters/pi_extension.ts + src/copilot/llm_client.py
 - Instrumentar: tool calls, LLM calls (llm_client.py), copilot turns
@@ -8,9 +21,9 @@
 
 ## Contexto
 - Pi extension: `/Users/shibuka/.pi/agent/extensions/hkit.ts` (hook Pi)
-- Agent-harness Pi adapter: `/Users/shibuka/orca/agent-harness/adapters/pi_extension.ts`
-- LLM client: `/Users/shibuka/orca/workspaces/alti/grouper/src/copilot/llm_client.py`
-- Copilot tools: `/Users/shibuka/orca/workspaces/alti/grouper/src/copilot/tools/`
+- Agent-harness Pi adapter: `/Users/shibuka/orca/workspaces/agent-harness/squid/adapters/pi_extension.ts`
+- LLM client: `src/copilot/llm_client.py` (this repo)
+- Copilot tools: `src/copilot/tools/` (this repo)
 
 ## Arquivos a modificar
 - adapters/pi_extension.ts (instrumentação TypeScript para hooks Pi)

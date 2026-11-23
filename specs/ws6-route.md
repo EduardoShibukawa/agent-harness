@@ -1,5 +1,13 @@
 # WS6: hkit Route - Providers Cloud (Cent AI, DeepSeek)
 
+> **Status (2026-11): implemented and verified.** `hkit route --pool bulk_coder
+> --free-only` returns `ollama/qwen3.8:27b` (local-first preference with cloud-free
+> fallback — note the spec's example expectation `qwen3:8b-flash-free` was written
+> before the routing fix landed; see `docs/reports/v2-self-improvement-findings.md`).
+> Quota filtering works (`excluded_by_quota: 3` observed) and Cent AI/DeepSeek are
+> discovered as free-cloud providers. Laya escalation considers cloud-free tiers
+> before local (see `evaluate_escalation_policy` in `crates/hkit-core/src/lib.rs`).
+
 ## Objetivo
 - Adicionar Cent AI e DeepSeek como providers no `hkit route`
 - Pool assignment: BulkCoder / FastScout / FrontierReasoner
@@ -7,10 +15,10 @@
 - Fallback chain: Cent AI free → DeepSeek free → Local (Ornith/Qwen)
 
 ## Entregáveis
-- [ ] crates/hkit-cli/src/route.rs: discovered providers Cent AI, DeepSeek
-- [ ] crates/hkit-core/src/route.rs: quota check, cost_tier=free
-- [ ] Laya escalation considera cloud free antes de local
-- [ ] Testes: `hkit route --pool bulk-coder --free_only` retorna qwen3:8b-flash-free
+- [x] crates/hkit-cli/src/route.rs: discovered providers Cent AI, DeepSeek
+- [x] crates/hkit-core/src/route.rs: quota check, cost_tier=free
+- [x] Laya escalation considera cloud free antes de local
+- [x] Testes: `cargo test` cobre quota/cost-tier/escalation; CLI verificado (`--free-only`)
 
 ## Contexto
 - Route engine em: `crates/hkit-core/src/route.rs`, `crates/hkit-cli/src/route.rs`

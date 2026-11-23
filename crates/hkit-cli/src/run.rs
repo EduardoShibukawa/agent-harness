@@ -188,24 +188,35 @@ fn default_runs_root() -> PathBuf {
     PathBuf::from(".storage/harness/runs")
 }
 
+/// Resolve the dsh wrapper: `$DSH_WRAPPER_PATH`, then `<worktree>/adapters/dsh_wrapper.py`,
+/// then the repo-root copy resolved at compile time.
+fn dsh_wrapper_path(worktree: &str) -> PathBuf {
+    if let Ok(path) = env::var("DSH_WRAPPER_PATH") {
+        return PathBuf::from(path);
+    }
+    let in_worktree = PathBuf::from(worktree).join("adapters/dsh_wrapper.py");
+    if in_worktree.is_file() {
+        return in_worktree;
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../adapters/dsh_wrapper.py")
+}
+
 /// Launch the dsh adapter wrapper with the run's trace context (WS3c).
 ///
-/// The wrapper lives in the dsh worktree's `adapters/dsh_wrapper.py`; it opens
-/// an `agent.task` span parented by the hkit root span, propagates
-/// `TRACEPARENT`/`TRACESTATE` to `dsh-tui` and emits hook events into the same
-/// `trace.otlp.json`. The parent process's trace context is passed through the
-/// inherited environment (the wrapper extracts it via W3C propagator).
+/// The wrapper is `adapters/dsh_wrapper.py` — looked up first relative to the
+/// worktree argument, then relative to the repo root resolved at compile time
+/// (override with `DSH_WRAPPER_PATH`). It opens an `agent.task` span parented
+/// by the hkit root span, propagates `TRACEPARENT`/`TRACESTATE` to `dsh-tui`
+/// and appends its span to the same `trace.otlp.json`.
 fn launch_dsh_with_otel(worktree: &str, output: &Path) -> Result<(), String> {
-    let worktree_root = PathBuf::from(worktree);
-    let wrapper = env::var("DSH_WRAPPER_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| worktree_root.join("adapters/dsh_wrapper.py"));
+    let wrapper = dsh_wrapper_path(worktree);
     if !wrapper.is_file() {
         return Err(format!(
             "dsh adapter wrapper not found at {} (set DSH_WRAPPER_PATH)",
             wrapper.display()
         ));
     }
+
     let status = Command::new(env::var("DSH_PYTHON").unwrap_or_else(|_| "python3".to_owned()))
         .arg(&wrapper)
         .arg("--repo")

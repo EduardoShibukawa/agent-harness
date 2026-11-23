@@ -1,6 +1,15 @@
 # Plano Mestre: Agent-Harness Observability + Eval Pipeline
 **Otimizado para execução paralela com Qwen 3.8 Flash Free (Cent AI) via Orca Orchestration**
 
+> **Status (2026-11): executado.** Este documento é o plano original, mantido como
+> registro histórico. O estado real de cada workstream está anotado em
+> `specs/ws1..ws7` (seções "Status"). Resumo: WS1, WS2, WS5, WS6, WS7 implementados
+> e verificados; WS3b (Pi) implementado com abordagem diferente (sem SDK OTel);
+> WS3a (opencode) e WS3c (dsh) implementados (2026-11, ver specs); WS4 implementado,
+> registro no Orca pendente de decisão (sem CLI para registrar catalogs). Verificação local: `mise run test-all` + `mise run ci-gate`.
+> Repo canônico: `/Users/shibuka/orca/workspaces/agent-harness/squid` (os paths
+> `/Users/shibuka/orca/agent-harness` abaixo são históricos).
+
 ---
 
 ## 🎯 Objetivo Final
@@ -132,7 +141,7 @@ orca orchestration worker-start \
 - [ ] Testes: `cargo test` + integração com Jaeger local
 
 ## Contexto
-- Repo: /Users/shibuka/orca/agent-harness
+- Repo: /Users/shibuka/orca/workspaces/agent-harness/squid (histórico: `~/orca/agent-harness`)
 - hkit-core/src/lib.rs, hkit-cli/src/main.rs, hkit-cli/src/hook.rs
 - Semantic conventions: gen_ai, code, hkit custom attributes
 ```
@@ -238,7 +247,7 @@ orca orchestration worker-start \
 - [ ] harness/eval.py com DuckDB/SQLite para query traces
 - [ ] Métricas: success_rate, avg_latency_ms, tokens_per_task, deny_rate, cost_cents
 - [ ] Golden traces em `harness/golden/` para regressão
-- [ ] `make test-evals` roda pipeline completo
+- [x] `mise run eval-pipeline` roda pipeline completo (não `make test-evals`, que é o gate do produto)
 - [ ] CI gate: `eval_report.json` → PASS/FAIL threshold
 ```
 
@@ -268,38 +277,11 @@ for ws in otel-core catalogs hkit-run adapter-opencode adapter-pi adapter-dsh pt
   orca worktree create --name harness-$ws --parent-worktree active --agent qwen38-flash-free
 done
 
-# 4. Inicia collector sidecar por worktree (script)
-cat > /tmp/start_collectors.sh << 'EOF'
-for ws in otel-core catalogs hkit-run adapter-opencode adapter-pi adapter-dsh ptop route eval; do
-  cd /Users/shibuka/orca/workspaces/alti/harness-$ws
-  mkdir -p .storage/harness/otelcol
-  cat > .storage/harness/otelcol/config.yaml << 'YAML'
-receivers:
-  otlp:
-    protocols:
-      http:
-        endpoint: 0.0.0.0:4318
-processors:
-  batch: { timeout: 1s, send_batch_max_size: 1024 }
-  resource:
-    attributes:
-      - key: orca.worktree
-        value: "${ws}"
-        action: upsert
-exporters:
-  file:
-    path: .storage/harness/runs/${ORCA_RUN_ID:-unknown}/trace.otlp.json
-service:
-  pipelines:
-    traces:
-      receivers: [otlp]
-      processors: [batch, resource]
-      exporters: [file]
-YAML
-  otelcol-contrib --config .storage/harness/otelcol/config.yaml &
-done
-EOF
-chmod +x /tmp/start_collectors.sh
+# 4. Collector sidecar (opcional): template versionado em harness/otelcol/config.yaml,
+#    renderizado por scripts/start_otelcol.ts (TypeScript; node --experimental-strip-types).
+#    hkit NÃO depende do collector — ele escreve trace.otlp.json diretamente.
+node --experimental-strip-types scripts/start_otelcol.ts <worktree> <run_id>           # inicia
+node --experimental-strip-types scripts/start_otelcol.ts <worktree> <run_id> --dry-run # só renderiza
 ```
 
 ---
@@ -311,27 +293,25 @@ chmod +x /tmp/start_collectors.sh
 | **Single-slot GPU respeitado** | `ptop` reporta <26GB RSS, 0 modelo local paralelo |
 | **OTel unificado** | Trace único no Jaeger com spans de: opencode, Pi, dsh, hkit, ptop |
 | **Cloud paralelo** | 6+ workers Qwen flash free rodando simultâneos no Orca |
-| **Eval automatizado** | `make test-evals` → `eval_report.json` PASS |
+| **Eval automatizado** | `mise run ci-gate` → `ci_gate.status == PASS` |
 | **Verdict por run** | `hkit run end` gera `verdict.json` com métricas completas |
 
 ---
 
-## 🎬 Próximo Comando
+## 🎬 Estado Atual e Como Verificar
+
+O plano já foi executado (ver banner no topo). Para validar do zero:
 
 ```bash
-# Lança Wave 1 agora
-export TRACEPARENT="00-$(openssl rand -hex 16)-0000000000000000-01"
-export TRACESTATE="orca.worktree=harness-otel,orca.run_id=plan-$(date +%s)"
-
-orca orchestration worker-start \
-  --spec "$(cat /Users/shibuka/orca/agent-harness/specs/ws1-otel-core.md)" \
-  --worktree harness-otel-core \
-  --agent qwen38-flash-free \
-  --env TRACEPARENT="$TRACEPARENT" --env TRACESTATE="$TRACESTATE" &
-
-orca orchestration worker-start \
-  --spec "$(cat /Users/shibuka/orca/agent-harness/specs/ws4-catalogs.md)" \
-  --worktree harness-catalogs \
-  --agent qwen38-flash-free \
-  --env TRACEPARENT="$TRACEPARENT" --env TRACESTATE="$TRACESTATE" &
+mise install                 # python 3.13, uv, node 26, bun 1.4.4
+mise run test-all            # cargo test + pytest (skips documentados) + data-ml + catálogos
+mise run eval-pipeline       # gera .storage/harness/eval_report.{json,md}
+mise run ci-gate             # exit 0 iff ci_gate.status == PASS
+hkit run start --spec "smoke" --agent centai --worktree smoke --model hy4-flash-free --output /tmp/run1
+hkit run end --run-id run1 --runs-root /tmp
 ```
+
+Pendências conhecidas: registro dos catálogos no Orca (sem mecanismo oficial; ver
+specs/ws4-catalogs.md); `otelcol-contrib`/Jaeger não
+instalados; suíte Python do produto tem skips documentados (pacote `altpay`/`etl`
+não vendorizado neste repo — ver `tests/conftest.py`).

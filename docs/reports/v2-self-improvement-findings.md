@@ -6,7 +6,7 @@
 
 | Gold Table | Rows / Total Sessions | Checksum (`count`, `sum_hash`) | Key Observed Metrics |
 | :--- | :---: | :---: | :--- |
-| `.storage/medallion/gold/routing_outcomes.parquet` | `39` rows / `1,920` sessions | `(39, 361853996855519567675)` | Exceeds `>= 200` routed tasks trigger (`VISION_AND_MVP.md`); aggregates `(model_slug, agent)` hit rates in `[0, 10000]` bps |
+| `.storage/medallion/gold/routing_outcomes.parquet` | `39` rows / `1,920` sessions | `(39, 361853996855519567675)` | **Does NOT meet the `>= 200` labeled `routing_outcomes` trigger** (39 rows); the 1,920 sessions were mined, but only 39 rows carry labels. Aggregates `(model_slug, agent)` hit rates in `[0, 10000]` bps |
 | `.storage/medallion/gold/co_change_pairs.parquet` | `2,457` pairs | `(2457, 22862801155835202536535)` | Mined read-only from `alti/grouper` `fix`/`revert` commits (skipping `> 25`-file merges) |
 
 ### Top Observed `routing_outcomes` Signals

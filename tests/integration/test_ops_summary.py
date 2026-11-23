@@ -106,6 +106,9 @@ def test_ops_summary_documents_every_metric_formula() -> None:
     """The endpoint's docstring is the contract: each required metric's formula is documented."""
     import inspect
 
+    import pytest
+
+    pytest.importorskip("altpay", reason="product package not vendored in this repo")
     from src.copilot.app import create_copilot_app
 
     # The endpoint is a nested function; read the factory's source to reach its docstring.

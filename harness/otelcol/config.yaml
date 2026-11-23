@@ -1,0 +1,54 @@
+# OpenTelemetry Collector sidecar template for one hkit run.
+#
+# scripts/start_otelcol.ts renders this file into
+# .storage/harness/otelcol/config.<worktree>.<run_id>.yaml by substituting
+# the RUN_ROOT and WORKTREE placeholders (plus the Jaeger endpoint), then
+# launches `otelcol-contrib --config <rendered>`.
+#
+# Note: `hkit run start/end` does NOT depend on this collector — hkit writes
+# OTLP/JSONL directly to <run_root>/trace.otlp.json and `hkit run end` /
+# `harness/eval.py` read that file. The collector is an optional sidecar for
+# shipping the same spans to Jaeger (or any OTLP backend) for live viewing.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 1s
+    send_batch_size: 1024
+    send_batch_max_size: 1024
+  resource:
+    attributes:
+      - key: orca.worktree
+        value: "${WORKTREE}"
+        action: upsert
+
+exporters:
+  file:
+    path: ${RUN_ROOT}/trace.collector.json
+    format: json
+  # Optional: Jaeger via OTLP/gRPC. Enable by adding `otlp/jaeger` to the
+  # pipeline below and running a Jaeger all-in-one on localhost:4317.
+  # otlp/jaeger:
+  #   endpoint: localhost:4317
+  #   tls:
+  #     insecure: true
+
+service:
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8889  # 8888 is Jaeger's own metrics port; avoid the clash
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch, resource]
+      exporters: [file]

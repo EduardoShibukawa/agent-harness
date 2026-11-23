@@ -6,16 +6,17 @@ computes per-run metrics with DuckDB, compares them against golden traces, and
 emits `eval_report.json` + `eval_report.md` with a CI gate.
 
 This is harness tooling: optional for the product and never imported by
-`src/`, `altpay/` or the runtime. The product `make test-evals` (ATR-003,
-lexical RAG golden dataset) stays untouched; harness gates are
-`make eval-pipeline` and `make ci-gate`.
+`src/`, `altpay/` or the runtime. The product eval suite stays untouched;
+harness gates are `mise run eval-pipeline` and `mise run ci-gate`
+(or `uv run python harness/eval.py ...` directly).
 
 Traces follow the OTLP/JSON span shape emitted by `common/tracing.py`;
 attributes and events are read via `to_json(span)` + `json_extract_*` with a
 JSON cast because DuckDB infers each attribute's `value` struct from the first
 file it sees, making typed struct access unstable across heterogeneous runs.
 
-No new dependency: duckdb==2.0.0 is already in the default `runtime` group.
+duckdb is a dependency of the root `pyproject.toml` (runtime group), so run this
+via `uv run` from the repo root (or `mise run eval-pipeline`).
 """
 
 from __future__ import annotations

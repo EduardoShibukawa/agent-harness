@@ -1,25 +1,47 @@
 # WS5: ptop Resource Profiler Integration
 
+> **Status (2026-11): implemented, with deviations from the original sketch below.**
+> - The gate/capture logic lives in Rust (`crates/hkit-cli/src/ptop.rs`), not in a
+>   Python class; the Python piece is `harness/ptop.py`, a thin wrapper around the
+>   real `ptop` binary (https://github.com/trentas/ptop, v1.15.0).
+> - ptop has **no GPU probe** and no heap-allocs/sec metric; `gpu.vram_gb` and
+>   `heap.allocations_per_sec` are therefore not emitted (the Rust span builder
+>   only attaches attributes that are present).
+> - macOS has no eBPF: the wrapper always passes `--no-ebpf` on Darwin
+>   (libproc/Mach Tier-1 only). Set `HKIT_PTOP_NO_EBPF=1` to force it elsewhere.
+> - `harness/ptop.py` emits flat dotted keys: `memory.rss_gb` (max over window),
+>   `cpu.utilization_percent` (mean), `single_slot_valid` (rss < 26 GB), `ptop.version`.
+> - Env knobs: `PTOP_BIN` (binary path; default: `ptop` on PATH, then
+>   `~/.local/bin/ptop`, then `/tmp/ptop/ptop`), `HKIT_PTOP_WRAPPER`,
+>   `HKIT_PTOP_PIDS` (pin/override pids; empty string forces "no local model"),
+>   `HKIT_PTOP_DURATION`, `HKIT_PTOP_SKIP_RSS=1` (skip RSS probe),
+>   `HKIT_PTOP_PYTHON`.
+> - Verified: single-slot gate passes with a healthy probe, fails closed
+>   (exit 3) on multiple local processes; `cargo test` covers the gate logic.
+> - Install: `cp <ptop-binary> ~/.local/bin/ptop` (done on this machine) or
+>   `go install github.com/trentas/ptop@latest`.
+> - The Python sketch below is kept as historical reference only — do not implement it.
+
 ## Objetivo
-- Wrapper Python `harness/ptop.py` para `--for --export` + parsing JSON
-- Integrar no `hkit run start/end`: lança `ptop --for 30s --pid <ollama_pid>` em background
-- Anexa `resource_profile.json` ao trace OTel
+- Wrapper `harness/ptop.py` em volta do binário `ptop` (`--for` + `--probes cpu,memory`)
+- Integrar no `hkit run start/end`: lança ptop em background, coleta no end
+- Anexa span `resource.profile` ao trace OTel
 - Validação single-slot: RSS < 26GB, detecta 2+ modelos locais
 
 ## Entregáveis
-- [ ] harness/ptop.py com `capture(pid, duration, probes)` → dict
-- [ ] hkit run start lança ptop background, run end coleta resultado
-- [ ] Métricas: cpu.utilization, memory.rss_gb, gpu.vram_gb, heap allocations
-- [ ] Check `check_single_slot()` → FAIL se >1 modelo local ou RSS > 26GB
+- [x] `harness/ptop.py` — wrapper CLI (`ptop.py <pid> [duration] [--no-ebpf]`)
+- [x] hkit run start lança ptop em background, run end coleta resultado (`resource_profile.json`)
+- [x] Métricas: cpu.utilization_percent, memory.rss_gb (gpu.vram_gb e heap allocs/s: não disponíveis no ptop)
+- [x] Check `check_single_slot_with` → FAIL se >1 processo ollama local ou RSS ≥ 26GB
 
 ## Contexto
-- ptop já instalado: `/tmp/ptop/ptop`
-- CLI: `ptop --for 30s --pid <pid> --export --probes cpu,memory,heap`
-- Output: JSON no stdout
+- ptop: https://github.com/trentas/ptop (binário em `~/.local/bin/ptop` nesta máquina; antes em `/tmp/ptop/ptop`)
+- CLI: `ptop --for 30s --pid <pid> --probes cpu,memory [--no-ebpf]`
+- Output: JSON no stdout (relatório único ao fim da janela; `--export` não é necessário)
 
 ---
 
-## 1. Wrapper Python (harness/ptop.py)
+## 1. Wrapper Python (histórico — substituído pela implementação real em `harness/ptop.py`)
 
 ```python
 #!/usr/bin/env python3
@@ -153,7 +175,7 @@ if __name__ == "__main__":
 
 ---
 
-## 2. Integração no hkit run
+## 2. Integração no hkit run (referência histórica; implementação real em `crates/hkit-cli/src/ptop.rs` e `run.rs`)
 
 ### crates/hkit-cli/src/run.rs
 ```rust
@@ -237,16 +259,16 @@ fn emit_resource_profile_span(run_id: &str, profile: &ResourceProfile) {
 ---
 
 ## Testes
-- [ ] `python3 harness/ptop.py <ollama_pid> 10s` retorna JSON válido
-- [ ] `check_single_slot()` detecta múltiplos ollama
-- [ ] `check_single_slot()` falha se RSS > 26GB
-- [ ] hkit run start lança ptop background
-- [ ] hkit run end inclui resource_profile no verdict
-- [ ] Span resource.profile aparece no trace OTel
+- [x] `python3 harness/ptop.py <pid> 2s` retorna JSON válido (verificado)
+- [x] `check_single_slot_with()` detecta múltiplos processos ollama (unit test + smoke manual: exit 3)
+- [x] `check_single_slot_with()` falha se RSS >= 26GB (unit test com probe simulado)
+- [x] hkit run start lança ptop em background (quando há pid local) e run end inclui resource_profile
+- [x] Span resource.profile é anexado ao trace OTel (`append_resource_span`)
+- [x] Funciona com e sem eBPF (`--no-ebpf` automático no macOS)
 
 ## Critérios de Aceite
-- [ ] Wrapper Python funciona standalone
-- [ ] Integração hkit run start/end completa
-- [ ] Single-slot validation bloqueia workers locais se violado
-- [ ] Métricas de recurso correlacionadas no trace
-- [ ] Funciona com e sem eBPF (--no-ebpf fallback)
+- [x] Wrapper funciona standalone
+- [x] Integração hkit run start/end completa
+- [x] Single-slot validation bloqueia workers locais se violado (verificado: exit 3)
+- [x] Métricas de recurso correlacionadas no trace
+- [x] Funciona com e sem eBPF (--no-ebpf fallback)

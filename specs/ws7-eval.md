@@ -1,5 +1,12 @@
 # WS7: Eval Pipeline - Trace → Metrics → Verdict
 
+> **Status (2026-11): implemented and verified.** Run with `mise run eval-pipeline`
+> and `mise run ci-gate` (the repo has no root Makefile; `make test-evals` refers to
+> the *product's* ATR-003 gate and is unrelated). Verified: smoke run → `ci_gate: PASS`,
+> golden `simple_refactor` within 10% tolerance. `duckdb` is a root `pyproject.toml`
+> dependency (runtime group); use `uv run` from the repo root. Note: the smoke fixture
+> is synthetic (`harness/eval_fixtures.py`); real traces come from `hkit run`.
+
 ## Objetivo
 - Script `harness/eval.py` lê `.storage/harness/runs/*/trace.otlp.json`
 - Computa métricas padrão + custom (deny_rate, token_efficiency, tool_call_success)
@@ -7,11 +14,11 @@
 - Output: `eval_report.json` + `eval_report.md` + CI gate
 
 ## Entregáveis
-- [ ] harness/eval.py com DuckDB/SQLite para query traces
-- [ ] Métricas: success_rate, avg_latency_ms, tokens_per_task, deny_rate, cost_cents
-- [ ] Golden traces em `harness/golden/` para regressão
-- [ ] `make test-evals` roda pipeline completo
-- [ ] CI gate: `eval_report.json` → PASS/FAIL threshold
+- [x] harness/eval.py com DuckDB para query traces
+- [x] Métricas: success_rate, avg_latency_ms, tokens_per_task, deny_rate, cost_cents
+- [x] Golden traces em `harness/golden/` para regressão
+- [x] `mise run eval-pipeline` roda pipeline completo (fixture determinística + golden)
+- [x] CI gate: `eval_report.json` → PASS/FAIL threshold (`mise run ci-gate`)
 
 ## Contexto
 - Traces em: `.storage/harness/runs/<run_id>/trace.otlp.json` (OTLP JSON format)

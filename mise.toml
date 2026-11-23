@@ -1,0 +1,62 @@
+# agent-harness — task runner (mise). No Makefile by design; see PLAN_MASTER.md.
+# Node (not bun) is the JS runtime for repo tooling: hooks run via
+# `node --experimental-strip-types` and catalog tests via `node --test`.
+# bun is pinned for ad-hoc TS/JS work but is not used by the gates yet.
+
+[tools]
+python = "3.13"
+uv = "0.13.7"
+node = "26.13.1"
+bun = "1.4.4"
+
+[tasks.test]
+description = "Rust workspace tests (hkit-core, hkit-cli)"
+run = "cargo test --workspace"
+
+[tasks.test-python]
+description = "Python product/harness tests (skips product modules not vendored in this repo)"
+run = "uv run pytest tests/ -q"
+
+[tasks.test-data-ml]
+description = "Medallion/ETL tests (data-ml)"
+run = "cd data-ml && uv run pytest -q"
+
+[tasks.test-catalogs]
+description = "Agent catalog contract tests (bun test)"
+run = "bun test harness/agent-catalogs/catalog.test.js"
+
+[tasks.test-adapters]
+description = "Adapter contract tests (opencode plugin OTel, node --test)"
+run = "node --experimental-strip-types --test adapters/opencode_plugin.test.ts"
+
+[tasks.test-all]
+description = "Every test suite in this repo"
+depends = ["test", "test-python", "test-data-ml", "test-catalogs", "test-adapters"]
+
+[tasks.lint]
+description = "Rust format + clippy (deny warnings)"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+]
+
+[tasks.eval-pipeline]
+description = "Build the deterministic smoke run and evaluate it against the golden trace"
+run = [
+  "mkdir -p .storage/harness/eval_smoke/runs",
+  "uv run python -c \"import sys; sys.path.insert(0, '.'); from pathlib import Path; from harness.eval_fixtures import write_run; write_run(Path('.storage/harness/eval_smoke/runs'), 'run_smoke', tool_calls=10, llm_calls=3, input_tokens=15000, output_tokens=4000, llm_latencies_ms=[1000, 2000, 5000])\"",
+  "uv run python harness/eval.py --all --runs-dir .storage/harness/eval_smoke/runs --golden simple_refactor --threshold 0.80 --output .storage/harness/eval_report.json --report-md .storage/harness/eval_report.md",
+]
+
+[tasks.ci-gate]
+description = "Fail unless the eval pipeline passes the success-rate gate"
+depends = ["eval-pipeline"]
+run = "uv run python -c \"import json, sys; r = json.load(open('.storage/harness/eval_report.json')); sys.exit(0 if r['ci_gate']['status'] == 'PASS' else 1)\""
+
+[tasks.doctor]
+description = "hkit environment sanity check"
+run = "hkit doctor --repo ."
+
+[tasks.otelcol]
+description = "Render the collector config for a run (dry-run): mise run otelcol -- <worktree> <run_id>"
+run = "node --experimental-strip-types scripts/start_otelcol.ts"

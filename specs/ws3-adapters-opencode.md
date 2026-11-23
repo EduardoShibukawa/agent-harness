@@ -1,5 +1,18 @@
 # WS3a: opencode Adapter OTel
 
+> **Status (2026-11): implemented (differently from the sketch below, matching the
+> WS3b precedent).** No `@opentelemetry/*` dependencies: the opencode plugin runtime
+> does not ship them, so `adapters/opencode_plugin.ts` emits OTLP/HTTP JSON spans
+> directly (same pattern as `pi_extension.ts`), best-effort, never affecting hook
+> decisions. Spans: `agent.task` (root, per session) and `tool.call` per tool call,
+> with `hook.pre`/`hook.post` events and `hkit.decision` (allow|deny). Honors
+> `TRACEPARENT`/`TRACESTATE`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (default
+> `http://localhost:4318/v1/traces`), `HKIT_OTEL_JSONL` (file sink), `ORCA_AGENT`,
+> `ORCA_RUN_ID`, `ORCA_WORKSPACE_ID`, `HKIT_BIN` (hkit path override, used by tests).
+> Contract tests: `adapters/opencode_plugin.test.ts` (node --test, 3/3 pass).
+> The sketch below is kept for reference; the `@opentelemetry/*` dependency plan was
+> not adopted.
+
 ## Objetivo
 - adapters/opencode_plugin.ts: adicionar @opentelemetry/sdk-node
 - Instrumentar: tool.execute.before/after, session.idle, LLM calls
@@ -8,7 +21,7 @@
 
 ## Contexto
 - Plugin opencode carrega em: `/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/shared/agent-launch/plugins/opencode/`
-- Adapter do agent-harness: `/Users/shibuka/orca/agent-harness/adapters/opencode_plugin.ts`
+- Adapter do agent-harness: `/Users/shibuka/orca/workspaces/agent-harness/squid/adapters/opencode_plugin.ts`
 
 ## Arquivos a modificar
 - adapters/opencode_plugin.ts (instrumentação OTel)
