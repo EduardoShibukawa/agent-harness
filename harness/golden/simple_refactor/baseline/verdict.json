@@ -1,0 +1,10 @@
+{
+  "trace_id": "00000000000000000000000000000000",
+  "status": "PASS",
+  "duration_ms": 6000,
+  "metrics": {
+    "cost_cents": 0
+  },
+  "started_at": "2031-03-22T00:00:00Z",
+  "ended_at": "2031-03-22T00:00:06Z"
+}

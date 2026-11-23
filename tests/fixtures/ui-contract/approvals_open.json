@@ -1,0 +1,50 @@
+{
+  "approvals": [
+    {
+      "approval_id": "<APPROVAL_ID>",
+      "attempt_count": 0,
+      "conversation_id": "<CONVERSATION_ID>",
+      "conversation_title": "Send them a reminder for that oldest one.",
+      "cost_cents": 1,
+      "cost_label": "$0.01",
+      "created_at_utc": "<TIMESTAMP>",
+      "customer_id": "cus_iufrdrca",
+      "idempotency_key": "<IDEMPOTENCY_KEY>",
+      "invoice_number": null,
+      "last_error": null,
+      "origin_tab": null,
+      "params": {
+        "amount_cents": 189381,
+        "contact_id": "con_iufrdrca",
+        "contact_name": "Nerys Umber",
+        "currency": "USD",
+        "draft_version": 2,
+        "fatigue": "none",
+        "invoice_amounts": {
+          "inv_2kn84akbaa": 189381
+        },
+        "invoice_ids": [
+          "inv_2kn84akbaa"
+        ],
+        "invoice_numbers": [
+          "QL-01702"
+        ],
+        "prefer_channel": "auto",
+        "route": "email",
+        "send_at_utc": "<TIMESTAMP>",
+        "touch_week": {
+          "current": true,
+          "manual_touches": 0,
+          "week_start": "<WEEK_START>"
+        }
+      },
+      "state": "open",
+      "status": "issued",
+      "summary": "Create free Payment Link ($0.00) for $1,893.81 USD covering QL-01702 and deliver via Email ($0.01) to Nerys Umber (nerys.umber@brindlecove-dental.example).",
+      "title": "Create Payment Link & Send Reminder",
+      "tool": "send_payment_link_reminder",
+      "updated_at_utc": "<TIMESTAMP>",
+      "warnings": []
+    }
+  ]
+}

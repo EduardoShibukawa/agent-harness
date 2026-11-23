@@ -1,0 +1,42 @@
+{
+  "current_utc": "<UTC>",
+  "timezones": {
+    "America/Chicago": {
+      "call_open": true,
+      "local_iso": "<TIMESTAMP>",
+      "sms_open": true,
+      "weekday": "Monday"
+    },
+    "America/Denver": {
+      "call_open": false,
+      "local_iso": "<TIMESTAMP>",
+      "sms_open": true,
+      "weekday": "Monday"
+    },
+    "America/Halifax": {
+      "call_open": true,
+      "local_iso": "<TIMESTAMP>",
+      "sms_open": true,
+      "weekday": "Monday"
+    },
+    "America/Los_Angeles": {
+      "call_open": false,
+      "local_iso": "<TIMESTAMP>",
+      "sms_open": false,
+      "weekday": "Monday"
+    },
+    "America/New_York": {
+      "call_open": true,
+      "local_iso": "<TIMESTAMP>",
+      "sms_open": true,
+      "weekday": "Monday"
+    },
+    "America/Toronto": {
+      "call_open": true,
+      "local_iso": "<TIMESTAMP>",
+      "sms_open": true,
+      "weekday": "Monday"
+    }
+  },
+  "week_start": "<WEEK_START>"
+}

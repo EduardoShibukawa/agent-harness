@@ -1,0 +1,6 @@
+{
+  "cpu_utilization_percent": 25.0,
+  "memory_rss_gb": 1.5,
+  "gpu_vram_gb": 0.0,
+  "single_slot_valid": true
+}

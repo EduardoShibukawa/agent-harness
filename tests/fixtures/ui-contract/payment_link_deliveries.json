@@ -1,0 +1,61 @@
+{
+  "channel": "email",
+  "delivery": {
+    "budget": {
+      "by_mechanism": {
+        "email": {
+          "count": 1,
+          "spent_cents": 1
+        }
+      },
+      "held_cents": 0,
+      "remaining_cents": 49999,
+      "spent_cents": 1,
+      "week_start": "<WEEK_START>",
+      "weekly_limit_cents": 50000
+    },
+    "customer_state": {
+      "autopay_contact_id": null,
+      "autopay_enrolled": 0,
+      "churned": 0,
+      "complaints_count": 0,
+      "customer_id": "cus_iufrdrca",
+      "opted_out_sms": 0,
+      "reminder_schedule": "standard",
+      "updated_at_utc": "<TIMESTAMP>"
+    },
+    "idempotent_replay": false,
+    "offer_responses": [],
+    "runtime_payments": [],
+    "touch": {
+      "contact_id": "con_iufrdrca",
+      "cost_cents": 1,
+      "customer_id": "cus_iufrdrca",
+      "idempotency_key": "<IDEMPOTENCY_KEY>",
+      "invoice_id": "inv_2kn84akbaa",
+      "is_historical": 0,
+      "mechanism": "email",
+      "occurred_at_utc": "<TIMESTAMP>",
+      "outcome": "ignored",
+      "status": "delivered",
+      "summary": "Email 'Payment Reminder ($1893.81 USD)' sent to Nerys Umber (nerys.umber@brindlecove-dental.example): delivered.",
+      "touch_id": "<GENERATED_ID>",
+      "week_start": "<WEEK_START>"
+    }
+  },
+  "payment_link": {
+    "amount_cents": 189381,
+    "cost_cents": 0,
+    "created_at_utc": "<TIMESTAMP>",
+    "currency": "USD",
+    "customer_id": "cus_iufrdrca",
+    "invoice_ids": [
+      "inv_2kn84akbaa"
+    ],
+    "link_id": "<GENERATED_ID>",
+    "note": "Payment link created (not yet sent; customer sees it once delivered via message or answered call).",
+    "reused": false,
+    "status": "created",
+    "url": "https://pay.altpay.local/links/<GENERATED_ID>"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "status": "PASS",
+  "tool_calls_total": 10,
+  "tool_calls_failed": 0,
+  "hook_denies": 0,
+  "llm_calls": 3,
+  "tokens_input": 15000,
+  "tokens_output": 4000,
+  "latency_p50_ms": 2000,
+  "latency_p95_ms": 4700,
+  "cost_cents": 0,
+  "single_slot_valid": true
+}

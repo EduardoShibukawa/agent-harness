@@ -1,0 +1,30 @@
+{
+  "conversations": [
+    {
+      "archived": false,
+      "archived_at": "<TIMESTAMP>",
+      "conversation_id": "<CONVERSATION_ID>",
+      "invoice_number": null,
+      "last_message_at_utc": "<TIMESTAMP>",
+      "last_message_preview": "Draft for your approval: create a free exact-amount payment link ($0.00) for $1,893.81 USD covering QL-01702 and deliver it via Email ($0.01) to Nerys Umber…",
+      "message_count": 2,
+      "origin_tab": null,
+      "pending_approval": true,
+      "status": "active",
+      "title": "Send them a reminder for that oldest one."
+    },
+    {
+      "archived": false,
+      "archived_at": "<TIMESTAMP>",
+      "conversation_id": "<CONVERSATION_ID>",
+      "invoice_number": null,
+      "last_message_at_utc": "<TIMESTAMP>",
+      "last_message_preview": "Brindlecove Dental currently owes $3,779.06 USD total outstanding across 3 open invoice(s), of which $3,172.21 USD is overdue across 2 invoice(s) as of…",
+      "message_count": 2,
+      "origin_tab": null,
+      "pending_approval": false,
+      "status": "active",
+      "title": "Show the balance and aging breakdown"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "budget": {
+    "by_mechanism": {
+      "email": {
+        "count": 2,
+        "spent_cents": 2
+      },
+      "sms": {
+        "count": 1,
+        "spent_cents": 5
+      }
+    },
+    "held_cents": 0,
+    "remaining_cents": 49993,
+    "spent_cents": 7,
+    "week_start": "<WEEK_START>",
+    "weekly_limit_cents": 50000
+  },
+  "customer_state": {
+    "autopay_contact_id": null,
+    "autopay_enrolled": 0,
+    "churned": 0,
+    "complaints_count": 0,
+    "customer_id": "cus_j2kp8rnb",
+    "opted_out_sms": 0,
+    "reminder_schedule": "standard",
+    "updated_at_utc": "<TIMESTAMP>"
+  },
+  "idempotent_replay": false,
+  "offer_responses": [],
+  "runtime_payments": [],
+  "touch": {
+    "contact_id": "con_te8e4iac",
+    "cost_cents": 5,
+    "customer_id": "cus_j2kp8rnb",
+    "idempotency_key": "<IDEMPOTENCY_KEY>",
+    "invoice_id": null,
+    "is_historical": 0,
+    "mechanism": "sms",
+    "occurred_at_utc": "<TIMESTAMP>",
+    "outcome": "ignored",
+    "status": "delivered",
+    "summary": "SMS sent to Caspian Starrow (827-555-3478, America/Halifax): delivered.",
+    "touch_id": "<GENERATED_ID>",
+    "week_start": "<WEEK_START>"
+  }
+}

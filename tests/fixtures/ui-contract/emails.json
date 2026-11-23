@@ -1,0 +1,43 @@
+{
+  "budget": {
+    "by_mechanism": {
+      "email": {
+        "count": 2,
+        "spent_cents": 2
+      }
+    },
+    "held_cents": 0,
+    "remaining_cents": 49998,
+    "spent_cents": 2,
+    "week_start": "<WEEK_START>",
+    "weekly_limit_cents": 50000
+  },
+  "customer_state": {
+    "autopay_contact_id": null,
+    "autopay_enrolled": 0,
+    "churned": 0,
+    "complaints_count": 0,
+    "customer_id": "cus_iufrdrca",
+    "opted_out_sms": 0,
+    "reminder_schedule": "gentle",
+    "updated_at_utc": "<TIMESTAMP>"
+  },
+  "idempotent_replay": false,
+  "offer_responses": [],
+  "runtime_payments": [],
+  "touch": {
+    "contact_id": "con_iufrdrca",
+    "cost_cents": 1,
+    "customer_id": "cus_iufrdrca",
+    "idempotency_key": "<IDEMPOTENCY_KEY>",
+    "invoice_id": null,
+    "is_historical": 0,
+    "mechanism": "email",
+    "occurred_at_utc": "<TIMESTAMP>",
+    "outcome": "replied",
+    "status": "delivered",
+    "summary": "Email 'Account Follow-up' sent to Nerys Umber (nerys.umber@brindlecove-dental.example): delivered.",
+    "touch_id": "<GENERATED_ID>",
+    "week_start": "<WEEK_START>"
+  }
+}
