@@ -89,9 +89,9 @@ enum Commands {
         pool: PoolArg,
         #[arg(long = "failed-slug")]
         failed_slugs: Vec<String>,
-        #[arg(long)]
+        #[arg(long, alias = "discovered_json")]
         discovered_json: Option<String>,
-        #[arg(long)]
+        #[arg(long, alias = "quota_json")]
         quota_json: Option<String>,
         #[arg(long = "exclude-family")]
         exclude_families: Vec<String>,
@@ -101,12 +101,16 @@ enum Commands {
         repo: PathBuf,
         #[arg(long)]
         laya_escalate: bool,
-        #[arg(long)]
+        #[arg(long, alias = "free_only")]
         free_only: bool,
-        #[arg(long)]
+        #[arg(long, alias = "cloud_free")]
         cloud_free: bool,
-        #[arg(long = "cloud-free-only")]
+        #[arg(long = "cloud-free-only", alias = "cloud_free_only")]
         cloud_free_only: bool,
+        #[arg(long, env = "CENTAI_API_KEY")]
+        centai_api_key: Option<String>,
+        #[arg(long, env = "DEEPSEEK_API_KEY")]
+        deepseek_api_key: Option<String>,
         #[arg(long)]
         runtime: Option<String>,
     },
@@ -350,6 +354,8 @@ fn main() -> ExitCode {
             free_only,
             cloud_free,
             cloud_free_only,
+            centai_api_key,
+            deepseek_api_key,
             runtime,
         } => route::run_route(route::RouteCliArgs {
             pool: pool.into(),
@@ -364,6 +370,8 @@ fn main() -> ExitCode {
             runtime_filter: runtime.as_deref(),
             cloud_free,
             cloud_free_only,
+            centai_api_key: centai_api_key.as_deref(),
+            deepseek_api_key: deepseek_api_key.as_deref(),
         }),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),

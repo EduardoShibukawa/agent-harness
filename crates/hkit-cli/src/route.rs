@@ -106,6 +106,10 @@ pub(crate) struct RouteCliArgs<'a> {
     pub cloud_free: bool,
     /// Restrict discovery to free cloud providers only (implies `cloud_free`).
     pub cloud_free_only: bool,
+    /// Cent AI API key (falls back to `CENTAI_API_KEY` env).
+    pub centai_api_key: Option<&'a str>,
+    /// DeepSeek API key (falls back to `DEEPSEEK_API_KEY` env).
+    pub deepseek_api_key: Option<&'a str>,
 }
 
 /// Route to a model pool, enforcing live Orca quotas, `harness.yaml` thresholds,
@@ -124,6 +128,8 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
         runtime_filter,
         cloud_free,
         cloud_free_only,
+        centai_api_key,
+        deepseek_api_key,
     } = args;
     let repo_abs = canonical_repo(repo);
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
@@ -135,7 +141,7 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
     };
     // Free cloud providers: discovered via API key env vars (or harness.yaml
     // providers), used both for Laya free-cloud preference and for selection.
-    let cloud_env = CloudEnv::from_env();
+    let cloud_env = CloudEnv::from_env_with_flags(centai_api_key, deepseek_api_key);
     let want_cloud = cloud_free || cloud_free_only || cloud_env.any_keys();
     let (cloud_models_for_laya, cloud_quotas_for_laya) = if want_cloud {
         discover_cloud_providers(&repo_abs, &cloud_env)
@@ -438,18 +444,28 @@ struct CloudEnv {
 }
 
 impl CloudEnv {
-    fn from_env() -> Self {
+    fn from_env_with_flags(centai_flag: Option<&str>, deepseek_flag: Option<&str>) -> Self {
         Self {
-            centai_api_key: std::env::var("CENTAI_API_KEY")
-                .ok()
-                .filter(|k| !k.is_empty()),
+            centai_api_key: centai_flag
+                .map(str::to_owned)
+                .filter(|k| !k.is_empty())
+                .or_else(|| {
+                    std::env::var("CENTAI_API_KEY")
+                        .ok()
+                        .filter(|k| !k.is_empty())
+                }),
             centai_base_url: std::env::var("CENTAI_BASE_URL")
                 .ok()
                 .filter(|u| !u.is_empty())
                 .unwrap_or_else(|| "https://api.cent.ai/v1".to_string()),
-            deepseek_api_key: std::env::var("DEEPSEEK_API_KEY")
-                .ok()
-                .filter(|k| !k.is_empty()),
+            deepseek_api_key: deepseek_flag
+                .map(str::to_owned)
+                .filter(|k| !k.is_empty())
+                .or_else(|| {
+                    std::env::var("DEEPSEEK_API_KEY")
+                        .ok()
+                        .filter(|k| !k.is_empty())
+                }),
             deepseek_base_url: std::env::var("DEEPSEEK_BASE_URL")
                 .ok()
                 .filter(|u| !u.is_empty())
