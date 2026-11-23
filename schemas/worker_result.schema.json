@@ -22,8 +22,8 @@
   "properties": {
     "schema_version": { "const": "worker_result/1" },
     "task_id": { "type": "string", "minLength": 1 },
-    "role": { "type": "string", "enum": ["orchestrator", "implementer", "reviewer", "vision_judge", "curator"] },
-    "pool": { "type": "string", "enum": ["frontier_reasoner", "arch_reviewer", "bulk_coder", "fast_scout", "vision_judge"] },
+    "role": { "type": "string", "enum": ["orchestrator", "implementer", "reviewer", "vision_judge", "curator", "dreamer", "lucid", "architect"] },
+    "pool": { "type": "string", "enum": ["frontier_reasoner", "arch_reviewer", "bulk_coder", "fast_scout", "vision_judge", "orchestrator", "dreamer", "lucid", "architect"] },
     "model_slug": { "type": "string", "minLength": 1 },
     "status": { "type": "string", "enum": ["DONE", "PARTIAL", "BLOCKED", "FAILED"] },
     "branch": { "type": "string", "minLength": 1 },
