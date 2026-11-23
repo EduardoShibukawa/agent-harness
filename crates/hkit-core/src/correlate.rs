@@ -10,8 +10,10 @@ use crate::otel::attr;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// Tracestate key seeded by `hkit_core::otel::start_root_trace`.
+/// Tracestate key seeded by `hkit_core::otel::start_root_trace` for the run.
 const TRACESTATE_RUN_KEY: &str = "orcarun";
+/// Tracestate key seeded by `hkit_core::otel::start_root_trace` for the Orca session.
+const TRACESTATE_SESSION_KEY: &str = "orcasess";
 /// Root span name emitted by `start_root_trace`.
 const ROOT_SPAN_NAME: &str = "agent.task";
 
@@ -20,6 +22,8 @@ const ROOT_SPAN_NAME: &str = "agent.task";
 pub struct RunCorrelation {
     /// Resolved run id (`orca.run_id` root attribute, else `orcarun` tracestate).
     pub run_id: String,
+    /// Resolved Orca session id (`orca.session_id` attribute, else `orcasess` tracestate).
+    pub session_id: Option<String>,
     /// Trace id every span must share; `None` when no spans carry one.
     pub trace_id: Option<String>,
     /// Root span id when the `agent.task` span is present.
@@ -45,6 +49,7 @@ pub struct RunCorrelation {
 /// [`crate::otel::read_otlp_jsonl`].
 pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
     let mut run_id = String::new();
+    let mut session_id: Option<String> = None;
     let mut trace_ids: Vec<String> = Vec::new();
     let mut span_kinds: HashMap<String, u64> = HashMap::new();
     let mut span_ids: HashMap<String, ()> = HashMap::new();
@@ -65,6 +70,11 @@ pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
         if run_id.is_empty() {
             if let Some(id) = attr(span, "orca.run_id") {
                 run_id = id.to_string();
+            }
+        }
+        if session_id.is_none() {
+            if let Some(id) = attr(span, "orca.session_id").or_else(|| attr(span, "orcasess")) {
+                session_id = Some(id.to_string());
             }
         }
         if let Some(id) = span.get("traceId").and_then(Value::as_str) {
@@ -104,8 +114,13 @@ pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
         ends.push((end, span_id));
     }
 
+    if session_id.is_none() {
+        session_id = tracestate_session_id(spans);
+    }
     if run_id.is_empty() {
-        run_id = tracestate_run_id(spans).unwrap_or_default();
+        run_id = tracestate_run_id(spans)
+            .or_else(|| session_id.clone())
+            .unwrap_or_default();
     }
     trace_ids.sort();
     let trace_id = trace_ids.first().cloned();
@@ -115,6 +130,7 @@ pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
     let duration_ms = root_duration_ms(root_start, root_end, &mut ends);
     RunCorrelation {
         run_id,
+        session_id,
         trace_id,
         root_span_id,
         span_kinds: sorted_kinds(&span_kinds),
@@ -217,7 +233,7 @@ fn sorted_kinds(kinds: &HashMap<String, u64>) -> Vec<(String, u64)> {
     kinds
 }
 
-/// Extract the seeded `orcarun` value from a span's `traceState` field.
+/// Extract the seeded `orcarun`/`orcasess` value from a span's `traceState` field.
 fn tracestate_run_id(spans: &[Value]) -> Option<String> {
     spans
         .iter()
@@ -225,8 +241,24 @@ fn tracestate_run_id(spans: &[Value]) -> Option<String> {
         .find_map(|state| {
             state.split(',').find_map(|pair| {
                 let (key, value) = pair.split_once('=')?;
+                (key.trim().eq_ignore_ascii_case(TRACESTATE_RUN_KEY)
+                    || key.trim().eq_ignore_ascii_case(TRACESTATE_SESSION_KEY))
+                .then(|| value.trim().to_string())
+                .filter(|v| !v.is_empty())
+            })
+        })
+}
+
+/// Extract the seeded `orcasess` value from a span's `traceState` field.
+fn tracestate_session_id(spans: &[Value]) -> Option<String> {
+    spans
+        .iter()
+        .filter_map(|span| span.get("traceState").and_then(Value::as_str))
+        .find_map(|state| {
+            state.split(',').find_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
                 key.trim()
-                    .eq_ignore_ascii_case(TRACESTATE_RUN_KEY)
+                    .eq_ignore_ascii_case(TRACESTATE_SESSION_KEY)
                     .then(|| value.trim().to_string())
                     .filter(|v| !v.is_empty())
             })

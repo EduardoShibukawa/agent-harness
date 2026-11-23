@@ -67,6 +67,15 @@ function tracestateWithAgent(): string {
   return parts.slice(0, 32).join(",");
 }
 
+function tracestateValue(key: string): string {
+  const base = (process.env.TRACESTATE || "").trim();
+  for (const part of base.split(",")) {
+    const [k, v] = part.trim().split("=", 2);
+    if (k === key && v) return v.trim();
+  }
+  return "";
+}
+
 function anyAttr(ev: Record<string, unknown>, names: string[]): string | undefined {
   for (const name of names) {
     const value = ev[name];
@@ -109,6 +118,8 @@ class PiTracer {
       "service.name": "agent.pi",
       "copilot.turn": "copilot.turn",
     };
+    const sessionId = (process.env.ORCA_AGENT_SESSION_ID || "").trim() || tracestateValue("orcasess");
+    if (sessionId) attrs["orca.session_id"] = sessionId;
     for (const [key, value] of Object.entries(attrs)) if (!value) delete attrs[key];
     return attrs;
   }

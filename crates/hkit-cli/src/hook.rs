@@ -220,6 +220,9 @@ fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecis
         payload_preview: payload
             .map(|p| serde_json::to_string(p).unwrap_or_default())
             .filter(|s| s.len() < 500),
+        trace_id: std::env::var("TRACEPARENT")
+            .ok()
+            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
     };
     append_hook_event(root, &event);
 }
@@ -316,6 +319,9 @@ pub(crate) fn dispatch_post(
         payload_preview: payload
             .map(|p| serde_json::to_string(p).unwrap_or_default())
             .filter(|s| s.len() < 500),
+        trace_id: std::env::var("TRACEPARENT")
+            .ok()
+            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
     };
     append_hook_event(&root, &event);
     if agy {
@@ -377,6 +383,9 @@ pub(crate) fn dispatch_stop(
                 payload_preview: payload
                     .map(|p| serde_json::to_string(p).unwrap_or_default())
                     .filter(|s| s.len() < 500),
+                trace_id: std::env::var("TRACEPARENT")
+                    .ok()
+                    .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
             };
             append_hook_event(&root, &event);
             return emit_standard(&decision);
@@ -403,6 +412,9 @@ pub(crate) fn dispatch_stop(
             payload_preview: payload
                 .map(|p| serde_json::to_string(p).unwrap_or_default())
                 .filter(|s| s.len() < 500),
+            trace_id: std::env::var("TRACEPARENT")
+                .ok()
+                .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
         };
         append_hook_event(&root, &event);
         println!("{}", agy_json(&decision, "continue"));
@@ -428,6 +440,9 @@ pub(crate) fn dispatch_stop(
         payload_preview: payload
             .map(|p| serde_json::to_string(p).unwrap_or_default())
             .filter(|s| s.len() < 500),
+        trace_id: std::env::var("TRACEPARENT")
+            .ok()
+            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
     };
     append_hook_event(&root, &event);
     emit_standard(&decision)

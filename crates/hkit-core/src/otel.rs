@@ -10,6 +10,10 @@ use opentelemetry::trace::{
     Span as _, SpanBuilder, SpanKind, TraceContextExt as _, TraceState, TracerProvider as _,
 };
 use opentelemetry::{Context, KeyValue};
+use opentelemetry_proto::tonic::common::v1::InstrumentationScope;
+use opentelemetry_proto::tonic::resource::v1::Resource as ProtoResource;
+use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span as ProtoSpan};
+
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{
@@ -120,12 +124,21 @@ pub fn start_root_trace(
 ) -> Result<RootTrace, String> {
     let output = output.into();
     let exporter = OtlpJsonFileExporter::new(output.clone());
-    let trace_state_seed = TraceState::from_key_value(vec![
+    let mut seed_pairs = vec![
         ("orcarun", attrs.run_id.to_owned()),
         ("orcawt", attrs.worktree.to_owned()),
         ("orcaagent", attrs.agent.to_owned()),
-    ])
-    .map_err(|e| format!("tracestate: {e}"))?;
+    ];
+    if let Some(session_id) = env
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("ORCA_AGENT_SESSION_ID"))
+        .map(|(_, v)| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+    {
+        seed_pairs.push(("orcasess", session_id));
+    }
+    let trace_state_seed =
+        TraceState::from_key_value(seed_pairs).map_err(|e| format!("tracestate: {e}"))?;
     let provider = SdkTracerProvider::builder()
         .with_sampler(StateSeedingSampler {
             seed: trace_state_seed,
@@ -156,7 +169,8 @@ pub fn start_root_trace(
     let builder = SpanBuilder::from_name("agent.task")
         .with_kind(SpanKind::Internal)
         .with_attributes(span_attributes);
-    let span = builder.start_with_context(&tracer, &parent);
+    let mut span = builder.start_with_context(&tracer, &parent);
+    span.set_status(opentelemetry::trace::Status::Ok);
     let span_context = span.span_context();
     let trace_id = format!("{}", span_context.trace_id());
     let root = RootTrace {
@@ -210,49 +224,6 @@ impl SpanExporter for OtlpJsonFileExporter {
     ) -> impl std::future::Future<Output = OTelSdkResult> + Send {
         let path = self.path.clone();
         async move {
-            let mut scope_spans: Vec<Value> = Vec::new();
-            for span in batch {
-                let sc = span.span_context;
-                let attributes: Vec<Value> = span
-                    .attributes
-                    .iter()
-                    .map(|kv| json!({"key": kv.key.as_str(), "value": otlp_value(&kv.value)}))
-                    .collect();
-                let events: Vec<Value> = span
-                    .events
-                    .iter()
-                    .map(|event| {
-                        json!({
-                            "name": event.name.as_ref(),
-                            "timeUnixNano": nanos(event.timestamp),
-                            "attributes": event.attributes.iter().map(|kv| json!({
-                                "key": kv.key.as_str(), "value": otlp_value(&kv.value)
-                            })).collect::<Vec<_>>(),
-                        })
-                    })
-                    .collect();
-                scope_spans.push(json!({
-                    "scope": {"name": span.instrumentation_scope.name()},
-                    "spans": [{
-                        "name": span.name.as_ref(),
-                        "traceId": format!("{}", sc.trace_id()),
-                        "spanId": format!("{}", sc.span_id()),
-                        "parentSpanId": format!("{}", span.parent_span_id),
-                        "flags": sc.trace_flags().to_u8(),
-                        "startTimeUnixNano": nanos(span.start_time),
-                        "endTimeUnixNano": nanos(span.end_time),
-                        "attributes": attributes,
-                        "events": events,
-                        "status": {"code": status_code(&span.status)},
-                    }]
-                }));
-            }
-            let payload = json!({
-                "resourceSpans": [{
-                    "scopeSpans": scope_spans,
-                    "resource": {"attributes": []},
-                }]
-            });
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
@@ -261,36 +232,39 @@ impl SpanExporter for OtlpJsonFileExporter {
                 .append(true)
                 .open(&path)
                 .map_err(|e| OTelSdkError::InternalFailure(format!("otel export: {e}")))?;
-            let line = serde_json::to_string(&payload)
-                .map_err(|e| OTelSdkError::InternalFailure(format!("otel json: {e}")))?;
-            file.write_all(format!("{line}\n").as_bytes())
-                .map_err(|e| OTelSdkError::InternalFailure(format!("otel write: {e}")))
+            for span in batch {
+                let proto_span: ProtoSpan = ProtoSpan::from(span.clone());
+                let scope = InstrumentationScope {
+                    name: span.instrumentation_scope.name().to_string(),
+                    version: span
+                        .instrumentation_scope
+                        .version()
+                        .map(|s| s.to_string())
+                        .unwrap_or_default(),
+                    attributes: Vec::new(),
+                    dropped_attributes_count: 0,
+                };
+                let resource_spans = ResourceSpans {
+                    resource: Some(ProtoResource {
+                        attributes: Vec::new(),
+                        dropped_attributes_count: 0,
+                        entity_refs: Vec::new(),
+                    }),
+                    scope_spans: vec![ScopeSpans {
+                        scope: Some(scope),
+                        spans: vec![proto_span],
+                        schema_url: String::new(),
+                    }],
+                    schema_url: String::new(),
+                };
+                let payload = json!({ "resourceSpans": [resource_spans] });
+                let line = serde_json::to_string(&payload)
+                    .map_err(|e| OTelSdkError::InternalFailure(format!("otel json: {e}")))?;
+                file.write_all(format!("{line}\n").as_bytes())
+                    .map_err(|e| OTelSdkError::InternalFailure(format!("otel write: {e}")))?;
+            }
+            Ok(())
         }
-    }
-}
-
-fn status_code(status: &opentelemetry::trace::Status) -> u32 {
-    match status {
-        opentelemetry::trace::Status::Ok => 1,
-        opentelemetry::trace::Status::Error { .. } => 2,
-        opentelemetry::trace::Status::Unset => 0,
-    }
-}
-
-fn nanos(time: std::time::SystemTime) -> String {
-    let duration = time
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    format!("{}", duration.as_nanos())
-}
-
-fn otlp_value(value: &opentelemetry::Value) -> Value {
-    match value {
-        opentelemetry::Value::Bool(v) => json!({"boolValue": v}),
-        opentelemetry::Value::I64(v) => json!({"intValue": v.to_string()}),
-        opentelemetry::Value::F64(v) => json!({"doubleValue": v}),
-        opentelemetry::Value::String(v) => json!({"stringValue": v.as_str()}),
-        other => json!({"stringValue": other.as_str()}),
     }
 }
 

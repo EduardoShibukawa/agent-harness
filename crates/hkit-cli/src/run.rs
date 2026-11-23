@@ -95,14 +95,29 @@ pub(crate) fn run_start(
         model,
         version: env!("CARGO_PKG_VERSION"),
     };
-    let trace = match hkit_core::otel::start_root_trace(&attrs, output.join("trace.otlp.json"), &[])
-    {
-        Ok(trace) => trace,
-        Err(err) => {
-            eprintln!("hkit run start: failed to start trace: {err}");
-            return 1;
-        }
-    };
+    let env_slice: Vec<(String, String)> = std::env::vars()
+        .filter(|(k, _)| {
+            matches!(
+                k.as_str(),
+                "TRACEPARENT"
+                    | "TRACESTATE"
+                    | "ORCA_AGENT_SESSION_ID"
+                    | "ORCA_AGENT_SESSION_SPAWN_TOKEN"
+                    | "ORCA_RUN_ID"
+                    | "ORCA_WORKSPACE_ID"
+                    | "ORCA_AGENT"
+            )
+        })
+        .collect();
+    let trace =
+        match hkit_core::otel::start_root_trace(&attrs, output.join("trace.otlp.json"), &env_slice)
+        {
+            Ok(trace) => trace,
+            Err(err) => {
+                eprintln!("hkit run start: failed to start trace: {err}");
+                return 1;
+            }
+        };
     let mut meta = json!({
         "run_id": run_id,
         "trace_id": trace.trace_id(),
@@ -150,6 +165,9 @@ pub(crate) fn run_start(
     // span. Publish the full W3C headers so the child adapter extracts them.
     env::set_var("TRACEPARENT", trace.traceparent());
     env::set_var("TRACESTATE", trace.tracestate());
+    env::set_var("ORCA_RUN_ID", &run_id);
+    env::set_var("ORCA_WORKSPACE_ID", worktree);
+    env::set_var("ORCA_AGENT", agent_str);
     if agent == RunAgent::Dsh {
         env::set_var("ORCA_RUN_ID", &run_id);
         env::set_var("ORCA_WORKSPACE_ID", worktree);
@@ -239,6 +257,8 @@ pub(crate) fn run_end(
     runs_root: &Path,
     receipt_repo: Option<&str>,
     single_slot_max_gb: f64,
+    no_resource_profile: bool,
+    ptop_seconds: u64,
 ) -> u8 {
     let dir = runs_root.join(run_id);
     let trace_path = dir.join("trace.otlp.json");
@@ -248,20 +268,25 @@ pub(crate) fn run_end(
         .unwrap_or_else(|| json!({"run_id": run_id}));
     // WS5: promote the background capture (if it finished) to the run's
     // resource profile and append a correlated OTel span before aggregation.
+    // `--no-resource-profile` / `--ptop-seconds 0` skip capture entirely (G2).
     let capture_path = dir.join("resource_profile_raw.json");
-    let raw_capture = crate::ptop::collect_capture(&dir).or_else(|| {
-        // The wrapper runs in the background; `run end` must wait for it so a
-        // short run still produces a complete profile rather than an empty file.
-        // Only wait when a capture was actually launched for this run.
-        if let Some(pid) = meta.get("ptop_capture_pid").and_then(Value::as_u64) {
-            let duration = meta.get("ptop_capture_duration").and_then(Value::as_str);
-            crate::ptop::wait_for_capture(&capture_path, Some(pid as u32), duration);
-        }
-        let raw = fs::read_to_string(&capture_path).ok()?;
-        let value: Value = serde_json::from_str(&raw).ok()?;
-        value.get("memory.rss_gb").and_then(Value::as_f64)?;
-        Some(value)
-    });
+    let raw_capture = if no_resource_profile || ptop_seconds == 0 {
+        None
+    } else {
+        crate::ptop::collect_capture(&dir).or_else(|| {
+            // The wrapper runs in the background; `run end` must wait for it so a
+            // short run still produces a complete profile rather than an empty file.
+            // Only wait when a capture was actually launched for this run.
+            if let Some(pid) = meta.get("ptop_capture_pid").and_then(Value::as_u64) {
+                let duration = meta.get("ptop_capture_duration").and_then(Value::as_str);
+                crate::ptop::wait_for_capture(&capture_path, Some(pid as u32), duration);
+            }
+            let raw = fs::read_to_string(&capture_path).ok()?;
+            let value: Value = serde_json::from_str(&raw).ok()?;
+            value.get("memory.rss_gb").and_then(Value::as_f64)?;
+            Some(value)
+        })
+    };
     if let Some(profile) = &raw_capture {
         let _ = fs::write(
             dir.join("resource_profile.json"),

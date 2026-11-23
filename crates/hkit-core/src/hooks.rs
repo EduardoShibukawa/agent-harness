@@ -22,6 +22,7 @@ pub struct HookEvent {
     pub host: String,
     pub repo_root: String,
     pub payload_preview: Option<String>,
+    pub trace_id: Option<String>,
 }
 
 /// Append a hook event to the append-only JSONL log.

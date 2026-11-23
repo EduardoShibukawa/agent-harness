@@ -68,6 +68,15 @@ function tracestateWithAgent(): string {
   return parts.slice(0, 32).join(",");
 }
 
+function tracestateValue(key: string): string {
+  const base = (process.env.TRACESTATE || "").trim();
+  for (const part of base.split(",")) {
+    const [k, v] = part.trim().split("=", 2);
+    if (k === key && v) return v.trim();
+  }
+  return "";
+}
+
 export class OpencodeTracer {
   private readonly traceId: string;
   private readonly parentSpanId: string;
@@ -97,6 +106,8 @@ export class OpencodeTracer {
       "orca.workspace_id": (env.ORCA_WORKSPACE_ID || "").trim(),
       "service.name": "agent.opencode",
     };
+    const sessionId = (env.ORCA_AGENT_SESSION_ID || "").trim() || tracestateValue("orcasess");
+    if (sessionId) attrs["orca.session_id"] = sessionId;
     for (const [key, value] of Object.entries(attrs)) if (!value) delete attrs[key];
     return attrs;
   }

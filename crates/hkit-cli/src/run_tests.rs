@@ -212,7 +212,7 @@ fn run_end_fails_closed_without_receipt() {
     std::env::remove_var("HKIT_PTOP_SKIP_RSS");
     std::env::remove_var("HKIT_PTOP_PIDS");
     assert_eq!(code, 0);
-    let code = run_end("run_nor", &runs_root, None, 26.0);
+    let code = run_end("run_nor", &runs_root, None, 26.0, false, 300);
     assert_eq!(code, 1);
     let verdict = read_json(&run_dir.join("verdict.json"));
     assert_eq!(verdict["status"], "FAIL");

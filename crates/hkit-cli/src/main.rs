@@ -214,6 +214,12 @@ pub(crate) enum RunAction {
         /// RSS cap (GB) for the single-slot GPU policy on the verdict.
         #[arg(long, default_value_t = 26.0)]
         single_slot_max_gb: f64,
+        /// Skip resource-profile capture entirely (G2 dogfood gap).
+        #[arg(long)]
+        no_resource_profile: bool,
+        /// ptop capture duration in seconds (0 disables capture).
+        #[arg(long, default_value_t = 300)]
+        ptop_seconds: u64,
     },
 }
 
@@ -553,11 +559,15 @@ fn main() -> ExitCode {
                 runs_root,
                 receipt_repo,
                 single_slot_max_gb,
+                no_resource_profile,
+                ptop_seconds,
             } => run::run_end(
                 &run_id,
                 &runs_root,
                 receipt_repo.as_deref(),
                 single_slot_max_gb,
+                no_resource_profile,
+                ptop_seconds,
             ),
         },
     };

@@ -54,6 +54,16 @@ def _parse_traceparent(raw: str | None):
     return trace_id, span_id, flags
 
 
+def _tracestate_value(key: str) -> str:
+    raw = os.environ.get("TRACESTATE", "")
+    for part in raw.split(","):
+        if "=" in part:
+            k, v = part.strip().split("=", 1)
+            if k.strip() == key and v.strip():
+                return v.strip()
+    return ""
+
+
 def _attr(key: str, value) -> dict:
     if isinstance(value, bool):
         v = {"boolValue": value}
@@ -117,6 +127,15 @@ def main() -> int:
         exit_code = 130
     duration_ms = int((time.monotonic() - start_mono) * 1000)
 
+    session_id = os.environ.get("ORCA_AGENT_SESSION_ID", "").strip() or _tracestate_value("orcasess")
+    span_attrs = [
+        _attr("code.function", "dsh-tui"),
+        _attr("code.namespace", "agent.dsh"),
+        _attr("dsh.exit_code", exit_code),
+        _attr("dsh.duration_ms", duration_ms),
+    ]
+    if session_id:
+        span_attrs.append(_attr("orca.session_id", session_id))
     try:
         span = {
             "name": "agent.task",
@@ -127,12 +146,7 @@ def main() -> int:
             "flags": flags,
             "startTimeUnixNano": started,
             "endTimeUnixNano": _now_nanos(),
-            "attributes": [
-                _attr("code.function", "dsh-tui"),
-                _attr("code.namespace", "agent.dsh"),
-                _attr("dsh.exit_code", exit_code),
-                _attr("dsh.duration_ms", duration_ms),
-            ],
+            "attributes": span_attrs,
             "events": [],
             "status": {"code": 1 if exit_code == 0 else 2},
         }
