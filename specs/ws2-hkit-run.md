@@ -1,5 +1,11 @@
 # WS2: hkit Run Commands + Trace Correlation
 
+> **Status (verified 2026-11): implemented and smoke-tested.** `hkit run start/end`
+> works end to end; `run end` fails closed (exit 1, `status: FAIL`) when no
+> `hkit verify` receipt exists for the repo (`--receipt-repo`). Note: `run end`
+> resolves traces via `--runs-root` (default `.storage/harness/runs`), so a run
+> started with `--output <dir>` outside that root needs `--runs-root <dir>`.
+
 ## Objetivo
 - Implementar `hkit run start/end` completo
 - Correlação de spans por `run_id` = `trace_id`
@@ -7,11 +13,11 @@
 - Output: `verdict.json` + `resource_profile.json` + `summary.md`
 
 ## Entregáveis
-- [ ] `hkit run start` cria `.storage/harness/runs/<run_id>/` + meta.json
-- [ ] `hkit run end` lê trace.otlp.json, computa métricas, escreve verdict
-- [ ] Métricas: success_rate, token_usage, deny_count, latency_p95, gpu_peak_gb
-- [ ] Integração com `hkit verify --diff` receipt
-- [ ] CLI flags: `--agent`, `--worktree`, `--model`, `--budget-cents`
+- [x] `hkit run start` cria `.storage/harness/runs/<run_id>/` + meta.json
+- [x] `hkit run end` lê trace.otlp.json, computa métricas, escreve verdict (+ `summary.md`, `resource_profile.json`)
+- [x] Métricas: success_rate, token_usage, deny_count, latency_p95, gpu_peak_gb (gpu é `0.0` — ptop não expõe probe de GPU no macOS)
+- [x] Integração com `hkit verify --diff` receipt (fail-closed: sem receipt ⇒ verdict FAIL)
+- [x] CLI flags: `--agent`, `--worktree`, `--model`, `--budget-cents`
 
 ## Arquivos a modificar/criar
 - crates/hkit-cli/src/run.rs (implementação completa)
@@ -97,8 +103,8 @@
 - Falha se receipt verdict != PASS
 
 ## Critérios de Aceite
-- [ ] `hkit run start` → cria run_id, meta.json, injeta traceparent no env
-- [ ] `hkit run end` → lê trace.otlp.json, gera verdict.json correto
-- [ ] Métricas batem com contagem manual de spans no trace
-- [ ] `hkit run end` falha se receipt hkit != PASS
-- [ ] Output JSON válido, schema consistente
+- [x] `hkit run start` → cria run_id, meta.json, injeta traceparent no env
+- [x] `hkit run end` → lê trace.otlp.json, gera verdict.json correto
+- [x] Métricas batem com contagem manual de spans no trace
+- [x] `hkit run end` falha se receipt hkit != PASS (verificado: exit 1, `status: FAIL`)
+- [x] Output JSON válido, schema consistente

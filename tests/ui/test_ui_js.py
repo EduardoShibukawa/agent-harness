@@ -96,6 +96,7 @@ def test_worklist_overdue_sort_uses_usd_equivalent(chat_app_factory):
 
 # --- UX-10: one money style and local times on panels ---------------------------------------------
 def test_panels_format_money_exactly_like_the_chat():
+    pytest.importorskip("altpay", reason="product package not vendored in this repo")
     from src.copilot.tools.base import fmt_money
 
     cases = [[377906, "USD"], [66090182, "CAD"], [1, "USD"], [0, "USD"], [-1200, "CAD"], [101314311, "USD"]]

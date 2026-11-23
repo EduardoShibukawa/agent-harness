@@ -1,0 +1,59 @@
+[project]
+name = "agent-harness"
+version = "0.1.0"
+description = "hkit agent harness: OTel observability, eval pipeline and the vendored product snapshot it is tested against"
+readme = "CLAUDE.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+# Web stack for src/ + common/ (same pins as the upstream product).
+runtime = [
+    "fastapi==0.163.1",
+    "uvicorn==0.54.0",
+    "httpx==0.28.1",
+    "pydantic==2.14.3",
+    "python-dotenv==1.2.4",
+    "pyyaml==6.0.3",
+    "duckdb==2.0.0",
+]
+# OpenTelemetry export (ADR-006 / WS1/WS3b). No-op without OTEL_EXPORTER_OTLP_ENDPOINT.
+otel = [
+    "opentelemetry-api==1.45.2",
+    "opentelemetry-sdk==1.45.2",
+    "opentelemetry-exporter-otlp-proto-http==1.45.2",
+]
+dev = [
+    "hypothesis>=6.170.16",
+    "pytest==9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "runtime", "otel"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "unit: pure/fast logic tests",
+    "integration: cross-component HTTP/ETL/storage tests",
+    "contract: schema/import-boundary/lint-invariant checks",
+    "property: property-based and invariant checks",
+    "ui: browser/static UI and accessibility checks",
+    "chaos: adversarial and fault-injection tests",
+    "slow: long-running end-to-end tests",
+    "requires_git: test needs a git work tree",
+    "lint: source-text invariant checks (run by lint gates)",
+    "tooling: harness/tooling contract tests",
+    "dev: developer/observability tooling tests",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]
+ignore = ["E402", "E741", "B905", "B017"]

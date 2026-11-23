@@ -1,5 +1,11 @@
 # WS3a: opencode Adapter OTel
 
+> **Status (2026-11): NOT implemented as specced.** `adapters/opencode_plugin.ts`
+> only forwards tool/session events to `hkit hook` (fail-closed gate) and emits no
+> OTel spans. The `@opentelemetry/*` dependency approach below was not adopted.
+> Either instrument the plugin as specced or explicitly descope WS3a — decision pending.
+> Paths below are stale: repo root is `/Users/shibuka/orca/workspaces/agent-harness/squid`.
+
 ## Objetivo
 - adapters/opencode_plugin.ts: adicionar @opentelemetry/sdk-node
 - Instrumentar: tool.execute.before/after, session.idle, LLM calls
@@ -8,7 +14,7 @@
 
 ## Contexto
 - Plugin opencode carrega em: `/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/shared/agent-launch/plugins/opencode/`
-- Adapter do agent-harness: `/Users/shibuka/orca/agent-harness/adapters/opencode_plugin.ts`
+- Adapter do agent-harness: `/Users/shibuka/orca/workspaces/agent-harness/squid/adapters/opencode_plugin.ts`
 
 ## Arquivos a modificar
 - adapters/opencode_plugin.ts (instrumentação OTel)

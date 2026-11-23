@@ -2,7 +2,7 @@
 /**
  * Contract tests for the WS4 agent catalogs (node:test, zero dependencies).
  *
- * Run: node --test harness/agent-catalogs/catalog.test.js
+ * Run: bun test harness/agent-catalogs/catalog.test.js   (or: node --test harness/agent-catalogs/catalog.test.js)
  *
  * What is asserted (behavior, not source text):
  *  - each catalog exports the Orca session-option-catalog shape;

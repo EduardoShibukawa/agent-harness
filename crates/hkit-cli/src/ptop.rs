@@ -1,7 +1,8 @@
 //! WS5: ptop background capture, single-slot gate and OTel resource spans.
 //!
-//! The Python wrapper (`harness/ptop.py` in the alti checkout) owns JSON
-//! parsing; this module owns process discovery, subprocess launching and
+//! The Python wrapper (`harness/ptop.py` in this repo, shelling out to the
+//! `ptop` binary from https://github.com/trentas/ptop) owns JSON parsing;
+//! this module owns process discovery, subprocess launching and
 //! appending the resulting `resource.profile` span to the run's OTLP JSONL
 //! trace. All knobs are env-overridable so the gate is testable without a
 //! real ollama process or a 5-minute capture.
@@ -64,10 +65,18 @@ pub(crate) fn find_ollama_pids() -> Vec<u32> {
 }
 
 /// Where the Python ptop wrapper lives; overridable for tests/portable packs.
+/// Defaults to `harness/ptop.py` relative to the CWD, falling back to the
+/// repo root resolved at compile time (crates/hkit-cli -> ../..).
 fn wrapper_path() -> PathBuf {
     std::env::var("HKIT_PTOP_WRAPPER")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("harness/ptop.py"))
+        .unwrap_or_else(|_| {
+            let cwd_rel = PathBuf::from("harness/ptop.py");
+            if cwd_rel.exists() {
+                return cwd_rel;
+            }
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../harness/ptop.py")
+        })
 }
 
 /// Default capture window: five minutes, ptop's `--for` maximum. Tests and

@@ -1,5 +1,11 @@
 # WS3c: dsh Adapter OTel
 
+> **Status (2026-11): NOT implemented.** `hkit run --agent dsh` calls
+> `launch_dsh_with_otel` in `crates/hkit-cli/src/run.rs`, which expects
+> `adapters/dsh_wrapper.py` (or `$DSH_WRAPPER_PATH`) — that file does not exist,
+> so a dsh run fails with a clear error. The `dsh_wrapper.py`/`dsh_otel.py`
+> design below was never built. Spec kept for reference; do not treat as done.
+
 ## Objetivo
 - Wrapper para `dsh-tui` que injeta TRACEPARENT via env
 - Se dsh-tui suportar --model/env vars → instrumentar LLM calls
