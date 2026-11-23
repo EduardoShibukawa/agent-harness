@@ -261,6 +261,11 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
         free_only,
         runtime_filter: runtime_filter.map(str::to_string),
         cloud_quota_checks: cloud_quotas_for_laya.clone(),
+        fallback_chain: harness_cfg
+            .as_ref()
+            .and_then(|c| c.routing_overrides.fallback_for_pool(pool))
+            .map(|chain| chain.providers.clone())
+            .unwrap_or_default(),
     };
     match select_model_route_with_quotas(pool, &models, quota_snapshot.as_ref(), &opts) {
         Ok(selection) => match serde_json::to_string_pretty(&selection) {

@@ -52,6 +52,11 @@ pub struct RouteOptions {
     /// whose provider is listed and unavailable is excluded from selection.
     #[serde(default)]
     pub cloud_quota_checks: Vec<QuotaCheck>,
+    /// Ordered fallback slugs from `harness.yaml` `routing_overrides.fallback_chain`.
+    /// The first configured slug present among healthy candidates becomes primary;
+    /// the next becomes the fallback.
+    #[serde(default)]
+    pub fallback_chain: Vec<String>,
 }
 
 fn default_threshold() -> u8 {
@@ -69,6 +74,7 @@ impl Default for RouteOptions {
             free_only: false,
             runtime_filter: None,
             cloud_quota_checks: Vec::new(),
+            fallback_chain: Vec::new(),
         }
     }
 }
@@ -481,9 +487,17 @@ pub fn select_model_route_with_quotas(
             .iter()
             .any(|p| p.eq_ignore_ascii_case(&m.provider))
     };
+    let chain_rank = |m: &DiscoveredModel| {
+        opts.fallback_chain
+            .iter()
+            .position(|slug| slugs_match(&m.slug, slug))
+            .map(|pos| (opts.fallback_chain.len() - pos) as i64)
+            .unwrap_or(0)
+    };
     candidates.sort_by(|(a, _, _), (b, _, _)| {
-        pref_slug(b)
-            .cmp(&pref_slug(a))
+        chain_rank(b)
+            .cmp(&chain_rank(a))
+            .then_with(|| pref_slug(b).cmp(&pref_slug(a)))
             .then_with(|| compare_models_for_pool(pool, a, b))
             .then_with(|| pref_prov(b).cmp(&pref_prov(a)))
     });
@@ -494,25 +508,37 @@ pub fn select_model_route_with_quotas(
         pool,
         ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge
     );
-    let fallback = if cross_provider {
-        candidates
-            .iter()
-            .skip(1)
-            .find(|(m, _, _)| {
-                m.provider != primary.provider
-                    && model_family(&m.provider, &m.slug) != primary_family
-            })
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .skip(1)
-                    .find(|(m, _, _)| m.provider != primary.provider)
-            })
-            .or_else(|| candidates.get(1))
-            .map(|(m, _, _)| m.slug.clone())
-    } else {
-        candidates.get(1).map(|(m, _, _)| m.slug.clone())
-    };
+    let chain_fallback = opts
+        .fallback_chain
+        .iter()
+        .filter(|slug| !slugs_match(&primary.slug, slug))
+        .find_map(|slug| {
+            candidates
+                .iter()
+                .find(|(m, _, _)| slugs_match(&m.slug, slug))
+                .map(|(m, _, _)| m.slug.clone())
+        });
+    let fallback = chain_fallback.or_else(|| {
+        if cross_provider {
+            candidates
+                .iter()
+                .skip(1)
+                .find(|(m, _, _)| {
+                    m.provider != primary.provider
+                        && model_family(&m.provider, &m.slug) != primary_family
+                })
+                .or_else(|| {
+                    candidates
+                        .iter()
+                        .skip(1)
+                        .find(|(m, _, _)| m.provider != primary.provider)
+                })
+                .or_else(|| candidates.get(1))
+                .map(|(m, _, _)| m.slug.clone())
+        } else {
+            candidates.get(1).map(|(m, _, _)| m.slug.clone())
+        }
+    });
     let quota_source = snapshot
         .map(|s| s.source.clone())
         .unwrap_or_else(|| "none".to_string());
@@ -552,6 +578,7 @@ pub fn select_model_route_with_quotas(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn run(
@@ -704,5 +731,43 @@ mod tests {
         });
         let got = full(run(ModelPool::BulkCoder, &models, None, &fell));
         assert_eq!(got.0, "opencode/deepseek-v4.1-flash-free");
+    }
+
+    #[test]
+    fn fallback_chain_decides_primary_and_fallback_order() {
+        let models = vec![
+            dm("ollama", "ollama/qwen3.8:27b", 0, "ollama"),
+            dm("deepseek", "deepseek/deepseek-chat", 1, "omp"),
+            dm("cent-ai", "cent-ai/qwen3:14b-free", 0, "centai"),
+            dm("cent-ai", "cent-ai/qwen3:8b-flash-free", 0, "centai"),
+        ];
+        let o = opts(|o| {
+            o.fallback_chain = vec![
+                "cent-ai/qwen3:8b-flash-free".into(),
+                "cent-ai/qwen3:14b-free".into(),
+                "deepseek/deepseek-chat".into(),
+                "ollama/qwen3.8:27b".into(),
+            ];
+        });
+        let got = run(ModelPool::BulkCoder, &models, None, &o).expect("route");
+        assert_eq!(got.primary, "cent-ai/qwen3:8b-flash-free");
+        assert_eq!(got.fallback.as_deref(), Some("cent-ai/qwen3:14b-free"));
+    }
+
+    #[test]
+    fn fallback_chain_skips_missing_skus() {
+        let models = vec![
+            dm("ollama", "ollama/qwen3.8:27b", 0, "ollama"),
+            dm("cent-ai", "cent-ai/qwen3:14b-free", 0, "centai"),
+        ];
+        let o = opts(|o| {
+            o.fallback_chain = vec![
+                "cent-ai/qwen3:8b-flash-free".into(), // missing
+                "cent-ai/qwen3:14b-free".into(),
+            ];
+        });
+        let got = run(ModelPool::BulkCoder, &models, None, &o).expect("route");
+        assert_eq!(got.primary, "cent-ai/qwen3:14b-free");
+        assert_eq!(got.fallback.as_deref(), Some("ollama/qwen3.8:27b"));
     }
 }
