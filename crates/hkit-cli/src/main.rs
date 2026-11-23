@@ -17,6 +17,7 @@ mod orchestrate_bot;
 mod ptop;
 mod route;
 mod run;
+mod run_wrap;
 mod skills;
 mod tia;
 mod util;
@@ -220,6 +221,23 @@ pub(crate) enum RunAction {
         /// ptop capture duration in seconds (0 disables capture).
         #[arg(long, default_value_t = 300)]
         ptop_seconds: u64,
+    },
+    Wrap {
+        /// Command to wrap (everything after `--`).
+        #[arg(trailing_var_arg = true, required = true)]
+        command: Vec<String>,
+        /// Run directory; defaults to `.storage/harness/runs/<run_id>`.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Agent name (defaults to ORCA_AGENT or "opencode").
+        #[arg(long)]
+        agent: Option<String>,
+        /// Worktree (defaults to ORCA_WORKSPACE_ID or ".").
+        #[arg(long)]
+        worktree: Option<String>,
+        /// Model (defaults to ORCA_AGENT_MODEL or "unknown").
+        #[arg(long)]
+        model: Option<String>,
     },
 }
 
@@ -568,6 +586,19 @@ fn main() -> ExitCode {
                 single_slot_max_gb,
                 no_resource_profile,
                 ptop_seconds,
+            ),
+            RunAction::Wrap {
+                command,
+                output,
+                agent,
+                worktree,
+                model,
+            } => run_wrap::run_wrap(
+                &command,
+                output.as_deref(),
+                agent.as_deref(),
+                worktree.as_deref(),
+                model.as_deref(),
             ),
         },
     };
