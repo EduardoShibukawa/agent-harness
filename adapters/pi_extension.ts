@@ -34,7 +34,7 @@ type AttrValue = string | number | boolean | string[];
 type SpanEvent = { name: string; attributes: Record<string, AttrValue> };
 type Span = {
   name: string;
-  kind: number; // OTLP SpanKind: 3 = internal, 4 = server
+  kind: number; // OTLP SpanKind: 1 = internal
   traceId: string;
   spanId: string;
   parentSpanId: string;
@@ -98,7 +98,7 @@ class PiTracer {
     const jsonl = (process.env.HKIT_OTEL_JSONL || "").trim();
     this.jsonl = jsonl || undefined;
     // The `agent.run` span is the turn root: one per Pi agent lifecycle, parented to the hkit seed.
-    this.runRootSpanId = this.start("agent.run", 3, this.parentSpanId, this.runAttributes());
+    this.runRootSpanId = this.start("agent.run", 1, this.parentSpanId, this.runAttributes());
   }
 
   private runAttributes(): Record<string, AttrValue> {
@@ -151,7 +151,7 @@ class PiTracer {
     const tool = String(ev.toolName ?? "unknown");
     const spanId = this.start(
       "tool.call",
-      3,
+      1,
       this.runRootSpanId,
       {
         "code.function": tool,

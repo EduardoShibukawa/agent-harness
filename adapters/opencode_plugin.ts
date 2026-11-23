@@ -37,7 +37,7 @@ export type AttrValue = string | number | boolean | string[];
 export type SpanEvent = { name: string; attributes: Record<string, AttrValue> };
 export type Span = {
   name: string;
-  kind: number; // OTLP SpanKind: 3 = internal
+  kind: number; // OTLP SpanKind: 1 = internal
   traceId: string;
   spanId: string;
   parentSpanId: string;
@@ -87,7 +87,7 @@ export class OpencodeTracer {
     this.tracestate = tracestateWithAgent();
     this.endpoint = (env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || "http://localhost:4318/v1/traces").trim();
     this.jsonl = (env.HKIT_OTEL_JSONL || "").trim() || undefined;
-    this.runRootSpanId = this.start("agent.task", 3, this.parentSpanId, this.runAttributes(env));
+    this.runRootSpanId = this.start("agent.task", 1, this.parentSpanId, this.runAttributes(env));
   }
 
   private runAttributes(env: NodeJS.ProcessEnv): Record<string, AttrValue> {
@@ -128,7 +128,7 @@ export class OpencodeTracer {
   toolCall(tool: string): string {
     return this.start(
       "tool.call",
-      3,
+      1,
       this.runRootSpanId,
       { "code.function": tool, "code.namespace": "agent.tools", "hkit.phase": "pre", "tool.error": "" },
     );

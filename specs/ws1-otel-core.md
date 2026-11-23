@@ -19,8 +19,8 @@
 - [x] Cargo.toml updates (`opentelemetry` + `opentelemetry_sdk`; **sem** `opentelemetry-otlp` — ver nota acima)
 - [x] `hkit run start --spec "..." --agent <x> --worktree <y>` → meta.json + traceparent (verificado por smoke test)
 - [x] `hkit run end --run-id <id>` → lê trace, correla, gera verdict.json (fail-closed sem receipt)
-- [x] Collector por worktree: `scripts/start_otelcol.ts` + template versionado `harness/otelcol/config.yaml` (dry-run verificado; `otelcol-contrib` não é necessário para o fluxo principal)
-- [x] Testes: `cargo test` (122 pass). Integração com Jaeger **não verificada** (otelcol-contrib/Jaeger não instalados)
+- [x] Collector por worktree: `scripts/start_otelcol.ts` + template versionado `harness/otelcol/config.yaml` (dry-run e boot verificados; template corrigido: `send_batch_size` obrigatório e telemetria do collector movida para a porta 8889 para não colidir com o Jaeger)
+- [x] Testes: `cargo test` (122 pass). Integração com Jaeger **verificada** (2026-11): `otelcol-contrib` v0.165.0 + Jaeger v2.23.0 (binários em `~/.local/bin/`, instalados a partir dos releases oficiais; não são dependências do repo). Fluxo completo verificado: plugin opencode → OTLP/HTTP :4318 → collector → Jaeger (`:4317`) → span `agent.task`/`tool.call` visível na API do Jaeger (`/api/traces/<traceId>`), parented ao span-raiz do hkit via TRACEPARENT. Jaeger fica atrás de flag no template (bloco `otlp/jaeger` comentado por padrão)
 
 ## Contexto
 - Repo: /Users/shibuka/orca/workspaces/agent-harness/squid
