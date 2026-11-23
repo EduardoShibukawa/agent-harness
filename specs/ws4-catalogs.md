@@ -1,10 +1,15 @@
 # WS4: Agent Catalogs (Cent AI, dsh, DeepSeek)
 
-> **Status (2026-11): catalogs implemented and tested; Orca registration unverified.**
+> **Status (2026-11): catalogs implemented and tested; Orca registration NOT done.**
 > Files live in `harness/agent-catalogs/` (not `extensions/`). Contract tests
 > `harness/agent-catalogs/catalog.test.js` pass under both `bun test` and
-> `node --test` (11/11). The "Registro no Orca agent-launch picker" step and the
-> live `orca agent list` check were never verified from this repo — treat as open.
+> `node --test` (11/11). Registration in the agent-launch picker was not done:
+> Orca has no CLI for registering catalogs (`orca plugin ...` manages plugins, not
+> agent-launch catalogs), and the built-in catalogs live inside the signed app
+> bundle (`/Applications/Orca.app/.../catalog-providers/`). Options: (a) copy the
+> three catalogs into the app bundle (invasive, lost on Orca upgrade, may trip
+> code-signature checks), or (b) wait for/request a user-level catalog directory
+> or plugin-based catalog support in Orca. Decision needed from the owner.
 
 ## Objetivo
 - Criar catálogos de modelos para Cent AI, dsh, DeepSeek

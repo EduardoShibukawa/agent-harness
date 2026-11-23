@@ -1,10 +1,17 @@
 # WS3a: opencode Adapter OTel
 
-> **Status (2026-11): NOT implemented as specced.** `adapters/opencode_plugin.ts`
-> only forwards tool/session events to `hkit hook` (fail-closed gate) and emits no
-> OTel spans. The `@opentelemetry/*` dependency approach below was not adopted.
-> Either instrument the plugin as specced or explicitly descope WS3a — decision pending.
-> Paths below are stale: repo root is `/Users/shibuka/orca/workspaces/agent-harness/squid`.
+> **Status (2026-11): implemented (differently from the sketch below, matching the
+> WS3b precedent).** No `@opentelemetry/*` dependencies: the opencode plugin runtime
+> does not ship them, so `adapters/opencode_plugin.ts` emits OTLP/HTTP JSON spans
+> directly (same pattern as `pi_extension.ts`), best-effort, never affecting hook
+> decisions. Spans: `agent.task` (root, per session) and `tool.call` per tool call,
+> with `hook.pre`/`hook.post` events and `hkit.decision` (allow|deny). Honors
+> `TRACEPARENT`/`TRACESTATE`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (default
+> `http://localhost:4318/v1/traces`), `HKIT_OTEL_JSONL` (file sink), `ORCA_AGENT`,
+> `ORCA_RUN_ID`, `ORCA_WORKSPACE_ID`, `HKIT_BIN` (hkit path override, used by tests).
+> Contract tests: `adapters/opencode_plugin.test.ts` (node --test, 3/3 pass).
+> The sketch below is kept for reference; the `@opentelemetry/*` dependency plan was
+> not adopted.
 
 ## Objetivo
 - adapters/opencode_plugin.ts: adicionar @opentelemetry/sdk-node

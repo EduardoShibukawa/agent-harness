@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
 
 /** Walk parent dirs to the nearest `harness.yaml`, stopping at the git root. */
 function findHarnessRoot(start: string): string | null {
@@ -14,30 +15,271 @@ function findHarnessRoot(start: string): string | null {
   }
 }
 
-function runHkit(args: string[], payload: unknown): void {
+const HKIT_BIN = (process.env.HKIT_BIN || "hkit").trim();
+
+function runHkit(args: string[], payload: unknown): { block: boolean; reason?: string } {
   try {
-    execFileSync("hkit", args, { input: JSON.stringify(payload), stdio: ["pipe", "pipe", "inherit"] });
+    execFileSync(HKIT_BIN, args, { input: JSON.stringify(payload), stdio: ["pipe", "pipe", "pipe"] });
+    return { block: false };
   } catch (err: unknown) {
-    const code = (err as { status?: number })?.status ?? 2;
-    throw new Error(`hkit ${args.join(" ")} failed closed (exit ${code})`);
+    const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
+    return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit ${(err as { status?: number })?.status ?? 2})` };
+  }
+}
+
+// --- WS3a: OpenTelemetry instrumentation -------------------------------------------------------
+// The opencode plugin runtime does not ship @opentelemetry/* packages, so spans are emitted
+// directly as OTLP/HTTP JSON (same approach as adapters/pi_extension.ts). Export is strictly
+// best-effort: a broken collector or a malformed TRACEPARENT must never change the hook
+// decision or fail the tool call.
+
+export type AttrValue = string | number | boolean | string[];
+export type SpanEvent = { name: string; attributes: Record<string, AttrValue> };
+export type Span = {
+  name: string;
+  kind: number; // OTLP SpanKind: 3 = internal
+  traceId: string;
+  spanId: string;
+  parentSpanId: string;
+  startTimeUnixNano: string;
+  endTimeUnixNano: string;
+  attributes: Record<string, AttrValue>;
+  events: SpanEvent[];
+};
+
+const nowNanos = () => String(BigInt(Date.now()) * 1_000_000n);
+const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+
+export function parseTraceparent(raw: string | undefined): { traceId: string; spanId: string; flags: number } | null {
+  if (!raw) return null;
+  const parts = raw.trim().split("-");
+  if (parts.length < 4 || parts[0] !== "00" || parts[1].length !== 32 || parts[2].length !== 16) return null;
+  if (!/^[0-9a-f]{32}$/i.test(parts[1]) || !/^[0-9a-f]{16}$/i.test(parts[2])) return null;
+  const flags = Number.parseInt(parts[3], 16);
+  return { traceId: parts[1].toLowerCase(), spanId: parts[2].toLowerCase(), flags: Number.isFinite(flags) ? flags : 1 };
+}
+
+function tracestateWithAgent(): string {
+  const base = (process.env.TRACESTATE || "").trim();
+  const parts = base.split(",").map((p) => p.trim()).filter(Boolean);
+  const hasAgent = parts.some((p) => p.startsWith("orcaagent="));
+  const agent = (process.env.ORCA_AGENT || "opencode").trim();
+  if (!hasAgent && agent) parts.push(`orcaagent=${agent}`);
+  return parts.slice(0, 32).join(",");
+}
+
+export class OpencodeTracer {
+  private readonly traceId: string;
+  private readonly parentSpanId: string;
+  private readonly flags: number;
+  private readonly tracestate: string;
+  private readonly runRootSpanId: string;
+  private readonly spans: Span[] = [];
+  private agentEnded = false;
+  private readonly endpoint: string;
+  private readonly jsonl: string | undefined;
+
+  constructor(env: NodeJS.ProcessEnv = process.env) {
+    const seed = parseTraceparent(env.TRACEPARENT);
+    this.traceId = seed?.traceId ?? hex(16);
+    this.parentSpanId = seed?.spanId ?? "0000000000000000";
+    this.flags = seed?.flags ?? 1;
+    this.tracestate = tracestateWithAgent();
+    this.endpoint = (env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || "http://localhost:4318/v1/traces").trim();
+    this.jsonl = (env.HKIT_OTEL_JSONL || "").trim() || undefined;
+    this.runRootSpanId = this.start("agent.task", 3, this.parentSpanId, this.runAttributes(env));
+  }
+
+  private runAttributes(env: NodeJS.ProcessEnv): Record<string, AttrValue> {
+    const attrs: Record<string, AttrValue> = {
+      "orca.agent": (env.ORCA_AGENT || "opencode").trim(),
+      "orca.run_id": (env.ORCA_RUN_ID || "").trim(),
+      "orca.workspace_id": (env.ORCA_WORKSPACE_ID || "").trim(),
+      "service.name": "agent.opencode",
+    };
+    for (const [key, value] of Object.entries(attrs)) if (!value) delete attrs[key];
+    return attrs;
+  }
+
+  private start(name: string, kind: number, parentSpanId: string, attributes: Record<string, AttrValue>): string {
+    const spanId = hex(8);
+    this.spans.push({
+      name,
+      kind,
+      traceId: this.traceId,
+      spanId,
+      parentSpanId,
+      startTimeUnixNano: nowNanos(),
+      endTimeUnixNano: nowNanos(),
+      attributes: { ...attributes },
+      events: [],
+    });
+    return spanId;
+  }
+
+  private find(spanId: string): Span | undefined {
+    return this.spans.find((s) => s.spanId === spanId);
+  }
+
+  addDecision(spanId: string, decision: "allow" | "deny"): void {
+    this.find(spanId)?.events.push({ name: "hook.pre", attributes: { "hkit.decision": decision } });
+  }
+
+  toolCall(tool: string): string {
+    return this.start(
+      "tool.call",
+      3,
+      this.runRootSpanId,
+      { "code.function": tool, "code.namespace": "agent.tools", "hkit.phase": "pre", "tool.error": "" },
+    );
+  }
+
+  toolResult(spanId: string, error?: string): void {
+    const span = this.find(spanId);
+    if (!span) return;
+    const isError = Boolean(error);
+    Object.assign(span.attributes, {
+      "hkit.phase": "post",
+      "tool.error": isError ? String(error).slice(0, 200) : "",
+    });
+    span.events.push({
+      name: "hook.post",
+      attributes: { "hkit.circuit_breaker": isError ? "recorded" : "reset" },
+    });
+    span.endTimeUnixNano = nowNanos();
+  }
+
+  /** End the root span and export every span of this run, once. */
+  finish(): void {
+    if (this.agentEnded) return;
+    this.agentEnded = true;
+    const root = this.find(this.runRootSpanId);
+    if (root) root.endTimeUnixNano = nowNanos();
+    this.export();
+  }
+
+  payload(): string {
+    const encodeAttr = ([key, value]: [string, AttrValue]) => ({
+      key,
+      value: Array.isArray(value)
+        ? { arrayValue: { values: value.map((v) => ({ stringValue: v })) } }
+        : typeof value === "number"
+          ? { intValue: String(value) }
+          : typeof value === "boolean"
+            ? { boolValue: value }
+            : { stringValue: value },
+    });
+    const spans = this.spans.map((s) => ({
+      name: s.name,
+      traceId: s.traceId,
+      spanId: s.spanId,
+      parentSpanId: s.parentSpanId,
+      kind: s.kind,
+      flags: this.flags,
+      startTimeUnixNano: s.startTimeUnixNano,
+      endTimeUnixNano: s.endTimeUnixNano,
+      attributes: Object.entries(s.attributes).map(encodeAttr),
+      events: s.events.map((e) => ({
+        name: e.name,
+        timeUnixNano: nowNanos(),
+        attributes: Object.entries(e.attributes).map(([key, value]) => ({
+          key,
+          value: { stringValue: String(value) },
+        })),
+      })),
+      status: { code: 0 },
+    }));
+    const resourceAttrs = Object.entries(this.runAttributes(process.env)).map(([key, value]) => ({
+      key,
+      value: { stringValue: String(value) },
+    }));
+    if (this.tracestate) resourceAttrs.push({ key: "w3c.tracestate", value: { stringValue: this.tracestate } });
+    return JSON.stringify({
+      resourceSpans: [
+        {
+          resource: { attributes: resourceAttrs },
+          scopeSpans: [{ scope: { name: "agent.opencode.ts" }, spans }],
+        },
+      ],
+    });
+  }
+
+  private export(): void {
+    const body = this.payload();
+    if (this.jsonl) {
+      try {
+        mkdirSync(dirname(this.jsonl), { recursive: true });
+        appendFileSync(this.jsonl, body + "\n", "utf8");
+      } catch {
+        // The JSONL mirror is optional; OTLP HTTP remains the primary sink.
+      }
+    }
+    try {
+      // Fire-and-forget: a dead collector must never block or fail the session.
+      void fetch(this.endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }).catch(() => undefined);
+    } catch {
+      // Tracing is strictly best-effort.
+    }
   }
 }
 
 export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) => {
   const root = findHarnessRoot(directory);
-  const hook = (phase: string, payload: unknown): void => {
-    if (!root) return;
-    runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
+  let tracer: OpencodeTracer | null = null;
+  if (root) {
+    try {
+      tracer = new OpencodeTracer();
+    } catch {
+      tracer = null;
+    }
+  }
+  const toolSpans = new Map<string, string>();
+  const hook = (phase: string, payload: unknown): { block: boolean; reason?: string } => {
+    if (!root) return { block: false };
+    return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
   };
   return {
     "tool.execute.before": async (input: { tool: string }, output: { args?: Record<string, unknown> }) => {
-      hook("pre", { tool_name: input.tool, tool_input: output.args ?? {} });
+      const res = hook("pre", { tool_name: input.tool, tool_input: output.args ?? {} });
+      try {
+        if (tracer) {
+          const spanId = tracer.toolCall(input.tool);
+          toolSpans.set(String(input.tool), spanId);
+          tracer.addDecision(spanId, res.block ? "deny" : "allow");
+        }
+      } catch {
+        // Never let telemetry change the hook outcome.
+      }
+      return res.block ? { block: true, reason: res.reason } : undefined;
     },
     "tool.execute.after": async (input: { tool: string; error?: string }) => {
+      // NOTE: the post-hook result is intentionally not propagated (same as the
+      // pre-WS3a plugin): blocking after the fact cannot un-run the tool.
       hook("post", { tool_name: input.tool, error: input.error ?? null });
+      try {
+        const spanId = toolSpans.get(String(input.tool));
+        if (tracer && spanId) tracer.toolResult(spanId, input.error);
+        toolSpans.delete(String(input.tool));
+      } catch {
+        // Never let telemetry change the hook outcome.
+      }
+      return undefined;
     },
     "session.idle": async () => {
+      try {
+        tracer?.finish();
+      } catch {
+        // Never let telemetry fail the session.
+      }
+      // Same as before WS3a: the stop hook is advisory here; it must not throw
+      // inside the host's session.idle handler.
       hook("stop", {});
     },
   };
 };
+
+export default HkitOpenCodePlugin;

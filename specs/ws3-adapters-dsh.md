@@ -1,10 +1,17 @@
 # WS3c: dsh Adapter OTel
 
-> **Status (2026-11): NOT implemented.** `hkit run --agent dsh` calls
-> `launch_dsh_with_otel` in `crates/hkit-cli/src/run.rs`, which expects
-> `adapters/dsh_wrapper.py` (or `$DSH_WRAPPER_PATH`) — that file does not exist,
-> so a dsh run fails with a clear error. The `dsh_wrapper.py`/`dsh_otel.py`
-> design below was never built. Spec kept for reference; do not treat as done.
+> **Status (2026-11): implemented.** `adapters/dsh_wrapper.py` exists and is wired
+> into `hkit run --agent dsh` (`launch_dsh_with_otel` in `crates/hkit-cli/src/run.rs`;
+> wrapper resolved via `$DSH_WRAPPER_PATH`, then `<worktree>/adapters/dsh_wrapper.py`,
+> then the repo root at compile time). The wrapper spawns `dsh-tui` (override `DSH_BIN`)
+> with inherited stdio and the hkit `TRACEPARENT`/`TRACESTATE`, and appends an
+> `agent.task` OTLP/JSONL span (parented to the hkit root span, with `dsh.exit_code`)
+> to `<run_dir>/trace.otlp.json`. Verified end-to-end with a fake `dsh-tui`:
+> `hkit run start --agent dsh` → wrapper runs → `hkit run end` correlates both
+> `agent.task` spans + `resource.profile` (3 spans). Real `dsh-tui` exists at
+> `/opt/homebrew/bin/dsh-tui` but was not launched interactively. No `dsh_otel.py` —
+> the wrapper is self-contained (stdlib only). Note: the `dsh` harness hooks in
+> Orca are out of scope here; the wrapper does not emit hook events.
 
 ## Objetivo
 - Wrapper para `dsh-tui` que injeta TRACEPARENT via env

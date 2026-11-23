@@ -5,8 +5,8 @@
 > registro histórico. O estado real de cada workstream está anotado em
 > `specs/ws1..ws7` (seções "Status"). Resumo: WS1, WS2, WS5, WS6, WS7 implementados
 > e verificados; WS3b (Pi) implementado com abordagem diferente (sem SDK OTel);
-> WS3a (opencode) e WS3c (dsh) **não implementados**; WS4 implementado, registro no
-> Orca não verificado. Verificação local: `mise run test-all` + `mise run ci-gate`.
+> WS3a (opencode) e WS3c (dsh) implementados (2026-11, ver specs); WS4 implementado,
+> registro no Orca pendente de decisão (sem CLI para registrar catalogs). Verificação local: `mise run test-all` + `mise run ci-gate`.
 > Repo canônico: `/Users/shibuka/orca/workspaces/agent-harness/squid` (os paths
 > `/Users/shibuka/orca/agent-harness` abaixo são históricos).
 
@@ -311,7 +311,7 @@ hkit run start --spec "smoke" --agent centai --worktree smoke --model hy4-flash-
 hkit run end --run-id run1 --runs-root /tmp
 ```
 
-Pendências conhecidas: WS3a (opencode OTel) e WS3c (dsh) não implementados;
-registro dos catálogos no Orca não verificado; `otelcol-contrib`/Jaeger não
+Pendências conhecidas: registro dos catálogos no Orca (sem mecanismo oficial; ver
+specs/ws4-catalogs.md); `otelcol-contrib`/Jaeger não
 instalados; suíte Python do produto tem skips documentados (pacote `altpay`/`etl`
 não vendorizado neste repo — ver `tests/conftest.py`).

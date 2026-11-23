@@ -25,9 +25,13 @@ run = "cd data-ml && uv run pytest -q"
 description = "Agent catalog contract tests (bun test)"
 run = "bun test harness/agent-catalogs/catalog.test.js"
 
+[tasks.test-adapters]
+description = "Adapter contract tests (opencode plugin OTel, node --test)"
+run = "node --experimental-strip-types --test adapters/opencode_plugin.test.ts"
+
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-python", "test-data-ml", "test-catalogs"]
+depends = ["test", "test-python", "test-data-ml", "test-catalogs", "test-adapters"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
