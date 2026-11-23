@@ -83,6 +83,10 @@ pub fn evaluate_escalation_policy(
         ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => {
             current_pool
         }
+        // Dream Loop pools: no automatic escalation; stay on same pool
+        ModelPool::Orchestrator | ModelPool::Dreamer | ModelPool::Lucid | ModelPool::Architect => {
+            current_pool
+        }
     }
 }
 
@@ -174,6 +178,11 @@ fn evaluate_laya_escalation_inner(
             ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge => {
                 (current_pool, false)
             }
+            // Dream Loop pools: no automatic escalation; stay on same pool
+            ModelPool::Orchestrator
+            | ModelPool::Dreamer
+            | ModelPool::Lucid
+            | ModelPool::Architect => (current_pool, false),
         }
     } else {
         (current_pool, false)
@@ -437,6 +446,37 @@ pub fn compare_models_for_pool(
             .then_with(|| a.cost_tier.cmp(&b.cost_tier))
             .then_with(|| b.capability_tier.cmp(&a.capability_tier))
             .then_with(|| b.context_window.cmp(&a.context_window))
+            .then_with(|| a.slug.cmp(&b.slug)),
+        // Dream Loop pools: same ordering as BulkCoder (fast, cheap generation)
+        ModelPool::Dreamer | ModelPool::Architect => {
+            let a_capable = a.capability_tier >= 2;
+            let b_capable = b.capability_tier >= 2;
+            b_capable
+                .cmp(&a_capable)
+                .then_with(|| cloud_free_priority(b).cmp(&cloud_free_priority(a)))
+                .then_with(|| a.cost_tier.cmp(&b.cost_tier))
+                .then_with(|| is_cloud_free(b).cmp(&is_cloud_free(a)))
+                .then_with(|| {
+                    b.hit_rate_bps
+                        .unwrap_or(0)
+                        .cmp(&a.hit_rate_bps.unwrap_or(0))
+                })
+                .then_with(|| b.capability_tier.cmp(&a.capability_tier))
+                .then_with(|| b.context_window.cmp(&a.context_window))
+                .then_with(|| a.slug.cmp(&b.slug))
+        }
+        // Orchestrator and Lucid: frontier-style ordering (quality first)
+        ModelPool::Orchestrator | ModelPool::Lucid => is_unverified_payg(a)
+            .cmp(&is_unverified_payg(b))
+            .then_with(|| b.capability_tier.cmp(&a.capability_tier))
+            .then_with(|| (b.cost_tier >= 2).cmp(&(a.cost_tier >= 2)))
+            .then_with(|| {
+                b.hit_rate_bps
+                    .unwrap_or(0)
+                    .cmp(&a.hit_rate_bps.unwrap_or(0))
+            })
+            .then_with(|| b.context_window.cmp(&a.context_window))
+            .then_with(|| b.cost_tier.cmp(&a.cost_tier))
             .then_with(|| a.slug.cmp(&b.slug)),
     }
 }

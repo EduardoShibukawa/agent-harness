@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvalDataset",
+  "type": "object",
+  "required": ["cases"],
+  "additionalProperties": false,
+  "properties": {
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["case_id", "input", "expected"],
+        "additionalProperties": false,
+        "properties": {
+          "case_id": { "type": "string" },
+          "input": { "type": "string" },
+          "expected": {}
+        }
+      }
+    }
+  }
+}

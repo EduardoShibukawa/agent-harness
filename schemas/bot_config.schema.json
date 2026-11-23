@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BotConfig",
+  "type": "object",
+  "required": ["dreamer", "lucid", "architect", "loop"],
+  "additionalProperties": false,
+  "properties": {
+    "dreamer": { "type": "object" },
+    "lucid": { "type": "object" },
+    "architect": { "type": "object" },
+    "loop": { "type": "object" },
+    "metrics": { "type": "object" }
+  }
+}

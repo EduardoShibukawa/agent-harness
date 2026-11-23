@@ -151,3 +151,46 @@ ci-gate: eval-pipeline
 	@$(VENV_PY) -c "import json,sys; p='$(EVAL_REPORT_JSON)'; r=json.load(open(p)); \
 		sys.exit(0 if r['ci_gate']['status']=='PASS' else 1)"
 	@echo "ci-gate: PASS (threshold $(EVAL_THRESHOLD))"
+
+# Self-Improvement Loop (WS8)
+# Runs the full loop: eval -> diagnose -> propose -> A/B test -> promote -> log
+.PHONY: self-improve-once self-improve-daemon
+
+SELF_IMPROVE_DIR ?= .storage/harness/improvements
+SELF_IMPROVE_MODEL ?= openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
+SELF_IMPROVE_RUNS_DIR ?= .storage/harness/runs
+SELF_IMPROVE_GOLDEN_DIR ?= harness/golden
+SELF_IMPROVE_INTERVAL_MIN ?= 60
+SELF_IMPROVE_MAX_BACKOFF_MIN ?= 240
+SELF_IMPROVE_BACKOFF_MULTIPLIER ?= 2.0
+SELF_IMPROVE_MAX_CANDIDATES ?= 3
+SELF_IMPROVE_SAMPLE_TASKS ?= 5
+SELF_IMPROVE_MAX_PARALLEL ?= 3
+SELF_IMPROVE_TIMEOUT_SEC ?= 300
+
+self-improve-once: sync
+	@mkdir -p $(SELF_IMPROVE_DIR)
+	@$(VENV_PY) harness/self_improve.py --once \
+		--model $(SELF_IMPROVE_MODEL) \
+		--output-dir $(SELF_IMPROVE_DIR) \
+		--runs-dir $(SELF_IMPROVE_RUNS_DIR) \
+		--golden-dir $(SELF_IMPROVE_GOLDEN_DIR) \
+		--max-candidates $(SELF_IMPROVE_MAX_CANDIDATES) \
+		--sample-tasks $(SELF_IMPROVE_SAMPLE_TASKS) \
+		--max-parallel $(SELF_IMPROVE_MAX_PARALLEL) \
+		--timeout $(SELF_IMPROVE_TIMEOUT_SEC)
+
+self-improve-daemon: sync
+	@mkdir -p $(SELF_IMPROVE_DIR)
+	@$(VENV_PY) harness/self_improve.py --daemon \
+		--model $(SELF_IMPROVE_MODEL) \
+		--output-dir $(SELF_IMPROVE_DIR) \
+		--runs-dir $(SELF_IMPROVE_RUNS_DIR) \
+		--golden-dir $(SELF_IMPROVE_GOLDEN_DIR) \
+		--interval-min $(SELF_IMPROVE_INTERVAL_MIN) \
+		--max-backoff-min $(SELF_IMPROVE_MAX_BACKOFF_MIN) \
+		--backoff-multiplier $(SELF_IMPROVE_BACKOFF_MULTIPLIER) \
+		--max-candidates $(SELF_IMPROVE_MAX_CANDIDATES) \
+		--sample-tasks $(SELF_IMPROVE_SAMPLE_TASKS) \
+		--max-parallel $(SELF_IMPROVE_MAX_PARALLEL) \
+		--timeout $(SELF_IMPROVE_TIMEOUT_SEC)

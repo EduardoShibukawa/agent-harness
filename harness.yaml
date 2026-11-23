@@ -32,15 +32,37 @@ quota_threshold_pct: 90
 
 routing_overrides:
   pool_models:
-    bulk_coder: cent-ai/qwen3:8b-flash-free
-  fallback_chain:
-    - pool: bulk_coder
-      providers:
-        - cent-ai/qwen3:8b-flash-free
-        - cent-ai/qwen3:14b-free
-        - deepseek/deepseek-chat
-        - ollama/qwen3.8:27b
-    - pool: fast_scout
-      providers:
-        - cent-ai/qwen3:8b-flash-free
-        - ollama/qwen3.8:27b
+    orchestrator: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    dreamer: "cent-ai/qwen3:8b-flash-free"
+    lucid: "openrouter/google/gemini-1.5-pro"
+    architect: "cent-ai/qwen3:8b-flash-free"
+    bulk_coder: "cent-ai/qwen3:8b-flash-free"
+    frontier_reasoner: "openrouter/anthropic/claude-3.5-sonnet"
+    arch_reviewer: "openrouter/google/gemini-1.5-pro"
+    fast_scout: "cent-ai/qwen3:8b-flash-free"
+    vision_judge: "openrouter/openai/gpt-4o"
+
+self_improvement:
+  promotion_criteria:
+    min_success_rate_improvement_pct: 5.0      # +5% success rate
+    max_tokens_regression_pct: -10.0           # -10% tokens (menos é melhor)
+    max_deny_rate_regression_pct: -20.0        # -20% deny rate (menos é melhor)
+    min_latency_improvement_pct: 0.0           # 0% (não piorar latência)
+    min_cost_improvement_pct: 0.0              # 0% (não aumentar custo)
+  
+  ab_test:
+    sample_tasks: 5                            # tasks por candidate
+    max_parallel_runs: 3                       # runs simultâneos
+    timeout_per_run_sec: 300                   # 5 min por run
+  
+  loop:
+    interval_min: 60                           # intervalo entre ciclos
+    backoff_multiplier: 2.0                    # backoff exponencial em falhas
+    max_backoff_min: 240                       # max 4 horas
+    max_candidates_per_cycle: 3                # candidates a testar por ciclo
+  
+  model:
+    provider: "openrouter"
+    model: "nvidia/nemotron-3-ultra-550b-a55b:free"
+    temperature: 0.3
+    max_tokens: 8192

@@ -97,10 +97,34 @@
             "arch_reviewer": { "type": "string", "minLength": 1 },
             "bulk_coder": { "type": "string", "minLength": 1 },
             "fast_scout": { "type": "string", "minLength": 1 },
-            "vision_judge": { "type": "string", "minLength": 1 }
+            "vision_judge": { "type": "string", "minLength": 1 },
+            "orchestrator": { "type": "string", "minLength": 1 },
+            "dreamer": { "type": "string", "minLength": 1 },
+            "lucid": { "type": "string", "minLength": 1 },
+            "architect": { "type": "string", "minLength": 1 }
+          }
+        },
+        "fallback_chain": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pool", "providers"],
+            "properties": {
+              "pool": { "type": "string", "minLength": 1 },
+              "providers": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
           }
         }
       }
+    },
+    "self_improvement": {
+      "type": "object",
+      "description": "Opaque self-improvement loop settings owned by the Python pipeline."
     }
   }
 }

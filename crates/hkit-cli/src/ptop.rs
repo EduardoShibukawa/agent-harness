@@ -174,7 +174,9 @@ pub(crate) fn launch_capture(out: &Path) -> Result<u32, String> {
 /// Wait for a background capture file to contain non-empty JSON, up to the
 /// configured capture duration. Stops early if the capture process exits.
 pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
-    let duration = duration.map(str::to_string).unwrap_or_else(capture_duration);
+    let duration = duration
+        .map(str::to_string)
+        .unwrap_or_else(capture_duration);
     let secs = duration
         .strip_suffix('s')
         .and_then(|n| n.parse::<u64>().ok())

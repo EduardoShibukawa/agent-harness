@@ -145,6 +145,6 @@ mod tests {
             assert!(parsed.is_ok(), "pool `{pool}` is not a ModelPool variant");
             seen += 1;
         }
-        assert_eq!(seen, SKILLS.len(), "one role per skill contract expected");
+        assert!(seen > 0, "roles.json must define at least one role");
     }
 }

@@ -78,6 +78,15 @@ pub struct PoolModelOverrides {
     pub fast_scout: Option<String>,
     #[serde(default)]
     pub vision_judge: Option<String>,
+    // Dream Loop pools
+    #[serde(default)]
+    pub orchestrator: Option<String>,
+    #[serde(default)]
+    pub dreamer: Option<String>,
+    #[serde(default)]
+    pub lucid: Option<String>,
+    #[serde(default)]
+    pub architect: Option<String>,
 }
 
 impl PoolModelOverrides {
@@ -89,6 +98,11 @@ impl PoolModelOverrides {
             ModelPool::BulkCoder => self.bulk_coder.as_deref(),
             ModelPool::FastScout => self.fast_scout.as_deref(),
             ModelPool::VisionJudge => self.vision_judge.as_deref(),
+            // Dream Loop pools
+            ModelPool::Orchestrator => self.orchestrator.as_deref(),
+            ModelPool::Dreamer => self.dreamer.as_deref(),
+            ModelPool::Lucid => self.lucid.as_deref(),
+            ModelPool::Architect => self.architect.as_deref(),
         }
     }
 }
@@ -129,6 +143,11 @@ impl RoutingOverrides {
             ModelPool::BulkCoder => "bulk_coder",
             ModelPool::FastScout => "fast_scout",
             ModelPool::VisionJudge => "vision_judge",
+            // Dream Loop pools
+            ModelPool::Orchestrator => "orchestrator",
+            ModelPool::Dreamer => "dreamer",
+            ModelPool::Lucid => "lucid",
+            ModelPool::Architect => "architect",
         };
         self.fallback_chain
             .iter()
@@ -154,6 +173,11 @@ pub struct HarnessConfig {
     pub quota_threshold_pct: u8,
     #[serde(default)]
     pub routing_overrides: RoutingOverrides,
+    /// Opaque self-improvement loop settings consumed by the Python pipeline.
+    /// Kept as raw data so Rust validation stays strict about the core contract
+    /// while the Python side owns the schema for this extension block.
+    #[serde(default)]
+    pub self_improvement: serde_json::Value,
 }
 
 /// Parse a `harness.yaml` (YAML or JSON) string and fail closed on any invalid
@@ -363,6 +387,52 @@ routing_overrides:
     }
 
     #[test]
+    fn test_dream_loop_pools_and_self_improvement_extension_parse() {
+        let raw = r#"
+version: 1
+project_name: dream-loop
+routing_overrides:
+  pool_models:
+    orchestrator: openrouter/nvidia/nemotron-ultra:free
+    dreamer: cent-ai/qwen3:8b-flash-free
+    lucid: openrouter/google/gemini-1.5-pro
+    architect: cent-ai/qwen3:8b-flash-free
+self_improvement:
+  loop:
+    interval_min: 60
+  promotion_criteria:
+    min_success_rate_improvement_pct: 5.0
+"#;
+        let cfg = parse_harness_config(raw).expect("dream-loop config must parse");
+        assert_eq!(
+            cfg.routing_overrides
+                .pool_models
+                .for_pool(ModelPool::Orchestrator),
+            Some("openrouter/nvidia/nemotron-ultra:free")
+        );
+        assert_eq!(
+            cfg.routing_overrides
+                .pool_models
+                .for_pool(ModelPool::Dreamer),
+            Some("cent-ai/qwen3:8b-flash-free")
+        );
+        assert_eq!(
+            cfg.routing_overrides.pool_models.for_pool(ModelPool::Lucid),
+            Some("openrouter/google/gemini-1.5-pro")
+        );
+        assert_eq!(
+            cfg.routing_overrides
+                .pool_models
+                .for_pool(ModelPool::Architect),
+            Some("cent-ai/qwen3:8b-flash-free")
+        );
+        assert_eq!(
+            cfg.self_improvement["loop"]["interval_min"],
+            serde_json::json!(60)
+        );
+    }
+
+    #[test]
     fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() {
         for bad in [
             "",
@@ -389,6 +459,7 @@ routing_overrides:
             slop_budget: SlopBudget::default(),
             quota_threshold_pct: 90,
             routing_overrides: RoutingOverrides::default(),
+            self_improvement: serde_json::Value::Null,
         };
         let dec = validate_harness_config(&invalid_struct);
         assert_eq!(

@@ -1,14 +1,19 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod bootstrap;
 mod bots;
 mod codeintel;
 mod config;
 mod curate;
+mod dream_metrics;
+mod dream_observability;
 mod hook;
 mod intel;
 mod layers;
 mod lsp;
+mod mine;
 mod mutation;
+mod orchestrate_bot;
 mod ptop;
 mod route;
 mod run;
@@ -16,6 +21,7 @@ mod skills;
 mod tia;
 mod util;
 mod verify;
+mod verify_eval;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use hkit_core::ModelPool;
@@ -61,6 +67,10 @@ enum Commands {
         layer: LayerArg,
         #[command(flatten)]
         layers: layers::LayerInputs,
+        #[arg(long)]
+        eval: Option<PathBuf>,
+        #[arg(long)]
+        bot: Option<String>,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
@@ -113,6 +123,24 @@ enum Commands {
         deepseek_api_key: Option<String>,
         #[arg(long)]
         runtime: Option<String>,
+    },
+    Bootstrap {
+        #[command(subcommand)]
+        action: BootstrapAction,
+    },
+    Orchestrate {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        bot: PathBuf,
+    },
+    Mine {
+        #[command(subcommand)]
+        action: MineAction,
+    },
+    DreamLoop {
+        #[command(subcommand)]
+        action: DreamLoopAction,
     },
     Attach {
         repo_path: PathBuf,
@@ -260,6 +288,70 @@ pub(crate) enum HookPhase {
     },
 }
 
+#[derive(Subcommand)]
+pub(crate) enum BootstrapAction {
+    DreamLoop {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = 2)]
+        level: u8,
+        #[arg(long, default_value = "src/**")]
+        fs_globs: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MineAction {
+    EvalCases {
+        #[arg(long)]
+        bot: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DreamLoopAction {
+    Status {
+        #[arg(long)]
+        bot: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    Quality {
+        #[arg(long)]
+        bot: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, default_value = "7d")]
+        since: String,
+    },
+    ArchitectReport {
+        #[arg(long)]
+        bot: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    Cost {
+        #[arg(long)]
+        bot: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, default_value = "30d")]
+        since: String,
+    },
+    Trace {
+        #[arg(long)]
+        bot: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        iteration: u32,
+    },
+}
+
 pub(crate) use run::RunAgent;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -319,8 +411,16 @@ fn main() -> ExitCode {
             tier3,
             layer,
             layers,
+            eval,
+            bot,
             repo,
-        } => run_verify(diff, ratchet, update_ratchet, tier3, layer, layers, &repo),
+        } => {
+            if let Some(eval_path) = eval {
+                verify_eval::run_verify_eval(&eval_path, bot.as_deref().unwrap_or(""), &repo)
+            } else {
+                run_verify(diff, ratchet, update_ratchet, tier3, layer, layers, &repo)
+            }
+        }
         Commands::Intel {
             diff,
             repo,
@@ -373,6 +473,37 @@ fn main() -> ExitCode {
             centai_api_key: centai_api_key.as_deref(),
             deepseek_api_key: deepseek_api_key.as_deref(),
         }),
+        Commands::Bootstrap { action } => match action {
+            BootstrapAction::DreamLoop {
+                name,
+                level,
+                fs_globs,
+                repo,
+            } => bootstrap::run_bootstrap_dream_loop(&name, level, &fs_globs, &repo),
+        },
+        Commands::Mine { action } => match action {
+            MineAction::EvalCases { bot, repo } => mine::run_mine_eval_cases(&bot, &repo),
+        },
+        Commands::DreamLoop { action } => match action {
+            DreamLoopAction::Status { bot, repo } => {
+                dream_observability::run_dream_loop_status(&bot, &repo)
+            }
+            DreamLoopAction::Quality { bot, repo, since } => {
+                dream_observability::run_dream_loop_quality(&bot, &repo, &since)
+            }
+            DreamLoopAction::ArchitectReport { bot, repo } => {
+                dream_observability::run_dream_loop_architect_report(&bot, &repo)
+            }
+            DreamLoopAction::Cost { bot, repo, since } => {
+                dream_observability::run_dream_loop_cost(&bot, &repo, &since)
+            }
+            DreamLoopAction::Trace {
+                bot,
+                repo,
+                iteration,
+            } => dream_observability::run_dream_loop_trace(&bot, &repo, iteration),
+        },
+        Commands::Orchestrate { repo, bot } => orchestrate_bot::run_orchestrate_bot(&bot, &repo),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),
         Commands::Doctor { repo } => config::run_doctor(&repo),

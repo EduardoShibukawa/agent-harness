@@ -161,6 +161,11 @@ pub enum ModelPool {
     BulkCoder,
     FastScout,
     VisionJudge,
+    // Dream Loop pools
+    Orchestrator,
+    Dreamer,
+    Lucid,
+    Architect,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

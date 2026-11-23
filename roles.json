@@ -2,9 +2,24 @@
   "version": 1,
   "roles": {
     "orchestrator": {
-      "pool": "frontier_reasoner",
+      "pool": "orchestrator",
       "emits": "epic_report",
-      "skills": ["orchestrate", "release"]
+      "skills": ["orchestrate", "release", "dream_loop"]
+    },
+    "dreamer": {
+      "pool": "dreamer",
+      "emits": "worker_result",
+      "skills": ["verify"]
+    },
+    "lucid": {
+      "pool": "lucid",
+      "emits": "validation_verdict",
+      "skills": ["review"]
+    },
+    "architect": {
+      "pool": "architect",
+      "emits": "worker_result",
+      "skills": ["reflect"]
     },
     "implementer": {
       "pool": "bulk_coder",

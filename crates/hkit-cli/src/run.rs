@@ -243,9 +243,7 @@ pub(crate) fn run_end(
         // short run still produces a complete profile rather than an empty file.
         // Only wait when a capture was actually launched for this run.
         if let Some(pid) = meta.get("ptop_capture_pid").and_then(Value::as_u64) {
-            let duration = meta
-                .get("ptop_capture_duration")
-                .and_then(Value::as_str);
+            let duration = meta.get("ptop_capture_duration").and_then(Value::as_str);
             crate::ptop::wait_for_capture(&capture_path, Some(pid as u32), duration);
         }
         let raw = fs::read_to_string(&capture_path).ok()?;
