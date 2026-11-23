@@ -6,16 +6,23 @@ use std::fmt;
 
 pub mod complexity;
 pub mod config;
+pub mod correlate;
 pub mod hooks;
 pub mod intel;
+pub mod metrics;
+pub mod otel;
+pub mod providers;
 pub mod quota;
 pub mod route;
 pub mod verify;
 
 pub use complexity::*;
 pub use config::*;
+pub use correlate::*;
 pub use hooks::*;
 pub use intel::*;
+pub use metrics::*;
+pub use providers::*;
 pub use quota::*;
 pub use route::*;
 pub use verify::*;

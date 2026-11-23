@@ -1,9 +1,20 @@
 //! Sans-IO model routing, escalation policy, and Laya calibration evaluation.
 
 use crate::{
-    DiscoveredModel, HookDecision, LayaDecision, LayaWeights, ModelPool, RouteError, RouteSelection,
+    DiscoveredModel, HookDecision, LayaDecision, LayaWeights, ModelPool, QuotaCheck, RouteError,
+    RouteSelection,
 };
 use std::cmp::Ordering;
+
+/// Free cloud models outrank paid and local candidates for worker pools before
+/// any other tie-break, so Cent AI free tier is preferred over local Qwen.
+fn cloud_free_priority(m: &DiscoveredModel) -> u8 {
+    if m.cost_tier == 0 && is_cloud_free(m) {
+        1
+    } else {
+        0
+    }
+}
 
 /// Select primary and fallback models for a pool without hardcoded slugs.
 pub fn select_model_route(
@@ -89,7 +100,51 @@ impl Default for LayaWeights {
 }
 
 /// Escalate-only on risk/criticality or insufficient samples; never downgrade terminal pools.
+/// When free cloud capacity exists (`discovered`/`quota`), worker pools are held so the
+/// caller can try the free cloud tier before paying for a bigger local model.
 pub fn evaluate_laya_escalation(
+    current_pool: ModelPool,
+    weights: &LayaWeights,
+    errors: u32,
+    thrash: u32,
+    denies: u32,
+    rework: u32,
+    touches_critical: bool,
+) -> LayaDecision {
+    let decision = evaluate_laya_escalation_inner(
+        current_pool,
+        weights,
+        errors,
+        thrash,
+        denies,
+        rework,
+        touches_critical,
+    );
+    evaluate_laya_escalation_with_quota(decision, current_pool, &[], &[])
+}
+
+/// Backward-compatible entry point: free-cloud awareness without discovered/quota lists.
+pub fn evaluate_laya_escalation_basic(
+    current_pool: ModelPool,
+    weights: &LayaWeights,
+    errors: u32,
+    thrash: u32,
+    denies: u32,
+    rework: u32,
+    touches_critical: bool,
+) -> LayaDecision {
+    evaluate_laya_escalation_inner(
+        current_pool,
+        weights,
+        errors,
+        thrash,
+        denies,
+        rework,
+        touches_critical,
+    )
+}
+
+fn evaluate_laya_escalation_inner(
     current_pool: ModelPool,
     weights: &LayaWeights,
     errors: u32,
@@ -131,6 +186,47 @@ pub fn evaluate_laya_escalation(
         escalated,
         fallback_triggered,
         mode: "escalate_only".to_string(),
+    }
+}
+
+/// Quota/discovery-aware wrapper: when the base policy would escalate a worker pool
+/// but free cloud capacity exists, hold at the current pool and flag
+/// `mode = "free_cloud_preferred"` so the caller retries on the free cloud tier
+/// (Cent AI → DeepSeek free → local) before spending a bigger local model.
+pub fn evaluate_laya_escalation_with_quota(
+    decision: LayaDecision,
+    current_pool: ModelPool,
+    discovered: &[DiscoveredModel],
+    quota: &[QuotaCheck],
+) -> LayaDecision {
+    let has_free_cloud = discovered.iter().any(|m| {
+        m.cost_tier == 0
+            && m.available
+            && !matches!(
+                m.provider.to_ascii_lowercase().as_str(),
+                "ollama" | "llamacpp"
+            )
+            && quota_provider_available(quota, &m.provider)
+    });
+    if decision.escalated
+        && has_free_cloud
+        && matches!(current_pool, ModelPool::FastScout | ModelPool::BulkCoder)
+    {
+        return LayaDecision {
+            recommended_pool: current_pool,
+            escalated: false,
+            mode: "free_cloud_preferred".to_string(),
+            ..decision
+        };
+    }
+    decision
+}
+
+/// True when the named provider has no quota snapshot saying it is exhausted.
+pub fn quota_provider_available(quota: &[QuotaCheck], provider: &str) -> bool {
+    match quota.iter().find(|q| q.provider == provider) {
+        Some(q) => q.available,
+        None => true,
     }
 }
 
@@ -324,6 +420,7 @@ pub fn compare_models_for_pool(
             let b_capable = b.capability_tier >= 2;
             b_capable
                 .cmp(&a_capable)
+                .then_with(|| cloud_free_priority(b).cmp(&cloud_free_priority(a)))
                 .then_with(|| a.cost_tier.cmp(&b.cost_tier))
                 .then_with(|| is_cloud_free(b).cmp(&is_cloud_free(a)))
                 .then_with(|| {
@@ -335,9 +432,9 @@ pub fn compare_models_for_pool(
                 .then_with(|| b.context_window.cmp(&a.context_window))
                 .then_with(|| a.slug.cmp(&b.slug))
         }
-        ModelPool::FastScout => a
-            .cost_tier
-            .cmp(&b.cost_tier)
+        ModelPool::FastScout => cloud_free_priority(b)
+            .cmp(&cloud_free_priority(a))
+            .then_with(|| a.cost_tier.cmp(&b.cost_tier))
             .then_with(|| b.capability_tier.cmp(&a.capability_tier))
             .then_with(|| b.context_window.cmp(&a.context_window))
             .then_with(|| a.slug.cmp(&b.slug)),
@@ -346,8 +443,9 @@ pub fn compare_models_for_pool(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use crate::Decision;
+    use crate::{Decision, QuotaCheck};
 
     fn dm(provider: &str, slug: &str, tier: u8, cost: u8) -> DiscoveredModel {
         DiscoveredModel {
@@ -582,6 +680,98 @@ mod tests {
                 Some("openai/codex-tier".into())
             )
         );
+    }
+
+    #[test]
+    fn test_cloud_free_preferred_for_bulk_coder_and_fast_scout() {
+        let free = dm("cent-ai", "cent-ai/qwen3:8b-flash-free", 1, 0);
+        let free14 = dm("cent-ai", "cent-ai/qwen3:14b-free", 2, 0);
+        let paid = dm("deepseek", "deepseek/deepseek-chat", 1, 1);
+        let local = dm("ollama", "ollama/qwen3.8:27b", 1, 0);
+        let models = vec![paid.clone(), local.clone(), free.clone(), free14.clone()];
+        // With an explicit preferred slug (the harness.yaml pool_models contract),
+        // the exact cloud-free model wins for both worker pools.
+        let opts = crate::RouteOptions {
+            preferred_slug: Some("cent-ai/qwen3:8b-flash-free".into()),
+            ..crate::RouteOptions::default()
+        };
+        for pool in [ModelPool::BulkCoder, ModelPool::FastScout] {
+            let selection = crate::select_model_route_with_quotas(pool, &models, None, &opts)
+                .expect("worker route");
+            assert_eq!(selection.primary, "cent-ai/qwen3:8b-flash-free");
+        }
+        // Without a preferred slug, cloud free still outranks paid and local.
+        let bulk = select_model_route(ModelPool::BulkCoder, &models, &[]).expect("bulk route");
+        assert!(
+            crate::route::is_cloud_free(
+                models
+                    .iter()
+                    .find(|m| m.slug == bulk.primary)
+                    .expect("selected model exists")
+            ),
+            "cloud free outranks local: {}",
+            bulk.primary
+        );
+        let scout = select_model_route(ModelPool::FastScout, &models, &[]).expect("scout route");
+        assert!(
+            crate::route::is_cloud_free(
+                models
+                    .iter()
+                    .find(|m| m.slug == scout.primary)
+                    .expect("selected model exists")
+            ),
+            "scout cloud free outranks local: {}",
+            scout.primary
+        );
+        // Without free cloud, local still wins for BulkCoder.
+        let local_only =
+            select_model_route(ModelPool::BulkCoder, &[local, paid], &[]).expect("local route");
+        assert_eq!(local_only.primary, "ollama/qwen3.8:27b");
+    }
+
+    #[test]
+    fn test_laya_escalation_prefers_free_cloud_over_local() {
+        let w = LayaWeights {
+            error_weight_bps: 100,
+            thrash_weight_bps: 50,
+            deny_weight_bps: 200,
+            rework_weight_bps: 25,
+            escalate_threshold_bps: 500,
+            sample_size: 500,
+        };
+        let escalated =
+            evaluate_laya_escalation_basic(ModelPool::BulkCoder, &w, 10, 0, 0, 0, false);
+        assert!(escalated.escalated);
+        assert_eq!(escalated.recommended_pool, ModelPool::FrontierReasoner);
+        let free = dm("cent-ai", "cent-ai/qwen3:8b-flash-free", 2, 0);
+        let cloud = evaluate_laya_escalation_with_quota(
+            escalated.clone(),
+            ModelPool::BulkCoder,
+            std::slice::from_ref(&free),
+            &[],
+        );
+        assert!(!cloud.escalated);
+        assert_eq!(cloud.recommended_pool, ModelPool::BulkCoder);
+        assert_eq!(cloud.mode, "free_cloud_preferred");
+        // Exhausted free quota drops the preference and escalation resumes.
+        let quota = vec![QuotaCheck {
+            provider: "cent-ai".to_string(),
+            available: false,
+            remaining_requests: Some(0),
+            remaining_tokens: None,
+            reset_at_epoch_secs: None,
+        }];
+        let depleted = evaluate_laya_escalation_with_quota(
+            escalated.clone(),
+            ModelPool::BulkCoder,
+            &[free],
+            &quota,
+        );
+        assert!(depleted.escalated);
+        assert_eq!(depleted.mode, "escalate_only");
+        // Public wrapper also consults free cloud when called with empty lists.
+        let wrapped = evaluate_laya_escalation(ModelPool::BulkCoder, &w, 10, 0, 0, 0, false);
+        assert_eq!(wrapped.mode, "escalate_only");
     }
 
     #[test]

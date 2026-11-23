@@ -5,10 +5,11 @@ use crate::{
     agy_allow_json, augment_pre_decision, canonical_repo, git_head_sha, now_epoch_secs, run_cmd_in,
     HookHost,
 };
+use chrono::Utc;
 use hkit_core::{
-    compute_canonical_receipt_hash, evaluate_pre_tool_use, evaluate_stop_gate,
+    append_hook_event, compute_canonical_receipt_hash, evaluate_pre_tool_use, evaluate_stop_gate,
     should_agy_stop_continue, update_circuit_breaker, validate_struct_decision, Decision,
-    EvidenceReceipt, HookDecision, HookState, PreToolInput,
+    EvidenceReceipt, HookDecision, HookEvent, HookState, PreToolInput,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -163,6 +164,66 @@ fn no_harness(root: &Path, require: bool, agy: bool, rule_id: &str, empty: bool)
     Some(0)
 }
 
+struct HookEventInputs<'a> {
+    phase: &'a str,
+    host: HookHost,
+    agy: bool,
+    payload: Option<&'a Value>,
+    tool: Option<String>,
+    path: Option<String>,
+}
+
+fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecision) {
+    let HookEventInputs {
+        phase,
+        host,
+        agy,
+        payload,
+        tool,
+        path,
+    } = inputs;
+    let host_str = match host {
+        HookHost::Auto => "auto",
+        HookHost::Standard => "standard",
+        HookHost::Antigravity => "antigravity",
+    };
+    let tool_name = if agy {
+        payload
+            .and_then(|v| v.get("toolCall"))
+            .and_then(|c| c.get("name"))
+            .and_then(|n| n.as_str())
+            .map(|s| s.to_string())
+    } else {
+        tool
+    };
+    let target_path = if agy {
+        payload
+            .and_then(|v| v.get("toolCall"))
+            .and_then(|c| c.get("args"))
+            .and_then(|a| a.get("Path"))
+            .and_then(|p| p.as_str())
+            .map(|s| s.to_string())
+    } else {
+        path
+    };
+    let event = HookEvent {
+        timestamp_utc: Utc::now().to_rfc3339(),
+        phase: phase.to_string(),
+        tool_name,
+        target_path,
+        decision: decision.decision,
+        rule_id: decision.rule_id.clone(),
+        reason: decision.reason.clone(),
+        remediation: decision.remediation.clone(),
+        host: host_str.to_string(),
+        repo_root: root.display().to_string(),
+        payload_preview: payload
+            .map(|p| serde_json::to_string(p).unwrap_or_default())
+            .filter(|s| s.len() < 500),
+    };
+    append_hook_event(root, &event);
+}
+
 pub(crate) fn dispatch_pre(
     flags: (Option<String>, Option<String>, Option<String>),
     repo: &Path,
@@ -183,13 +244,25 @@ pub(crate) fn dispatch_pre(
         }
         d
     } else {
-        match parse_pre_tool_input(cmd, tool, path.clone(), payload) {
+        match parse_pre_tool_input(cmd, tool.clone(), path.clone(), payload) {
             Ok(input) => evaluate_pre(input, &root),
             Err(err) => bad_input(err),
         }
     };
     let touched = path.clone().or_else(|| extract_touched_path(payload));
     augment_pre_decision(&root, payload, touched.as_deref(), &mut decision);
+    log_hook_event(
+        &root,
+        HookEventInputs {
+            phase: "pre",
+            host,
+            agy,
+            payload,
+            tool,
+            path,
+        },
+        &decision,
+    );
     if agy {
         println!("{}", agy_json(&decision, "deny"));
         0
@@ -212,6 +285,39 @@ pub(crate) fn dispatch_post(
         return code;
     }
     let decision = run_hook_post(&root, failure_sig, ok, payload);
+    // For post, we don't have tool/path from flags, extract from payload
+    let tool_name = payload
+        .and_then(|v| v.get("toolCall"))
+        .and_then(|c| c.get("name"))
+        .and_then(|n| n.as_str())
+        .map(|s| s.to_string());
+    let target_path = payload
+        .and_then(|v| v.get("toolCall"))
+        .and_then(|c| c.get("args"))
+        .and_then(|a| a.get("Path"))
+        .and_then(|p| p.as_str())
+        .map(|s| s.to_string());
+    let event = HookEvent {
+        timestamp_utc: Utc::now().to_rfc3339(),
+        phase: "post".to_string(),
+        tool_name,
+        target_path,
+        decision: decision.decision,
+        rule_id: decision.rule_id.clone(),
+        reason: decision.reason.clone(),
+        remediation: decision.remediation.clone(),
+        host: match host {
+            HookHost::Auto => "auto",
+            HookHost::Standard => "standard",
+            HookHost::Antigravity => "antigravity",
+        }
+        .to_string(),
+        repo_root: root.display().to_string(),
+        payload_preview: payload
+            .map(|p| serde_json::to_string(p).unwrap_or_default())
+            .filter(|s| s.len() < 500),
+    };
+    append_hook_event(&root, &event);
     if agy {
         println!("{}", json!({}));
         0
@@ -252,15 +358,79 @@ pub(crate) fn dispatch_stop(
             ),
         };
         if decision.decision == Decision::Deny {
+            let event = HookEvent {
+                timestamp_utc: Utc::now().to_rfc3339(),
+                phase: "stop".to_string(),
+                tool_name: None,
+                target_path: None,
+                decision: decision.decision,
+                rule_id: decision.rule_id.clone(),
+                reason: decision.reason.clone(),
+                remediation: decision.remediation.clone(),
+                host: match host {
+                    HookHost::Auto => "auto",
+                    HookHost::Standard => "standard",
+                    HookHost::Antigravity => "antigravity",
+                }
+                .to_string(),
+                repo_root: root.display().to_string(),
+                payload_preview: payload
+                    .map(|p| serde_json::to_string(p).unwrap_or_default())
+                    .filter(|s| s.len() < 500),
+            };
+            append_hook_event(&root, &event);
             return emit_standard(&decision);
         }
     }
     if agy {
         let decision = agy_stop_decision(&root, payload, max_age_secs);
+        let event = HookEvent {
+            timestamp_utc: Utc::now().to_rfc3339(),
+            phase: "stop".to_string(),
+            tool_name: None,
+            target_path: None,
+            decision: decision.decision,
+            rule_id: decision.rule_id.clone(),
+            reason: decision.reason.clone(),
+            remediation: decision.remediation.clone(),
+            host: match host {
+                HookHost::Auto => "auto",
+                HookHost::Standard => "standard",
+                HookHost::Antigravity => "antigravity",
+            }
+            .to_string(),
+            repo_root: root.display().to_string(),
+            payload_preview: payload
+                .map(|p| serde_json::to_string(p).unwrap_or_default())
+                .filter(|s| s.len() < 500),
+        };
+        append_hook_event(&root, &event);
         println!("{}", agy_json(&decision, "continue"));
         return 0;
     }
-    emit_standard(&run_hook_stop(&root, max_age_secs))
+    let decision = run_hook_stop(&root, max_age_secs);
+    let event = HookEvent {
+        timestamp_utc: Utc::now().to_rfc3339(),
+        phase: "stop".to_string(),
+        tool_name: None,
+        target_path: None,
+        decision: decision.decision,
+        rule_id: decision.rule_id.clone(),
+        reason: decision.reason.clone(),
+        remediation: decision.remediation.clone(),
+        host: match host {
+            HookHost::Auto => "auto",
+            HookHost::Standard => "standard",
+            HookHost::Antigravity => "antigravity",
+        }
+        .to_string(),
+        repo_root: root.display().to_string(),
+        payload_preview: payload
+            .map(|p| serde_json::to_string(p).unwrap_or_default())
+            .filter(|s| s.len() < 500),
+    };
+    append_hook_event(&root, &event);
+    emit_standard(&decision)
 }
 
 fn agy_stop_decision(root: &Path, payload: Option<&Value>, max_age_secs: u64) -> HookDecision {
@@ -633,7 +803,7 @@ mod tests {
             agy_stop_decision(&dir, Some(&ev), 3600)
         };
         assert_eq!(decide("NO_TOOL_CALL", false).decision, Decision::Allow);
-        let _ = fs::write(dir.join("dirty.txt"), "uncommitted\n");
+        let _ = fs::write(dir.join("dirgy.txt"), "uncommitted\n");
         assert_eq!(decide("NO_TOOL_CALL", true).decision, Decision::Allow);
         assert_eq!(decide("USER_CANCELED", false).decision, Decision::Allow);
         let dirty = decide("NO_TOOL_CALL", false);

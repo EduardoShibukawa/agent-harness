@@ -32,4 +32,15 @@ quota_threshold_pct: 90
 
 routing_overrides:
   pool_models:
-    bulk_coder: opencode/deepseek-v4.1-flash-free
+    bulk_coder: cent-ai/qwen3:8b-flash-free
+  fallback_chain:
+    - pool: bulk_coder
+      providers:
+        - cent-ai/qwen3:8b-flash-free
+        - cent-ai/qwen3:14b-free
+        - deepseek/deepseek-chat
+        - ollama/qwen3.8:27b
+    - pool: fast_scout
+      providers:
+        - cent-ai/qwen3:8b-flash-free
+        - ollama/qwen3.8:27b

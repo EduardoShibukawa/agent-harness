@@ -7,9 +7,11 @@ use crate::{
 };
 use hkit_core::{
     classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
-    evaluate_laya_escalation, parse_orca_account_list_json, select_model_route_with_quotas,
-    synthesize_quota_models, DiscoveredModel, HookState, LayaWeights, ModelPool, QuotaSnapshot,
-    RouteOptions, SlopMetrics,
+    evaluate_laya_escalation, evaluate_laya_escalation_basic, evaluate_laya_escalation_with_quota,
+    parse_centai_models_json, parse_centai_quota_json, parse_deepseek_models_json,
+    parse_deepseek_quota_json, parse_orca_account_list_json, select_model_route_with_quotas,
+    synthesize_quota_models, DiscoveredModel, HookState, LayaWeights, ModelPool, QuotaCheck,
+    QuotaSnapshot, RouteOptions, SlopMetrics,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -100,6 +102,10 @@ pub(crate) struct RouteCliArgs<'a> {
     pub laya_escalate: bool,
     pub free_only: bool,
     pub runtime_filter: Option<&'a str>,
+    /// Include free cloud providers (Cent AI, DeepSeek) in discovery.
+    pub cloud_free: bool,
+    /// Restrict discovery to free cloud providers only (implies `cloud_free`).
+    pub cloud_free_only: bool,
 }
 
 /// Route to a model pool, enforcing live Orca quotas, `harness.yaml` thresholds,
@@ -116,6 +122,8 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
         laya_escalate,
         free_only,
         runtime_filter,
+        cloud_free,
+        cloud_free_only,
     } = args;
     let repo_abs = canonical_repo(repo);
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
@@ -125,11 +133,23 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
             return 2;
         }
     };
+    // Free cloud providers: discovered via API key env vars (or harness.yaml
+    // providers), used both for Laya free-cloud preference and for selection.
+    let cloud_env = CloudEnv::from_env();
+    let want_cloud = cloud_free || cloud_free_only || cloud_env.any_keys();
+    let (cloud_models_for_laya, cloud_quotas_for_laya) = if want_cloud {
+        discover_cloud_providers(&repo_abs, &cloud_env)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let pool = if laya_escalate {
         let weights = load_laya_weights(&repo_abs);
         let state = load_hook_state(&repo_abs);
         let touches_critical = path_touches_security_or_schema(&collect_changed_paths(&repo_abs));
-        let decision = evaluate_laya_escalation(
+        // Laya first evaluates the risk policy without cloud knowledge, then the
+        // discovered models and cloud quotas decide whether a free cloud tier
+        // should absorb the escalation before a bigger local model is spent.
+        let base = evaluate_laya_escalation_basic(
             pool,
             &weights,
             state.consecutive_failures,
@@ -137,6 +157,12 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
             state.recent_denies,
             state.rework_count,
             touches_critical,
+        );
+        let decision = evaluate_laya_escalation_with_quota(
+            base,
+            pool,
+            &cloud_models_for_laya,
+            &cloud_quotas_for_laya,
         );
         if decision.escalated {
             eprintln!(
@@ -179,9 +205,20 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
                     }
                 }
             }
+            if want_cloud {
+                let (cloud_models, _) = discover_cloud_providers(&repo_abs, &cloud_env);
+                for cm in cloud_models {
+                    if !list.iter().any(|m| m.slug == cm.slug) {
+                        list.push(cm);
+                    }
+                }
+            }
             list
         }
     };
+    if cloud_free_only {
+        models.retain(|m| m.cost_tier == 0);
+    }
     let hit_rates = load_hit_rate_bps(&repo_abs);
     if !hit_rates.is_empty() {
         for model in &mut models {
@@ -217,6 +254,7 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
         }),
         free_only,
         runtime_filter: runtime_filter.map(str::to_string),
+        cloud_quota_checks: cloud_quotas_for_laya.clone(),
     };
     match select_model_route_with_quotas(pool, &models, quota_snapshot.as_ref(), &opts) {
         Ok(selection) => match serde_json::to_string_pretty(&selection) {
@@ -386,6 +424,115 @@ pub(crate) fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
             eprintln!("serialization error: {e}");
             2
         }
+    }
+}
+
+/// API keys and endpoints for cloud free providers, sourced from environment
+/// variables (never hard-coded, never committed).
+#[derive(Debug, Clone, Default)]
+struct CloudEnv {
+    centai_api_key: Option<String>,
+    centai_base_url: String,
+    deepseek_api_key: Option<String>,
+    deepseek_base_url: String,
+}
+
+impl CloudEnv {
+    fn from_env() -> Self {
+        Self {
+            centai_api_key: std::env::var("CENTAI_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty()),
+            centai_base_url: std::env::var("CENTAI_BASE_URL")
+                .ok()
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| "https://api.cent.ai/v1".to_string()),
+            deepseek_api_key: std::env::var("DEEPSEEK_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty()),
+            deepseek_base_url: std::env::var("DEEPSEEK_BASE_URL")
+                .ok()
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| "https://api.deepseek.com/v1".to_string()),
+        }
+    }
+
+    fn any_keys(&self) -> bool {
+        self.centai_api_key.is_some() || self.deepseek_api_key.is_some()
+    }
+}
+
+/// Discover cloud free provider models via HTTP GET (curl subprocess) and
+/// return `(models, quota_checks)`. Failures are warnings, never fatal: the
+/// route falls back to the remaining providers.
+fn discover_cloud_providers(
+    repo: &Path,
+    env: &CloudEnv,
+) -> (Vec<DiscoveredModel>, Vec<QuotaCheck>) {
+    let mut models = Vec::new();
+    let mut quotas = Vec::new();
+    if let Some(key) = env.centai_api_key.as_deref() {
+        let url = format!("{}/models", env.centai_base_url.trim_end_matches('/'));
+        if let Some(body) = http_get_bearer(repo, &url, key) {
+            match parse_centai_models_json(&body) {
+                Ok(mut parsed) => {
+                    models.append(&mut parsed);
+                }
+                Err(err) => eprintln!("warning: Cent AI discovery failed: {err}"),
+            }
+        }
+        let quota_url = format!("{}/quota", env.centai_base_url.trim_end_matches('/'));
+        if let Some(body) = http_get_bearer(repo, &quota_url, key) {
+            match parse_centai_quota_json(&body) {
+                Ok(check) => quotas.push(check),
+                Err(err) => eprintln!("warning: Cent AI quota check failed: {err}"),
+            }
+        }
+    }
+    if let Some(key) = env.deepseek_api_key.as_deref() {
+        let url = format!("{}/models", env.deepseek_base_url.trim_end_matches('/'));
+        if let Some(body) = http_get_bearer(repo, &url, key) {
+            match parse_deepseek_models_json(&body) {
+                Ok(mut parsed) => {
+                    models.append(&mut parsed);
+                }
+                Err(err) => eprintln!("warning: DeepSeek discovery failed: {err}"),
+            }
+        }
+        let balance_url = format!(
+            "{}/user/balance",
+            env.deepseek_base_url.trim_end_matches('/')
+        );
+        if let Some(body) = http_get_bearer(repo, &balance_url, key) {
+            match parse_deepseek_quota_json(&body) {
+                Ok(check) => quotas.push(check),
+                Err(err) => eprintln!("warning: DeepSeek quota check failed: {err}"),
+            }
+        }
+    }
+    (models, quotas)
+}
+
+/// Minimal blocking GET with a bearer token via `curl`; returns the body on HTTP 2xx.
+fn http_get_bearer(repo: &Path, url: &str, token: &str) -> Option<String> {
+    let (ok, out) = run_cmd_in(
+        repo,
+        "curl",
+        &[
+            "-sS",
+            "--max-time",
+            "15",
+            "-f",
+            "-H",
+            &format!("Authorization: Bearer {token}"),
+            url,
+        ],
+    );
+    if ok {
+        Some(out)
+    } else {
+        eprintln!("warning: GET {url} failed; skipping this cloud provider");
+        None
     }
 }
 

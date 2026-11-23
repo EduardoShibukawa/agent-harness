@@ -1,7 +1,42 @@
 //! PreToolUse shell/guard policies, fail-closed Stop gate, and circuit breaker.
 
 use crate::verify::detect_cli_secret_exposure;
-use crate::{EvidenceReceipt, HookDecision, HookState, PreToolInput, DEFAULT_PROTECTED_PATHS};
+use crate::{
+    Decision, EvidenceReceipt, HookDecision, HookState, PreToolInput, DEFAULT_PROTECTED_PATHS,
+};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+/// Append-only hook event for observability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookEvent {
+    pub timestamp_utc: String,
+    pub phase: String,
+    pub tool_name: Option<String>,
+    pub target_path: Option<String>,
+    pub decision: Decision,
+    pub rule_id: String,
+    pub reason: String,
+    pub remediation: Option<String>,
+    pub host: String,
+    pub repo_root: String,
+    pub payload_preview: Option<String>,
+}
+
+/// Append a hook event to the append-only JSONL log.
+pub fn append_hook_event(repo_root: &Path, event: &HookEvent) {
+    let events_dir = repo_root.join(".storage/harness");
+    let _ = fs::create_dir_all(&events_dir);
+    let events_path = events_dir.join("hook_events.jsonl");
+    if let Ok(line) = serde_json::to_string(event) {
+        let _ = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&events_path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()));
+    }
+}
 
 /// Interpreter/runner command heads that can execute arbitrary inline code and
 /// must never be allowed to touch a protected Bronze path via an inline script.

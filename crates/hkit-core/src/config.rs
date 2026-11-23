@@ -133,6 +133,37 @@ pub struct RoutingOverrides {
     pub prefer_providers: Vec<String>,
     #[serde(default)]
     pub pool_models: PoolModelOverrides,
+    /// Ordered fallback chain per pool; earlier entries are tried first
+    /// (e.g. `cent-ai/qwen3:8b-flash-free` before `ollama/qwen3.8:27b`).
+    #[serde(default)]
+    pub fallback_chain: Vec<PoolFallbackChain>,
+}
+
+/// A pool-specific ordered provider/model chain used when the primary
+/// selection is unavailable or quota-exhausted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolFallbackChain {
+    pub pool: String,
+    /// Ordered model slugs (provider-prefixed) or bare provider names.
+    pub providers: Vec<String>,
+}
+
+impl RoutingOverrides {
+    /// Return the configured fallback chain for `pool`, matched case-insensitively
+    /// against snake_case pool names (e.g. `bulk_coder`, `bulk-coder`).
+    pub fn fallback_for_pool(&self, pool: ModelPool) -> Option<&PoolFallbackChain> {
+        let wanted = match pool {
+            ModelPool::FrontierReasoner => "frontier_reasoner",
+            ModelPool::ArchReviewer => "arch_reviewer",
+            ModelPool::BulkCoder => "bulk_coder",
+            ModelPool::FastScout => "fast_scout",
+            ModelPool::VisionJudge => "vision_judge",
+        };
+        self.fallback_chain
+            .iter()
+            .find(|c| c.pool.trim().to_ascii_lowercase().replace('-', "_") == wanted)
+    }
 }
 
 /// Thin per-project portability contract matching `schemas/harness_config.schema.json`.
@@ -248,6 +279,14 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
             .is_some_and(|slug| slug.trim().is_empty())
         {
             return invalid_cfg("routing_overrides.pool_models values must be non-empty".into());
+        }
+    }
+    for chain in &routing.fallback_chain {
+        if chain.pool.trim().is_empty() || chain.providers.iter().any(|p| p.trim().is_empty()) {
+            return invalid_cfg(
+                "routing_overrides.fallback_chain entries must have a pool and non-empty providers"
+                    .into(),
+            );
         }
     }
     HookDecision::allow(
@@ -406,6 +445,49 @@ fn parse_yaml_seq(
                 }
                 _ => Value::Null,
             }
+        } else if split_key_value(trimmed, *line_no).is_ok() {
+            // Sequence item that is itself a mapping: its first `key: value`
+            // pair is on this line and any remaining pairs are indented deeper.
+            let mut item_map = Map::new();
+            let (key, rest) = split_key_value(trimmed, *line_no)?;
+            match rest {
+                Some(raw_val) => {
+                    item_map.insert(key, parse_inline_value(raw_val, *line_no)?);
+                }
+                None => {
+                    let nested = match lines.get(*pos) {
+                        Some((_, next_indent, _)) if *next_indent > base_indent => {
+                            parse_yaml_block(lines, pos, *next_indent)?
+                        }
+                        _ => Value::Null,
+                    };
+                    item_map.insert(key, nested);
+                }
+            }
+            while let Some((entry_line, entry_indent, entry_text)) = lines.get(*pos) {
+                if *entry_indent <= base_indent || entry_text == "-" || entry_text.starts_with("- ")
+                {
+                    break;
+                }
+                let (entry_key, entry_rest) = split_key_value(entry_text, *entry_line)?;
+                if item_map.contains_key(&entry_key) {
+                    return Err(format!(
+                        "duplicate YAML key '{entry_key}' at line {entry_line}"
+                    ));
+                }
+                *pos += 1;
+                let entry_val = match entry_rest {
+                    Some(raw_val) => parse_inline_value(raw_val, *entry_line)?,
+                    None => match lines.get(*pos) {
+                        Some((_, nested_indent, _)) if *nested_indent > *entry_indent => {
+                            parse_yaml_block(lines, pos, *nested_indent)?
+                        }
+                        _ => Value::Null,
+                    },
+                };
+                item_map.insert(entry_key, entry_val);
+            }
+            Value::Object(item_map)
         } else {
             parse_inline_value(trimmed, *line_no)?
         };
@@ -527,6 +609,7 @@ fn parse_scalar_string(raw: &str, line_no: usize) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::Decision;
 
@@ -564,6 +647,11 @@ routing_overrides:
   prefer_providers: [antigravity, cent-ai]
   pool_models:
     vision_judge: antigravity/gemini-4-neon
+  fallback_chain:
+    - pool: bulk_coder
+      providers: [cent-ai/qwen3:8b-flash-free, deepseek/deepseek-chat, ollama/qwen3.8:27b]
+    - pool: fast_scout
+      providers: [cent-ai/qwen3:8b-flash-free, ollama/qwen3.8:27b]
 "#;
         let ok = parse_harness_config(rich);
         assert!(ok.is_ok(), "rich YAML must parse: {ok:?}");
@@ -576,11 +664,37 @@ routing_overrides:
                     .for_pool(ModelPool::VisionJudge),
                 Some("antigravity/gemini-4-neon")
             );
+            let chain = cfg
+                .routing_overrides
+                .fallback_for_pool(ModelPool::BulkCoder);
+            assert!(chain.is_some(), "bulk fallback chain present");
+            assert_eq!(chain.map(|c| c.providers.len()), Some(3));
+            assert_eq!(
+                chain.and_then(|c| c.providers.first().map(String::as_str)),
+                Some("cent-ai/qwen3:8b-flash-free")
+            );
+            assert!(cfg
+                .routing_overrides
+                .fallback_for_pool(ModelPool::FastScout)
+                .is_some());
+            assert!(cfg
+                .routing_overrides
+                .fallback_for_pool(ModelPool::FrontierReasoner)
+                .is_none());
             assert_eq!(
                 cfg.verify_commands.for_stack("python").map(<[String]>::len),
                 Some(2)
             );
         }
+        let bad_chain = r#"
+version: 1
+project_name: bad-chain
+routing_overrides:
+  fallback_chain:
+    - pool: bulk_coder
+      providers: [""]
+"#;
+        assert!(parse_harness_config(bad_chain).is_err());
     }
 
     #[test]
@@ -616,5 +730,50 @@ routing_overrides:
             (dec.decision, dec.exit_code, dec.rule_id.as_str()),
             (Decision::Deny, 2, "HG-CONFIG-INVALID")
         );
+    }
+    #[test]
+    fn ws6_fallback_chain_parses_and_resolves() {
+        let raw = r#"
+version: 1
+project_name: ws6
+routing_overrides:
+  pool_models:
+    bulk_coder: cent-ai/qwen3:8b-flash-free
+  fallback_chain:
+    - pool: bulk_coder
+      providers:
+        - cent-ai/qwen3:8b-flash-free
+        - cent-ai/qwen3:14b-free
+        - deepseek/deepseek-chat
+        - ollama/qwen3.8:27b
+    - pool: fast_scout
+      providers:
+        - cent-ai/qwen3:8b-flash-free
+        - ollama/qwen3.8:27b
+"#;
+        let cfg = parse_harness_config(raw).expect("valid ws6 config");
+        let chain = cfg
+            .routing_overrides
+            .fallback_for_pool(ModelPool::BulkCoder)
+            .expect("bulk chain");
+        assert_eq!(
+            chain.providers,
+            vec![
+                "cent-ai/qwen3:8b-flash-free".to_string(),
+                "cent-ai/qwen3:14b-free".to_string(),
+                "deepseek/deepseek-chat".to_string(),
+                "ollama/qwen3.8:27b".to_string(),
+            ]
+        );
+        // Dash-case pool names resolve too.
+        assert!(cfg
+            .routing_overrides
+            .fallback_for_pool(ModelPool::FastScout)
+            .is_some());
+        // Unknown pool has no chain.
+        assert!(cfg
+            .routing_overrides
+            .fallback_for_pool(ModelPool::VisionJudge)
+            .is_none());
     }
 }

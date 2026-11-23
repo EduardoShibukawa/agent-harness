@@ -1,5 +1,6 @@
 //! Sans-IO live quota parsing, bucket resolution, family exclusion, and vision-pool routing.
 
+use crate::providers::QuotaCheck;
 use crate::route::{compare_models_for_pool, slugs_match};
 use crate::{DiscoveredModel, ModelPool, RouteError};
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,10 @@ pub struct RouteOptions {
     pub free_only: bool,
     #[serde(default)]
     pub runtime_filter: Option<String>,
+    /// Live quota checks for cloud free providers (Cent AI, DeepSeek); a model
+    /// whose provider is listed and unavailable is excluded from selection.
+    #[serde(default)]
+    pub cloud_quota_checks: Vec<QuotaCheck>,
 }
 
 fn default_threshold() -> u8 {
@@ -63,6 +68,7 @@ impl Default for RouteOptions {
             preferred_slug: None,
             free_only: false,
             runtime_filter: None,
+            cloud_quota_checks: Vec::new(),
         }
     }
 }
@@ -449,6 +455,19 @@ pub fn select_model_route_with_quotas(
         }
     }
 
+    // Cloud free providers (Cent AI etc.) may carry their own quota checks; a
+    // discovered free model whose provider is exhausted must not be selected.
+    if !opts.cloud_quota_checks.is_empty() {
+        let before = candidates.len();
+        candidates.retain(|(m, _, _)| {
+            opts.cloud_quota_checks
+                .iter()
+                .find(|q| q.provider.eq_ignore_ascii_case(&m.provider))
+                .is_none_or(|q| q.available)
+        });
+        excluded_by_quota += before - candidates.len();
+    }
+
     if candidates.is_empty() {
         return Err(RouteError::NoHealthyModel { pool });
     }
@@ -608,6 +627,45 @@ mod tests {
             assert!(run(ModelPool::FrontierReasoner, &models, Some(&snap), &strict).is_err());
         }
     }
+    #[test]
+    fn test_cloud_quota_checks_block_exhausted_provider() {
+        let models = vec![
+            dm("cent-ai", "cent-ai/qwen3:8b-flash-free", 0, "centai"),
+            dm("deepseek", "deepseek/deepseek-chat", 1, "omp"),
+        ];
+        let quota = vec![crate::QuotaCheck {
+            provider: "cent-ai".into(),
+            available: false,
+            remaining_requests: Some(0),
+            remaining_tokens: None,
+            reset_at_epoch_secs: None,
+        }];
+        let o = opts(|o| {
+            o.cloud_quota_checks = quota;
+        });
+        let blocked = run(ModelPool::BulkCoder, &models, None, &o);
+        assert_eq!(
+            blocked.as_ref().map(|d| d.primary.clone()),
+            Ok("deepseek/deepseek-chat".to_string())
+        );
+        assert!(blocked.as_ref().map(|d| d.excluded_by_quota).unwrap_or(0) >= 1);
+        // With quota restored, the free cloud model wins again.
+        let o_ok = opts(|o| {
+            o.cloud_quota_checks = vec![crate::QuotaCheck {
+                provider: "cent-ai".into(),
+                available: true,
+                remaining_requests: Some(10),
+                remaining_tokens: None,
+                reset_at_epoch_secs: None,
+            }];
+        });
+        let ok = run(ModelPool::BulkCoder, &models, None, &o_ok);
+        assert_eq!(
+            ok.map(|d| d.primary),
+            Ok("cent-ai/qwen3:8b-flash-free".into())
+        );
+    }
+
     #[test]
     fn test_free_only_runtime_filter_and_preferred_slug() {
         let models = vec![

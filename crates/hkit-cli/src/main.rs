@@ -9,7 +9,9 @@ mod intel;
 mod layers;
 mod lsp;
 mod mutation;
+mod ptop;
 mod route;
+mod run;
 mod skills;
 mod tia;
 mod util;
@@ -102,6 +104,10 @@ enum Commands {
         #[arg(long)]
         free_only: bool,
         #[arg(long)]
+        cloud_free: bool,
+        #[arg(long = "cloud-free-only")]
+        cloud_free_only: bool,
+        #[arg(long)]
         runtime: Option<String>,
     },
     Attach {
@@ -139,6 +145,43 @@ enum Commands {
     Lsp {
         #[command(subcommand)]
         action: LspAction,
+    },
+    Run {
+        #[command(subcommand)]
+        action: RunAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RunAction {
+    Start {
+        #[arg(long)]
+        spec: Option<String>,
+        #[arg(long, value_enum)]
+        agent: RunAgent,
+        #[arg(long)]
+        worktree: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long, default_value_t = 0)]
+        budget_cents: i64,
+        /// Run directory; defaults to `.storage/harness/runs/<generated run_id>`.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value = "")]
+        dispatch_id: String,
+    },
+    End {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long, default_value = ".storage/harness/runs")]
+        runs_root: PathBuf,
+        /// Repository whose `.storage/receipts/latest.json` gates the verdict.
+        #[arg(long)]
+        receipt_repo: Option<String>,
+        /// RSS cap (GB) for the single-slot GPU policy on the verdict.
+        #[arg(long, default_value_t = 26.0)]
+        single_slot_max_gb: f64,
     },
 }
 
@@ -212,6 +255,8 @@ pub(crate) enum HookPhase {
         validate_struct: Option<PathBuf>,
     },
 }
+
+pub(crate) use run::RunAgent;
 
 #[derive(Clone, Copy, ValueEnum)]
 #[value(rename_all = "snake_case")]
@@ -303,6 +348,8 @@ fn main() -> ExitCode {
             repo,
             laya_escalate,
             free_only,
+            cloud_free,
+            cloud_free_only,
             runtime,
         } => route::run_route(route::RouteCliArgs {
             pool: pool.into(),
@@ -315,6 +362,8 @@ fn main() -> ExitCode {
             laya_escalate,
             free_only,
             runtime_filter: runtime.as_deref(),
+            cloud_free,
+            cloud_free_only,
         }),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),
@@ -342,6 +391,36 @@ fn main() -> ExitCode {
         Commands::UninstallUser => config::run_uninstall_user(None),
         Commands::Init { repo, force } => config::run_init(&repo, force),
         Commands::Lsp { action } => run_lsp(action),
+        Commands::Run { action } => match action {
+            RunAction::Start {
+                spec,
+                agent,
+                worktree,
+                model,
+                budget_cents,
+                output,
+                dispatch_id,
+            } => run::run_start(
+                spec.as_deref(),
+                agent,
+                &worktree,
+                &model,
+                budget_cents,
+                output.as_deref(),
+                &dispatch_id,
+            ),
+            RunAction::End {
+                run_id,
+                runs_root,
+                receipt_repo,
+                single_slot_max_gb,
+            } => run::run_end(
+                &run_id,
+                &runs_root,
+                receipt_repo.as_deref(),
+                single_slot_max_gb,
+            ),
+        },
     };
     ExitCode::from(code)
 }
