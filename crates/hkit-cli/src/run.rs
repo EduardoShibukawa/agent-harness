@@ -59,6 +59,19 @@ pub(crate) fn run_start(
     output: Option<&Path>,
     dispatch_id: &str,
 ) -> u8 {
+    // WS5: gate the single local GPU slot BEFORE starting any trace or writing
+    // any artifact, so a violation fails closed with zero cost/side effects.
+    // Cloud workers (centai/deepseek) bypass the local-slot gate.
+    let gate_reason = if crate::ptop::is_local_worker(agent) {
+        let (ok, reason) = crate::ptop::check_single_slot_with(None);
+        if !ok {
+            eprintln!("hkit run start: single-slot gate FAILED: {reason}");
+            return 3;
+        }
+        Some(reason)
+    } else {
+        None
+    };
     let (run_id, output) = match output {
         Some(path) => (
             path.file_name()
@@ -106,13 +119,7 @@ pub(crate) fn run_start(
         eprintln!("hkit run start: cannot create {}: {err}", output.display());
         return 1;
     }
-    // WS5: gate only the single local GPU slot; cloud workers keep going.
-    if crate::ptop::is_local_worker(agent) {
-        let (ok, reason) = crate::ptop::check_single_slot_with(None);
-        if !ok {
-            eprintln!("hkit run start: single-slot gate FAILED: {reason}");
-            return 3;
-        }
+    if let Some(reason) = gate_reason {
         meta["single_slot_gate"] = json!({"status": "PASS", "reason": reason});
     }
     // WS5: capture ptop in the background while the run executes. A missing
@@ -121,6 +128,7 @@ pub(crate) fn run_start(
     match crate::ptop::launch_capture(&capture_path) {
         Ok(pid) => {
             meta["ptop_capture_pid"] = json!(pid);
+            meta["ptop_capture_duration"] = json!(crate::ptop::capture_duration());
         }
         Err(err) => {
             meta["ptop_capture_error"] = json!(err);
@@ -231,6 +239,15 @@ pub(crate) fn run_end(
     // resource profile and append a correlated OTel span before aggregation.
     let capture_path = dir.join("resource_profile_raw.json");
     let raw_capture = crate::ptop::collect_capture(&dir).or_else(|| {
+        // The wrapper runs in the background; `run end` must wait for it so a
+        // short run still produces a complete profile rather than an empty file.
+        // Only wait when a capture was actually launched for this run.
+        if let Some(pid) = meta.get("ptop_capture_pid").and_then(Value::as_u64) {
+            let duration = meta
+                .get("ptop_capture_duration")
+                .and_then(Value::as_str);
+            crate::ptop::wait_for_capture(&capture_path, Some(pid as u32), duration);
+        }
         let raw = fs::read_to_string(&capture_path).ok()?;
         let value: Value = serde_json::from_str(&raw).ok()?;
         value.get("memory.rss_gb").and_then(Value::as_f64)?;

@@ -220,6 +220,40 @@ fn run_end_fails_closed_without_receipt() {
 }
 
 #[test]
+fn local_worker_gate_blocks_run_start_but_cloud_proceeds() {
+    let dir = temp_dir("gate");
+    // Two local model PIDs must fail a local (Qwen) worker before any cost.
+    std::env::set_var("HKIT_PTOP_PIDS", "111,222");
+    let local_output = dir.join("run_local");
+    let local_code = run_start(
+        Some("local gate test"),
+        RunAgent::Qwen,
+        "ws1",
+        "qwen3:8b",
+        0,
+        Some(&local_output),
+        "",
+    );
+    assert_eq!(local_code, 3, "local worker must fail single-slot gate");
+    assert!(!local_output.exists(), "no run dir on gate failure");
+
+    // The same host violation must NOT block a cloud (Centai) worker.
+    let cloud_output = dir.join("run_cloud");
+    let cloud_code = run_start(
+        Some("cloud gate test"),
+        RunAgent::Centai,
+        "ws1",
+        "cloud",
+        0,
+        Some(&cloud_output),
+        "",
+    );
+    std::env::remove_var("HKIT_PTOP_PIDS");
+    assert_eq!(cloud_code, 0, "cloud worker must bypass local gate");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn root_span_attrs_are_written_to_trace() {
     let dir = temp_dir("attrs");
     let output = dir.join("run_attrs");

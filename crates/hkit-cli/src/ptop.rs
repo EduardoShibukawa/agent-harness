@@ -70,9 +70,35 @@ fn wrapper_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("harness/ptop.py"))
 }
 
+/// Default capture window: five minutes, ptop's `--for` maximum. Tests and
+/// smoke runs can shorten it with `HKIT_PTOP_DURATION`.
+pub(crate) fn capture_duration() -> String {
+    std::env::var("HKIT_PTOP_DURATION").unwrap_or_else(|_| DEFAULT_DURATION.to_string())
+}
+
+/// Extra argv flags passed to the Python wrapper (e.g. `--no-ebpf`).
+fn wrapper_flags() -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if std::env::var("HKIT_PTOP_NO_EBPF").as_deref() == Ok("1") {
+        flags.push("--no-ebpf");
+    }
+    flags
+}
+
 /// Python interpreter used for the wrapper.
 fn python_bin() -> String {
     std::env::var("HKIT_PTOP_PYTHON").unwrap_or_else(|_| "python3".to_string())
+}
+
+/// Build the shared argv for the Python ptop wrapper (gate probes and capture).
+fn wrapper_command(pid: u32, duration: &str) -> Command {
+    let mut cmd = Command::new(python_bin());
+    cmd.arg(wrapper_path())
+        .arg(pid.to_string())
+        .arg(duration)
+        .args(wrapper_flags())
+        .env("PATH", enhanced_path());
+    cmd
 }
 
 /// Validate single-slot before a local worker starts.
@@ -97,12 +123,7 @@ pub(crate) fn check_single_slot_with(pids: Option<&[u32]>) -> (bool, String) {
             format!("RSS check skipped by HKIT_PTOP_SKIP_RSS (pid {pid})"),
         );
     }
-    let output = Command::new(python_bin())
-        .arg(wrapper_path())
-        .arg(pid.to_string())
-        .arg("10s")
-        .env("PATH", enhanced_path())
-        .output();
+    let output = wrapper_command(*pid, "10s").output();
     let Ok(output) = output else {
         return (false, "failed to spawn the ptop RSS probe".to_string());
     };
@@ -138,21 +159,59 @@ pub(crate) fn profile_number(raw: &str, key: &str) -> Option<f64> {
 /// Spawn a background capture, redirecting the wrapper's JSON to `out`.
 /// Returns the child PID so `meta.json` can evidence the launch.
 pub(crate) fn launch_capture(out: &Path) -> Result<u32, String> {
-    let Some(pid) = find_ollama_pids().first().copied() else {
-        return Err("no ollama pid to capture".to_string());
-    };
+    let pid = *find_ollama_pids()
+        .first()
+        .ok_or("no ollama pid to capture")?;
     let file = File::create(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let mut cmd = Command::new(python_bin());
-    cmd.arg(wrapper_path())
-        .arg(pid.to_string())
-        .arg(DEFAULT_DURATION)
-        .stdout(Stdio::from(file))
-        .stderr(Stdio::null())
-        .env("PATH", enhanced_path());
+    let mut cmd = wrapper_command(pid, &capture_duration());
+    cmd.stdout(Stdio::from(file)).stderr(Stdio::null());
     let child = cmd
         .spawn()
         .map_err(|e| format!("spawn ptop wrapper: {e}"))?;
     Ok(child.id())
+}
+
+/// Wait for a background capture file to contain non-empty JSON, up to the
+/// configured capture duration. Stops early if the capture process exits.
+pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
+    let duration = duration.map(str::to_string).unwrap_or_else(capture_duration);
+    let secs = duration
+        .strip_suffix('s')
+        .and_then(|n| n.parse::<u64>().ok())
+        .unwrap_or(60);
+    let interval = std::time::Duration::from_millis(250);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < deadline {
+        if let Ok(raw) = std::fs::read_to_string(out) {
+            if !raw.trim().is_empty() {
+                return;
+            }
+        }
+        if let Some(pid) = capture_pid {
+            if !process_alive(pid) {
+                eprintln!("hkit ptop: capture pid {pid} exited without a profile");
+                return;
+            }
+        }
+        std::thread::sleep(interval);
+    }
+    eprintln!(
+        "hkit ptop: capture at {} not complete after {}s",
+        out.display(),
+        secs
+    );
+}
+
+/// `/bin/kill -0` is a portable liveness probe that needs no libc crate.
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("/bin/kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 /// Read the capture result left by the background process, if complete.
@@ -270,6 +329,39 @@ mod tests {
         let (ok, msg) = check_single_slot_with(Some(&[]));
         assert!(ok, "an idle host must pass the single-slot gate: {msg}");
         assert!(msg.contains("no local model"));
+    }
+
+    #[test]
+    fn capture_knobs_are_env_overridable() {
+        std::env::set_var("HKIT_PTOP_DURATION", "12s");
+        std::env::set_var("HKIT_PTOP_NO_EBPF", "1");
+        assert_eq!(capture_duration(), "12s");
+        assert_eq!(wrapper_flags(), vec!["--no-ebpf"]);
+        std::env::remove_var("HKIT_PTOP_DURATION");
+        std::env::remove_var("HKIT_PTOP_NO_EBPF");
+    }
+
+    #[test]
+    fn wait_for_capture_returns_after_file_is_written() {
+        let dir = std::env::temp_dir().join(format!("hkit-ptop-wait-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let out = dir.join("resource_profile_raw.json");
+        std::env::set_var("HKIT_PTOP_DURATION", "2s");
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            fs::write(&out, r#"{"memory.rss_gb": 1.0}"#).expect("write capture");
+        });
+        wait_for_capture(&dir.join("resource_profile_raw.json"), None, None);
+        std::env::remove_var("HKIT_PTOP_DURATION");
+        // Promotion mirrors `run_end`: copy the completed raw capture.
+        fs::copy(
+            dir.join("resource_profile_raw.json"),
+            dir.join("resource_profile.json"),
+        )
+        .expect("promote capture");
+        assert!(collect_capture(&dir).is_some());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
