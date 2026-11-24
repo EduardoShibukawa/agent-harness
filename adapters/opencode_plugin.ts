@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -16,6 +16,43 @@ function findHarnessRoot(start: string): string | null {
 }
 
 const HKIT_BIN = (process.env.HKIT_BIN || "hkit").trim();
+
+/**
+ * Trace auto-injection (run-wrap wiring): if the host (Orca) did not seed
+ * TRACEPARENT but did provide ORCA_AGENT_SESSION_ID, derive the run via
+ * `hkit run wrap -- true` and publish the trace context into this process env
+ * so the tracer below parents to the hkit root span and every subprocess
+ * opencode spawns (shell tool calls) inherits TRACEPARENT/HKIT_OTEL_JSONL.
+ * Best-effort: any failure leaves the env untouched and never blocks the session.
+ */
+function seedTraceEnv(): void {
+  const sessionId = (process.env.ORCA_AGENT_SESSION_ID || "").trim();
+  if (!sessionId || (process.env.TRACEPARENT || "").trim()) return;
+  let stdout: string;
+  try {
+    stdout = execFileSync(HKIT_BIN, ["run", "wrap", "--", "true"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 30_000,
+    });
+  } catch {
+    return;
+  }
+  const output = stdout.match(/(?:^|\s)output=(\S+)/)?.[1];
+  if (!output) return;
+  try {
+    const meta = JSON.parse(readFileSync(join(output, "meta.json"), "utf8")) as Record<string, string>;
+    if (!meta.traceparent || !meta.trace_id) return;
+    process.env.TRACEPARENT = meta.traceparent;
+    process.env.TRACESTATE = meta.tracestate || "";
+    process.env.HKIT_OTEL_JSONL = join(output, "trace.otlp.json");
+    process.env.ORCA_RUN_ID = meta.run_id || `wrap_${sessionId}`;
+    process.env.ORCA_AGENT = meta.agent || "opencode";
+    process.env.ORCA_WORKSPACE_ID = meta.worktree || ".";
+  } catch {
+    // Meta missing/unreadable: fail open, session runs unseeded.
+  }
+}
 
 function runHkit(args: string[], payload: unknown): { block: boolean; reason?: string } {
   try {
@@ -242,6 +279,11 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
   const root = findHarnessRoot(directory);
   let tracer: OpencodeTracer | null = null;
   if (root) {
+    try {
+      seedTraceEnv();
+    } catch {
+      // Seeding is best-effort; the tracer below still works unseeded.
+    }
     try {
       tracer = new OpencodeTracer();
     } catch {
