@@ -7,6 +7,7 @@
 //! trace. All knobs are env-overridable so the gate is testable without a
 //! real ollama process or a 5-minute capture.
 
+use crate::derive_span_id;
 use crate::run::RunAgent;
 use crate::util::enhanced_path;
 use serde_json::{json, Value};
@@ -425,7 +426,7 @@ pub(crate) fn append_resource_span(
     let span = json!({
         "name": "resource.profile",
         "traceId": trace_id,
-        "spanId": format!("{trace_id}{parent_span_id}"),
+        "spanId": derive_span_id(parent_span_id, "resource.profile"),
         "parentSpanId": parent_span_id,
         "flags": 1,
         "startTimeUnixNano": now.to_string(),
@@ -549,6 +550,10 @@ mod tests {
         assert_eq!(spans[0]["name"], "resource.profile");
         assert_eq!(spans[0]["traceId"], "4bf92f3577b34da6a3ce929d0e0e4736");
         assert_eq!(spans[0]["parentSpanId"], "00f067aa0ba902b7");
+        let span_id = spans[0]["spanId"].as_str().unwrap_or_default();
+        assert_eq!(span_id.len(), 16, "spanId must be 16 hex chars: {span_id}");
+        assert!(span_id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(span_id, "00f067aa0ba902b7");
         assert_eq!(hkit_core::otel::attr_i64(&spans[0], "memory.rss_gb"), 12);
         let _ = fs::remove_dir_all(&dir);
     }

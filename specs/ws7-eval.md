@@ -4,8 +4,12 @@
 > and `mise run ci-gate` (the repo has no root Makefile; `make test-evals` refers to
 > the *product's* ATR-003 gate and is unrelated). Verified: smoke run → `ci_gate: PASS`,
 > golden `simple_refactor` within 10% tolerance. `duckdb` is a root `pyproject.toml`
-> dependency (runtime group); use `uv run` from the repo root. Note: the smoke fixture
+> dependency (runtime group); use `uv run` from the repo root (the `duckdb is not
+> installed` hint was corrected from `make sync` to `uv sync`). Note: the smoke fixture
 > is synthetic (`harness/eval_fixtures.py`); real traces come from `hkit run`.
+> Audit fix: `anomalies.sql` now reads `hkit.decision` from `hook.pre`/`hook.post`
+> attributes (with legacy event-name compatibility), and `_decision` in the fixture
+> emits the canonical `hook.pre` shape.
 
 ## Objetivo
 - Script `harness/eval.py` lê `.storage/harness/runs/*/trace.otlp.json`

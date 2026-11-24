@@ -33,6 +33,7 @@ mod verify_span;
 
 use clap::Parser;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cli::*;
 pub(crate) use route::{file_line_hotspots, load_module_health_hotspots};
@@ -43,6 +44,23 @@ pub(crate) use util::{
     run_cmd_in, run_cmd_unwrapped_in, source_ext, word_match_ranges,
 };
 pub(crate) use verify::{collect_slop_metrics, load_active_packs};
+
+/// Unix time in nanoseconds, for OTLP `startTimeUnixNano` / `endTimeUnixNano`.
+pub(crate) fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Derive a valid 16-hex-character OTLP spanId from a parent span id and a
+/// stable discriminator. Concatenating a 32-hex traceId with a 16-hex parent
+/// span id produces an invalid 48-char spanId; this keeps it schema-valid
+/// while remaining deterministic for a given (parent, discriminator) pair.
+pub(crate) fn derive_span_id(parent_span_id: &str, discriminator: &str) -> String {
+    let digest = blake3::hash(format!("{parent_span_id}:{discriminator}").as_bytes());
+    digest.to_hex()[..16].to_string()
+}
 
 fn main() -> ExitCode {
     let cli = Cli::parse();

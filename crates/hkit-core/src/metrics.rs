@@ -80,7 +80,7 @@ impl RunMetrics {
                     event.get("name").and_then(Value::as_str),
                     Some("hook.pre") | Some("hook.post")
                 ) {
-                    let decision = event
+                    let Some(decision) = event
                         .get("attributes")
                         .and_then(Value::as_array)
                         .and_then(|attrs| {
@@ -91,7 +91,9 @@ impl RunMetrics {
                         .and_then(|kv| kv.get("value"))
                         .and_then(|v| v.get("stringValue"))
                         .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    else {
+                        continue;
+                    };
                     if decision == "deny" {
                         metrics.hook_denies += 1;
                     } else {
@@ -327,8 +329,10 @@ mod tests {
     fn metrics_count_hook_events_and_status() {
         let deny = json!([{"name": "hook.pre", "attributes": [
             {"key": "hkit.decision", "value": {"stringValue": "deny"}}]}]);
-        let allow = json!([{"name": "hook.post", "attributes": [
-            {"key": "hkit.decision", "value": {"stringValue": "allow"}}]}]);
+        let allow = json!([
+            {"name": "hook.pre", "attributes": [{"key": "hkit.decision", "value": {"stringValue": "allow"}}]},
+            {"name": "hook.post", "attributes": [{"key": "hkit.circuit_breaker", "value": {"stringValue": "reset"}}]}
+        ]);
         let spans = vec![
             json!({"name": "tool.call", "events": deny, "startTimeUnixNano": "1", "endTimeUnixNano": "2", "status": {"code": 1}}),
             json!({"name": "tool.call", "events": allow, "startTimeUnixNano": "1", "endTimeUnixNano": "2", "status": {"code": 1}}),

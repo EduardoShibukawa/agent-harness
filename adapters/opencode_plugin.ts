@@ -254,6 +254,18 @@ export class OpencodeTracer {
     span.endTimeUnixNano = nowNanos();
   }
 
+  /**
+   * Stamp the end time of an active `llm.call` span when a step ends without a
+   * usable token payload. This captures real step latency without overwriting
+   * token counts already recorded via `message.updated`.
+   */
+  finishLlmSpan(messageId: string): void {
+    const spanId = this.llmSpans.get(messageId);
+    if (!spanId) return;
+    const span = this.find(spanId);
+    if (span) span.endTimeUnixNano = nowNanos();
+  }
+
   /** End the root span and export every span of this run, once. */
   finish(): void {
     if (this.agentEnded) return;
@@ -298,7 +310,7 @@ export class OpencodeTracer {
           value: { stringValue: String(value) },
         })),
       })),
-      status: { code: 0 },
+      status: { code: s.attributes["hkit.error"] ? 2 : 1 },
     }));
     const resourceAttrs = Object.entries(this.runAttributes(process.env)).map(([key, value]) => ({
       key,
@@ -527,9 +539,14 @@ async function handleV2Event(
   if (type === "session.step.ended" || type === "session.step.failed") {
     const id = String(data.assistantMessageID || "");
     const tokens = asRecord(data.tokens);
-    if (tracer && id && tokens && typeof tokens.input === "number" && typeof tokens.output === "number") {
+    if (!tracer || !id) return;
+    if (tokens && typeof tokens.input === "number" && typeof tokens.output === "number") {
       const model = stepModels.get(id) ?? extractModelId(data.model);
       tracer.llmUsage(id, model, tokens.input, tokens.output);
+    } else {
+      // Tokens absent / non-numeric: still close the span so latency is real,
+      // but never overwrite a token count recorded via `message.updated`.
+      tracer.finishLlmSpan(id);
     }
     return;
   }

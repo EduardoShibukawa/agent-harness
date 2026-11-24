@@ -217,9 +217,11 @@ describe("hkit OpenCode plugin", () => {
       const root = spans.find((s: { name: string }) => s.name === "agent.task");
       expect(attr(root, "orca.agent")).toBe("centai");
       expect(attr(root, "gen_ai.system")).toBe("centai"); // gen_ai.system follows the agent identity
+      expect((root as { status?: { code?: number } }).status?.code).toBe(1);
       const tool = spans.find((s: { name: string }) => s.name === "tool.call");
       expect(attr(tool, "hkit.error")).toBe("boom"); // metrics.rs reads hkit.error for tool_calls_failed
       expect(attr(tool, "tool.error")).toBe("boom");
+      expect((tool as { status?: { code?: number } }).status?.code).toBe(2);
     } finally {
       process.env.ORCA_AGENT = "opencode";
     }
@@ -306,6 +308,57 @@ describe("hkit OpenCode plugin", () => {
       writeFileSync(fakeHkit, prevFake);
       chmodSync(fakeHkit, 0o755);
     }
+  });
+
+  it("OpenCode v2 step.ended without numeric tokens stamps end time but preserves token counts", async () => {
+    const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+    let streamDoneResolve: (() => void) | null = null;
+    const streamDone = new Promise<void>((resolve) => {
+      streamDoneResolve = resolve;
+    });
+    const dispose = await mod.default.setup({
+      directory: REPO_ROOT,
+      event: {
+        subscribe: async function* () {
+          yield {
+            type: "session.step.started",
+            data: { assistantMessageID: "msg_no_tokens", model: { modelID: "hy4-flash-free" } },
+          };
+          // Tokens arrive via message.updated (the canonical path).
+          yield {
+            type: "message.updated",
+            data: {
+              info: {
+                role: "assistant",
+                id: "msg_no_tokens",
+                modelID: "hy4-flash-free",
+                tokens: { input: 10, output: 20 },
+              },
+            },
+          };
+          // Step ends with a non-numeric/absent token payload. The end time must
+          // still be refreshed, without clobbering the 10/20 counts above.
+          yield { type: "session.step.ended", data: { assistantMessageID: "msg_no_tokens" } };
+          yield { type: "session.execution.succeeded", data: { sessionID: "sess_no_tokens" } };
+          streamDoneResolve?.();
+        },
+      },
+    });
+    await streamDone;
+    await dispose();
+
+    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+    const payload = JSON.parse(lines[lines.length - 1]);
+    const spans = payload.resourceSpans[0].scopeSpans[0].spans;
+    const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
+    expect(llm.length).toBe(1);
+    const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
+      s.attributes.find((a) => a.key === key)?.value;
+    // Token counts from message.updated were not overwritten to 0/0.
+    expect(attr(llm[0], "gen_ai.usage.input_tokens").intValue).toBe("10");
+    expect(attr(llm[0], "gen_ai.usage.output_tokens").intValue).toBe("20");
+    // End time was stamped (non-empty and not earlier than start).
+    expect(BigInt(llm[0].endTimeUnixNano) >= BigInt(llm[0].startTimeUnixNano)).toBe(true);
   });
 
   it("OpenCode v2 setup(ctx) ignores TUI contexts safely", async () => {

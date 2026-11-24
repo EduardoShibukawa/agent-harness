@@ -4,6 +4,11 @@
 > Dream Loop (dreamer → lucid → architect) that produces the verdicts and
 > metrics this Python loop evaluates. See also
 > [`dream-loop-observability.md`](dream-loop-observability.md) for the metrics/traces.
+>
+> **Status (2026-11 audit):** Cent AI bulk/dreamer/architect/fast_scout overrides now
+> use `cent-ai/hy4-flash-free` (catalog default); `hkit run` records root
+> `agent.task` start/end times and recovers the model from `llm.call` spans when
+> `meta["model"]` is missing/unknown.
 
 ## Objetivo
 Implementar um loop de self-improvement contínuo que usa o pipeline de observabilidade (OTel traces → eval pipeline → golden traces) para otimizar automaticamente prompts, estratégias e configurações dos agents.
@@ -20,7 +25,7 @@ Implementar um loop de self-improvement contínuo que usa o pipeline de observab
 | Adapters OTel | ✅ | opencode, Pi, dsh |
 | ptop + single-slot gate | ✅ | `crates/hkit-cli/src/ptop.rs` |
 | Route (Cent AI/DeepSeek) | ✅ | `crates/hkit-core/src/providers.rs` |
-| Eval Pipeline | ✅ | `harness/eval.py`, `make eval-pipeline`, `make ci-gate` |
+| Eval Pipeline | ✅ | `harness/eval.py`, `mise run eval-pipeline`, `mise run ci-gate` |
 | Golden traces | ✅ | `harness/golden/simple_refactor/` |
 
 ---

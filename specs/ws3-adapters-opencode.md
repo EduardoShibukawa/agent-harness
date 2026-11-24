@@ -9,7 +9,11 @@
 > `TRACEPARENT`/`TRACESTATE`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (default
 > `http://localhost:4318/v1/traces`), `HKIT_OTEL_JSONL` (file sink), `ORCA_AGENT`,
 > `ORCA_RUN_ID`, `ORCA_WORKSPACE_ID`, `HKIT_BIN` (hkit path override, used by tests).
-> Contract tests: `adapters/opencode_plugin.test.ts` (node --test, 3/3 pass).
+> Contract tests: `adapters/opencode_plugin.test.ts` (10/10 pass).
+> Audit fix: on `session.step.ended`/`session.step.failed`, even when token counts
+> are absent/non-numeric, the active `llm.call` span for the `assistantMessageID`
+> is stamped with `endTimeUnixNano` without overwriting token counts. Also emits
+> a valid 16-hex `spanId` on `resource.profile`/`hkit.verify` spans.
 > The sketch below is kept for reference; the `@opentelemetry/*` dependency plan was
 > not adopted.
 

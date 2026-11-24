@@ -15,7 +15,8 @@ const MODEL_APPLY = (0, agent_choice_cli_apply_1.agentChoiceCliApply)('centai', 
 exports.CENTAI_SESSION_OPTION_CATALOG = (0, agent_choice_cli_apply_1.defineSessionOptionCatalog)('centai', {
     supportsWorkerLaunchPreferences: true,
     models: [
-        { id: 'qwen3:8b-flash-free', label: 'Qwen 3.8 Flash Free', isDefault: true, options: [] },
+        { id: 'hy4-flash-free', label: 'HY4 Flash Free', isDefault: true, options: [] },
+        { id: 'qwen3:8b-flash-free', label: 'Qwen 3.8 Flash Free', options: [] },
         { id: 'qwen3:14b-free', label: 'Qwen 3.14B Free', options: [] },
         { id: 'qwen3:32b-free', label: 'Qwen 3.32B Free', options: [] }
     ],

@@ -4,11 +4,15 @@
 > Python eval-driven loop (diagnose → propose → A/B test → promote) that consumes
 > the telemetry this Rust-native Dream Loop emits. See also
 > [`dream-loop-observability.md`](dream-loop-observability.md) for the metrics/traces.
+>
+> **Status (2026-11 audit):** the Cent AI executor overrides (dreamer/architect,
+> plus bulk_coder/fast_scout in `harness.yaml`) now use `cent-ai/hy4-flash-free`;
+> the module line budget is `<= 750L`.
 
 ## Overview
 Implement the complete Dream Trilogy (dreamer → lucid → architect) self-improving agent loop as a native `hkit` feature, using only free models:
 - **Orchestrator**: Nemotron 3 Ultra free (OpenRouter) — plans and coordinates
-- **Executor (dreamer/architect)**: Cent AI qwen3:8b-flash-free (HYE4) — fast, cheap generation
+- **Executor (dreamer/architect)**: Cent AI hy4-flash-free — fast, cheap generation
 - **Evaluator (lucid)**: Gemini 1.5 Pro free (OpenRouter) — large context, good eval
 
 ## Architecture Components
@@ -42,10 +46,10 @@ Runs dreamer on all answer-key inputs → compares with expected → emits verdi
 ### New Files
 | File | Purpose | Lines |
 |------|---------|-------|
-| `crates/hkit-cli/src/bootstrap.rs` | Bootstrap command implementation | ≤650 |
-| `crates/hkit-cli/src/orchestrate_bot.rs` | Orchestrate bot loop runner | ≤650 |
-| `crates/hkit-cli/src/mine.rs` | Mine eval cases from Gold | ≤650 |
-| `crates/hkit-cli/src/verify_eval.rs` | Verify against answer key | ≤650 |
+| `crates/hkit-cli/src/bootstrap.rs` | Bootstrap command implementation | ≤750 |
+| `crates/hkit-cli/src/orchestrate_bot.rs` | Orchestrate bot loop runner | ≤750 |
+| `crates/hkit-cli/src/mine.rs` | Mine eval cases from Gold | ≤750 |
+| `crates/hkit-cli/src/verify_eval.rs` | Verify against answer key | ≤750 |
 | `schemas/bot_config.schema.json` | Validate bot.yaml | ≤100 |
 | `schemas/eval_dataset.schema.json` | Validate answer-key.md | ≤100 |
 
@@ -85,9 +89,9 @@ Runs dreamer on all answer-key inputs → compares with expected → emits verdi
 | Role | Pool | Model (Free) | Provider |
 |------|------|--------------|----------|
 | Orchestrator | `orchestrator` | `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter |
-| Dreamer | `dreamer` | `qwen3:8b-flash-free` | Cent AI |
+| Dreamer | `dreamer` | `hy4-flash-free` | Cent AI |
 | Lucid | `lucid` | `google/gemini-1.5-pro` | OpenRouter |
-| Architect | `architect` | `qwen3:8b-flash-free` | Cent AI |
+| Architect | `architect` | `hy4-flash-free` | Cent AI |
 
 ## Acceptance Criteria
 

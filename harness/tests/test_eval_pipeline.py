@@ -70,6 +70,33 @@ def test_metrics_match_manual_trace_count(tmp_path: Path) -> None:
     assert metrics.status == "PASS"
 
 
+def test_hook_decisions_counted_in_canonical_and_legacy_shapes(tmp_path: Path) -> None:
+    """`hkit.decision` is an event attribute on hook.pre (canonical), but older
+    traces used the event name itself. Both must fold into hook allows/denies."""
+    runs_dir = _runs_dir(tmp_path)
+    write_run(
+        runs_dir,
+        "run_canonical",
+        tool_calls=4,
+        deny_events=2,
+        allow_events=3,
+    )
+    write_run(
+        runs_dir,
+        "run_legacy",
+        tool_calls=4,
+        legacy_deny_events=2,
+        legacy_allow_events=3,
+    )
+    pipeline = _pipeline(runs_dir)
+    canonical = pipeline.extract_metrics("run_canonical")
+    legacy = pipeline.extract_metrics("run_legacy")
+    assert canonical is not None and legacy is not None
+    assert (canonical.hook_denies, canonical.hook_allows) == (2, 3)
+    assert (legacy.hook_denies, legacy.hook_allows) == (2, 3)
+    assert canonical.deny_rate == pytest.approx(legacy.deny_rate)
+
+
 def test_golden_comparison_detects_regression_over_10pct(tmp_path: Path) -> None:
     runs_dir = _runs_dir(tmp_path)
     write_run(

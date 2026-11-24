@@ -40,9 +40,20 @@ def _span(
 
 
 def _decision(name: str, value: str) -> dict[str, Any]:
+    """Emit the canonical hook event shape: a `hook.pre` span event carrying an
+    `hkit.decision` attribute (legacy consumers keyed off the event name)."""
+    return {
+        "name": "hook.pre",
+        "attributes": [_attr(name, value, as_string=True)],
+        "timeUnixNano": "1000000000",
+    }
+
+
+def _legacy_decision(value: str) -> dict[str, Any]:
+    """Legacy shape: event name is `hkit.decision`, first attribute is the value."""
     return {
         "name": "hkit.decision",
-        "attributes": [_attr(name, value, as_string=True)],
+        "attributes": [_attr("hkit.decision", value, as_string=True)],
         "timeUnixNano": "1000000000",
     }
 
@@ -58,6 +69,8 @@ def write_run(
     output_tokens: int = 1333,
     deny_events: int = 0,
     allow_events: int = 0,
+    legacy_deny_events: int = 0,
+    legacy_allow_events: int = 0,
     status: str = "PASS",
     cost_cents: int = 0,
     single_slot_valid: bool = True,
@@ -93,6 +106,8 @@ def write_run(
         if index == 0:
             events = [_decision("hkit.decision", "deny") for _ in range(deny_events)]
             events += [_decision("hkit.decision", "allow") for _ in range(allow_events)]
+            events += [_legacy_decision("deny") for _ in range(legacy_deny_events)]
+            events += [_legacy_decision("allow") for _ in range(legacy_allow_events)]
         status_code = "STATUS_CODE_ERROR" if index < failed_tools else "STATUS_CODE_OK"
         spans.append(_span("tool.call", index * 100, index * 100 + 50, status=status_code, events=events))
 

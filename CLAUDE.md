@@ -6,7 +6,7 @@
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
-- `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `intel`, `quota`, `route`, `verify`, `<= 650L` formatted)
+- `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `intel`, `quota`, `route`, `verify`, `<= 750L` formatted)
 - `crates/hkit-cli/` — Thin synchronous Rust CLI (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `bots`, `lsp`, `tia`, `skills`, `mutation`, `~/.local/bin/hkit`)
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
@@ -20,7 +20,7 @@
 1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`.
 2. **Zero secret/PII leakage:** Mandatory redaction in Silver/Gold/Quarantine and `HG-SECRET-ARGV`/`HG-LAYER-API-SECRET-LEAK` blocks.
 3. **Design Gate first:** Declare target, <= N files, Non-Goals, and deepest module plan in <= 10 lines before editing.
-4. **Subtraction-First:** Strictly 2 Rust crates (`<= 650L`/file formatted), Python modules `<= 750L`/file formatted, `CLAUDE.md <= 80` lines.
+4. **Subtraction-First:** Strictly 2 Rust crates (`<= 750L`/file formatted), Python modules `<= 750L`/file formatted, `CLAUDE.md <= 80` lines.
 5. **Fail-Closed Verification:** Invalid `harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
 6. **Bots are owner-governed:** `~/.orca/bots/*` is READ-ONLY; `hkit curate --bots` only reports drift vs `.storage/bots_baseline.json`, and only the owner runs `--approve-bots`.
 7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `harness.yaml`).

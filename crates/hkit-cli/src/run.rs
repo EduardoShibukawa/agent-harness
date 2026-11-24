@@ -602,6 +602,24 @@ pub(crate) fn build_verdict(
             json
         })
         .unwrap_or(Value::Null);
+    // Prefer the run's declared model; when absent, recover it from the first
+    // `llm.call` span's GenAI attribute (adapters emit this even when meta.json
+    // predates the --model flag). Empty / "unknown" values are not real models.
+    let model = meta
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && *m != "unknown")
+        .map(str::to_string)
+        .or_else(|| {
+            spans
+                .iter()
+                .find(|span| span.get("name").and_then(Value::as_str) == Some("llm.call"))
+                .and_then(|span| attr(span, "gen_ai.request.model"))
+                .map(str::trim)
+                .filter(|m| !m.is_empty() && *m != "unknown")
+                .map(str::to_string)
+        });
     let correlation_json = json!({
         "run_id": correlation.run_id,
         "trace_id": correlation.trace_id,
@@ -623,7 +641,7 @@ pub(crate) fn build_verdict(
         "trace_id": meta.get("trace_id").cloned().unwrap_or(Value::Null),
         "agent": meta.get("agent").cloned().unwrap_or(Value::Null),
         "worktree": meta.get("worktree").cloned().unwrap_or(Value::Null),
-        "model": meta.get("model").cloned().unwrap_or(Value::Null),
+        "model": model.map(Value::String).unwrap_or(Value::Null),
         "budget_cents": meta.get("budget_cents").cloned().unwrap_or(Value::Null),
         "started_at": meta.get("started_at").cloned().unwrap_or(Value::Null),
         "duration_ms": correlation.duration_ms,

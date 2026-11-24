@@ -494,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         _build_parser().print_help()
         return 1
     if duckdb is None:
-        print("harness/eval.py: duckdb is not installed (run `make sync`)", file=sys.stderr)
+        print("harness/eval.py: duckdb is not installed (run `uv sync`)", file=sys.stderr)
         return 2
 
     pipeline = EvalPipeline(runs_dir=args.runs_dir, golden_dir=args.golden_dir)

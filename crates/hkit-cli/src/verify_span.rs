@@ -3,7 +3,7 @@
 //! subtraction-first line budget.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::now_epoch_secs;
+use crate::{derive_span_id, now_epoch_secs};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -41,7 +41,7 @@ pub(crate) fn emit_verify_span(
     let span = json!({
         "name": "hkit.verify",
         "traceId": trace_id,
-        "spanId": format!("{trace_id}{parent_span_id}"),
+        "spanId": derive_span_id(parent_span_id, "hkit.verify"),
         "parentSpanId": parent_span_id,
         "flags": 1,
         "startTimeUnixNano": now.to_string(),
@@ -95,6 +95,10 @@ mod tests {
         let span = &spans[0];
         assert_eq!(span["name"], "hkit.verify");
         assert_eq!(span["traceId"], "0123456789abcdef0123456789abcdef");
+        let span_id = span["spanId"].as_str().unwrap_or_default();
+        assert_eq!(span_id.len(), 16, "spanId must be 16 hex chars: {span_id}");
+        assert!(span_id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(span_id, span["parentSpanId"].as_str().unwrap_or_default());
         assert_eq!(hkit_core::otel::attr(span, "hkit.verdict"), Some("PASS"));
         assert_eq!(hkit_core::otel::attr_i64(span, "hkit.tests_run"), 7);
         assert_eq!(hkit_core::otel::attr_i64(span, "hkit.tests_passed"), 6);

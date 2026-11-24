@@ -1,5 +1,11 @@
 # SPEC: Dream Loop Observability & Telemetry
 
+> **Status (2026-11 audit):** the Rust `hkit run` wrapper now records root
+> `agent.task` `startTimeUnixNano`/`endTimeUnixNano` around `cmd.status()` and
+> resolves the model from `--model`/`-m`/`ORCA_AGENT_MODEL`; `verify`/`ptop`
+> spans now carry a schema-valid 16-hex `spanId`. This makes the dream-loop
+> duration and model metrics below fully populated instead of best-effort.
+
 ## Overview
 Complete observability stack for the Dream Loop (dreamer → lucid → architect) self-improving agent system. Integrates with existing OTel Bronze → Silver → Gold Medallion pipeline.
 

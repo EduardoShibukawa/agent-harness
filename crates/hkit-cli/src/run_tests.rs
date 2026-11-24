@@ -88,6 +88,53 @@ fn verdict_counts_tool_llm_hooks_and_verify() {
 }
 
 #[test]
+fn verdict_recovers_model_from_llm_span_when_meta_missing_or_unknown() {
+    let llm = span(
+        "llm.call",
+        &[("gen_ai.request.model", s("cent-ai/hy4-flash-free"))],
+        json!([]),
+    );
+    let pass = receipt("PASS");
+    // Missing meta model -> fall back to llm.call attribute.
+    let verdict = build_verdict(
+        "run_test",
+        &json!({}),
+        std::slice::from_ref(&llm),
+        Some(&pass),
+        26.0,
+    );
+    assert_eq!(verdict["model"], "cent-ai/hy4-flash-free");
+    // "unknown" / empty are not real models -> also fall back.
+    for bogus in ["unknown", "", "  "] {
+        let verdict = build_verdict(
+            "run_test",
+            &json!({"model": bogus}),
+            std::slice::from_ref(&llm),
+            Some(&pass),
+            26.0,
+        );
+        assert_eq!(verdict["model"], "cent-ai/hy4-flash-free");
+    }
+    // Explicit valid meta model wins over the span.
+    let verdict = build_verdict(
+        "run_test",
+        &json!({"model": "explicit/model"}),
+        &[llm],
+        Some(&pass),
+        26.0,
+    );
+    assert_eq!(verdict["model"], "explicit/model");
+    // Unknown span model is ignored (no false model reported).
+    let unknown_llm = span(
+        "llm.call",
+        &[("gen_ai.request.model", s("unknown"))],
+        json!([]),
+    );
+    let verdict = build_verdict("run_test", &json!({}), &[unknown_llm], Some(&pass), 26.0);
+    assert!(verdict["model"].is_null());
+}
+
+#[test]
 fn verdict_fails_on_verify_fail_and_counts_hook_events() {
     let spans = vec![span(
         "hkit.verify",

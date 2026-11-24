@@ -1,5 +1,8 @@
--- Hook decisions recorded as span events. The event name is a bounded internal
--- constant (never user input). One row per (run_id, decision, count).
+-- Hook decisions recorded as span events. Canonical shape: a `hook.pre` /
+-- `hook.post` event whose `hkit.decision` attribute holds the decision. Legacy
+-- shape: an event named `hkit.decision` whose first attribute holds it. Both
+-- event names and attribute keys are bounded internal constants (never user
+-- input). One row per (run_id, decision, count).
 -- Python folds every non-'deny' decision into hook_allows, 'deny' into hook_denies.
 
 SELECT
@@ -11,7 +14,13 @@ FROM (
     FROM spans
     WHERE run_id = ?
 ) AS run_spans,
-     UNNEST(events) AS event_table(event_json)
-WHERE CAST(json_extract_string(event_json, '$.name') AS VARCHAR) = 'hkit.decision'
-  AND event_json IS NOT NULL
+      UNNEST(events) AS event_table(event_json)
+WHERE event_json IS NOT NULL
+  AND (
+    CAST(json_extract_string(event_json, '$.name') AS VARCHAR) = 'hkit.decision'
+    OR (
+        CAST(json_extract_string(event_json, '$.name') AS VARCHAR) IN ('hook.pre', 'hook.post')
+        AND CAST(json_extract_string(event_json, '$.attributes[0].key') AS VARCHAR) = 'hkit.decision'
+    )
+  )
 GROUP BY 1, 2
