@@ -96,6 +96,23 @@ export function parseTraceparent(raw: string | undefined): { traceId: string; sp
   return { traceId: parts[1].toLowerCase(), spanId: parts[2].toLowerCase(), flags: Number.isFinite(flags) ? flags : 1 };
 }
 
+/// Normalize `gen_ai.system` from the agent identity. Mirrors the Rust
+/// `gen_ai_system()` mapping (`run.rs`/`run_wrap.rs`) so plugin spans and the
+/// hkit root span agree; the agent itself comes from the run's `meta.json`
+/// (`seedTraceEnv`), never invented here.
+export function genAiSystem(agent: string): string {
+  switch (agent) {
+    case "centai":
+      return "centai";
+    case "qwen":
+      return "ollama";
+    case "dsh":
+      return "deepseek";
+    default:
+      return "openai";
+  }
+}
+
 function tracestateWithAgent(): string {
   const base = (process.env.TRACESTATE || "").trim();
   const parts = base.split(",").map((p) => p.trim()).filter(Boolean);
@@ -124,6 +141,8 @@ export class OpencodeTracer {
   private agentEnded = false;
   private readonly endpoint: string;
   private readonly jsonl: string | undefined;
+  /** One in-flight `llm.call` span per assistant message id. */
+  private readonly llmSpans = new Map<string, string>();
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
     const seed = parseTraceparent(env.TRACEPARENT);
@@ -137,8 +156,10 @@ export class OpencodeTracer {
   }
 
   private runAttributes(env: NodeJS.ProcessEnv): Record<string, AttrValue> {
+    const agent = (env.ORCA_AGENT || "opencode").trim();
     const attrs: Record<string, AttrValue> = {
-      "orca.agent": (env.ORCA_AGENT || "opencode").trim(),
+      "orca.agent": agent,
+      "gen_ai.system": genAiSystem(agent),
       "orca.run_id": (env.ORCA_RUN_ID || "").trim(),
       "orca.workspace_id": (env.ORCA_WORKSPACE_ID || "").trim(),
       "service.name": "agent.opencode",
@@ -190,9 +211,44 @@ export class OpencodeTracer {
       "hkit.phase": "post",
       "tool.error": isError ? String(error).slice(0, 200) : "",
     });
+    // `hkit.error` presence marks failure in metrics.rs — only set on error.
+    if (isError) span.attributes["hkit.error"] = String(error).slice(0, 200);
     span.events.push({
       name: "hook.post",
       attributes: { "hkit.circuit_breaker": isError ? "recorded" : "reset" },
+    });
+    span.endTimeUnixNano = nowNanos();
+  }
+
+  /**
+   * Record (or update) the `llm.call` span for one assistant message. The span
+   * is created on first sight of the message and its token counters are
+   * refreshed on every subsequent update; the end time tracks the last update.
+   * Only metadata is recorded — never prompt/completion content.
+   */
+  llmUsage(messageId: string, model: string, inputTokens: number, outputTokens: number): void {
+    let spanId = this.llmSpans.get(messageId);
+    if (!spanId) {
+      spanId = this.start(
+        "llm.call",
+        3, // OTLP SpanKind client
+        this.runRootSpanId,
+        {
+          "gen_ai.system": genAiSystem((process.env.ORCA_AGENT || "opencode").trim()),
+          "gen_ai.request.model": model,
+          "gen_ai.operation.name": "chat",
+          "gen_ai.usage.input_tokens": inputTokens,
+          "gen_ai.usage.output_tokens": outputTokens,
+        },
+      );
+      this.llmSpans.set(messageId, spanId);
+      return;
+    }
+    const span = this.find(spanId);
+    if (!span) return;
+    Object.assign(span.attributes, {
+      "gen_ai.usage.input_tokens": inputTokens,
+      "gen_ai.usage.output_tokens": outputTokens,
     });
     span.endTimeUnixNano = nowNanos();
   }
@@ -203,6 +259,12 @@ export class OpencodeTracer {
     this.agentEnded = true;
     const root = this.find(this.runRootSpanId);
     if (root) root.endTimeUnixNano = nowNanos();
+    // LLM spans never updated after creation would export zero-length; give
+    // them the session end as their end time so latency is meaningful.
+    for (const spanId of this.llmSpans.values()) {
+      const span = this.find(spanId);
+      if (span && span.endTimeUnixNano === span.startTimeUnixNano) span.endTimeUnixNano = nowNanos();
+    }
     this.export();
   }
 
@@ -291,6 +353,18 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
     }
   }
   const toolSpans = new Map<string, string>();
+  /**
+   * Extract usage from an assistant `message.updated` info payload. Returns
+   * null unless the shape matches — defensive against host schema drift.
+   */
+  const llmUsageFromEvent = (info: Record<string, unknown> | undefined) => {
+    if (!info || info.role !== "assistant") return null;
+    const tokens = info.tokens as { input?: unknown; output?: unknown } | undefined;
+    if (!tokens || typeof tokens.input !== "number" || typeof tokens.output !== "number") return null;
+    const id = String(info.id ?? "");
+    if (!id) return null;
+    return { id, model: String(info.modelID ?? "unknown"), input: tokens.input, output: tokens.output };
+  };
   const hook = (phase: string, payload: unknown): { block: boolean; reason?: string } => {
     if (!root) return { block: false };
     return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
@@ -331,6 +405,17 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
       // Same as before WS3a: the stop hook is advisory here; it must not throw
       // inside the host's session.idle handler.
       hook("stop", {});
+    },
+    event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown> } } }) => {
+      try {
+        if (event.type !== "message.updated" || !tracer) return;
+        const usage = llmUsageFromEvent(event.properties?.info);
+        // llmUsage() creates the span on first sight and refreshes the token
+        // counters on every subsequent update of the same message.
+        if (usage) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output);
+      } catch {
+        // Never let telemetry fail the event stream.
+      }
     },
   };
 };

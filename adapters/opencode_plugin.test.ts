@@ -73,6 +73,7 @@ test("tool lifecycle emits OTLP spans correlated to the hkit TRACEPARENT", async
     s.attributes.find((a) => a.key === key)?.value.stringValue;
   assert.equal(attr(tool, "code.function"), "bash");
   assert.equal(attr(tool, "hkit.phase"), "post");
+  assert.equal(attr(tool, "hkit.error"), undefined, "no hkit.error attr on success (metrics counts presence)");
   const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
   assert.equal(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue, "allow");
   const hookPost = tool.events.find((e: { name: string }) => e.name === "hook.post");
@@ -142,4 +143,69 @@ test("malformed TRACEPARENT does not break the plugin (fresh trace ids)", async 
   const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
   assert.match(spans[0].traceId, /^[0-9a-f]{32}$/);
   process.env.TRACEPARENT = TRACEPARENT;
+});
+
+test("assistant message.updated events emit llm.call spans with token attrs", async () => {
+  const factory = await loadPlugin();
+  const plugin = await factory({ directory: REPO_ROOT });
+  // First update creates the span; second refreshes the token counters.
+  await plugin.event({
+    event: {
+      type: "message.updated",
+      properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 100, output: 20 } } },
+    },
+  } as never);
+  await plugin.event({
+    event: {
+      type: "message.updated",
+      properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 150, output: 60 } } },
+    },
+  } as never);
+  // User messages and malformed payloads must not emit spans.
+  await plugin.event({
+    event: { type: "message.updated", properties: { info: { id: "msg_u", role: "user", tokens: { input: 5, output: 0 } } } },
+  } as never);
+  await plugin.event({ event: { type: "message.updated", properties: { info: { id: "msg_x", role: "assistant" } } } } as never);
+  await plugin["session.idle"]({} as never, undefined as never);
+  const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+  const payload = JSON.parse(lines[lines.length - 1]);
+  const spans = payload.resourceSpans[0].scopeSpans[0].spans;
+  const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
+  assert.equal(llm.length, 1, "one llm.call span per assistant message");
+  const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
+    s.attributes.find((a) => a.key === key)?.value;
+  const root = spans.find((s: { name: string }) => s.name === "agent.task");
+  assert.equal(llm[0].traceId, root.traceId, "parented into the run trace");
+  assert.equal(llm[0].parentSpanId, root.spanId);
+  assert.equal(attr(llm[0], "gen_ai.usage.input_tokens").intValue, "150", "tokens refreshed by the last update");
+  assert.equal(attr(llm[0], "gen_ai.usage.output_tokens").intValue, "60");
+  assert.equal(attr(llm[0], "gen_ai.request.model").stringValue, "glm-5.3");
+  assert.equal(attr(llm[0], "gen_ai.system").stringValue, "openai");
+  assert.equal(attr(llm[0], "gen_ai.operation.name").stringValue, "chat");
+  // No prompt/completion content in any attribute.
+  const raw = JSON.stringify(payload);
+  assert.ok(!raw.includes("msg_u") && !raw.includes("msg_x"));
+});
+
+test("agent.task span normalizes identity (orca.agent + gen_ai.system) and tool errors set hkit.error", async () => {
+  process.env.ORCA_AGENT = "centai";
+  try {
+    const factory = await loadPlugin();
+    const plugin = await factory({ directory: REPO_ROOT });
+    await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
+    await plugin["tool.execute.after"]({ tool: "bash", error: "boom" } as never, undefined as never);
+    await plugin["session.idle"]({} as never, undefined as never);
+    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+    const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
+    const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
+      s.attributes.find((a) => a.key === key)?.value.stringValue;
+    const root = spans.find((s: { name: string }) => s.name === "agent.task");
+    assert.equal(attr(root, "orca.agent"), "centai");
+    assert.equal(attr(root, "gen_ai.system"), "centai", "gen_ai.system follows the agent identity");
+    const tool = spans.find((s: { name: string }) => s.name === "tool.call");
+    assert.equal(attr(tool, "hkit.error"), "boom", "metrics.rs reads hkit.error for tool_calls_failed");
+    assert.equal(attr(tool, "tool.error"), "boom");
+  } finally {
+    process.env.ORCA_AGENT = "opencode";
+  }
 });
