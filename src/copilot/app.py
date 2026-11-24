@@ -39,7 +39,7 @@ from common.types import TenantScope, as_tenant_scope
 from src.config import Settings, settings
 from src.copilot.agent import CollectionsAgent
 from src.copilot.llm_client import RemoteLLMError
-from common.limits import (  # noqa: F401
+from common.limits import (
     CONVERSATION_ID_RE,
     HISTORY_MAX_LIMIT,
     MAX_BODY_BYTES,
@@ -84,6 +84,9 @@ from src.copilot.http import (
     REQUEST_ID_RE,
     SECURITY_HEADERS,
 )
+
+
+__all__ = ["HISTORY_MAX_LIMIT", "MAX_MESSAGE_CHARS", "SQLITE_MAX_INT"]
 
 
 def create_copilot_app(

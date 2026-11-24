@@ -12,7 +12,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from src.copilot.routing.concepts_lexicon import (  # noqa: F401
+from src.copilot.routing.concepts_lexicon import (
     APPROVE_PHRASES,
     HEDGE_PHRASES,
     HEDGE_WORDS,
@@ -23,6 +23,18 @@ from src.copilot.routing.concepts_lexicon import (  # noqa: F401
     TYPED_CONFIRMATION,
     WORD_CONCEPTS,
 )
+
+__all__ = [
+    "APPROVE_PHRASES",
+    "HEDGE_PHRASES",
+    "HEDGE_WORDS",
+    "PHRASE_CONCEPTS",
+    "POLICY_TOPIC_PRIORITY",
+    "REJECT_PHRASES",
+    "ROUTING_VOCAB",
+    "TYPED_CONFIRMATION",
+    "WORD_CONCEPTS",
+]
 
 # Word tokenizer: ASCII + accented Latin letters, keeping hyphenated words like "auto-pay" intact
 # at first pass and also splitting sub-tokens when needed.
