@@ -6,9 +6,8 @@ use crate::{
 };
 
 mod scoring;
+pub(crate) use scoring::slugs_match;
 pub use scoring::{classify_discovered_model, compare_models_for_pool};
-#[allow(unused_imports)]
-pub(crate) use scoring::{is_cloud_free, is_unverified_payg, slugs_match};
 
 /// Select primary and fallback models for a pool without hardcoded slugs.
 pub fn select_model_route(
@@ -357,7 +356,7 @@ mod tests {
         let mut opus = dm("antigravity", "antigravity/claude-opus", 5, 0);
         opus.supports_vision = true;
         let models = vec![payg, neon, opus];
-        assert!(is_unverified_payg(&models[0]));
+        assert!(scoring::is_unverified_payg(&models[0]));
         for pool in [ModelPool::FrontierReasoner, ModelPool::VisionJudge] {
             let sel = select_model_route(pool, &models, &[]);
             assert_eq!(sel.map(|s| s.primary), Ok("antigravity/claude-opus".into()));
@@ -518,7 +517,7 @@ mod tests {
         // Without a preferred slug, cloud free still outranks paid and local.
         let bulk = select_model_route(ModelPool::BulkCoder, &models, &[]).expect("bulk route");
         assert!(
-            crate::route::is_cloud_free(
+            scoring::is_cloud_free(
                 models
                     .iter()
                     .find(|m| m.slug == bulk.primary)
@@ -529,7 +528,7 @@ mod tests {
         );
         let scout = select_model_route(ModelPool::FastScout, &models, &[]).expect("scout route");
         assert!(
-            crate::route::is_cloud_free(
+            scoring::is_cloud_free(
                 models
                     .iter()
                     .find(|m| m.slug == scout.primary)
