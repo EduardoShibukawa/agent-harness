@@ -161,24 +161,36 @@ pub(crate) fn run_detach(repo_path: &Path) -> u8 {
     0
 }
 
-/// Diagnose repo portability readiness: validate `harness.yaml`, `packs/*.json`, adapters,
-/// `.storage/`, and Orca quota visibility without mutating repo files.
+#[cfg(test)]
 pub(crate) fn run_doctor(repo: &Path) -> u8 {
     run_doctor_with(repo, None)
 }
 
-/// Doctor variant that checks user-level adapters under `home_override` as well as repo-local
-/// paths. `None` home (no override and unset `HOME`) degrades user checks to `false` rather than
-/// failing the whole command.
+/// Doctor variant that checks user-level adapters under `home_override` (default `Normal` output).
+#[cfg(test)]
 pub(crate) fn run_doctor_with(repo: &Path, home_override: Option<&Path>) -> u8 {
+    run_doctor_with_mode(repo, home_override, hkit_core::OutputMode::Normal)
+}
+
+/// Doctor variant parameterized by `OutputMode`.
+pub(crate) fn run_doctor_with_mode(
+    repo: &Path,
+    home_override: Option<&Path>,
+    mode: hkit_core::OutputMode,
+) -> u8 {
     let repo_abs = canonical_repo(repo);
     if !repo_abs.exists() {
-        eprintln!("FAIL target repo does not exist: {}", repo_abs.display());
+        crate::output::emit_early_fail(
+            mode,
+            "doctor",
+            &format!("target repo does not exist: {}", repo_abs.display()),
+        );
         return 1;
     }
-    let (cfg_ok, cfg_report) = match load_harness_config(&repo_abs) {
+    let (cfg_ok, cfg_err, cfg_report) = match load_harness_config(&repo_abs) {
         Ok(Some(cfg)) => (
             true,
+            None,
             serde_json::json!({
                 "present": true,
                 "valid": true,
@@ -188,9 +200,14 @@ pub(crate) fn run_doctor_with(repo: &Path, home_override: Option<&Path>) -> u8 {
                 "stacks": cfg.stacks,
             }),
         ),
-        Ok(None) => (true, serde_json::json!({"present": false, "valid": true})),
+        Ok(None) => (
+            true,
+            None,
+            serde_json::json!({"present": false, "valid": true}),
+        ),
         Err(err) => (
             false,
+            Some(err.clone()),
             serde_json::json!({"present": true, "valid": false, "error": err}),
         ),
     };
@@ -222,9 +239,14 @@ pub(crate) fn run_doctor_with(repo: &Path, home_override: Option<&Path>) -> u8 {
         "orca_quotas": quota_probe,
         "decision": if overall_ok { Decision::Allow } else { Decision::Deny },
     });
-    if let Ok(json) = serde_json::to_string_pretty(&payload) {
-        println!("{json}");
-    }
+    crate::output::emit_doctor_result(
+        mode,
+        overall_ok,
+        &payload,
+        cfg_err.as_deref(),
+        packs_ok,
+        &pack_names,
+    );
     if overall_ok {
         0
     } else {

@@ -18,6 +18,7 @@ mod mine;
 mod mise;
 mod mutation;
 mod orchestrate_bot;
+mod output;
 
 mod agent_shim;
 mod ptop;
@@ -65,6 +66,7 @@ pub(crate) fn derive_span_id(parent_span_id: &str, discriminator: &str) -> Strin
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let mode = output::resolve_output_mode(cli.output, cli.compact);
     let code = match cli.command {
         Commands::Hook { phase } => hook::run_hook(phase),
         Commands::Verify {
@@ -81,7 +83,18 @@ fn main() -> ExitCode {
             if let Some(eval_path) = eval {
                 verify_eval::run_verify_eval(&eval_path, bot.as_deref().unwrap_or(""), &repo)
             } else {
-                run_verify(diff, ratchet, update_ratchet, tier3, layer, layers, &repo)
+                run_verify(
+                    verify::VerifyOptions {
+                        diff,
+                        ratchet,
+                        update_ratchet,
+                        layer,
+                        layers,
+                    },
+                    tier3,
+                    &repo,
+                    mode,
+                )
             }
         }
         Commands::Intel {
@@ -169,7 +182,7 @@ fn main() -> ExitCode {
         Commands::Orchestrate { repo, bot } => orchestrate_bot::run_orchestrate_bot(&bot, &repo),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),
-        Commands::Doctor { repo } => config::run_doctor(&repo),
+        Commands::Doctor { repo } => config::run_doctor_with_mode(&repo, None, mode),
         Commands::Curate {
             repo,
             escalate_check,
@@ -269,24 +282,12 @@ fn main() -> ExitCode {
 /// Run verification and, when opted in, the Tier-3 mutation gate. Kept out of
 /// `main()` so the top-level match stays within the slop-ratchet line budget.
 fn run_verify(
-    diff: bool,
-    ratchet: bool,
-    update_ratchet: bool,
+    options: verify::VerifyOptions,
     tier3: bool,
-    layer: LayerArg,
-    layers: layers::LayerInputs,
     repo: &std::path::Path,
+    mode: hkit_core::OutputMode,
 ) -> u8 {
-    let code = verify::run_verify_with(
-        verify::VerifyOptions {
-            diff,
-            ratchet,
-            update_ratchet,
-            layer,
-            layers,
-        },
-        repo,
-    );
+    let code = verify::run_verify_with_mode(options, repo, mode);
     if tier3 {
         code.max(mutation::run_tier3(repo))
     } else {

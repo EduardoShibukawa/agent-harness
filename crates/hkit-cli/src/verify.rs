@@ -9,8 +9,8 @@ use crate::{
 };
 use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
-    evaluate_slop_ratchet_with_budget, format_verify_output, is_stale_tree, validate_language_pack,
-    Decision, EvidenceReceipt, HookState, LanguagePack, SlopBudget, SlopMetrics,
+    evaluate_slop_ratchet_with_budget, is_stale_tree, validate_language_pack, Decision,
+    EvidenceReceipt, HookState, LanguagePack, OutputMode, SlopBudget, SlopMetrics,
     SLOP_METRICS_VERSION,
 };
 use std::collections::{HashMap, HashSet};
@@ -349,8 +349,14 @@ fn reset_hook_state_on_pass(repo: &Path) {
     }
 }
 
-/// Main verify entry point carrying the full CLI option set.
+/// Main verify entry point carrying the full CLI option set (default `Normal` output).
+#[cfg(test)]
 pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
+    run_verify_with_mode(options, repo, OutputMode::Normal)
+}
+
+/// Verify entry point parameterized by `OutputMode`.
+pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: OutputMode) -> u8 {
     let VerifyOptions {
         diff: diff_only,
         ratchet,
@@ -362,17 +368,15 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
         Ok(cfg) => cfg,
         Err(err) => {
-            eprintln!("FAIL [HG-CONFIG-INVALID] {err}");
+            crate::output::emit_early_fail(mode, "HG-CONFIG-INVALID", &err);
             return 1;
         }
     };
     let packs = match load_active_packs(&repo_abs) {
         Ok(p) => p,
         Err(invalid) => {
-            eprintln!(
-                "FAIL [HG-PACK-INVALID] invalid packs: {}",
-                invalid.join(", ")
-            );
+            let msg = format!("invalid packs: {}", invalid.join(", "));
+            crate::output::emit_early_fail(mode, "HG-PACK-INVALID", &msg);
             return 1;
         }
     };
@@ -381,13 +385,15 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
         .and_then(|c| c.stacks.clone())
         .unwrap_or_else(|| detect_repo_stacks(&repo_abs));
     if stacks.is_empty() {
-        eprintln!("FAIL [no-stack] no manifest in {}", repo_abs.display());
+        let msg = format!("no manifest in {}", repo_abs.display());
+        crate::output::emit_early_fail(mode, "no-stack", &msg);
         return 1;
     }
     if diff_only {
         stacks = filter_stacks_for_diff(&repo_abs, &stacks);
         if stacks.is_empty() {
-            eprintln!("FAIL [no-stack] no stack changed in {}", repo_abs.display());
+            let msg = format!("no stack changed in {}", repo_abs.display());
+            crate::output::emit_early_fail(mode, "no-stack", &msg);
             return 1;
         }
     }
@@ -539,7 +545,7 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
         total_failed as i64,
         &receipt_hash,
     );
-    println!("{}", format_verify_output(passed, &logs, &receipt_hash));
+    crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
     if passed {
         reset_hook_state_on_pass(&repo_abs);
         0

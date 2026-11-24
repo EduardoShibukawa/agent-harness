@@ -421,7 +421,7 @@ fn extract_ts_symbol(trimmed: &str) -> Option<(&'static str, String)> {
     None
 }
 
-fn floor_utf8_prefix(s: &str, max_bytes: usize) -> &str {
+pub(crate) fn floor_utf8_prefix(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
         return s;
     }
@@ -432,7 +432,7 @@ fn floor_utf8_prefix(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-fn ceil_utf8_suffix(s: &str, max_bytes: usize) -> &str {
+pub(crate) fn ceil_utf8_suffix(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
         return s;
     }

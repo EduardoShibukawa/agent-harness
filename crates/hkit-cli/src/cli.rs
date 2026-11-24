@@ -12,8 +12,35 @@ use std::path::PathBuf;
     about = "Thin imperative shell for agent-harness"
 )]
 pub(crate) struct Cli {
+    #[arg(
+        long = "output",
+        global = true,
+        value_enum,
+        env = "HKIT_OUTPUT",
+        default_value_t = OutputModeArg::Normal
+    )]
+    pub(crate) output: OutputModeArg,
+    #[arg(short = 'q', long = "compact", global = true, env = "HKIT_COMPACT")]
+    pub(crate) compact: bool,
     #[command(subcommand)]
     pub(crate) command: Commands,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum OutputModeArg {
+    Normal,
+    Compact,
+    Json,
+}
+
+impl From<OutputModeArg> for hkit_core::OutputMode {
+    fn from(value: OutputModeArg) -> Self {
+        match value {
+            OutputModeArg::Normal => Self::Normal,
+            OutputModeArg::Compact => Self::Compact,
+            OutputModeArg::Json => Self::Json,
+        }
+    }
 }
 
 #[derive(Subcommand)]
