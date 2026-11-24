@@ -133,12 +133,18 @@ def evaluate_promotion(
     comparison["single_slot_baseline"] = baseline.get("single_slot_valid", True)
     comparison["single_slot_candidate"] = candidate.get("single_slot_valid", True)
 
-    # Check criteria
+    # Check criteria without demanding impossible deltas over already-optimal baselines.
     checks = []
     reasons = []
 
-    # 1. Success rate: must improve by at least min_success_rate_improvement_pct
-    if success_rate_delta * 100 >= criteria.min_success_rate_improvement_pct:
+    # 1. Success rate: improve by >= min_success_rate_improvement_pct when < 100%, never regress when already 100%
+    if baseline_success >= 1.0:
+        if candidate_success >= 1.0:
+            checks.append(True)
+        else:
+            checks.append(False)
+            reasons.append("success_rate regressed below 100% baseline")
+    elif success_rate_delta * 100 >= criteria.min_success_rate_improvement_pct:
         checks.append(True)
     else:
         checks.append(False)
@@ -146,28 +152,39 @@ def evaluate_promotion(
             f"success_rate delta {success_rate_delta * 100:.1f}% < required {criteria.min_success_rate_improvement_pct:.1f}%"
         )
 
-    # 2. Tokens: must not increase more than max_tokens_regression_pct (negative = must reduce)
-    if tokens_delta_pct <= criteria.max_tokens_regression_pct:
-        checks.append(True)
-    else:
+    # 2. Tokens & Deny rate: never regress; when target <= 0, require >=1 measurable improvement on a non-zero baseline metric
+    tokens_regression_cap = max(0.0, criteria.max_tokens_regression_pct)
+    deny_regression_cap = max(0.0, criteria.max_deny_rate_regression_pct)
+    if baseline_tokens > 0 and tokens_delta_pct > tokens_regression_cap:
         checks.append(False)
-        reasons.append(f"tokens delta {tokens_delta_pct:.1f}% > allowed {criteria.max_tokens_regression_pct:.1f}%")
-
-    # 3. Deny rate: must not increase more than max_deny_rate_regression_pct
-    if deny_rate_delta_pct <= criteria.max_deny_rate_regression_pct:
-        checks.append(True)
+        reasons.append(f"tokens delta {tokens_delta_pct:.1f}% > allowed {tokens_regression_cap:.1f}%")
+    elif candidate_deny > baseline_deny and deny_rate_delta_pct > deny_regression_cap:
+        checks.append(False)
+        reasons.append(f"deny_rate delta {deny_rate_delta_pct:.1f}% > allowed {deny_regression_cap:.1f}%")
     else:
+        checks.append(True)
+
+    improved_tokens = baseline_tokens > 0 and tokens_delta_pct <= criteria.max_tokens_regression_pct
+    improved_deny = baseline_deny > 0 and deny_rate_delta_pct <= criteria.max_deny_rate_regression_pct
+    improved_success = baseline_success < 1.0 and success_rate_delta * 100 >= criteria.min_success_rate_improvement_pct
+    needs_gain = (criteria.max_tokens_regression_pct < 0 and baseline_tokens > 0) or (
+        criteria.max_deny_rate_regression_pct < 0 and baseline_deny > 0
+    )
+    if needs_gain and not (improved_tokens or improved_deny or improved_success):
         checks.append(False)
         reasons.append(
-            f"deny_rate delta {deny_rate_delta_pct:.1f}% > allowed {criteria.max_deny_rate_regression_pct:.1f}%"
+            f"no target improvement met (tokens={tokens_delta_pct:.1f}% vs {criteria.max_tokens_regression_pct:.1f}%, "
+            f"deny_rate={deny_rate_delta_pct:.1f}% vs {criteria.max_deny_rate_regression_pct:.1f}%)"
         )
+    else:
+        checks.append(True)
 
     # 4. Latency: must not increase more than min_latency_improvement_pct
-    if latency_delta_pct <= criteria.min_latency_improvement_pct:
-        checks.append(True)
-    else:
+    if baseline_latency > 0 and latency_delta_pct > criteria.min_latency_improvement_pct:
         checks.append(False)
         reasons.append(f"latency delta {latency_delta_pct:.1f}% > allowed {criteria.min_latency_improvement_pct:.1f}%")
+    else:
+        checks.append(True)
 
     # 5. Cost: must not increase more than min_cost_improvement_pct
     if cost_delta_pct <= criteria.min_cost_improvement_pct:

@@ -179,20 +179,38 @@ def _trace_env_from_meta(
     }
 
 
-def _run_agent(
+def _extract_opencode_tokens(stdout: str) -> tuple[int, int, int]:
+    """Extract (llm_calls, input_tokens, output_tokens) from opencode JSONL stdout."""
+    calls = 0
+    in_tok = 0
+    out_tok = 0
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") != "step_finish":
+            continue
+        calls += 1
+        tokens = ev.get("part", {}).get("tokens", {})
+        if isinstance(tokens, dict):
+            in_tok += int(tokens.get("input", 0) or 0)
+            out_tok += int(tokens.get("output", 0) or 0)
+    return calls, in_tok, out_tok
+
+
+def _run_agent_with_stats(
     spec: str,
     model: str,
     worktree: str,
     agent: str,
     timeout_sec: int,
     trace_env: dict[str, str],
-) -> bool:
-    """Invoke the configured agent (opencode) on the task spec.
-
-    ``HKIT_OPENCODE_BIN`` selects the binary so tests can inject a fake. The
-    trace headers from ``meta.json`` are injected so the adapter appends its
-    spans to the root trace started by ``hkit run start``.
-    """
+) -> tuple[bool, int, int, int]:
+    """Run the agent and return ``(ok, llm_calls, input_tokens, output_tokens)``."""
     opencode_bin = os.environ.get("HKIT_OPENCODE_BIN", "opencode").strip() or "opencode"
     cmd = [
         opencode_bin,
@@ -211,14 +229,28 @@ def _run_agent(
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, env=env)
     except subprocess.TimeoutExpired:
         print(f"[ab_test] agent timed out after {timeout_sec}s", file=sys.stderr)
-        return False
+        return False, 0, 0, 0
     except FileNotFoundError:
         print(f"[ab_test] agent not found in PATH: {opencode_bin}", file=sys.stderr)
-        return False
+        return False, 0, 0, 0
     if result.returncode != 0:
         print(f"[ab_test] agent failed (exit {result.returncode}): {result.stderr[:200]}", file=sys.stderr)
-        return False
-    return True
+        return False, 0, 0, 0
+    calls, in_tok, out_tok = _extract_opencode_tokens(result.stdout)
+    return True, calls, in_tok, out_tok
+
+
+def _run_agent(
+    spec: str,
+    model: str,
+    worktree: str,
+    agent: str,
+    timeout_sec: int,
+    trace_env: dict[str, str],
+) -> bool:
+    """Invoke the configured agent (opencode) on the task spec."""
+    ok, _, _, _ = _run_agent_with_stats(spec, model, worktree, agent, timeout_sec, trace_env)
+    return ok
 
 
 def _verify_run(receipt_repo: str | None) -> bool:
@@ -330,20 +362,28 @@ def run_single_task(
 
     print(f"[ab_test] Started run {run_id} in {run_dir} for spec: {spec[:50]}...")
 
+    effective_repo = receipt_repo or str(Path.cwd())
     trace_env = _trace_env_from_meta(run_id, worktree, agent, meta, run_dir)
-    if not _run_agent(spec, model, worktree, agent, timeout_sec, trace_env):
+    ok, calls, in_tok, out_tok = _run_agent_with_stats(spec, model, worktree, agent, timeout_sec, trace_env)
+    if not ok:
         print(f"[ab_test] Agent failed for run {run_id}; closing run with failure", file=sys.stderr)
 
-    if not _verify_run(receipt_repo):
+    if not _verify_run(effective_repo):
         print(f"[ab_test] Verification FAILED for run {run_id}; refusing to promote", file=sys.stderr)
         return None
 
-    verdict = run_hkit_end(run_id, runs_dir, receipt_repo)
+    verdict = run_hkit_end(run_id, runs_dir, effective_repo)
     if not verdict:
         return None
 
     pipeline = EvalPipeline(runs_dir=runs_dir)
-    return pipeline.extract_metrics(run_id)
+    metrics = pipeline.extract_metrics(run_id)
+    if metrics is not None and metrics.tokens_total == 0 and (in_tok + out_tok) > 0:
+        metrics.tokens_input = in_tok
+        metrics.tokens_output = out_tok
+        metrics.tokens_total = in_tok + out_tok
+        metrics.llm_calls = max(metrics.llm_calls, calls)
+    return metrics
 
 
 def run_ab_test(

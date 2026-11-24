@@ -298,8 +298,14 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
                     print(f"[self-improve] ✅ PROMOTED: {candidate.id} - {decision.reason}")
                     # Apply only via derived state; never mutate source/Bronze files.
                     decision.applied_changes = apply_candidate(candidate, decision, config.output_dir)
-                    # Log the improvement
-                    log_improvement(config.output_dir, candidate, ab_result, decision)
+                    # Log the improvement and generate human-reviewable PR brief
+                    log_improvement(
+                        config.output_dir,
+                        candidate,
+                        ab_result,
+                        decision,
+                        failure_patterns=result.failure_patterns,
+                    )
                 else:
                     print(f"[self-improve] ❌ Not promoted: {candidate.id} - {decision.reason}")
             else:
@@ -320,13 +326,75 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
     return result
 
 
+def render_pr_description(
+    entry: dict[str, Any],
+    ab_result: ABTestResult,
+    failure_patterns: list[FailurePattern] | None = None,
+) -> str:
+    """Render a complete human-reviewable PR summary for a promoted improvement."""
+    b = ab_result.baseline_metrics
+    c = ab_result.candidate_metrics
+    cmp_data = entry.get("metrics_comparison", {})
+    lines = [
+        f"# chore(self-improve): promote `{entry['candidate_id']}`",
+        "",
+        f"**Type:** `{entry['candidate_type']}` | **Improvement ID:** `{entry['improvement_id']}` | **Timestamp:** `{entry['timestamp']}`",
+        "",
+        "## Summary",
+        entry.get("candidate_description", ""),
+        "",
+        "## Failure Evidence Addressed",
+    ]
+    if failure_patterns:
+        for fp in failure_patterns:
+            lines.append(
+                f"- **{fp.pattern_type}** (severity `{fp.severity:.2f}`, runs `{', '.join(fp.affected_run_ids)}`): {fp.suggested_focus}"
+            )
+    else:
+        lines.append("- None recorded in cycle payload.")
+
+    lines.extend(
+        [
+            "",
+            "## Proposed Changes",
+            "```json",
+            json.dumps(entry.get("candidate_changes", {}), indent=2, sort_keys=True),
+            "```",
+            "",
+            "## A/B Verification (`hkit verify --diff --ratchet --layer all` PASSED)",
+            "| Metric | Baseline | Candidate | Delta |",
+            "|--------|----------|-----------|-------|",
+            f"| Status | {b.status if b else '-'} | {c.status if c else '-'} | {cmp_data.get('success_rate_delta_pct', 0.0):+.1f}% |",
+            f"| Tokens | {b.tokens_total if b else 0} | {c.tokens_total if c else 0} | {cmp_data.get('tokens_delta_pct', 0.0):+.1f}% |",
+            f"| Deny Rate | {b.deny_rate if b else 0.0:.4f} | {c.deny_rate if c else 0.0:.4f} | {cmp_data.get('deny_rate_delta_pct', 0.0):+.1f}% |",
+            f"| Latency p95 (ms) | {b.latency_p95_ms if b else 0.0:.1f} | {c.latency_p95_ms if c else 0.0:.1f} | {cmp_data.get('latency_delta_pct', 0.0):+.1f}% |",
+            f"| Cost (cents) | {b.cost_cents if b else 0} | {c.cost_cents if c else 0} | {cmp_data.get('cost_delta_pct', 0.0):+.1f}% |",
+            f"| Single-Slot Valid | {b.single_slot_valid if b else True} | {c.single_slot_valid if c else True} | - |",
+            "",
+            "## Sample Tasks Tested",
+        ]
+    )
+    for task in ab_result.tasks_tested:
+        lines.append(f"- {task}")
+    lines.extend(
+        [
+            "",
+            "## Rollback & Safety",
+            "- Active pointer written to `.storage/harness/improvements/active_candidate.json` (read by `hkit intel --jit`).",
+            "- No Bronze or source files were mutated. Rollback: `rm -f .storage/harness/improvements/active_candidate.json`.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def log_improvement(
     output_dir: Path,
     candidate: Candidate,
     ab_result: ABTestResult,
     decision: PromotionDecision,
+    failure_patterns: list[FailurePattern] | None = None,
 ) -> Path:
-    """Log a promotion to the improvements directory."""
+    """Log a promotion and write its human-reviewable PR brief to improvements/."""
     output_dir.mkdir(parents=True, exist_ok=True)
     improvement_id = f"imp_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{candidate.id.split('_')[-1]}"
 
@@ -350,7 +418,12 @@ def log_improvement(
     with out_path.open("w", encoding="utf-8") as f:
         json.dump(entry, f, indent=2, sort_keys=True)
 
-    print(f"[self-improve] Logged improvement: {out_path}")
+    pr_body = render_pr_description(entry, ab_result, failure_patterns)
+    pr_path = output_dir / f"{improvement_id}.pr.md"
+    pr_path.write_text(pr_body, encoding="utf-8")
+    (output_dir / "latest_pr.md").write_text(pr_body, encoding="utf-8")
+
+    print(f"[self-improve] Logged improvement: {out_path} (+ {pr_path})")
     return out_path
 
 

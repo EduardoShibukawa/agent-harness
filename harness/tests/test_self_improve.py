@@ -283,3 +283,73 @@ def test_propose_filters_unsafe_hook_relaxation_and_ab_tasks_resolve(tmp_path: P
     hkit_dir.mkdir()
     (hkit_dir / "ab_tasks.txt").write_text("# comment\nCheck invariants without edits\n")
     assert ab_test.resolve_sample_tasks(repo_root=tmp_path) == ["Check invariants without edits"]
+
+
+def test_evaluate_promotion_handles_pass_baseline_and_writes_pr_brief(tmp_path: Path) -> None:
+    from harness.ab_test import ABTestResult
+    from harness.diagnose import FailurePattern
+    from harness.eval import RunMetrics
+    from harness.promote import PromotionCriteria, evaluate_promotion
+    from harness.self_improve import log_improvement
+
+    base = RunMetrics(
+        run_id="base",
+        trace_id="t1",
+        status="PASS",
+        duration_ms=1000,
+        tool_calls_total=10,
+        tool_calls_failed=0,
+        tool_call_success_rate=1.0,
+        hook_allows=5,
+        hook_denies=2,
+        deny_rate=0.2,
+        llm_calls=3,
+        tokens_input=8000,
+        tokens_output=2000,
+        tokens_total=10000,
+        token_efficiency=200.0,
+        latency_p50_ms=500.0,
+        latency_p95_ms=900.0,
+        latency_p99_ms=950.0,
+        cost_cents=0,
+        cpu_avg_percent=10.0,
+        memory_peak_gb=1.0,
+        gpu_peak_gb=0.0,
+        single_slot_valid=True,
+        started_at="2026-01-01T00:00:00Z",
+        ended_at="2026-01-01T00:00:01Z",
+    )
+    better = RunMetrics(**{**base.__dict__, "run_id": "cand", "hook_denies": 0, "deny_rate": 0.0, "tokens_total": 9500})
+    dec = evaluate_promotion(base, better, PromotionCriteria())
+    assert dec.promoted, dec.reason
+
+    worse = RunMetrics(**{**base.__dict__, "run_id": "worse", "deny_rate": 0.4})
+    assert not evaluate_promotion(base, worse, PromotionCriteria()).promoted
+
+    cand = SimpleNamespace(
+        id="cand_001",
+        type="prompt",
+        description="Use absolute paths",
+        changes={"system_prompt_additions": "Always use absolute paths"},
+    )
+    dec.applied_changes = apply_candidate(cand, dec, tmp_path)
+    out = log_improvement(
+        tmp_path,
+        cand,
+        ABTestResult(candidate_id="cand_001", baseline_metrics=base, candidate_metrics=better, tasks_tested=["t1"], promotion_decision=dec),
+        dec,
+        failure_patterns=[FailurePattern("high_deny_rate", 1.0, ["base"], "Use absolute paths", {})],
+    )
+    pr_md = (tmp_path / "latest_pr.md").read_text()
+    assert out.with_suffix(".pr.md").is_file()
+    assert "chore(self-improve): promote `cand_001`" in pr_md
+    assert "## Rollback & Safety" in pr_md
+
+
+def test_ab_test_extracts_opencode_step_finish_tokens() -> None:
+    stream = '\n'.join([
+        '{"type":"step_start"}',
+        '{"type":"step_finish","part":{"tokens":{"input":120,"output":30}}}',
+        '{"type":"step_finish","part":{"tokens":{"input":80,"output":20}}}',
+    ])
+    assert ab_test._extract_opencode_tokens(stream) == (2, 200, 50)
