@@ -298,12 +298,11 @@ fn invalid_cfg(reason: String) -> HookDecision {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::Decision;
 
     #[test]
-    fn test_parse_root_harness_yaml_and_full_contract() {
+    fn test_parse_root_harness_yaml_and_full_contract() -> Result<(), String> {
         let root_yaml = include_str!("../../../harness.yaml");
         let parsed = parse_harness_config(root_yaml);
         assert!(parsed.is_ok(), "root harness.yaml must parse: {parsed:?}");
@@ -384,10 +383,11 @@ routing_overrides:
       providers: [""]
 "#;
         assert!(parse_harness_config(bad_chain).is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_dream_loop_pools_and_self_improvement_extension_parse() {
+    fn test_dream_loop_pools_and_self_improvement_extension_parse() -> Result<(), String> {
         let raw = r#"
 version: 1
 project_name: dream-loop
@@ -403,7 +403,8 @@ self_improvement:
   promotion_criteria:
     min_success_rate_improvement_pct: 5.0
 "#;
-        let cfg = parse_harness_config(raw).expect("dream-loop config must parse");
+        let cfg = parse_harness_config(raw)
+            .map_err(|e| format!("dream-loop config must parse: {e:?}"))?;
         assert_eq!(
             cfg.routing_overrides
                 .pool_models
@@ -430,10 +431,12 @@ self_improvement:
             cfg.self_improvement["loop"]["interval_min"],
             serde_json::json!(60)
         );
+        Ok(())
     }
 
     #[test]
-    fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() {
+    fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed(
+    ) -> Result<(), String> {
         for bad in [
             "",
             "version: 2\nproject_name: bad\n",
@@ -466,9 +469,10 @@ self_improvement:
             (dec.decision, dec.exit_code, dec.rule_id.as_str()),
             (Decision::Deny, 2, "HG-CONFIG-INVALID")
         );
+        Ok(())
     }
     #[test]
-    fn ws6_fallback_chain_parses_and_resolves() {
+    fn ws6_fallback_chain_parses_and_resolves() -> Result<(), String> {
         let raw = r#"
 version: 1
 project_name: ws6
@@ -487,11 +491,11 @@ routing_overrides:
         - cent-ai/qwen3:8b-flash-free
         - ollama/qwen3.8:27b
 "#;
-        let cfg = parse_harness_config(raw).expect("valid ws6 config");
+        let cfg = parse_harness_config(raw).map_err(|e| format!("valid ws6 config: {e:?}"))?;
         let chain = cfg
             .routing_overrides
             .fallback_for_pool(ModelPool::BulkCoder)
-            .expect("bulk chain");
+            .ok_or_else(|| "bulk chain missing".to_string())?;
         assert_eq!(
             chain.providers,
             vec![
@@ -511,5 +515,6 @@ routing_overrides:
             .routing_overrides
             .fallback_for_pool(ModelPool::VisionJudge)
             .is_none());
+        Ok(())
     }
 }

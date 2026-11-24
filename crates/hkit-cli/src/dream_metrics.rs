@@ -97,16 +97,16 @@ pub(crate) fn emit_architect(bot: &str, change_type: &str, accepted: bool, repo:
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
-    fn test_emit_iteration_writes_file() {
+    fn test_emit_iteration_writes_file() -> Result<(), String> {
         let tmp = std::env::temp_dir().join(format!("hkit-metrics-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        fs::create_dir_all(&tmp).map_err(|e| format!("{e:?}"))?;
         emit_iteration("b", "success", 1.0, 10, 0.01, &tmp);
         assert!(tmp.join(".storage/metrics/dream_loop.prom").exists());
         let _ = fs::remove_dir_all(&tmp);
+        Ok(())
     }
 }

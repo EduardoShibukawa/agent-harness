@@ -455,66 +455,71 @@ pub(crate) fn append_resource_span(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]
-    fn local_worker_gate_only_blocks_local_agents() {
+    fn local_worker_gate_only_blocks_local_agents() -> Result<(), String> {
         assert!(is_local_worker(RunAgent::Ornith));
         assert!(is_local_worker(RunAgent::Qwen));
         assert!(!is_local_worker(RunAgent::Centai));
         assert!(!is_local_worker(RunAgent::Opencode));
+        Ok(())
     }
 
     #[test]
-    fn profile_number_reads_wrapper_output() {
+    fn profile_number_reads_wrapper_output() -> Result<(), String> {
         let raw = r#"{"memory.rss_gb": 25.5, "single_slot_valid": true}"#;
         assert_eq!(profile_number(raw, "memory.rss_gb"), Some(25.5));
         assert_eq!(profile_number(raw, "missing"), None);
         assert_eq!(profile_number("not json", "memory.rss_gb"), None);
+        Ok(())
     }
 
     #[test]
-    fn find_pids_honours_injection_and_dedups() {
+    fn find_pids_honours_injection_and_dedups() -> Result<(), String> {
         std::env::set_var("HKIT_PTOP_PIDS", "42, 42,not-a-pid,43");
         assert_eq!(find_ollama_pids(), vec![42, 43]);
         std::env::remove_var("HKIT_PTOP_PIDS");
+        Ok(())
     }
 
     #[test]
-    fn check_single_slot_blocks_multiple_models() {
+    fn check_single_slot_blocks_multiple_models() -> Result<(), String> {
         let (ok, msg) = check_single_slot_with(Some(&[1, 2]));
         assert!(!ok);
         assert!(msg.contains("multiple"));
+        Ok(())
     }
 
     #[test]
-    fn check_single_slot_ok_with_no_model() {
+    fn check_single_slot_ok_with_no_model() -> Result<(), String> {
         let (ok, msg) = check_single_slot_with(Some(&[]));
         assert!(ok, "an idle host must pass the single-slot gate: {msg}");
         assert!(msg.contains("no local model"));
+        Ok(())
     }
 
     #[test]
-    fn capture_knobs_are_env_overridable() {
+    fn capture_knobs_are_env_overridable() -> Result<(), String> {
         std::env::set_var("HKIT_PTOP_DURATION", "12s");
         std::env::set_var("HKIT_PTOP_NO_EBPF", "1");
         assert_eq!(capture_duration(), "12s");
         assert_eq!(wrapper_flags(), vec!["--no-ebpf"]);
         std::env::remove_var("HKIT_PTOP_DURATION");
         std::env::remove_var("HKIT_PTOP_NO_EBPF");
+        Ok(())
     }
 
     #[test]
-    fn wait_for_capture_returns_after_file_is_written() {
+    fn wait_for_capture_returns_after_file_is_written() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("hkit-ptop-wait-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::create_dir_all(&dir).map_err(|e| format!("create temp dir: {e:?}"))?;
         let out = dir.join("resource_profile_raw.json");
         std::env::set_var("HKIT_PTOP_DURATION", "2s");
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(150));
-            fs::write(&out, r#"{"memory.rss_gb": 1.0}"#).expect("write capture");
+            let _ = fs::write(&out, r#"{"memory.rss_gb": 1.0}"#);
         });
         wait_for_capture(&dir.join("resource_profile_raw.json"), None, None);
         std::env::remove_var("HKIT_PTOP_DURATION");
@@ -523,16 +528,17 @@ mod tests {
             dir.join("resource_profile_raw.json"),
             dir.join("resource_profile.json"),
         )
-        .expect("promote capture");
+        .map_err(|e| format!("promote capture: {e:?}"))?;
         assert!(collect_capture(&dir).is_some());
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn emit_span_is_readable_as_otlp_and_correlated() {
+    fn emit_span_is_readable_as_otlp_and_correlated() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("hkit-ptop-span-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::create_dir_all(&dir).map_err(|e| format!("create temp dir: {e:?}"))?;
         let profile = json!({
             "cpu.utilization_percent": 45.2,
             "memory.rss_gb": 12.5,
@@ -543,9 +549,9 @@ mod tests {
             "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
             &profile,
         )
-        .expect("append span");
+        .map_err(|e| format!("append span: {e:?}"))?;
         let spans = hkit_core::otel::read_otlp_jsonl(&dir.join("trace.otlp.json"))
-            .expect("read otlp jsonl");
+            .map_err(|e| format!("read otlp jsonl: {e:?}"))?;
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0]["name"], "resource.profile");
         assert_eq!(spans[0]["traceId"], "4bf92f3577b34da6a3ce929d0e0e4736");
@@ -556,5 +562,6 @@ mod tests {
         assert_ne!(span_id, "00f067aa0ba902b7");
         assert_eq!(hkit_core::otel::attr_i64(&spans[0], "memory.rss_gb"), 12);
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }
