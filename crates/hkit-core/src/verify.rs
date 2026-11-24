@@ -227,6 +227,13 @@ pub fn evaluate_slop_ratchet_with_budget(
     HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
 }
 
+/// Pure staleness check for a slop baseline's scanned-source tree hash.
+/// An empty baseline hash is treated as "not stale" for backwards compatibility
+/// with baselines written before `tree_hash` existed.
+pub fn is_stale_tree(baseline_tree_hash: &str, current_tree_hash: &str) -> bool {
+    !baseline_tree_hash.is_empty() && baseline_tree_hash != current_tree_hash
+}
+
 /// Deterministic ETL layer verifier: exact conservation, zero secret leaks, and quarantine bps cap.
 pub fn evaluate_etl_layer(metrics: &EtlLayerMetrics) -> HookDecision {
     if metrics.bronze_rows == 0
@@ -536,6 +543,7 @@ mod tests {
             max_nesting_depth: 8,
             duplicate_blocks: 1,
             metrics_version: SLOP_METRICS_VERSION,
+            tree_hash: String::new(),
         }
     }
 
@@ -586,6 +594,16 @@ mod tests {
             evaluate_slop_ratchet(&equal, Some(&base)).decision,
             Decision::Allow
         );
+    }
+
+    #[test]
+    fn test_is_stale_tree_backwards_compat_and_diff() {
+        // Empty baseline hash (pre-tree_hash baselines) is never stale.
+        assert!(!is_stale_tree("", "blake3:current"));
+        // Equal hashes are not stale.
+        assert!(!is_stale_tree("blake3:same", "blake3:same"));
+        // Differing hashes are stale.
+        assert!(is_stale_tree("blake3:old", "blake3:new"));
     }
 
     const VALID_VERDICT: &str = r#"{
