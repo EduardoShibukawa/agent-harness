@@ -127,8 +127,12 @@ fn install_agent_shim(dir: &Path, agent: &AgentShim) -> Result<Option<String>, S
     let shim_path = dir.join(agent.name);
     let real_path = dir.join(format!("{}.real", agent.name));
     if shim_path.exists() {
-        let content = fs::read_to_string(&shim_path)
-            .map_err(|e| format!("failed to read {}: {e}", shim_path.display()))?;
+        let content = match fs::read(&shim_path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                return Err(format!("failed to read {}: {e}", shim_path.display()));
+            }
+        };
         if !is_our_shim(&content, agent) {
             if real_path.exists() {
                 return Err(format!(
@@ -252,6 +256,25 @@ mod tests {
         assert_eq!(install_agent_shims_in(&home, None), Ok(()));
         assert!(shim_of(&home, ".opencode/bin", "opencode").contains("HKIT_AGENT_SHIM=opencode"));
         assert_eq!(real_of(&home, ".opencode/bin", "opencode"), "REAL");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn test_native_binary_at_shim_path_is_renamed_not_refused() {
+        // claude/codex on this machine are native Mach-O launchers (symlinked),
+        // not UTF-8 scripts: reading them must degrade to lossy text, treat the
+        // file as a foreign real binary, and rename it to .real (no .real yet).
+        let home = temp_dir("native");
+        let bin = home.join(".local/bin");
+        let _ = fs::create_dir_all(&bin);
+        let _ = fs::write(
+            bin.join("claude"),
+            [0xCF, 0xFA, 0xED, 0xFE, 0x00, 0xFF, 0x01],
+        );
+        assert_eq!(install_agent_shims_in(&home, None), Ok(()));
+        assert!(shim_of(&home, ".local/bin", "claude").contains("HKIT_AGENT_SHIM=claude"));
+        let real = fs::read(bin.join("claude.real")).unwrap_or_default();
+        assert_eq!(&real[..4], &[0xCF, 0xFA, 0xED, 0xFE], "Mach-O preserved");
         let _ = fs::remove_dir_all(&home);
     }
 
