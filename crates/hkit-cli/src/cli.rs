@@ -1,9 +1,9 @@
 //! Clap CLI argument definitions.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use hkit_core::ModelPool;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
@@ -61,7 +61,7 @@ pub(crate) enum Commands {
         #[arg(long, value_enum, default_value_t = LayerArg::All)]
         layer: LayerArg,
         #[command(flatten)]
-        layers: crate::layers::LayerInputs,
+        layers: Box<crate::layers::LayerInputs>,
         #[arg(long)]
         eval: Option<PathBuf>,
         #[arg(long)]
@@ -112,10 +112,6 @@ pub(crate) enum Commands {
         cloud_free: bool,
         #[arg(long = "cloud-free-only", alias = "cloud_free_only")]
         cloud_free_only: bool,
-        #[arg(long, env = "CENTAI_API_KEY")]
-        centai_api_key: Option<String>,
-        #[arg(long, env = "DEEPSEEK_API_KEY")]
-        deepseek_api_key: Option<String>,
         #[arg(long)]
         runtime: Option<String>,
     },
@@ -182,6 +178,9 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: RunAction,
     },
+    /// Unknown subcommands dispatch to `hkit-<name>` plugins.
+    #[command(external_subcommand)]
+    External(Vec<String>),
 }
 
 #[derive(Subcommand)]
@@ -448,4 +447,69 @@ impl LayerArg {
             Self::Ui => "ui",
         }
     }
+}
+
+/// Validate `^[a-z][a-z0-9-]*$` (rejects `/`, `..`, empty, leading digit/dash).
+pub(crate) fn valid_plugin_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Levenshtein distance over characters, used only for typo suggestions.
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (row[j] + 1)
+                .min(above + 1)
+                .min(diagonal + usize::from(ca != cb));
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+/// Closest native subcommand within 2 edits (`hkit verfy` keeps clap's suggestion).
+///
+/// The shared first character avoids false positives that would swallow real
+/// plugins: `foo` is 2 edits from `hook` but must still dispatch to `hkit-foo`.
+pub(crate) fn suggest_typo(name: &str) -> Option<String> {
+    let first = name.chars().next();
+    Cli::command()
+        .get_subcommands()
+        .filter(|sub| sub.get_name().chars().next() == first)
+        .filter_map(|sub| {
+            let candidate = sub.get_name();
+            let distance = edit_distance(name, candidate);
+            (distance <= 2).then(|| (distance, candidate.to_string()))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, candidate)| candidate)
+}
+
+/// First executable named `bin` on the process's enhanced PATH.
+pub(crate) fn find_in_path(bin: &str) -> Option<PathBuf> {
+    crate::enhanced_path()
+        .split(':')
+        .map(PathBuf::from)
+        .map(|dir| dir.join(bin))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Git root of `cwd`, falling back to `cwd` outside a repository.
+pub(crate) fn repo_root(cwd: &Path) -> PathBuf {
+    let (ok, out) = crate::run_cmd_unwrapped_in(cwd, "git", &["rev-parse", "--show-toplevel"]);
+    if ok {
+        let root = out.lines().next().unwrap_or_default().trim();
+        if !root.is_empty() {
+            return PathBuf::from(root);
+        }
+    }
+    cwd.to_path_buf()
 }

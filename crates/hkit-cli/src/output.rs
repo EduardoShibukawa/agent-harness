@@ -126,8 +126,10 @@ pub(crate) fn emit_doctor_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Cli;
+    use crate::{Cli, Commands};
     use clap::Parser;
+    use std::ffi::OsStr;
+    use std::process::Command;
 
     #[test]
     fn global_compact_and_format_flags_have_no_clap_collisions() {
@@ -188,6 +190,137 @@ mod tests {
         assert_eq!(log_ref.as_deref(), Some(LAST_FAIL_LOG_REL));
         let saved = fs::read_to_string(dir.join(LAST_FAIL_LOG_REL)).unwrap_or_default();
         assert!(saved.contains("error[E0308]"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn dispatch_args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    fn env_value<'a>(command: &'a Command, key: &str) -> Option<&'a OsStr> {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == OsStr::new(key))
+            .and_then(|(_, value)| value)
+    }
+
+    #[test]
+    fn external_subcommand_parses_and_clap_definition_is_valid() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let parsed = Cli::try_parse_from(["hkit", "foo", "--bar"]);
+        let args = match parsed {
+            Ok(cli) => match cli.command {
+                Commands::External(args) => args,
+                _ => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        assert_eq!(
+            args.len(),
+            2,
+            "external subcommand must capture trailing args"
+        );
+        assert_eq!(args[0], "foo");
+        assert_eq!(args[1], "--bar");
+    }
+
+    #[test]
+    fn dispatch_resolves_sibling_plugin_and_propagates_env() {
+        let _guard = crate::tests::ENV_LOCK.lock().ok();
+        std::env::remove_var("HKIT_DISPATCH_DEPTH");
+        let dir = std::env::temp_dir().join(format!("hkit-dispatch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        let plugin = dir.join("hkit-foo");
+        let _ = fs::write(&plugin, "#!/bin/sh\nexit 0\n");
+        let resolved = crate::dispatch(
+            &dir.join("hkit"),
+            &dir,
+            &dispatch_args(&["foo", "--bar"]),
+            OutputMode::Compact,
+        );
+        let command = match resolved {
+            Ok(command) => command,
+            Err(code) => {
+                assert_eq!(code, 0, "sibling plugin must resolve");
+                return;
+            }
+        };
+        assert_eq!(command.get_program(), plugin.as_os_str());
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            vec![OsStr::new("--bar")]
+        );
+        assert_eq!(env_value(&command, "HKIT_COMPACT"), Some(OsStr::new("1")));
+        assert_eq!(
+            env_value(&command, "HKIT_OUTPUT"),
+            Some(OsStr::new("compact"))
+        );
+        assert_eq!(env_value(&command, "HKIT_NO_WRAP"), Some(OsStr::new("1")));
+        assert_eq!(
+            env_value(&command, "HKIT_DISPATCH_DEPTH"),
+            Some(OsStr::new("1"))
+        );
+        assert_eq!(env_value(&command, "HKIT_REPO"), Some(dir.as_os_str()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatch_rejects_path_traversal_before_spawn() {
+        let result = crate::dispatch(
+            Path::new("."),
+            Path::new("."),
+            &dispatch_args(&["/../x"]),
+            OutputMode::Normal,
+        );
+        assert_eq!(
+            result.err(),
+            Some(2),
+            "path traversal must be rejected with exit 2"
+        );
+    }
+
+    #[test]
+    fn dispatch_suggests_native_command_for_typo() {
+        assert_eq!(crate::cli::suggest_typo("verfy").as_deref(), Some("verify"));
+        let result = crate::dispatch(
+            Path::new("."),
+            Path::new("."),
+            &dispatch_args(&["verfy"]),
+            OutputMode::Normal,
+        );
+        assert_eq!(result.err(), Some(2), "typo must exit before plugin search");
+    }
+
+    #[test]
+    fn dispatch_blocks_recursion_when_depth_is_one() {
+        let _guard = crate::tests::ENV_LOCK.lock().ok();
+        std::env::set_var("HKIT_DISPATCH_DEPTH", "1");
+        let result = crate::dispatch(
+            Path::new("."),
+            Path::new("."),
+            &dispatch_args(&["foo"]),
+            OutputMode::Normal,
+        );
+        std::env::remove_var("HKIT_DISPATCH_DEPTH");
+        assert_eq!(result.err(), Some(1), "recursion guard must be fail-closed");
+    }
+
+    #[test]
+    fn dispatch_missing_plugin_returns_127() {
+        let _guard = crate::tests::ENV_LOCK.lock().ok();
+        std::env::remove_var("HKIT_DISPATCH_DEPTH");
+        let dir = std::env::temp_dir().join(format!("hkit-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        let result = crate::dispatch(
+            &dir.join("hkit"),
+            &dir,
+            &dispatch_args(&["missing-plugin-xyz"]),
+            OutputMode::Normal,
+        );
+        assert_eq!(result.err(), Some(127), "missing plugin must exit 127");
         let _ = fs::remove_dir_all(&dir);
     }
 }

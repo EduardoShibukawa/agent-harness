@@ -34,7 +34,8 @@ mod verify_eval;
 mod verify_span;
 
 use clap::Parser;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cli::*;
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
                         ratchet,
                         update_ratchet,
                         layer,
-                        layers,
+                        layers: *layers,
                     },
                     tier3,
                     &repo,
@@ -130,8 +131,6 @@ fn main() -> ExitCode {
             free_only,
             cloud_free,
             cloud_free_only,
-            centai_api_key,
-            deepseek_api_key,
             runtime,
         } => route::run_route(route::RouteCliArgs {
             pool: pool.into(),
@@ -146,8 +145,6 @@ fn main() -> ExitCode {
             runtime_filter: runtime.as_deref(),
             cloud_free,
             cloud_free_only,
-            centai_api_key: centai_api_key.as_deref(),
-            deepseek_api_key: deepseek_api_key.as_deref(),
         }),
         Commands::Bootstrap { action } => match action {
             BootstrapAction::DreamLoop {
@@ -275,6 +272,14 @@ fn main() -> ExitCode {
                 &dispatch_id,
             ),
         },
+        Commands::External(args) => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hkit"));
+            match dispatch(&exe, &cwd, &args, mode) {
+                Ok(command) => run_plugin(command),
+                Err(code) => code,
+            }
+        }
     };
     ExitCode::from(code)
 }
@@ -312,6 +317,127 @@ fn run_lsp(action: LspAction) -> u8 {
             }
             None => 0,
         },
+    }
+}
+
+/// Resolve an `hkit-<name>` plugin into a ready-to-exec command. `Err` is the
+/// exit code after the failure has been reported on stderr.
+fn dispatch(
+    exe: &Path,
+    cwd: &Path,
+    args: &[String],
+    mode: hkit_core::OutputMode,
+) -> Result<Command, u8> {
+    let name = match args.first() {
+        Some(name) => name.as_str(),
+        None => return Err(plugin_fail("missing plugin name", 2)),
+    };
+    if let Some(suggestion) = suggest_typo(name) {
+        return Err(plugin_fail(
+            &format!("unknown command '{name}'; did you mean {suggestion}?"),
+            2,
+        ));
+    }
+    if !valid_plugin_name(name) {
+        return Err(plugin_fail(
+            &format!("invalid plugin name '{name}'; expected ^[a-z][a-z0-9-]*$"),
+            2,
+        ));
+    }
+    if let Ok(depth) = std::env::var("HKIT_DISPATCH_DEPTH") {
+        if depth.parse::<u8>().map_or(true, |value| value >= 1) {
+            return Err(plugin_fail(
+                &format!("recursion guard: HKIT_DISPATCH_DEPTH={depth}"),
+                1,
+            ));
+        }
+    }
+    let repo_flag = args
+        .iter()
+        .any(|arg| arg == "--repo" || arg.starts_with("--repo="));
+    let bin_name = format!("hkit-{name}");
+    let sibling = exe
+        .parent()
+        .map(|dir| dir.join(&bin_name))
+        .filter(|candidate| candidate.is_file());
+    let mut command = match sibling.or_else(|| find_in_path(&bin_name)) {
+        Some(path) => {
+            let mut command = Command::new(path);
+            command.args(&args[1..]);
+            command
+        }
+        None if name == "dream" => {
+            let project = match data_ml_dir(cwd) {
+                Some(dir) => dir,
+                None => return Err(plugin_not_found(&bin_name)),
+            };
+            let uv = match find_in_path("uv") {
+                Some(uv) => uv,
+                None => return Err(plugin_not_found(&bin_name)),
+            };
+            let mut command = Command::new(uv);
+            command
+                .args(["run", "--project"])
+                .arg(project)
+                .arg("hkit-dream")
+                .args(&args[1..]);
+            command
+        }
+        None => return Err(plugin_not_found(&bin_name)),
+    };
+    let (compact, output) = match mode {
+        hkit_core::OutputMode::Normal => ("0", "normal"),
+        hkit_core::OutputMode::Compact => ("1", "compact"),
+        hkit_core::OutputMode::Json => ("0", "json"),
+    };
+    command
+        .env("HKIT_COMPACT", compact)
+        .env("HKIT_OUTPUT", output)
+        .env("HKIT_NO_WRAP", "1")
+        .env("HKIT_DISPATCH_DEPTH", "1")
+        .env("PATH", enhanced_path());
+    if !repo_flag {
+        command.env("HKIT_REPO", repo_root(cwd));
+    }
+    for key in ["TRACEPARENT", "TRACESTATE"] {
+        if let Ok(value) = std::env::var(key) {
+            command.env(key, value);
+        }
+    }
+    Ok(command)
+}
+
+fn plugin_fail(message: &str, code: u8) -> u8 {
+    eprintln!("FAIL [plugin] {message}");
+    code
+}
+
+fn plugin_not_found(bin: &str) -> u8 {
+    plugin_fail(
+        &format!("'{bin}' not found\nHint: install {bin} on PATH or under ~/.local/bin (for dream: uv tool install --editable <agent-harness>/data-ml)"),
+        127,
+    )
+}
+
+/// Replace the process with the plugin on Unix (preserves stdin/TTY/signals);
+/// elsewhere spawn and map signal termination to `128 + sig`.
+fn run_plugin(mut command: Command) -> u8 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // `exec` only returns on failure (Rust 1.100 signature: -> io::Error).
+        let err = command.exec();
+        plugin_fail(&format!("exec failed: {err}"), 127)
+    }
+    #[cfg(not(unix))]
+    {
+        match command.status() {
+            Ok(status) => match status.code() {
+                Some(code) => u8::try_from(code).unwrap_or(1),
+                None => 128 + 15,
+            },
+            Err(err) => plugin_fail(&format!("spawn failed: {err}"), 127),
+        }
     }
 }
 

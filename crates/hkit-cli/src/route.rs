@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, collect_changed_paths, collect_repo_source_files, now_epoch_secs, run_cmd_in,
-    run_cmd_unwrapped_in, util::gold_dir,
+    canonical_repo, collect_changed_paths, collect_repo_source_files, enhanced_path,
+    now_epoch_secs, run_cmd_in, run_cmd_unwrapped_in, util::gold_dir,
 };
 use hkit_core::{
     classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
@@ -16,7 +16,9 @@ use hkit_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const ROUTE_CACHE_TTL_SECS: u64 = 300;
 const ROUTE_CACHE_VERSION: u32 = 4;
@@ -106,10 +108,6 @@ pub(crate) struct RouteCliArgs<'a> {
     pub cloud_free: bool,
     /// Restrict discovery to free cloud providers only (implies `cloud_free`).
     pub cloud_free_only: bool,
-    /// Cent AI API key (falls back to `CENTAI_API_KEY` env).
-    pub centai_api_key: Option<&'a str>,
-    /// DeepSeek API key (falls back to `DEEPSEEK_API_KEY` env).
-    pub deepseek_api_key: Option<&'a str>,
 }
 
 /// Route to a model pool, enforcing live Orca quotas, `harness.yaml` thresholds,
@@ -128,8 +126,6 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
         runtime_filter,
         cloud_free,
         cloud_free_only,
-        centai_api_key,
-        deepseek_api_key,
     } = args;
     let repo_abs = canonical_repo(repo);
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
@@ -141,7 +137,7 @@ pub(crate) fn run_route(args: RouteCliArgs<'_>) -> u8 {
     };
     // Free cloud providers: discovered via API key env vars (or harness.yaml
     // providers), used both for Laya free-cloud preference and for selection.
-    let cloud_env = CloudEnv::from_env_with_flags(centai_api_key, deepseek_api_key);
+    let cloud_env = CloudEnv::from_env();
     let want_cloud = cloud_free || cloud_free_only || cloud_env.any_keys();
     let (cloud_models_for_laya, cloud_quotas_for_laya) = if want_cloud {
         discover_cloud_providers(&repo_abs, &cloud_env)
@@ -449,28 +445,18 @@ struct CloudEnv {
 }
 
 impl CloudEnv {
-    fn from_env_with_flags(centai_flag: Option<&str>, deepseek_flag: Option<&str>) -> Self {
+    fn from_env() -> Self {
         Self {
-            centai_api_key: centai_flag
-                .map(str::to_owned)
-                .filter(|k| !k.is_empty())
-                .or_else(|| {
-                    std::env::var("CENTAI_API_KEY")
-                        .ok()
-                        .filter(|k| !k.is_empty())
-                }),
+            centai_api_key: std::env::var("CENTAI_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty()),
             centai_base_url: std::env::var("CENTAI_BASE_URL")
                 .ok()
                 .filter(|u| !u.is_empty())
                 .unwrap_or_else(|| "https://api.cent.ai/v1".to_string()),
-            deepseek_api_key: deepseek_flag
-                .map(str::to_owned)
-                .filter(|k| !k.is_empty())
-                .or_else(|| {
-                    std::env::var("DEEPSEEK_API_KEY")
-                        .ok()
-                        .filter(|k| !k.is_empty())
-                }),
+            deepseek_api_key: std::env::var("DEEPSEEK_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty()),
             deepseek_base_url: std::env::var("DEEPSEEK_BASE_URL")
                 .ok()
                 .filter(|u| !u.is_empty())
@@ -535,25 +521,50 @@ fn discover_cloud_providers(
 }
 
 /// Minimal blocking GET with a bearer token via `curl`; returns the body on HTTP 2xx.
+///
+/// The token goes to `curl` stdin as a `-K -` config line: never in argv
+/// (visible in `ps`) and never in stderr, logs, or error messages.
 fn http_get_bearer(repo: &Path, url: &str, token: &str) -> Option<String> {
-    let (ok, out) = run_cmd_in(
-        repo,
-        "curl",
-        &[
-            "-sS",
-            "--max-time",
-            "15",
-            "-f",
-            "-H",
-            &format!("Authorization: Bearer {token}"),
-            url,
-        ],
-    );
-    if ok {
-        Some(out)
-    } else {
+    // Reject quote/backslash/newline so a hostile env value cannot break out
+    // of the config line and inject additional `curl` options.
+    if token.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r')) {
         eprintln!("warning: GET {url} failed; skipping this cloud provider");
-        None
+        return None;
+    }
+    let mut child = match Command::new("curl")
+        .args(["-sS", "--max-time", "15", "-f", "-K", "-", url])
+        .current_dir(repo)
+        .env("PATH", enhanced_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(err) => {
+            eprintln!("warning: GET {url} failed; skipping this cloud provider ({err})");
+            return None;
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let config = format!("-H \"Authorization: Bearer {token}\"\n");
+        let written = stdin
+            .write_all(config.as_bytes())
+            .and_then(|()| stdin.flush());
+        drop(stdin); // EOF tells curl the config is complete
+        if let Err(err) = written {
+            let _ = child.kill();
+            let _ = child.wait();
+            eprintln!("warning: GET {url} failed; skipping this cloud provider ({err})");
+            return None;
+        }
+    }
+    match child.wait_with_output() {
+        Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
+        _ => {
+            eprintln!("warning: GET {url} failed; skipping this cloud provider");
+            None
+        }
     }
 }
 
