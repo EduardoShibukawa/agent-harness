@@ -365,10 +365,32 @@ def verify_etl(
     )
 
 
+def conservation(silver: Path, quarantine: Path) -> dict[str, int]:
+    """Count Silver/Quarantine rows and unredacted secrets (fail-closed, read-only)."""
+    missing = [str(p) for p in (silver, quarantine) if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"dataset not found: {', '.join(missing)}")
+    with duckdb.connect() as con:
+        counts = {
+            "silver_rows": int(
+                con.execute("SELECT COUNT(*) FROM read_parquet(?)", [str(silver)]).fetchone()[0]
+            ),
+            "quarantine_rows": int(
+                con.execute("SELECT COUNT(*) FROM read_parquet(?)", [str(quarantine)]).fetchone()[0]
+            ),
+        }
+        leaks = 0
+        for path in (silver, quarantine):
+            strings = [c for c, t in describe(con, path).items() if "VARCHAR" in t.upper()]
+            leaks += secret_hits(con, path, strings)
+        counts["leaks"] = leaks
+    return counts
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="hkit ETL verifier (verify/2)")
-    parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--candidate", type=Path)
     parser.add_argument("--pk")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--check-idempotency", action="store_true")
@@ -376,7 +398,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-sandbox", action="store_true")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--repo", type=Path, default=Path("."))
+    commands = parser.add_subparsers(dest="command")
+    cons = commands.add_parser(
+        "conservation", help="count Silver/Quarantine rows and leaks as compact JSON"
+    )
+    cons.add_argument("--silver", type=Path, required=True)
+    cons.add_argument("--quarantine", type=Path, required=True)
+    cons.add_argument("--json", action="store_true", help="emit JSON (the only output format)")
     args = parser.parse_args(argv)
+    if args.command == "conservation":
+        try:
+            counts = conservation(args.silver, args.quarantine)
+        except (OSError, ValueError, duckdb.Error) as exc:
+            print(f"conservation: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(counts, separators=(",", ":")))
+        return 1 if counts["leaks"] else 0
+    if not args.baseline or not args.candidate:
+        parser.error("--baseline and --candidate are required (or use the conservation subcommand)")
     report = verify_etl(
         args.baseline,
         args.candidate,

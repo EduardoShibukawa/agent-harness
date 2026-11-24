@@ -10,7 +10,7 @@ import duckdb
 import pytest
 
 from hkit_data.verify_common import validate_payload, write_report
-from hkit_data.verify_etl import verify_etl
+from hkit_data.verify_etl import main, verify_etl
 
 COLUMNS = "id INTEGER, name VARCHAR, amount DOUBLE"
 ROWS = [(1, "alpha", 1.0), (2, "beta", 2.0), (3, "gamma", 3.0)]
@@ -180,3 +180,38 @@ def test_null_rate_delta_is_reported_per_column(tmp_path: Path, column: str) -> 
 
     assert "HG-ETL-NULL-DELTA" in rules(report)
     assert report["metrics"][f"tables.data.parquet.null_rate_delta.{column}"] > 0.10
+
+
+def _conservation_cli(tmp_path: Path, quarantine_rows: list[tuple], capsys) -> tuple[int, dict]:
+    silver = write_parquet(tmp_path / "silver.parquet", COLUMNS, ROWS)
+    quarantine = write_parquet(tmp_path / "quarantine.parquet", COLUMNS, quarantine_rows)
+    code = main(
+        ["conservation", "--silver", str(silver), "--quarantine", str(quarantine), "--json"]
+    )
+    return code, json.loads(capsys.readouterr().out.strip())
+
+
+def test_conservation_json_passes_on_clean_parquet(tmp_path: Path, capsys) -> None:
+    code, payload = _conservation_cli(tmp_path, ROWS[:2], capsys)
+
+    assert code == 0
+    assert payload == {"silver_rows": 3, "quarantine_rows": 2, "leaks": 0}
+
+
+def test_conservation_fails_nonzero_on_unredacted_secret(tmp_path: Path, capsys) -> None:
+    code, payload = _conservation_cli(tmp_path, [(1, "sk-live-secret9876543210", 1.0)], capsys)
+
+    assert code != 0
+    assert payload["leaks"] == 1
+
+
+def test_conservation_missing_input_fails_nonzero(tmp_path: Path, capsys) -> None:
+    missing = tmp_path / "missing.parquet"
+    code = main(["conservation", "--silver", str(missing), "--quarantine", str(missing), "--json"])
+    assert code != 0
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_default_baseline_candidate_mode_unchanged(tmp_path: Path) -> None:
+    base, cand = pair(tmp_path)
+    assert main(["--baseline", str(base), "--candidate", str(cand), "--repo", str(tmp_path)]) == 0
