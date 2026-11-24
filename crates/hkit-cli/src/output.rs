@@ -130,12 +130,15 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn global_compact_and_output_flags_parse_before_and_after_subcommand() {
+    fn global_compact_and_format_flags_have_no_clap_collisions() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+
         let a = Cli::try_parse_from(["hkit", "--compact", "doctor", "--repo", "."]);
         assert!(a.is_ok(), "global --compact before subcommand must parse");
         if let Ok(cli) = a {
             assert_eq!(
-                resolve_output_mode(cli.output, cli.compact),
+                resolve_output_mode(cli.output_mode, cli.compact),
                 OutputMode::Compact
             );
         }
@@ -144,19 +147,37 @@ mod tests {
         assert!(b.is_ok(), "global -q after subcommand must parse");
         if let Ok(cli) = b {
             assert_eq!(
-                resolve_output_mode(cli.output, cli.compact),
+                resolve_output_mode(cli.output_mode, cli.compact),
                 OutputMode::Compact
             );
         }
 
-        let c = Cli::try_parse_from(["hkit", "--output", "json", "--compact", "doctor"]);
+        let c = Cli::try_parse_from(["hkit", "--format", "json", "--compact", "doctor"]);
         assert!(c.is_ok());
         if let Ok(cli) = c {
             assert_eq!(
-                resolve_output_mode(cli.output, cli.compact),
+                resolve_output_mode(cli.output_mode, cli.compact),
                 OutputMode::Json
             );
         }
+
+        let d = Cli::try_parse_from([
+            "hkit",
+            "run",
+            "start",
+            "--agent",
+            "opencode",
+            "--worktree",
+            ".",
+            "--model",
+            "m",
+            "--output",
+            "/tmp/run",
+        ]);
+        assert!(
+            d.is_ok(),
+            "run start --output path must not collide with global --format"
+        );
     }
 
     #[test]

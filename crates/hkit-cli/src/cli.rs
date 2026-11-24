@@ -13,13 +13,13 @@ use std::path::PathBuf;
 )]
 pub(crate) struct Cli {
     #[arg(
-        long = "output",
+        long = "format",
         global = true,
         value_enum,
         env = "HKIT_OUTPUT",
         default_value_t = OutputModeArg::Normal
     )]
-    pub(crate) output: OutputModeArg,
+    pub(crate) output_mode: OutputModeArg,
     #[arg(short = 'q', long = "compact", global = true, env = "HKIT_COMPACT")]
     pub(crate) compact: bool,
     #[command(subcommand)]

@@ -66,7 +66,7 @@ pub(crate) fn derive_span_id(parent_span_id: &str, discriminator: &str) -> Strin
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let mode = output::resolve_output_mode(cli.output, cli.compact);
+    let mode = output::resolve_output_mode(cli.output_mode, cli.compact);
     let code = match cli.command {
         Commands::Hook { phase } => hook::run_hook(phase),
         Commands::Verify {
