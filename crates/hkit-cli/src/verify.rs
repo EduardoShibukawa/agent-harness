@@ -587,7 +587,6 @@ fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::LayerArg;

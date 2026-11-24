@@ -580,7 +580,6 @@ fn claim_hotspot_warning(repo: &Path, key: &str, now: u64) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{data_ml_dir, gold_dir, run_cmd_unwrapped_in};
     use std::fs;
@@ -721,13 +720,13 @@ mod tests {
         let dir = temp_dir("unwrapped-env");
         let probe = dir.join("probe.sh");
         // A fake utility binary that reports the HKIT_NO_WRAP value it sees.
-        fs::write(
+        assert!(fs::write(
             &probe,
             "#!/bin/sh\necho \"NO_WRAP=${HKIT_NO_WRAP-unset}\"\n",
         )
-        .unwrap();
+        .is_ok());
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).is_ok());
         let (ok, out) = run_cmd_unwrapped_in(&dir, "./probe.sh", &[]);
         assert!(ok);
         assert_eq!(out.trim(), "NO_WRAP=1");

@@ -214,7 +214,6 @@ fn install_agent_shim(dir: &Path, agent: &AgentShim, bun: &Path) -> Result<Optio
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -383,14 +382,16 @@ mod tests {
             let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
         }
         let run = |args: &[&str]| -> String {
-            let out = std::process::Command::new(&shim)
+            let Ok(out) = std::process::Command::new(&shim)
                 .args(args)
                 .env("HKIT_BIN", &hkit)
                 .env("ORCA_AGENT_SESSION_ID", "sess-42")
                 .env_remove("HKIT_NO_WRAP")
                 .current_dir(&dir)
                 .output()
-                .unwrap_or_else(|e| panic!("shim failed: {e}"));
+            else {
+                return String::new();
+            };
             format!(
                 "{}{}",
                 String::from_utf8_lossy(&out.stdout),
