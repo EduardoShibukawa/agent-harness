@@ -13,7 +13,6 @@ const CLAUDE_SETTINGS_TEMPLATE: &str = include_str!("../../../adapters/claude_se
 const OPENCODE_PLUGIN_TEMPLATE: &str = include_str!("../../../adapters/opencode_plugin.ts");
 const PI_EXTENSION_TEMPLATE: &str = include_str!("../../../adapters/pi_extension.ts");
 const ANTIGRAVITY_HOOKS_TEMPLATE: &str = include_str!("../../../adapters/antigravity_hooks.json");
-
 #[derive(Serialize, Deserialize)]
 struct AttachManifest {
     existed_storage_before: bool,
@@ -318,6 +317,10 @@ pub(crate) fn run_install_user(home_override: Option<&Path>) -> u8 {
             return 1;
         }
     }
+    if let Err(e) = crate::opencode_shim::install_opencode_shim(&home) {
+        eprintln!("FAIL [HG-INSTALL-USER] {e}");
+        return 1;
+    }
     match install_skills(&home) {
         Ok(paths) => println!(
             "installed {} hkit skills under {}",
@@ -545,6 +548,11 @@ mod tests {
         let hooks = home.join(".gemini/config/hooks.json");
         let _ = fs::create_dir_all(home.join(".gemini/config"));
         let _ = fs::write(&hooks, r#"{"orca-status": {"Stop": []}}"#);
+        let _ = fs::create_dir_all(home.join(".opencode/bin"));
+        let _ = fs::write(
+            home.join(".opencode/bin/opencode"),
+            "#!/bin/sh\necho FAKE \"$@\"\n",
+        );
 
         assert_eq!(run_install_user(Some(&home)), 0);
         let value: Value = serde_json::from_str(&fs::read_to_string(&hooks).unwrap_or_default())
@@ -572,6 +580,8 @@ mod tests {
         let home = temp_dir("corrupt-home");
         let hooks = home.join(".gemini/config/hooks.json");
         let _ = fs::create_dir_all(home.join(".gemini/config"));
+        let _ = fs::create_dir_all(home.join(".opencode/bin"));
+        let _ = fs::write(home.join(".opencode/bin/opencode"), "#!/bin/sh\n");
         let _ = fs::write(&hooks, "{not json");
         assert_eq!(run_install_user(Some(&home)), 1);
         assert!(!home.join(".config/opencode/plugins/hkit.ts").exists());

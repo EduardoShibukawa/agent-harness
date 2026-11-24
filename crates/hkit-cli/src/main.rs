@@ -16,6 +16,8 @@ mod lsp;
 mod mine;
 mod mutation;
 mod orchestrate_bot;
+
+mod opencode_shim;
 mod ptop;
 mod route;
 mod run;
