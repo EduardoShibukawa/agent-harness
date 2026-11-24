@@ -1,0 +1,122 @@
+//! Best-effort emission of an `hkit.verify` OTLP/JSON span into the active
+//! run's trace file. Split out of `verify.rs` to keep that file within the
+//! subtraction-first line budget.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::now_epoch_secs;
+use serde_json::json;
+use std::fs;
+use std::io::Write;
+
+/// Emit an `hkit.verify` span into the active run's trace file. No-op unless a
+/// hosted run has exported both the JSONL path (`HKIT_OTEL_JSONL`) and its W3C
+/// context (`TRACEPARENT`). Failures are intentionally swallowed: telemetry
+/// must never turn a verify PASS into FAIL.
+pub(crate) fn emit_verify_span(
+    verdict: &str,
+    tests_run: i64,
+    passed: i64,
+    failed: i64,
+    receipt_hash: &str,
+) {
+    let Ok(path) = std::env::var("HKIT_OTEL_JSONL") else {
+        return;
+    };
+    let Ok(traceparent) = std::env::var("TRACEPARENT") else {
+        return;
+    };
+    let Some(trace_id) = hkit_core::otel::trace_id_from_traceparent(&traceparent) else {
+        return;
+    };
+    let parts: Vec<&str> = traceparent.trim().split('-').collect();
+    let parent_span_id = parts[2];
+    let attrs = hkit_core::otel::key_values_to_json(&hkit_core::otel::verify_span_attributes(
+        verdict,
+        tests_run,
+        passed,
+        failed,
+        receipt_hash,
+    ));
+    let now = now_epoch_secs() as u128 * 1_000_000_000;
+    let span = json!({
+        "name": "hkit.verify",
+        "traceId": trace_id,
+        "spanId": format!("{trace_id}{parent_span_id}"),
+        "parentSpanId": parent_span_id,
+        "flags": 1,
+        "startTimeUnixNano": now.to_string(),
+        "endTimeUnixNano": (now + 1_000_000).to_string(),
+        "attributes": attrs,
+        "events": [],
+        "status": {"code": 1},
+    });
+    let payload = json!({
+        "resourceSpans": [{
+            "scopeSpans": [{"scope": {"name": "hkit.verify"}, "spans": [span]}],
+            "resource": {"attributes": []},
+        }]
+    });
+    let Ok(line) = serde_json::to_string(&payload) else {
+        return;
+    };
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::emit_verify_span;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hkit-verify-span-{tag}-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn test_emit_verify_span_writes_hkit_verify_into_active_trace() {
+        let dir = temp_dir("active");
+        let trace = dir.join("trace.otlp.json");
+        let traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("HKIT_OTEL_JSONL", &trace);
+        std::env::set_var("TRACEPARENT", traceparent);
+        emit_verify_span("PASS", 7, 6, 1, "blake3:abc");
+        std::env::remove_var("HKIT_OTEL_JSONL");
+        std::env::remove_var("TRACEPARENT");
+        let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
+        assert_eq!(spans.len(), 1, "expected one span: {spans:?}");
+        let span = &spans[0];
+        assert_eq!(span["name"], "hkit.verify");
+        assert_eq!(span["traceId"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(hkit_core::otel::attr(span, "hkit.verdict"), Some("PASS"));
+        assert_eq!(hkit_core::otel::attr_i64(span, "hkit.tests_run"), 7);
+        assert_eq!(hkit_core::otel::attr_i64(span, "hkit.tests_passed"), 6);
+        assert_eq!(hkit_core::otel::attr_i64(span, "hkit.tests_failed"), 1);
+        assert_eq!(
+            hkit_core::otel::attr(span, "hkit.receipt_hash"),
+            Some("blake3:abc")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_emit_verify_span_noops_without_active_trace() {
+        let dir = temp_dir("noop");
+        let trace = dir.join("trace.otlp.json");
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::env::remove_var("HKIT_OTEL_JSONL");
+        std::env::remove_var("TRACEPARENT");
+        emit_verify_span("PASS", 1, 1, 0, "x");
+        assert!(!trace.exists(), "no span file should be created");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

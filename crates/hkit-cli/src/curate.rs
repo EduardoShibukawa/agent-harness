@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, collect_slop_metrics, file_line_hotspots, load_active_packs,
-    load_module_health_hotspots, now_epoch_secs, project_name, run_cmd_bounded,
+    canonical_repo, collect_slop_metrics, data_ml_dir, file_line_hotspots, gold_dir,
+    load_active_packs, load_module_health_hotspots, now_epoch_secs, project_name, run_cmd_bounded,
     util::truncate_utf8,
 };
 use hkit_core::{SlopBudget, SlopMetrics};
@@ -21,11 +21,19 @@ fn refresh_medallion(repo: &Path, project: &str) -> String {
     if project.is_empty() {
         return "skipped (no project_name)".to_string();
     }
-    let py_dir = repo.join("data-ml");
-    if !py_dir.join("pyproject.toml").exists() {
-        return "skipped (no data-ml)".to_string();
-    }
-    let storage = format!("{}/.storage", repo.to_string_lossy());
+    let Some(py_dir) = data_ml_dir(repo) else {
+        // No data-ml source anywhere: if the external repo already carries a
+        // generated Gold table, report that we're reusing it rather than a skip.
+        let health = gold_dir(repo).join("module_health.parquet");
+        return if health.is_file() {
+            "using existing Gold (no data-ml)".to_string()
+        } else {
+            "skipped (no data-ml)".to_string()
+        };
+    };
+    let repo_s = repo.to_string_lossy().to_string();
+    let storage = format!("{repo_s}/.storage");
+    let out_dir = format!("{repo_s}/.storage/medallion");
     let args = [
         "run",
         "hkit-medallion",
@@ -33,9 +41,11 @@ fn refresh_medallion(repo: &Path, project: &str) -> String {
         "--project-name",
         project,
         "--repo-dir",
-        &repo.to_string_lossy(),
+        &repo_s,
         "--hkit-storage",
         &storage,
+        "--out-dir",
+        &out_dir,
     ];
     let (ok, raw) = run_cmd_bounded(&py_dir, "uv", &args, MEDALLION_BUDGET);
     if ok {
@@ -237,6 +247,32 @@ mod tests {
         assert!(!hotspots.is_empty());
         assert!(hotspots.contains("hotspots"));
         assert_eq!(before, snapshot_non_storage(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_refresh_medallion_reports_existing_gold_without_data_ml() {
+        // An explicit override without pyproject disables the compile-time
+        // harness fallback, so an external repo with prebuilt Gold is reused.
+        let dir = std::env::temp_dir().join(format!("hkit-curate-ext-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let empty_override = dir.join("empty-data-ml");
+        let gold = dir.join(".storage/medallion/gold");
+        let _ = fs::create_dir_all(&empty_override);
+        let _ = fs::create_dir_all(&gold);
+        let _ = fs::write(gold.join("module_health.parquet"), "x");
+        let old = std::env::var_os("HKIT_DATA_ML_DIR");
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("HKIT_DATA_ML_DIR", &empty_override);
+        let status = refresh_medallion(&dir, "testproj");
+        match old {
+            Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
+            None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+        }
+        drop(_guard);
+        assert_eq!(status, "using existing Gold (no data-ml)");
         let _ = fs::remove_dir_all(&dir);
     }
 

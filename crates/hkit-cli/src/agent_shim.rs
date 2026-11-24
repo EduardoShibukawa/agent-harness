@@ -1,16 +1,20 @@
 //! Install of host-level trace shims for PATH agents (opencode, claude, codex, pi, dsh)
-//! from the single parameterized template `adapters/agent_shim.sh`.
+//! from the single parameterized TypeScript template `adapters/agent_shim.ts`.
 //! Install context is fail-closed; each shim itself is fail-open at runtime.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const AGENT_SHIM_TEMPLATE: &str = include_str!("../../../adapters/agent_shim.sh");
+const AGENT_SHIM_TEMPLATE: &str = include_str!("../../../adapters/agent_shim.ts");
 /// Homebrew bin dirs probed in order for agents installed outside `$HOME` (pi, dsh).
 const BREW_BIN_CANDIDATES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 /// Env override for the brew bin dir (custom prefixes / sandboxed smoke tests).
 const BREW_BIN_DIR_ENV: &str = "HKIT_BREW_BIN_DIR";
+/// Override for the bun runtime used in the installed shim shebang. A concrete
+/// path is baked in because `env bun` resolves to a mise shim that fails outside
+/// a mise-pinned cwd, which would break the shim's fail-open contract.
+const BUN_BIN_ENV: &str = "HKIT_BUN_BIN";
 
 /// One agent to shim: `name` is the PATH binary name; `bin_rel` is the dir under
 /// `$HOME` holding the real binary, or `brew_bin` for a homebrew-managed name.
@@ -64,10 +68,42 @@ fn is_our_shim(content: &str, agent: &AgentShim) -> bool {
         || agent.legacy_markers.iter().any(|m| content.contains(m))
 }
 
-fn render_shim(agent: &AgentShim, real_path: &Path) -> String {
+/// Resolve a concrete bun executable for the shebang. `env bun` can resolve to
+/// a mise shim that errors outside a mise-pinned cwd; baking a real path keeps
+/// the shim fail-open everywhere Orca might launch an agent.
+fn resolve_bun() -> PathBuf {
+    if let Ok(bin) = std::env::var(BUN_BIN_ENV) {
+        if !bin.trim().is_empty() {
+            return PathBuf::from(bin);
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut candidates = vec![
+        PathBuf::from("/opt/homebrew/bin/bun"),
+        PathBuf::from("/usr/local/bin/bun"),
+        PathBuf::from(format!("{home}/.bun/bin/bun")),
+    ];
+    // Newest-first under a mise install layout.
+    if let Ok(entries) = fs::read_dir(format!("{home}/.local/share/mise/installs/bun")) {
+        let mut versions: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path().join("bin/bun"))
+            .filter(|p| p.is_file())
+            .collect();
+        versions.sort_by(|a, b| b.cmp(a));
+        candidates.extend(versions);
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("bun"))
+}
+
+fn render_shim(agent: &AgentShim, real_path: &Path, bun: &Path) -> String {
     AGENT_SHIM_TEMPLATE
         .replace("@AGENT_NAME@", agent.name)
         .replace("@REAL_PATH@", &real_path.display().to_string())
+        .replace("#!/usr/bin/env bun", &format!("#!{}", bun.display()))
 }
 
 fn default_brew_bin_dir() -> Option<PathBuf> {
@@ -86,10 +122,15 @@ fn default_brew_bin_dir() -> Option<PathBuf> {
 /// never fail the install; a refused foreign binary (fail-closed) still lets the
 /// remaining agents install but makes the whole command exit non-zero.
 pub(crate) fn install_agent_shims(home: &Path) -> Result<(), String> {
-    install_agent_shims_in(home, default_brew_bin_dir().as_deref())
+    let bun = resolve_bun();
+    install_agent_shims_in(home, default_brew_bin_dir().as_deref(), &bun)
 }
 
-fn install_agent_shims_in(home: &Path, brew_bin_dir: Option<&Path>) -> Result<(), String> {
+fn install_agent_shims_in(
+    home: &Path,
+    brew_bin_dir: Option<&Path>,
+    bun: &Path,
+) -> Result<(), String> {
     println!("agent antigravity: not shimmable (not on PATH; Orca launches internally)");
     let mut refusals = Vec::new();
     for agent in &AGENTS {
@@ -103,7 +144,7 @@ fn install_agent_shims_in(home: &Path, brew_bin_dir: Option<&Path>) -> Result<()
             },
             None => home.join(agent.bin_rel),
         };
-        match install_agent_shim(&dir, agent) {
+        match install_agent_shim(&dir, agent, bun) {
             Ok(None) => {}
             Ok(Some(msg)) => println!("agent {msg}"),
             Err(e) => {
@@ -123,7 +164,7 @@ fn install_agent_shims_in(home: &Path, brew_bin_dir: Option<&Path>) -> Result<()
 }
 
 /// Per-agent install: `Ok(Some(msg))` = skipped with reason, `Ok(None)` = installed.
-fn install_agent_shim(dir: &Path, agent: &AgentShim) -> Result<Option<String>, String> {
+fn install_agent_shim(dir: &Path, agent: &AgentShim, bun: &Path) -> Result<Option<String>, String> {
     let shim_path = dir.join(agent.name);
     let real_path = dir.join(format!("{}.real", agent.name));
     if shim_path.exists() {
@@ -155,7 +196,7 @@ fn install_agent_shim(dir: &Path, agent: &AgentShim) -> Result<Option<String>, S
         )));
     }
     fs::create_dir_all(dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
-    fs::write(&shim_path, render_shim(agent, &real_path))
+    fs::write(&shim_path, render_shim(agent, &real_path, bun))
         .map_err(|e| format!("failed to write {}: {e}", shim_path.display()))?;
     #[cfg(unix)]
     {
@@ -173,6 +214,7 @@ fn install_agent_shim(dir: &Path, agent: &AgentShim) -> Result<Option<String>, S
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -197,6 +239,13 @@ mod tests {
         fs::read_to_string(home.join(bin_rel).join(format!("{name}.real"))).unwrap_or_default()
     }
 
+    /// A concrete bun path used in tests so the rendered shim is executable.
+    fn test_bun() -> PathBuf {
+        std::env::var("HKIT_BUN_BIN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| resolve_bun())
+    }
+
     #[test]
     fn test_install_renames_real_is_idempotent_and_never_clobbers_real() {
         let home = temp_dir("flow");
@@ -206,7 +255,10 @@ mod tests {
         let brew = temp_dir("brew");
         seed_real(&brew, "", "pi");
         seed_real(&brew, "", "dsh");
-        assert_eq!(install_agent_shims_in(&home, Some(&brew)), Ok(()));
+        assert_eq!(
+            install_agent_shims_in(&home, Some(&brew), &test_bun()),
+            Ok(())
+        );
         for (rel, name) in [
             (".opencode/bin", "opencode"),
             (".local/bin", "claude"),
@@ -229,7 +281,10 @@ mod tests {
             assert!(shim.contains(&format!("{name}.real")));
         }
         // Idempotence: second run must not touch any .real.
-        assert_eq!(install_agent_shims_in(&home, Some(&brew)), Ok(()));
+        assert_eq!(
+            install_agent_shims_in(&home, Some(&brew), &test_bun()),
+            Ok(())
+        );
         assert_eq!(
             real_of(&home, ".opencode/bin", "opencode"),
             "#!/bin/sh\necho FAKE_REAL \"$@\"\n"
@@ -253,7 +308,7 @@ mod tests {
         let _ = fs::create_dir_all(&bin);
         let _ = fs::write(bin.join("opencode"), "#!/bin/sh\nHKIT_OPENCODE_SHIM=1\n");
         let _ = fs::write(bin.join("opencode.real"), "REAL");
-        assert_eq!(install_agent_shims_in(&home, None), Ok(()));
+        assert_eq!(install_agent_shims_in(&home, None, &test_bun()), Ok(()));
         assert!(shim_of(&home, ".opencode/bin", "opencode").contains("HKIT_AGENT_SHIM=opencode"));
         assert_eq!(real_of(&home, ".opencode/bin", "opencode"), "REAL");
         let _ = fs::remove_dir_all(&home);
@@ -271,7 +326,7 @@ mod tests {
             bin.join("claude"),
             [0xCF, 0xFA, 0xED, 0xFE, 0x00, 0xFF, 0x01],
         );
-        assert_eq!(install_agent_shims_in(&home, None), Ok(()));
+        assert_eq!(install_agent_shims_in(&home, None, &test_bun()), Ok(()));
         assert!(shim_of(&home, ".local/bin", "claude").contains("HKIT_AGENT_SHIM=claude"));
         let real = fs::read(bin.join("claude.real")).unwrap_or_default();
         assert_eq!(&real[..4], &[0xCF, 0xFA, 0xED, 0xFE], "Mach-O preserved");
@@ -283,7 +338,10 @@ mod tests {
         let home = temp_dir("skip");
         let brew = temp_dir("brew-skip");
         seed_real(&home, ".local/bin", "claude");
-        assert_eq!(install_agent_shims_in(&home, Some(&brew)), Ok(()));
+        assert_eq!(
+            install_agent_shims_in(&home, Some(&brew), &test_bun()),
+            Ok(())
+        );
         assert!(shim_of(&home, ".local/bin", "claude").contains("HKIT_AGENT_SHIM=claude"));
         for rel in [".opencode/bin", ".local/bin"] {
             assert!(!home.join(rel).join("opencode").exists());
@@ -296,6 +354,81 @@ mod tests {
     }
 
     #[test]
+    fn test_shim_skips_utility_subcommands_but_wraps_agent_sessions() {
+        // Render a shim with a fake `hkit` and fake real binary, then assert
+        // utility invocations bypass `run wrap` while a session call is wrapped.
+        let dir = temp_dir("utility-skip");
+        let hkit = dir.join("hkit");
+        let real = dir.join("opencode.real");
+        let shim = dir.join("opencode");
+        fs::write(
+            &hkit,
+            "#!/bin/sh\nprintf '%s\\n' \"WRAPPER:$*\" >&2\necho wrapper-out\n",
+        )
+        .unwrap_or_default();
+        fs::write(&real, "#!/bin/sh\necho REAL \"$@\"\n").unwrap_or_default();
+        let rendered = render_shim(
+            &AgentShim {
+                name: "opencode",
+                bin_rel: ".opencode/bin",
+                brew_bin: None,
+                legacy_markers: &[],
+            },
+            &real,
+            &test_bun(),
+        );
+        fs::write(&shim, rendered).unwrap_or_default();
+        use std::os::unix::fs::PermissionsExt;
+        for p in [&hkit, &real, &shim] {
+            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+        }
+        let run = |args: &[&str]| -> String {
+            let out = std::process::Command::new(&shim)
+                .args(args)
+                .env("HKIT_BIN", &hkit)
+                .env("ORCA_AGENT_SESSION_ID", "sess-42")
+                .env_remove("HKIT_NO_WRAP")
+                .current_dir(&dir)
+                .output()
+                .unwrap_or_else(|e| panic!("shim failed: {e}"));
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        };
+        // Utility subcommands must reach the real binary with no wrapper marker.
+        for utility in [
+            "models",
+            "--help",
+            "-h",
+            "--version",
+            "-V",
+            "help",
+            "auth",
+            "mcp",
+        ] {
+            let output = run(&[utility]);
+            assert!(
+                output.starts_with("REAL"),
+                "expected real binary for `{utility}`, got: {output}"
+            );
+            assert!(
+                !output.contains("WRAPPER:"),
+                "utility `{utility}` was wrapped: {output}"
+            );
+        }
+        // A real agent session (with harness.yaml in cwd) must be wrapped.
+        fs::write(dir.join("harness.yaml"), "version: 1\n").unwrap_or_default();
+        let output = run(&["run", "something"]);
+        assert!(
+            output.contains("WRAPPER:"),
+            "session call was not wrapped: {output}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn test_refuse_path_is_fail_closed_but_does_not_block_other_agents() {
         let home = temp_dir("refuse");
         let brew = temp_dir("brew-refuse");
@@ -305,7 +438,7 @@ mod tests {
         let _ = fs::write(bin.join("claude.real"), "OTHER");
         seed_real(&home, ".local/bin", "codex");
         assert!(
-            install_agent_shims_in(&home, Some(&brew))
+            install_agent_shims_in(&home, Some(&brew), &test_bun())
                 .err()
                 .unwrap_or_default()
                 .contains("refused"),

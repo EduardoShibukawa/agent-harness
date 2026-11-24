@@ -364,6 +364,35 @@ pub fn llm_call_attributes(
     ]
 }
 
+/// Serialize OTel key/value attributes into the OTLP/JSON `{key, value}`
+/// shape used by the file exporter, preserving int vs string value types so
+/// `attr`/`attr_i64` can read them back.
+pub fn key_values_to_json(attrs: &[KeyValue]) -> Vec<Value> {
+    attrs
+        .iter()
+        .map(|kv| {
+            let key = kv.key.as_str();
+            let value = match &kv.value {
+                opentelemetry::Value::Bool(b) => json!({"key": key, "value": {"boolValue": b}}),
+                opentelemetry::Value::I64(n) => {
+                    json!({"key": key, "value": {"intValue": n.to_string()}})
+                }
+                opentelemetry::Value::F64(n) => {
+                    json!({"key": key, "value": {"doubleValue": n}})
+                }
+                opentelemetry::Value::String(s) => {
+                    json!({"key": key, "value": {"stringValue": s.as_str()}})
+                }
+                opentelemetry::Value::Array(_) => {
+                    json!({"key": key, "value": {"stringValue": kv.value.as_str()}})
+                }
+                _ => json!({"key": key, "value": {"stringValue": kv.value.as_str()}}),
+            };
+            value
+        })
+        .collect()
+}
+
 /// Attributes for `hkit.verify` spans.
 pub fn verify_span_attributes(
     verdict: &str,

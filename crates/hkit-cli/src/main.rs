@@ -14,6 +14,7 @@ mod intel;
 mod layers;
 mod lsp;
 mod mine;
+mod mise;
 mod mutation;
 mod orchestrate_bot;
 
@@ -28,6 +29,7 @@ mod tia;
 mod util;
 mod verify;
 mod verify_eval;
+mod verify_span;
 
 use clap::Parser;
 use std::process::ExitCode;
@@ -36,9 +38,9 @@ use cli::*;
 pub(crate) use route::{file_line_hotspots, load_module_health_hotspots};
 pub(crate) use util::{
     agy_allow_json, augment_pre_decision, canonical_repo, collect_changed_paths,
-    collect_repo_source_files, enhanced_path, format_utc_iso, git_head_sha, in_comment_or_string,
-    now_epoch_secs, project_name, rel, renameable, run_cmd_bounded, run_cmd_in, source_ext,
-    word_match_ranges,
+    collect_repo_source_files, data_ml_dir, enhanced_path, format_utc_iso, git_head_sha, gold_dir,
+    in_comment_or_string, now_epoch_secs, project_name, rel, renameable, run_cmd_bounded,
+    run_cmd_in, run_cmd_unwrapped_in, source_ext, word_match_ranges,
 };
 pub(crate) use verify::{collect_slop_metrics, load_active_packs};
 
@@ -168,6 +170,9 @@ fn main() -> ExitCode {
                 route::run_curate(&repo, escalate_check)
             }
         }
+        Commands::Mise { action } => match action {
+            MiseAction::Sync { repo } => mise::run_mise_sync(&repo),
+        },
         Commands::InstallUser => config::run_install_user(None),
         Commands::UninstallUser => config::run_uninstall_user(None),
         Commands::Init { repo, force } => config::run_init(&repo, force),
@@ -292,11 +297,16 @@ fn run_lsp(action: LspAction) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::LayerArg;
+    use super::{Cli, Commands, LayerArg};
     use crate::{hook, verify};
+    use clap::Parser;
     use hkit_core::{validate_language_pack, Decision, HookState, LanguagePack};
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    /// Serializes tests that mutate process-global environment variables.
+    pub(crate) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hkit-cli-{tag}-{}", std::process::id()));
@@ -325,6 +335,20 @@ mod tests {
                 "// @ts-ignore".to_string(),
                 "// @ts-expect-error".to_string(),
             ],
+        }
+    }
+
+    #[test]
+    fn cli_parses_mise_sync_with_repo() {
+        let parsed = Cli::try_parse_from(["hkit", "mise", "sync", "--repo", "some/repo"]);
+        assert!(parsed.is_ok(), "parse failed");
+        if let Ok(cli) = parsed {
+            assert!(matches!(
+                cli.command,
+                Commands::Mise {
+                    action: super::MiseAction::Sync { ref repo }
+                } if repo == &PathBuf::from("some/repo")
+            ));
         }
     }
 

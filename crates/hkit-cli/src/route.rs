@@ -3,7 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
     canonical_repo, collect_changed_paths, collect_repo_source_files, now_epoch_secs, run_cmd_in,
-    util::gold_dir,
+    run_cmd_unwrapped_in, util::gold_dir,
 };
 use hkit_core::{
     classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
@@ -579,7 +579,7 @@ fn load_live_quotas_with_cache(repo: &Path) -> Option<QuotaSnapshot> {
             }
         }
     }
-    let (ok, out) = run_cmd_in(repo, "orca", &["account", "list", "--json"]);
+    let (ok, out) = run_cmd_unwrapped_in(repo, "orca", &["account", "list", "--json"]);
     if !ok {
         eprintln!("warning: live quota check via `orca account list --json` failed; continuing without quota filter");
         return None;
@@ -626,7 +626,7 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
         }
     }
     let mut models = Vec::new();
-    let (ok_oc, oc_out) = run_cmd_in(repo, "opencode", &["models"]);
+    let (ok_oc, oc_out) = run_cmd_unwrapped_in(repo, "opencode", &["models"]);
     if ok_oc {
         for line in oc_out.lines() {
             let slug = line.trim();
@@ -644,7 +644,7 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
             models.push(model);
         }
     }
-    let (ok_pi, pi_out) = run_cmd_in(repo, "pi", &["--list-models"]);
+    let (ok_pi, pi_out) = run_cmd_unwrapped_in(repo, "pi", &["--list-models"]);
     if ok_pi {
         for line in pi_out.lines() {
             let cols: Vec<&str> = line.split_whitespace().collect();

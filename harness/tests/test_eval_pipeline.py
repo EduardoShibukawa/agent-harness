@@ -168,6 +168,24 @@ def test_cli_gate_exit_one_when_success_below_threshold(tmp_path: Path) -> None:
     assert "CI GATE FAILED" in proc.stderr
 
 
+def test_ci_gate_fails_when_run_has_no_llm_or_tool_spans(tmp_path: Path) -> None:
+    """A PASS verdict with zero instrumented spans masks a broken agent (e.g. plugin load failure)."""
+    runs_dir = _runs_dir(tmp_path)
+    # llm_calls=0 emits no llm.call spans; tool_calls=0 emits no tool.call spans,
+    # but verdict.json still says PASS. The gate must catch this.
+    write_run(runs_dir, "run_uninstrumented", tool_calls=0, llm_calls=0, llm_latencies_ms=[])
+    pipeline = _pipeline(runs_dir)
+    metrics = pipeline.extract_metrics("run_uninstrumented")
+    assert metrics is not None
+    assert metrics.llm_calls == 0
+    assert metrics.tool_calls_total == 0
+
+    report = pipeline.generate_report([metrics])
+    assert report["summary"]["telemetry_incomplete"] == 1
+    assert report["ci_gate"]["status"] == "FAIL"
+    assert any("telemetry" in reason for reason in report["ci_gate"]["reasons"])
+
+
 def test_single_run_golden_cli_detects_regression(tmp_path: Path) -> None:
     runs_dir = tmp_path / "runs"
     runs_dir.mkdir()

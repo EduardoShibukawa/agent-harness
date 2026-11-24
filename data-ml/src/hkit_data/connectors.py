@@ -44,10 +44,10 @@ def _ingest_opencode_db(
 ) -> int:
     from hkit_data.medallion import (
         _CORRECTION,
-        _DENY,
         _epoch_ms_to_utc,
         _make_quarantine,
         _make_record,
+        deny_signal,
     )
 
     if not db_path.exists():
@@ -136,12 +136,12 @@ def _ingest_opencode_db(
                             seen_err[sig] = seen_err.get(sig, 0) + 1
                             if seen_err[sig] >= 2:
                                 counts["thrash"] += 1
-                            if _DENY.search(msg):
+                            if deny_signal(msg):
                                 counts["deny"] += 1
                             excerpts.append(f"[TOOL:{tname}] {_clip_redacted(msg)}")
                     elif ctype == "text":
                         txt = str(item.get("text") or "")
-                        if _DENY.search(txt):
+                        if deny_signal(txt):
                             counts["deny"] += 1
                             excerpts.append(f"[TEXT_DENY] {_clip_redacted(txt)}")
         except Exception as exc:
@@ -190,12 +190,12 @@ def _ingest_claude_sessions(
 ) -> int:
     from hkit_data.medallion import (
         _CORRECTION,
-        _DENY,
         _ERROR,
         EPOCH0,
         _make_quarantine,
         _make_record,
         _normalize_iso_utc,
+        deny_signal,
     )
 
     if not claude_dir.exists():
@@ -268,7 +268,7 @@ def _ingest_claude_sessions(
                                 seen[sig] = seen.get(sig, 0) + 1
                                 if seen[sig] >= 2:
                                     counts["thrash"] += 1
-                                if _DENY.search(cerr):
+                                if deny_signal(cerr):
                                     counts["deny"] += 1
                                 excerpts.append(f"[TOOL_ERR] {_clip_redacted(cerr)}")
                         user_turns += 1
@@ -334,11 +334,11 @@ def _ingest_antigravity_sessions(
 ) -> int:
     from hkit_data.medallion import (
         _CORRECTION,
-        _DENY,
         EPOCH0,
         _make_quarantine,
         _make_record,
         _normalize_iso_utc,
+        deny_signal,
     )
 
     ingested = 0
@@ -386,10 +386,10 @@ def _ingest_antigravity_sessions(
                     seen_err[sig] = seen_err.get(sig, 0) + 1
                     if seen_err[sig] >= 2:
                         counts["thrash"] += 1
-                    if _DENY.search(msg):
+                    if deny_signal(msg):
                         counts["deny"] += 1
                     excerpts.append(f"[AGY_ERR] {_clip_redacted(msg)}")
-                elif _DENY.search(content):
+                elif deny_signal(content):
                     counts["deny"] += 1
                     excerpts.append(f"[AGY_DENY] {_clip_redacted(content)}")
                 tool_calls = entry.get("tool_calls")
@@ -437,11 +437,11 @@ def _ingest_pi_sessions(
 ) -> int:
     from hkit_data.medallion import (
         _CORRECTION,
-        _DENY,
         EPOCH0,
         _make_quarantine,
         _make_record,
         _normalize_iso_utc,
+        deny_signal,
     )
 
     if not pi_dir.exists():
@@ -539,7 +539,7 @@ def _ingest_pi_sessions(
                         seen_err[sig] = seen_err.get(sig, 0) + 1
                         if seen_err[sig] >= 2:
                             counts["thrash"] += 1
-                        if _DENY.search(detail):
+                        if deny_signal(detail):
                             counts["deny"] += 1
                         excerpts.append(f"[PI_ERR] {_clip_redacted(detail)}")
         except Exception as exc:

@@ -89,6 +89,10 @@ pub(crate) fn run_attach(repo_path: &Path) -> u8 {
     if let Ok(json) = serde_json::to_string_pretty(&manifest) {
         let _ = fs::write(storage_dir.join("attached.json"), json);
     }
+    // Best-effort: when the repo uses mise, keep hkit-managed tasks in sync.
+    if repo_abs.join("mise.toml").is_file() {
+        let _ = crate::mise::run_mise_sync(&repo_abs);
+    }
     println!(
         "attached hkit adapters and .storage/ to {} (harness.yaml: {config_state})",
         repo_path.display()
@@ -408,6 +412,9 @@ pub(crate) fn run_init(repo: &Path, force: bool) -> u8 {
     if let Err(e) = fs::write(&path, text) {
         eprintln!("FAIL failed to write {}: {e}", path.display());
         return 1;
+    }
+    if repo_abs.join("mise.toml").is_file() {
+        let _ = crate::mise::run_mise_sync(&repo_abs);
     }
     println!("wrote {}", path.display());
     0

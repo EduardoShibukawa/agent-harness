@@ -420,4 +420,11 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
   };
 };
 
-export default HkitOpenCodePlugin;
+// OpenCode requires the default export to be a plugin definition object with
+// an `id` and a `setup` (or `effect`) function alongside `server`. The named
+// export above is kept for callers/tests that invoke the factory directly.
+export default {
+  id: "hkit.opencode",
+  server: HkitOpenCodePlugin,
+  async setup() {},
+};

@@ -18,6 +18,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::verify_span::emit_verify_span;
+
 /// All `hkit verify` inputs, threaded as one value to keep the signature compact.
 #[derive(Clone)]
 pub(crate) struct VerifyOptions {
@@ -530,6 +532,13 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
     ) {
         let _ = writeln!(file, "{line}");
     }
+    emit_verify_span(
+        verdict,
+        tests_run as i64,
+        total_passed as i64,
+        total_failed as i64,
+        &receipt_hash,
+    );
     println!("{}", format_verify_output(passed, &logs, &receipt_hash));
     if passed {
         reset_hook_state_on_pass(&repo_abs);
@@ -578,6 +587,7 @@ fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::LayerArg;

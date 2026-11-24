@@ -134,6 +134,11 @@ pub(crate) enum Commands {
         #[arg(long)]
         bots_dir: Option<PathBuf>,
     },
+    /// Idempotently sync hkit-managed tasks into `mise.toml`.
+    Mise {
+        #[command(subcommand)]
+        action: MiseAction,
+    },
     InstallUser,
     UninstallUser,
     Init {
@@ -307,6 +312,14 @@ pub(crate) enum BootstrapAction {
         level: u8,
         #[arg(long, default_value = "src/**")]
         fs_globs: String,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MiseAction {
+    Sync {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },

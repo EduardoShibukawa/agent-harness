@@ -50,10 +50,27 @@ _CORRECTION = re.compile(
     r"(?i)\b(wrong|instead|revert|stop|errado|não|nao|corrija|faltou|esquec|por que|why did you|"
     r"do not|don't|never|proibido)\b"
 )
+# Mechanical deny signals are unambiguous and safe on any text. The bare words
+# `bypasses|forbidden|denied` are NOT: assistant prose such as "forbidden by the
+# brief" is ordinary narration, not a tool denial. Those prose words only count
+# when tied to an explicit hook/tool/gate/policy denial frame.
 _DENY = re.compile(
-    r"(?i)(blocked:|permission denied|exit code 2|exit 2|hook error|atr-d01|"
-    r"bypasses|forbidden|denied|eacces)"
+    r"(?i)(blocked:|permission denied|exit code 2|exit 2|hook error|atr-d01|eacces|"
+    r"(?:hook|tool|gate|policy|permission)\s+\w*\s*(?:bypasses|forbidden|denied)|"
+    r"(?:bypasses|forbidden|denied)\s+by\s+(?:the\s+)?(?:hook|tool|gate|guard))"
 )
+
+
+def deny_signal(text: str) -> bool:
+    """True when *text* contains a real denial, not prose that merely mentions one.
+
+    Centralizes the `_DENY` match so every Bronze connector classifies denials the
+    same way. Tool-result / error text is the normal source; assistant narration
+    that says a path is "forbidden by the brief" must not inflate ``deny_count``.
+    """
+    return bool(_DENY.search(text))
+
+
 _ERROR = re.compile(
     r"(?i)(traceback|assertionerror|syntaxerror|typeerror|sqlite3\.operationalerror|"
     r"non 2xx|failed|error:|exception)"

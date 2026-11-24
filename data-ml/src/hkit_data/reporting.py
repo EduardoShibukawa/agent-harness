@@ -47,8 +47,8 @@ WITH tagged AS (
                     AND regexp_extract(content_redacted, 'module=([^ ]+)', 1) <> ''
                    THEN regexp_extract(content_redacted, 'module=([^ ]+)', 1)
                WHEN source_type = 'opencode_session'
-                    AND regexp_extract(content_redacted, 'dir=([^ \\\\n]+)', 1) <> ''
-                   THEN regexp_extract(content_redacted, 'dir=([^ \\\\n]+)', 1)
+                    AND regexp_extract(content_redacted, 'dir=([^[:space:]]+)', 1) <> ''
+                   THEN regexp_extract(content_redacted, 'dir=([^[:space:]]+)', 1)
                WHEN source_type = 'governance_doc'
                    THEN split_part(record_id, ':', 2)
                ELSE source_type || ':' || coalesce(nullif(agent, ''), 'unknown')

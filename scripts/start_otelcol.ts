@@ -1,5 +1,5 @@
 // Start an OpenTelemetry Collector sidecar bound to one worktree/run pair.
-// Usage: node --experimental-strip-types scripts/start_otelcol.ts <worktree> <run_id> [--dry-run]
+// Usage: bun scripts/start_otelcol.ts <worktree> <run_id> [--dry-run]
 //
 // Renders harness/otelcol/config.yaml (versioned template) into
 // .storage/harness/otelcol/config.<worktree>.<run_id>.yaml and execs

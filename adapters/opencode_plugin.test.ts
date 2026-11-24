@@ -2,13 +2,12 @@
  * Contract tests for the opencode adapter's OTel instrumentation (WS3a).
  * Runs the plugin against a fake `hkit` binary and a temp HKIT_OTEL_JSONL file;
  * asserts the OTLP/JSON payload shape that `hkit run end` and `harness/eval.py`
- * consume. Run: node --experimental-strip-types --test adapters/opencode_plugin.test.ts
+ * consume. Run: bun test adapters/opencode_plugin.test.ts
  */
-import assert from "node:assert/strict";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, before, after } from "node:test";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 const TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
@@ -17,7 +16,7 @@ let tmp: string;
 let jsonl: string;
 let fakeHkit: string;
 
-before(() => {
+beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), "opencode-plugin-test-"));
   jsonl = join(tmp, "trace.jsonl");
   fakeHkit = join(tmp, "hkit");
@@ -37,175 +36,192 @@ before(() => {
   process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:9/unreachable";
 });
 
-after(() => {
+afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function loadPlugin() {
-  // Fresh module per test so HKIT_* env is honored.
+type PluginFactory = (ctx: { directory: string }) => Promise<
+  Record<string, (input: never, output?: never) => unknown>
+>;
+
+async function loadPlugin(): Promise<PluginFactory> {
+  // Fresh module per test so HKIT_* env is honored. OpenCode requires the
+  // default export to be a definition object with `id` + `server` factory.
   const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
-  return mod.default as (ctx: { directory: string }) => Promise<Record<string, (input: never, output?: never) => unknown>>;
+  expect(mod.default.id).toBe("hkit.opencode");
+  expect(typeof mod.default.server).toBe("function");
+  expect(typeof mod.default.setup).toBe("function");
+  return mod.default.server as PluginFactory;
 }
 
-test("tool lifecycle emits OTLP spans correlated to the hkit TRACEPARENT", async () => {
-  const factory = await loadPlugin();
-  const plugin = await factory({ directory: REPO_ROOT });
-  await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: { command: "ls" } } as never);
-  await plugin["tool.execute.after"]({ tool: "bash", error: undefined } as never, undefined as never);
-  await plugin["session.idle"]({} as never, undefined as never);
+describe("hkit OpenCode plugin", () => {
+  it("default export is a valid OpenCode plugin definition", async () => {
+    const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+    expect(typeof mod.default).toBe("object");
+    expect(mod.default.id).toBe("hkit.opencode");
+    expect(typeof mod.default.server).toBe("function");
+  });
 
-  const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-  assert.equal(lines.length, 1);
-  const payload = JSON.parse(lines[0]);
-  const spans = payload.resourceSpans[0].scopeSpans[0].spans;
-  const names = spans.map((s: { name: string }) => s.name).sort();
-  assert.deepEqual(names, ["agent.task", "tool.call"]);
-
-  const root = spans.find((s: { name: string }) => s.name === "agent.task");
-  const tool = spans.find((s: { name: string }) => s.name === "tool.call");
-  // Correlated to the incoming hkit TRACEPARENT (trace-id + parent span-id).
-  assert.equal(root.traceId, "4bf92f3577b34da6a3ce929d0e0e4736");
-  assert.equal(root.parentSpanId, "00f067aa0ba902b7");
-  assert.equal(tool.traceId, root.traceId);
-  assert.equal(tool.parentSpanId, root.spanId);
-  // Attributes the eval pipeline relies on.
-  const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
-    s.attributes.find((a) => a.key === key)?.value.stringValue;
-  assert.equal(attr(tool, "code.function"), "bash");
-  assert.equal(attr(tool, "hkit.phase"), "post");
-  assert.equal(attr(tool, "hkit.error"), undefined, "no hkit.error attr on success (metrics counts presence)");
-  const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
-  assert.equal(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue, "allow");
-  const hookPost = tool.events.find((e: { name: string }) => e.name === "hook.post");
-  assert.equal(hookPost?.attributes.find((a: { key: string }) => a.key === "hkit.circuit_breaker")?.value.stringValue, "reset");
-});
-
-test("deny decision from the hkit hook is propagated and recorded", async () => {
-  const factory = await loadPlugin();
-  const plugin = await factory({ directory: REPO_ROOT });
-  const res = (await plugin["tool.execute.before"](
-    { tool: "bash" } as never,
-    { args: { command: "deny_me" } } as never,
-  )) as { block?: boolean; reason?: string } | undefined;
-  assert.equal(res?.block, true);
-  assert.match(res?.reason ?? "", /denied by policy/);
-  await plugin["session.idle"]({} as never, undefined as never);
-  const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-  const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
-  const tool = spans.find((s: { name: string }) => s.name === "tool.call");
-  const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
-  assert.equal(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue, "deny");
-});
-
-test("missing TRACEPARENT + ORCA_AGENT_SESSION_ID seeds env via hkit run wrap", async () => {
-  // Fake hkit mimicking `run wrap`: writes meta.json and prints the run line.
-  const runsDir = join(tmp, "runs");
-  writeFileSync(
-    fakeHkit,
-    `#!/bin/sh\ncat >/dev/null\nout=${runsDir}/wrap_test-sess\nmkdir -p "$out"\ncat > "$out/meta.json" <<'EOF'\n{"run_id":"wrap_test-sess","trace_id":"${"a".repeat(32)}","agent":"opencode","worktree":".","session_id":"test-sess","traceparent":"${TRACEPARENT}","tracestate":"orcaagent=opencode"}\nEOF\n echo "run_id=wrap_test-sess trace_id=${"a".repeat(32)} output=$out exit=0"\n`,
-  );
-  chmodSync(fakeHkit, 0o755);
-  delete process.env.TRACEPARENT;
-  delete process.env.TRACESTATE;
-  delete process.env.ORCA_RUN_ID;
-  process.env.ORCA_AGENT_SESSION_ID = "test-sess";
-  try {
+  it("tool lifecycle emits OTLP spans correlated to the hkit TRACEPARENT", async () => {
     const factory = await loadPlugin();
     const plugin = await factory({ directory: REPO_ROOT });
-    assert.equal(process.env.TRACEPARENT, TRACEPARENT);
-    assert.equal(process.env.ORCA_RUN_ID, "wrap_test-sess");
-    assert.match(process.env.HKIT_OTEL_JSONL ?? "", /wrap_test-sess\/trace\.otlp\.json$/);
-    // The tracer must parent to the seeded TRACEPARENT.
-    await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
+    await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: { command: "ls" } } as never);
+    await plugin["tool.execute.after"]({ tool: "bash", error: undefined } as never, undefined as never);
     await plugin["session.idle"]({} as never, undefined as never);
+
     const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-    const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
+    expect(lines.length).toBe(1);
+    const payload = JSON.parse(lines[0]);
+    const spans = payload.resourceSpans[0].scopeSpans[0].spans;
+    const names = spans.map((s: { name: string }) => s.name).sort();
+    expect(names).toEqual(["agent.task", "tool.call"]);
+
     const root = spans.find((s: { name: string }) => s.name === "agent.task");
-    assert.equal(root.traceId, "4bf92f3577b34da6a3ce929d0e0e4736");
-    assert.equal(root.parentSpanId, "00f067aa0ba902b7");
-  } finally {
-    // Restore shared-test env (TRACEPARENT restored by the malformed test too).
-    process.env.TRACEPARENT = TRACEPARENT;
-    process.env.TRACESTATE = "orcarun=test-run,orcawt=test-wt,orcaagent=opencode";
-    process.env.ORCA_RUN_ID = "test-run";
-    delete process.env.ORCA_AGENT_SESSION_ID;
-    process.env.HKIT_OTEL_JSONL = jsonl;
-  }
-});
-
-test("malformed TRACEPARENT does not break the plugin (fresh trace ids)", async () => {
-  process.env.TRACEPARENT = "garbage";
-  const factory = await loadPlugin();
-  const plugin = await factory({ directory: REPO_ROOT });
-  await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
-  await plugin["session.idle"]({} as never, undefined as never);
-  const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-  const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
-  assert.match(spans[0].traceId, /^[0-9a-f]{32}$/);
-  process.env.TRACEPARENT = TRACEPARENT;
-});
-
-test("assistant message.updated events emit llm.call spans with token attrs", async () => {
-  const factory = await loadPlugin();
-  const plugin = await factory({ directory: REPO_ROOT });
-  // First update creates the span; second refreshes the token counters.
-  await plugin.event({
-    event: {
-      type: "message.updated",
-      properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 100, output: 20 } } },
-    },
-  } as never);
-  await plugin.event({
-    event: {
-      type: "message.updated",
-      properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 150, output: 60 } } },
-    },
-  } as never);
-  // User messages and malformed payloads must not emit spans.
-  await plugin.event({
-    event: { type: "message.updated", properties: { info: { id: "msg_u", role: "user", tokens: { input: 5, output: 0 } } } },
-  } as never);
-  await plugin.event({ event: { type: "message.updated", properties: { info: { id: "msg_x", role: "assistant" } } } } as never);
-  await plugin["session.idle"]({} as never, undefined as never);
-  const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-  const payload = JSON.parse(lines[lines.length - 1]);
-  const spans = payload.resourceSpans[0].scopeSpans[0].spans;
-  const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
-  assert.equal(llm.length, 1, "one llm.call span per assistant message");
-  const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
-    s.attributes.find((a) => a.key === key)?.value;
-  const root = spans.find((s: { name: string }) => s.name === "agent.task");
-  assert.equal(llm[0].traceId, root.traceId, "parented into the run trace");
-  assert.equal(llm[0].parentSpanId, root.spanId);
-  assert.equal(attr(llm[0], "gen_ai.usage.input_tokens").intValue, "150", "tokens refreshed by the last update");
-  assert.equal(attr(llm[0], "gen_ai.usage.output_tokens").intValue, "60");
-  assert.equal(attr(llm[0], "gen_ai.request.model").stringValue, "glm-5.3");
-  assert.equal(attr(llm[0], "gen_ai.system").stringValue, "openai");
-  assert.equal(attr(llm[0], "gen_ai.operation.name").stringValue, "chat");
-  // No prompt/completion content in any attribute.
-  const raw = JSON.stringify(payload);
-  assert.ok(!raw.includes("msg_u") && !raw.includes("msg_x"));
-});
-
-test("agent.task span normalizes identity (orca.agent + gen_ai.system) and tool errors set hkit.error", async () => {
-  process.env.ORCA_AGENT = "centai";
-  try {
-    const factory = await loadPlugin();
-    const plugin = await factory({ directory: REPO_ROOT });
-    await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
-    await plugin["tool.execute.after"]({ tool: "bash", error: "boom" } as never, undefined as never);
-    await plugin["session.idle"]({} as never, undefined as never);
-    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-    const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
+    const tool = spans.find((s: { name: string }) => s.name === "tool.call");
+    // Correlated to the incoming hkit TRACEPARENT (trace-id + parent span-id).
+    expect(root.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
+    expect(root.parentSpanId).toBe("00f067aa0ba902b7");
+    expect(tool.traceId).toBe(root.traceId);
+    expect(tool.parentSpanId).toBe(root.spanId);
+    // Attributes the eval pipeline relies on.
     const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
       s.attributes.find((a) => a.key === key)?.value.stringValue;
-    const root = spans.find((s: { name: string }) => s.name === "agent.task");
-    assert.equal(attr(root, "orca.agent"), "centai");
-    assert.equal(attr(root, "gen_ai.system"), "centai", "gen_ai.system follows the agent identity");
+    expect(attr(tool, "code.function")).toBe("bash");
+    expect(attr(tool, "hkit.phase")).toBe("post");
+    expect(attr(tool, "hkit.error")).toBeUndefined(); // no hkit.error attr on success (metrics counts presence)
+    const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
+    expect(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue).toBe("allow");
+    const hookPost = tool.events.find((e: { name: string }) => e.name === "hook.post");
+    expect(hookPost?.attributes.find((a: { key: string }) => a.key === "hkit.circuit_breaker")?.value.stringValue).toBe("reset");
+  });
+
+  it("deny decision from the hkit hook is propagated and recorded", async () => {
+    const factory = await loadPlugin();
+    const plugin = await factory({ directory: REPO_ROOT });
+    const res = (await plugin["tool.execute.before"](
+      { tool: "bash" } as never,
+      { args: { command: "deny_me" } } as never,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(res?.block).toBe(true);
+    expect(res?.reason ?? "").toMatch(/denied by policy/);
+    await plugin["session.idle"]({} as never, undefined as never);
+    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+    const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
     const tool = spans.find((s: { name: string }) => s.name === "tool.call");
-    assert.equal(attr(tool, "hkit.error"), "boom", "metrics.rs reads hkit.error for tool_calls_failed");
-    assert.equal(attr(tool, "tool.error"), "boom");
-  } finally {
-    process.env.ORCA_AGENT = "opencode";
-  }
+    const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
+    expect(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue).toBe("deny");
+  });
+
+  it("missing TRACEPARENT + ORCA_AGENT_SESSION_ID seeds env via hkit run wrap", async () => {
+    // Fake hkit mimicking `run wrap`: writes meta.json and prints the run line.
+    const runsDir = join(tmp, "runs");
+    writeFileSync(
+      fakeHkit,
+      `#!/bin/sh\ncat >/dev/null\nout=${runsDir}/wrap_test-sess\nmkdir -p "$out"\ncat > "$out/meta.json" <<'EOF'\n{"run_id":"wrap_test-sess","trace_id":"${"a".repeat(32)}","agent":"opencode","worktree":".","session_id":"test-sess","traceparent":"${TRACEPARENT}","tracestate":"orcaagent=opencode"}\nEOF\n echo "run_id=wrap_test-sess trace_id=${"a".repeat(32)} output=$out exit=0"\n`,
+    );
+    chmodSync(fakeHkit, 0o755);
+    delete process.env.TRACEPARENT;
+    delete process.env.TRACESTATE;
+    delete process.env.ORCA_RUN_ID;
+    process.env.ORCA_AGENT_SESSION_ID = "test-sess";
+    try {
+      const factory = await loadPlugin();
+      const plugin = await factory({ directory: REPO_ROOT });
+      expect(process.env.TRACEPARENT).toBe(TRACEPARENT);
+      expect(process.env.ORCA_RUN_ID).toBe("wrap_test-sess");
+      expect(process.env.HKIT_OTEL_JSONL ?? "").toMatch(/wrap_test-sess\/trace\.otlp\.json$/);
+      // The tracer must parent to the seeded TRACEPARENT.
+      await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
+      await plugin["session.idle"]({} as never, undefined as never);
+      const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+      const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
+      const root = spans.find((s: { name: string }) => s.name === "agent.task");
+      expect(root.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
+      expect(root.parentSpanId).toBe("00f067aa0ba902b7");
+    } finally {
+      // Restore shared-test env (TRACEPARENT restored by the malformed test too).
+      process.env.TRACEPARENT = TRACEPARENT;
+      process.env.TRACESTATE = "orcarun=test-run,orcawt=test-wt,orcaagent=opencode";
+      process.env.ORCA_RUN_ID = "test-run";
+      delete process.env.ORCA_AGENT_SESSION_ID;
+      process.env.HKIT_OTEL_JSONL = jsonl;
+    }
+  });
+
+  it("malformed TRACEPARENT does not break the plugin (fresh trace ids)", async () => {
+    process.env.TRACEPARENT = "garbage";
+    const factory = await loadPlugin();
+    const plugin = await factory({ directory: REPO_ROOT });
+    await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
+    await plugin["session.idle"]({} as never, undefined as never);
+    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+    const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
+    expect(spans[0].traceId).toMatch(/^[0-9a-f]{32}$/);
+    process.env.TRACEPARENT = TRACEPARENT;
+  });
+
+  it("assistant message.updated events emit llm.call spans with token attrs", async () => {
+    const factory = await loadPlugin();
+    const plugin = await factory({ directory: REPO_ROOT });
+    // First update creates the span; second refreshes the token counters.
+    await plugin.event({
+      event: {
+        type: "message.updated",
+        properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 100, output: 20 } } },
+      },
+    } as never);
+    await plugin.event({
+      event: {
+        type: "message.updated",
+        properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 150, output: 60 } } },
+      },
+    } as never);
+    // User messages and malformed payloads must not emit spans.
+    await plugin.event({
+      event: { type: "message.updated", properties: { info: { id: "msg_u", role: "user", tokens: { input: 5, output: 0 } } } },
+    } as never);
+    await plugin.event({ event: { type: "message.updated", properties: { info: { id: "msg_x", role: "assistant" } } } } as never);
+    await plugin["session.idle"]({} as never, undefined as never);
+    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+    const payload = JSON.parse(lines[lines.length - 1]);
+    const spans = payload.resourceSpans[0].scopeSpans[0].spans;
+    const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
+    expect(llm.length).toBe(1); // one llm.call span per assistant message
+    const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
+      s.attributes.find((a) => a.key === key)?.value;
+    const root = spans.find((s: { name: string }) => s.name === "agent.task");
+    expect(llm[0].traceId).toBe(root.traceId); // parented into the run trace
+    expect(llm[0].parentSpanId).toBe(root.spanId);
+    expect(attr(llm[0], "gen_ai.usage.input_tokens").intValue).toBe("150"); // tokens refreshed by the last update
+    expect(attr(llm[0], "gen_ai.usage.output_tokens").intValue).toBe("60");
+    expect(attr(llm[0], "gen_ai.request.model").stringValue).toBe("glm-5.3");
+    expect(attr(llm[0], "gen_ai.system").stringValue).toBe("openai");
+    expect(attr(llm[0], "gen_ai.operation.name").stringValue).toBe("chat");
+    // No prompt/completion content in any attribute.
+    const raw = JSON.stringify(payload);
+    expect(raw.includes("msg_u") || raw.includes("msg_x")).toBeFalsy();
+  });
+
+  it("agent.task span normalizes identity (orca.agent + gen_ai.system) and tool errors set hkit.error", async () => {
+    process.env.ORCA_AGENT = "centai";
+    try {
+      const factory = await loadPlugin();
+      const plugin = await factory({ directory: REPO_ROOT });
+      await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
+      await plugin["tool.execute.after"]({ tool: "bash", error: "boom" } as never, undefined as never);
+      await plugin["session.idle"]({} as never, undefined as never);
+      const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+      const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
+      const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
+        s.attributes.find((a) => a.key === key)?.value.stringValue;
+      const root = spans.find((s: { name: string }) => s.name === "agent.task");
+      expect(attr(root, "orca.agent")).toBe("centai");
+      expect(attr(root, "gen_ai.system")).toBe("centai"); // gen_ai.system follows the agent identity
+      const tool = spans.find((s: { name: string }) => s.name === "tool.call");
+      expect(attr(tool, "hkit.error")).toBe("boom"); // metrics.rs reads hkit.error for tool_calls_failed
+      expect(attr(tool, "tool.error")).toBe("boom");
+    } finally {
+      process.env.ORCA_AGENT = "opencode";
+    }
+  });
 });

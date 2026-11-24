@@ -69,6 +69,31 @@ pub(crate) fn canonical_repo(repo: &Path) -> PathBuf {
     fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf())
 }
 
+/// Resolve the `data-ml` project directory (one containing `pyproject.toml`).
+///
+/// Priority: `<repo>/data-ml`, then `HKIT_DATA_ML_DIR`, then the compile-time
+/// `CARGO_MANIFEST_DIR/../.. /data-ml` (the harness checkout). External `--repo`
+/// targets such as `alti` do not ship `data-ml`, so this lets `hkit curate`
+/// refresh Medallion from the harness source instead of skipping.
+pub(crate) fn data_ml_dir(repo: &Path) -> Option<PathBuf> {
+    let local = repo.join("data-ml");
+    if local.join("pyproject.toml").is_file() {
+        return Some(local);
+    }
+    // An explicit override is authoritative: if it has no pyproject, do not
+    // silently fall through to the compile-time harness checkout.
+    if let Some(dir) = env::var_os("HKIT_DATA_ML_DIR") {
+        let dir = PathBuf::from(dir);
+        return dir.join("pyproject.toml").is_file().then_some(dir);
+    }
+    option_env!("CARGO_MANIFEST_DIR")
+        .map(Path::new)
+        .and_then(|m| m.parent())
+        .and_then(|p| p.parent())
+        .map(|p| p.join("data-ml"))
+        .filter(|p| p.join("pyproject.toml").is_file())
+}
+
 /// Resolve `uv run python` cwd: the data-ml project when it has a pyproject, else the repo root.
 pub(crate) fn uv_work_dir(repo: &Path) -> PathBuf {
     if repo.join("data-ml/pyproject.toml").is_file() {
@@ -185,6 +210,32 @@ pub(crate) fn enhanced_path() -> String {
     let home = env::var("HOME").unwrap_or_default();
     let existing = env::var("PATH").unwrap_or_default();
     format!("{home}/.cargo/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:{existing}")
+}
+
+/// Run a *utility* command (model discovery, help/version probes, network
+/// clients) without letting the host-level agent shim wrap it into a spurious
+/// `hkit run wrap` session. The shim checks `HKIT_NO_WRAP=1` at its first gate.
+pub(crate) fn run_cmd_unwrapped_in(dir: &Path, bin: &str, args: &[&str]) -> (bool, String) {
+    let output = Command::new(bin)
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", enhanced_path())
+        .env("HKIT_NO_WRAP", "1")
+        .output();
+    match output {
+        Ok(out) => {
+            let mut combined = String::from_utf8_lossy(&out.stdout).to_string();
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.is_empty() {
+                if !combined.is_empty() && !combined.ends_with('\n') {
+                    combined.push('\n');
+                }
+                combined.push_str(&err);
+            }
+            (out.status.success(), combined)
+        }
+        Err(e) => (false, format!("failed to spawn '{bin}': {e}\n")),
+    }
 }
 
 pub(crate) fn run_cmd_in(dir: &Path, bin: &str, args: &[&str]) -> (bool, String) {
@@ -529,8 +580,9 @@ fn claim_hotspot_warning(repo: &Path, key: &str, now: u64) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::gold_dir;
+    use super::{data_ml_dir, gold_dir, run_cmd_unwrapped_in};
     use std::fs;
     use std::path::PathBuf;
 
@@ -539,6 +591,39 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn data_ml_dir_prefers_repo_local_project() {
+        let dir = temp_dir("dml-local");
+        let dml = dir.join("data-ml");
+        let _ = fs::create_dir_all(&dml);
+        let _ = fs::write(dml.join("pyproject.toml"), "[project]\nname='x'\n");
+        assert_eq!(data_ml_dir(&dir), Some(dml));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_ml_dir_honors_explicit_override() {
+        let dir = temp_dir("dml-override");
+        let override_dir = temp_dir("dml-override-target");
+        let _ = fs::write(
+            override_dir.join("pyproject.toml"),
+            "[project]\nname='override'\n",
+        );
+        let old = std::env::var_os("HKIT_DATA_ML_DIR");
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("HKIT_DATA_ML_DIR", &override_dir);
+        assert_eq!(data_ml_dir(&dir), Some(override_dir.clone()));
+        match old {
+            Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
+            None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+        }
+        drop(_guard);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&override_dir);
     }
 
     #[test]
@@ -628,6 +713,24 @@ mod tests {
 
         // Throttle state lives only under .storage/.
         assert!(dir.join(".storage/jit_hotspot_warnings.json").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_cmd_unwrapped_in_injects_hkit_no_wrap() {
+        let dir = temp_dir("unwrapped-env");
+        let probe = dir.join("probe.sh");
+        // A fake utility binary that reports the HKIT_NO_WRAP value it sees.
+        fs::write(
+            &probe,
+            "#!/bin/sh\necho \"NO_WRAP=${HKIT_NO_WRAP-unset}\"\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+        let (ok, out) = run_cmd_unwrapped_in(&dir, "./probe.sh", &[]);
+        assert!(ok);
+        assert_eq!(out.trim(), "NO_WRAP=1");
         let _ = fs::remove_dir_all(&dir);
     }
 

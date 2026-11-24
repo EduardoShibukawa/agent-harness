@@ -55,6 +55,16 @@ PASS_VERDICTS = frozenset({"PASS", "SUCCESS", "OK", "COMPLETED"})
 FAIL_VERDICTS = frozenset({"FAIL", "FAILED", "ERROR", "TIMEOUT"})
 
 
+def telemetry_complete(metrics: RunMetrics) -> bool:
+    """A run is telemetry-complete if it produced at least one LLM or tool span.
+
+    A run with neither is almost always a broken instrumented agent (e.g. a
+    plugin that failed to load), yet it still carries a PASS verdict. Without
+    this check such runs silently inflate the success rate and mask outages.
+    """
+    return metrics.llm_calls > 0 or metrics.tool_calls_total > 0
+
+
 @dataclass
 class RunMetrics:
     run_id: str
@@ -352,6 +362,7 @@ class EvalPipeline:
         }
         golden_failures = [rid for rid, result in comparisons.items() if result["status"] == "FAIL"]
         violations = [m.run_id for m in all_metrics if not m.single_slot_valid]
+        telemetry_incomplete = [m.run_id for m in all_metrics if not telemetry_complete(m)]
 
         result: dict[str, Any] = {
             "summary": {
@@ -364,12 +375,21 @@ class EvalPipeline:
                 "avg_deny_rate": round(statistics.mean([m.deny_rate for m in all_metrics]), 6) if total else 0.0,
                 "avg_cost_cents": round(statistics.mean([m.cost_cents for m in all_metrics]), 3) if total else 0.0,
                 "single_slot_violations": len(violations),
+                "telemetry_incomplete": len(telemetry_incomplete),
             },
             "runs": [asdict(m) for m in all_metrics],
             "golden_comparisons": comparisons,
             "ci_gate": {
                 "threshold": threshold,
-                "status": "PASS" if total > 0 and success_rate >= threshold and not golden_failures and not violations else "FAIL",
+                "status": (
+                    "PASS"
+                    if total > 0
+                    and success_rate >= threshold
+                    and not golden_failures
+                    and not violations
+                    and not telemetry_incomplete
+                    else "FAIL"
+                ),
                 "reasons": [],
             },
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
@@ -383,6 +403,8 @@ class EvalPipeline:
             reasons.append(f"golden regressions: {', '.join(golden_failures)}")
         if violations:
             reasons.append(f"single-slot violations: {', '.join(violations)}")
+        if telemetry_incomplete:
+            reasons.append(f"telemetry-incomplete runs (no llm.call/tool.call spans): {', '.join(telemetry_incomplete)}")
         return result
 
 
@@ -428,6 +450,7 @@ def generate_markdown_report(data: dict[str, Any]) -> str:
                 f"- Avg deny rate: {summary['avg_deny_rate']:.1%}",
                 f"- Avg cost: {summary['avg_cost_cents']} cents",
                 f"- Single-slot violations: {summary['single_slot_violations']}",
+                f"- Telemetry-incomplete runs: {summary['telemetry_incomplete']}",
                 "",
                 "## Runs",
                 "",
