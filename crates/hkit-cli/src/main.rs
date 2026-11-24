@@ -19,6 +19,7 @@ mod orchestrate_bot;
 mod ptop;
 mod route;
 mod run;
+mod run_llm;
 mod run_wrap;
 mod skills;
 mod tia;
