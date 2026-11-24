@@ -197,6 +197,7 @@ fn main() -> ExitCode {
                 single_slot_max_gb,
                 no_resource_profile,
                 ptop_seconds,
+                worker_run,
             } => run::run_end(
                 &run_id,
                 &runs_root,
@@ -204,6 +205,7 @@ fn main() -> ExitCode {
                 single_slot_max_gb,
                 no_resource_profile,
                 ptop_seconds,
+                worker_run,
             ),
             RunAction::Wrap {
                 command,

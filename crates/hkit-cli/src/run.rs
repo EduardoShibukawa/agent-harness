@@ -9,6 +9,7 @@ use hkit_core::{compute_canonical_receipt_hash, correlate_spans, EvidenceReceipt
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -315,14 +316,19 @@ fn launch_dsh_with_otel(worktree: &str, output: &Path) -> Result<(), String> {
 /// `hkit run end` - read the run's OTLP JSONL, correlate and aggregate spans,
 /// verify the `hkit verify` receipt from `--receipt-repo` (fail-closed) and
 /// write `verdict.json`, `resource_profile.json` and `summary.md`.
-pub(crate) fn run_end(
+pub(crate) fn run_end<W, P>(
     run_id: &str,
     runs_root: &Path,
     receipt_repo: Option<&str>,
     single_slot_max_gb: f64,
     no_resource_profile: bool,
     ptop_seconds: u64,
-) -> u8 {
+    worker_run: W,
+) -> u8
+where
+    W: AsRef<[P]>,
+    P: AsRef<Path>,
+{
     let dir = runs_root.join(run_id);
     let trace_path = dir.join("trace.otlp.json");
     let meta: Value = fs::read_to_string(dir.join("meta.json"))
@@ -362,6 +368,88 @@ pub(crate) fn run_end(
         if !traceparent.is_empty() {
             if let Err(err) = crate::ptop::append_resource_span(&dir, traceparent, profile) {
                 eprintln!("hkit run end: cannot emit resource.profile span: {err}");
+            }
+        }
+    }
+    // Merge worker spans (dedupe by span id) before aggregating.
+    let worker_paths: Vec<PathBuf> = worker_run
+        .as_ref()
+        .iter()
+        .map(|p| p.as_ref().to_path_buf())
+        .collect();
+    for wp in &worker_paths {
+        if !wp.exists() {
+            eprintln!(
+                "hkit run end: worker-run path does not exist: {}",
+                wp.display()
+            );
+            return 2;
+        }
+        let wtrace = wp.join("trace.otlp.json");
+        if !wtrace.is_file() {
+            eprintln!(
+                "hkit run end: no trace.otlp.json in worker-run path: {}",
+                wp.display()
+            );
+            return 2;
+        }
+    }
+    // Collect existing span ids in the orchestrator trace.
+    let mut seen: std::collections::HashSet<String> = read_otlp_jsonl(&trace_path)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|sp| sp.get("spanId").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    for wp in &worker_paths {
+        let wtrace = wp.join("trace.otlp.json");
+        let wspans = match read_otlp_jsonl(&wtrace) {
+            Ok(v) => v,
+            Err(err) => {
+                eprintln!("hkit run end: {err}");
+                return 2;
+            }
+        };
+        let mut file = match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&trace_path)
+        {
+            Ok(f) => f,
+            Err(err) => {
+                eprintln!("hkit run end: cannot open trace: {err}");
+                return 1;
+            }
+        };
+        for span in wspans {
+            let sid = span
+                .get("spanId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !sid.is_empty() && seen.contains(&sid) {
+                continue;
+            }
+            if !sid.is_empty() {
+                seen.insert(sid);
+            }
+            let payload = json!({
+                "resourceSpans": [{
+                    "resource": {"attributes": [], "droppedAttributesCount": 0},
+                    "scopeSpans": [{
+                        "scope": {"name": "", "version": "", "attributes": [], "droppedAttributesCount": 0},
+                        "spans": [span],
+                        "schemaUrl": ""
+                    }],
+                    "schemaUrl": ""
+                }]
+            });
+            if let Err(err) = writeln!(
+                file,
+                "{}",
+                serde_json::to_string(&payload).unwrap_or_default()
+            ) {
+                eprintln!("hkit run end: cannot append worker span: {err}");
+                return 1;
             }
         }
     }
