@@ -1,5 +1,4 @@
 # Duplicate Blocks Audit — DFOOD3-T7 (report-only)
-
 Escopo: `crates/`, `src/`, `harness/scripts/`, `data-ml/src/`, `adapters/` (163 arquivos). HEAD `ebf71a6fa1ed9d96d856f9e348a02a835f0e7443`.
 Medição atual: `count_duplicate_blocks(..., 8)` = **74** (baseline ratificado 75; drift -1).
 Runs maximais (>=8 linhas normalizadas, cross-file): **17**, cobrindo **193** linhas-fonte.
@@ -47,3 +46,7 @@ Restante (95 LOC em runs 2,4,6,7,9,10,11,14,15,17) é boilerplate idiomático/sc
 - HEAD: `git rev-parse HEAD`
 - Medições: `python3` com o script de auditoria (walk de escopo + janelas de 8) reproduz 74; runs maximais = 17.
 - Localizações: `sed -n '<ini>,<fim>p' <arquivo>` conforme tabela acima.
+
+## Addendum (coordinator, pós-merge) — contador corrigido com trade-off
+
+O bug da seção 2 foi corrigido em `61ae774`: janelas **não-sobrepostas** (`chunks`) em vez de deslizantes. Resultado no repo: `duplicate_blocks 74 → 0`. Trade-off honesto: a contagem alinhada elimina a inflação ~4,3x, mas fica **cega a duplicação desalinhada** (runs 1–8 dos adapters, por exemplo, começam em offsets diferentes nos dois arquivos e não são contadas). O novo 0 é piso conservador fail-closed-friendly. Trabalho futuro (round 4): contar runs maximais por par (~17 runs segundo a seção 1), que mede duplicação genuína independentemente de alinhamento.
