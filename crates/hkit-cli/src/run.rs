@@ -50,17 +50,30 @@ fn gen_ai_system(agent: &str) -> &'static str {
 /// start the root span and print the propagation environment
 /// (`TRACEPARENT`/`TRACESTATE`). When `output` is omitted the run directory
 /// defaults to `.storage/harness/runs/<generated run_id>`.
-#[allow(clippy::too_many_arguments)]
-fn run_start_impl(
-    spec: Option<&str>,
+/// Arguments for `hkit run start`/`worker-env`: one struct instead of an
+/// eight-parameter signature.
+pub(crate) struct RunStartArgs<'a> {
+    spec: Option<&'a str>,
     agent: RunAgent,
-    worktree: &str,
-    model: &str,
+    worktree: &'a str,
+    model: &'a str,
     budget_cents: i64,
-    output: Option<&Path>,
-    dispatch_id: &str,
+    output: Option<&'a Path>,
+    dispatch_id: &'a str,
     print_run_id: bool,
-) -> u8 {
+}
+
+fn run_start_impl(args: RunStartArgs<'_>) -> u8 {
+    let RunStartArgs {
+        spec,
+        agent,
+        worktree,
+        model,
+        budget_cents,
+        output,
+        dispatch_id,
+        print_run_id,
+    } = args;
     // WS5: gate the single local GPU slot BEFORE starting any trace or writing
     // any artifact, so a violation fails closed with zero cost/side effects.
     // Cloud workers (centai/deepseek) bypass the local-slot gate.
@@ -208,7 +221,7 @@ pub(crate) fn run_start(
     output: Option<&Path>,
     dispatch_id: &str,
 ) -> u8 {
-    run_start_impl(
+    run_start_impl(RunStartArgs {
         spec,
         agent,
         worktree,
@@ -216,8 +229,8 @@ pub(crate) fn run_start(
         budget_cents,
         output,
         dispatch_id,
-        true,
-    )
+        print_run_id: true,
+    })
 }
 
 /// `hkit run worker-env` - print W3C trace propagation exports for worker specs.
@@ -230,7 +243,7 @@ pub(crate) fn run_worker_env(
     output: Option<&Path>,
     dispatch_id: &str,
 ) -> u8 {
-    run_start_impl(
+    run_start_impl(RunStartArgs {
         spec,
         agent,
         worktree,
@@ -238,8 +251,8 @@ pub(crate) fn run_worker_env(
         budget_cents,
         output,
         dispatch_id,
-        false,
-    )
+        print_run_id: false,
+    })
 }
 
 /// Generated run id when `--output` is omitted: monotonic per process.
