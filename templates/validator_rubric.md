@@ -7,6 +7,7 @@
 - [ ] **Anti Guard-and-Go:** Removed logic/tests have zero zombie fallbacks or dangling imports (`grep` verified).
 - [ ] **Anti Building-to-the-Test:** Requested architecture/module is genuinely exercised, not bypassed.
 - [ ] **Anti Test Subversion:** Zero valid tests deleted, skipped (`.skip` / `#[ignore]`), or assertions weakened.
+- [ ] **NO AMEND:** No commit SHA was amended; incremental fixup commits used (amended SHAs invalidate the merge gate).
 
 ## Gate 1 — Scope, Budget & Depth (Blocking)
 - [ ] **Non-Goals respected:** Zero prohibited crates/adapters/docs; read-only repos (`alti`) untouched.

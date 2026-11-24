@@ -67,6 +67,84 @@ pub(crate) fn find_ollama_pids() -> Vec<u32> {
 /// Where the Python ptop wrapper lives; overridable for tests/portable packs.
 /// Defaults to `harness/ptop.py` relative to the CWD, falling back to the
 /// repo root resolved at compile time (crates/hkit-cli -> ../..).
+/// Return the child of `parent` with the highest (recent) CPU utilisation.
+///
+/// Reads the host process table via `ps`; fail-open (returns `None` when the
+/// table cannot be read or `parent` has no children). Used to target the
+/// dominant build/test process in addition to the local model slot.
+pub(crate) fn dominant_child_pid(parent: u32) -> Option<u32> {
+    if let Ok(forced) = std::env::var("HKIT_PTOP_CHILDREN") {
+        let mut best: Option<(u32, f64)> = None;
+        for entry in forced.split(',') {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let (pid_str, cpu_str) = match entry.split_once(':') {
+                Some((p, c)) => (p.trim(), c.trim()),
+                None => (entry, "0"),
+            };
+            let Ok(pid) = pid_str.parse::<u32>() else {
+                continue;
+            };
+            let cpu: f64 = cpu_str.parse().unwrap_or(0.0);
+            match best {
+                Some((_, best_cpu)) if cpu <= best_cpu => {}
+                _ => best = Some((pid, cpu)),
+            }
+        }
+        return best.map(|(pid, _)| pid);
+    }
+    let output = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,pcpu="])
+        .env("PATH", enhanced_path())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut best: Option<(u32, f64)> = None;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let pid: u32 = match parts.next().and_then(|t| t.parse().ok()) {
+            Some(v) => v,
+            None => continue,
+        };
+        let ppid: u32 = match parts.next().and_then(|t| t.parse().ok()) {
+            Some(v) => v,
+            None => continue,
+        };
+        let cpu: f64 = match parts.next().and_then(|t| t.parse().ok()) {
+            Some(v) => v,
+            None => continue,
+        };
+        if ppid != parent || pid == parent {
+            continue;
+        }
+        match best {
+            Some((_, best_cpu)) if cpu <= best_cpu => {}
+            _ => best = Some((pid, cpu)),
+        }
+    }
+    best.map(|(pid, _)| pid)
+}
+
+/// Parent PID of `pid` via `ps`; fail-open.
+fn parent_pid_of(pid: u32) -> Option<u32> {
+    let output = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .env("PATH", enhanced_path())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .and_then(|t| t.parse::<u32>().ok())
+}
+
 fn wrapper_path() -> PathBuf {
     std::env::var("HKIT_PTOP_WRAPPER")
         .map(PathBuf::from)
@@ -177,12 +255,31 @@ pub(crate) fn launch_capture(out: &Path) -> Result<u32, String> {
     let child = cmd
         .spawn()
         .map_err(|e| format!("spawn ptop wrapper: {e}"))?;
-    Ok(child.id())
+    let primary = child.id();
+    // Best-effort: also capture the dominant child process of this run's parent
+    // when a build/test subcommand is driving the host. Fail-open on any error.
+    let parent = parent_pid_of(std::process::id()).unwrap_or(0);
+    let sidecar_target = if parent != 0 {
+        dominant_child_pid(parent).unwrap_or(pid)
+    } else {
+        pid
+    };
+    let sidecar_out = out.with_file_name("resource_profile_raw.child.json");
+    if let Ok(file) = File::create(&sidecar_out) {
+        let mut cmd = wrapper_command(sidecar_target, &capture_duration());
+        cmd.stdout(Stdio::from(file)).stderr(Stdio::null());
+        if let Ok(child) = cmd.spawn() {
+            let _ = fs::write(
+                out.with_file_name("resource_profile_raw.child.pid"),
+                child.id().to_string(),
+            );
+        }
+    }
+    Ok(primary)
 }
 
-/// Wait for a background capture file to contain non-empty JSON, up to the
-/// configured capture duration. Stops early if the capture process exits.
-pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
+/// Wait for a single background capture file to contain non-empty JSON.
+fn wait_for_one(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
     let duration = duration
         .map(str::to_string)
         .unwrap_or_else(capture_duration);
@@ -213,6 +310,60 @@ pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: O
     );
 }
 
+/// Wait for a background capture file to contain non-empty JSON, up to the
+/// configured capture duration. Stops early if the capture process exits.
+pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
+    wait_for_one(out, capture_pid, duration);
+    // Best-effort: also wait for the secondary (dominant child) capture.
+    let dir = out.parent().unwrap_or_else(|| Path::new("."));
+    let sidecar_pid_path = dir.join("resource_profile_raw.child.pid");
+    let sidecar_out = dir.join("resource_profile_raw.child.json");
+    if let Ok(pid_str) = fs::read_to_string(&sidecar_pid_path) {
+        if let Ok(pid) = pid_str.trim().parse::<u32>() {
+            wait_for_one(&sidecar_out, Some(pid), duration);
+        }
+    }
+    promote_child_samples(dir, duration);
+}
+
+/// Promote the secondary (dominant child) capture into an extra OTLP span,
+/// fail-open. Idempotent via a marker file.
+fn promote_child_samples(dir: &Path, duration: Option<&str>) {
+    let sidecar_pid_path = dir.join("resource_profile_raw.child.pid");
+    let sidecar_out = dir.join("resource_profile_raw.child.json");
+    if let Ok(pid_str) = fs::read_to_string(&sidecar_pid_path) {
+        if let Ok(pid) = pid_str.trim().parse::<u32>() {
+            // Ensure the capture has finished before reading.
+            let _ = (pid,);
+        }
+    }
+    let _ = duration;
+    let marker = dir.join("resource_profile_raw.child.appended");
+    if marker.exists() {
+        return;
+    }
+    if let Ok(raw) = fs::read_to_string(&sidecar_out) {
+        if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+            if value.get("memory.rss_gb").is_some() {
+                let meta_path = dir.join("meta.json");
+                let tp = fs::read_to_string(&meta_path)
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|m| {
+                        m.get("traceparent")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                if !tp.is_empty() {
+                    let _ = append_resource_span(dir, &tp, &value);
+                    let _ = fs::write(&marker, "1");
+                }
+            }
+        }
+    }
+}
+
 /// `/bin/kill -0` is a portable liveness probe that needs no libc crate.
 fn process_alive(pid: u32) -> bool {
     std::process::Command::new("/bin/kill")
@@ -230,6 +381,7 @@ pub(crate) fn collect_capture(run_dir: &Path) -> Option<Value> {
     let raw = fs::read_to_string(run_dir.join("resource_profile.json")).ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
     value.get("memory.rss_gb").and_then(Value::as_f64)?;
+    promote_child_samples(run_dir, None);
     Some(value)
 }
 

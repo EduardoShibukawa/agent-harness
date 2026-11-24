@@ -31,3 +31,4 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 ## 6. Mandatory Subtraction Self-Audit (on completion)
 - *"What was I able to delete, merge, or simplify before finishing?"*
 - Exact verification command output + commit SHA (never `--no-verify`).
+- **NO AMEND:** use incremental fixup commits; amended SHAs invalidate the coordinator's merge gate.
