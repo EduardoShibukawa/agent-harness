@@ -41,13 +41,37 @@ fn is_function_start(trimmed: &str) -> bool {
         || (trimmed.starts_with("const ") && trimmed.contains("=>"))
 }
 
-/// Count `{`/`}` on a line while skipping comments and simple string literals.
-/// `block_comment` carries `/* ... */` state across lines.
-fn brace_delta(line: &str, block_comment: &mut bool) -> (i64, i64) {
+/// Count `{`/`}` on a line while skipping comments and string literals.
+/// `block_comment` carries `/* ... */` state; `string_delim` carries an unclosed
+/// string literal (`"` or backtick) state across lines.
+fn brace_delta_state(
+    line: &str,
+    block_comment: &mut bool,
+    string_delim: &mut Option<char>,
+) -> (i64, i64) {
     let mut opens = 0i64;
     let mut closes = 0i64;
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0usize;
+    // If we are already inside an unclosed string, consume until its closing
+    // delimiter (or end of line) without counting braces or comments.
+    if let Some(delim) = *string_delim {
+        while i < chars.len() {
+            if chars[i] == '\\' {
+                i += 2;
+                continue;
+            }
+            if chars[i] == delim {
+                *string_delim = None;
+                i += 1;
+                break;
+            }
+            i += 1;
+        }
+        if string_delim.is_some() {
+            return (0, 0);
+        }
+    }
     while i < chars.len() {
         let c = chars[i];
         if *block_comment {
@@ -67,10 +91,33 @@ fn brace_delta(line: &str, block_comment: &mut bool) -> (i64, i64) {
             i += 2;
             continue;
         }
-        if c == '"' || c == '\'' {
+        if c == '"' || c == '`' {
+            // String delimiter that may span multiple lines.
+            i += 1;
+            let mut closed = false;
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == c {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                *string_delim = Some(c);
+                // Rest of the line is inside the string; stop counting.
+                return (opens, closes);
+            }
+            continue;
+        }
+        if c == '\'' {
             // Single quotes are strings only when a matching quote exists later
             // on the line; otherwise treat as Rust lifetime/char punctuation.
-            if c == '\'' && !has_closing_quote(&chars, i + 1) {
+            if !has_closing_quote(&chars, i + 1) {
                 i += 1;
                 continue;
             }
@@ -80,7 +127,7 @@ fn brace_delta(line: &str, block_comment: &mut bool) -> (i64, i64) {
                     i += 2;
                     continue;
                 }
-                if chars[i] == c {
+                if chars[i] == '\'' {
                     i += 1;
                     break;
                 }
@@ -122,11 +169,14 @@ fn analyze_braced(source: &str) -> SourceComplexity {
     let lines: Vec<&str> = source.lines().collect();
     let mut depth_before = Vec::with_capacity(lines.len());
     let mut depth_after = Vec::with_capacity(lines.len());
+    let mut in_string_or_comment = Vec::with_capacity(lines.len());
     let mut depth = 0i64;
     let mut block_comment = false;
+    let mut string_delim: Option<char> = None;
     for line in &lines {
+        in_string_or_comment.push(block_comment || string_delim.is_some());
         depth_before.push(depth);
-        let (opens, closes) = brace_delta(line, &mut block_comment);
+        let (opens, closes) = brace_delta_state(line, &mut block_comment, &mut string_delim);
         depth += opens - closes;
         depth_after.push(depth);
     }
@@ -134,19 +184,25 @@ fn analyze_braced(source: &str) -> SourceComplexity {
 
     let mut max_function_lines = 0u32;
     for (i, line) in lines.iter().enumerate() {
-        if !is_function_start(line.trim()) {
+        if in_string_or_comment[i] || !is_function_start(line.trim()) {
             continue;
         }
         let start = depth_before[i];
+        let mut found_close = false;
         let mut end = i;
         for (j, after) in depth_after.iter().enumerate().skip(i) {
             if *after <= start {
                 end = j;
+                found_close = true;
                 break;
             }
             end = j;
         }
-        let span = (end - i + 1).min(lines.len()) as u32;
+        if !found_close {
+            // Depth never returned to the starting level: do not report this span.
+            continue;
+        }
+        let span = (end - i + 1) as u32;
         if span > max_function_lines {
             max_function_lines = span;
         }
@@ -296,6 +352,22 @@ mod tests {
         let same = format!("{block}{block}");
         let files = [("one.rs".to_string(), same)];
         assert_eq!(count_duplicate_blocks(&files, 8), 0);
+    }
+
+    #[test]
+    fn test_fn_in_multiline_string_not_counted() {
+        let src = "fn real() {\n    let s = \"\nfn fake() {\n    x\n}\n\";\n}\n";
+        let c = analyze_source_complexity("x.rs", src);
+        // real function spans 6 lines; fake inside string must not create a 308-style span
+        assert!(c.max_function_lines <= 7, "got {}", c.max_function_lines);
+    }
+
+    #[test]
+    fn test_unclosed_span_not_reported() {
+        // block comment contains a fn-like line that never closes via braces
+        let src = "/* \nfn fake() {\nstill comment\n*/\nfn real() {\n    1\n}\n";
+        let c = analyze_source_complexity("x.rs", src);
+        assert_eq!(c.max_function_lines, 3, "got {}", c.max_function_lines);
     }
 
     #[test]

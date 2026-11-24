@@ -175,8 +175,7 @@ pub fn evaluate_slop_ratchet_with_budget(
                 "max_file_lines={} exceeds budget {}",
                 current.max_file_lines, budget.max_file_lines
             ),
-            "Split oversized file into cohesive submodules within budget.",
-        );
+            "Split oversized file into cohesive submodules within budget; remove .storage/slop-baseline.json and re-run verify twice to re-ratify",        );
     }
     if let Some(base) = baseline {
         if current.suppression_count > base.suppression_count {
@@ -199,8 +198,7 @@ pub fn evaluate_slop_ratchet_with_budget(
                         "max_function_lines increased from {} to {}",
                         base.max_function_lines, current.max_function_lines
                     ),
-                    "Split the oversized function into smaller cohesive helpers.",
-                );
+                    "Split the oversized function into smaller cohesive helpers; remove .storage/slop-baseline.json and re-run verify twice to re-ratify",                );
             }
             if current.max_nesting_depth > base.max_nesting_depth {
                 return HookDecision::deny(
