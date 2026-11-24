@@ -278,6 +278,9 @@ fn trimmed_line_is_blank(line: &str) -> bool {
 /// Lines are trimmed, internal whitespace collapsed, and empty lines dropped.
 pub fn count_duplicate_blocks(files: &[(String, String)], min_lines: usize) -> u32 {
     let window = min_lines.max(1);
+    // Non-overlapping windows: a duplicated region of L lines counts once
+    // (ceil(L/window)), not L-window+1 as with sliding windows, which inflated
+    // the metric ~4x for long runs (audit: docs/reports/findings-dup-blocks.md).
     let mut seen: HashMap<String, HashSet<usize>> = HashMap::new();
     for (file_idx, (_, content)) in files.iter().enumerate() {
         let normalized: Vec<String> = content
@@ -288,7 +291,10 @@ pub fn count_duplicate_blocks(files: &[(String, String)], min_lines: usize) -> u
         if normalized.len() < window {
             continue;
         }
-        for block in normalized.windows(window) {
+        for block in normalized.chunks(window) {
+            if block.len() < window {
+                continue;
+            }
             let key = block.join("\n");
             seen.entry(key).or_default().insert(file_idx);
         }
@@ -343,12 +349,24 @@ mod tests {
 
     #[test]
     fn test_duplicate_blocks_across_files_only() {
+        // Windows are non-overlapping (chunks): the duplicated region must be
+        // window-aligned in both files for this single-duplication fixture.
         let block = "alpha beta\ngamma delta\nepsilon zeta\neta theta\niota kappa\nlambda mu\nnu xi\nomicron pi\n";
-        let a = ("a.rs".to_string(), format!("header\n{block}tail\n"));
-        let b = ("b.rs".to_string(), format!("other\n{block}footer\n"));
+        let a = ("a.rs".to_string(), format!("{block}tail\n"));
+        let b = ("b.rs".to_string(), format!("{block}footer\n"));
         let c = ("c.rs".to_string(), "unique one\nunique two\n".to_string());
         assert_eq!(count_duplicate_blocks(&[a.clone(), b.clone()], 8), 1);
         assert_eq!(count_duplicate_blocks(&[a, b, c], 8), 1);
+    }
+
+    #[test]
+    fn test_duplicate_long_run_counts_once_not_sliding_windows() {
+        // A 16-line duplicated region counts as 2 chunks (ceil(16/8)), NOT the
+        // 9 sliding windows the old implementation emitted.
+        let block: String = (0..16).map(|i| format!("line{i} text\n")).collect();
+        let a = ("a.rs".to_string(), block.clone());
+        let b = ("b.rs".to_string(), block);
+        assert_eq!(count_duplicate_blocks(&[a, b], 8), 2);
     }
 
     #[test]
