@@ -188,6 +188,9 @@ pub(crate) enum RunAction {
         /// ptop capture duration in seconds (0 disables capture).
         #[arg(long, default_value_t = 300)]
         ptop_seconds: u64,
+        /// Worker run directory whose trace.otlp.json spans are merged (repeatable).
+        #[arg(long)]
+        worker_run: Vec<PathBuf>,
     },
     Wrap {
         /// Command to wrap (everything after `--`).
