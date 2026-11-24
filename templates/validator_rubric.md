@@ -13,6 +13,7 @@
 - [ ] **Non-Goals respected:** Zero prohibited crates/adapters/docs; read-only repos (`alti`) untouched.
 - [ ] **Budget & Depth:** New files/LOC within brief budget; modules got deeper, not fragmented.
 - [ ] **Zero Clandestine Suppression / Error Masking:** No unapproved `# noqa`, `@ts-expect-error`, or silent fallback.
+- [ ] **Executable anti-slop gate:** `hkit verify --diff --ratchet --layer all` ran in the worker worktree before merge (exit 0); suppression-marker grep on the worker diff alone is NOT sufficient — the ratchet is the single enforcement point.
 
 ## Gate 2 — Real Behavioral Test Value (Blocking)
 - [ ] **Zero Internal Mocks / Change-Detectors:** Tests verify public contracts against real state.
