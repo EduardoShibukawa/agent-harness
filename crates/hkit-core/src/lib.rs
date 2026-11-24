@@ -121,6 +121,8 @@ pub struct SlopMetrics {
     pub duplicate_blocks: u32,
     #[serde(default)]
     pub metrics_version: u32,
+    #[serde(default)]
+    pub tree_hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

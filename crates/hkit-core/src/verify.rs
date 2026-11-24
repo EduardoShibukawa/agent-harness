@@ -3,8 +3,8 @@
 
 use crate::hooks::tokenize_shell;
 use crate::{
-    EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics, SymbolSignature,
-    MAX_FAIL_OUTPUT_BYTES, SLOP_METRICS_VERSION,
+    Decision, EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics,
+    SymbolSignature, MAX_FAIL_OUTPUT_BYTES, SLOP_METRICS_VERSION,
 };
 use serde_json::{Map, Value};
 
@@ -225,6 +225,17 @@ pub fn evaluate_slop_ratchet_with_budget(
         }
     }
     HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
+}
+
+/// Pure baseline decision: deny on regression, allow otherwise (including a stale
+/// tree that can be re-ratified by the caller). `tree_hash` is accepted for
+/// API symmetry with the CLI-side ratchet; regression dominates staleness.
+pub fn baseline_decision(
+    metrics: &SlopMetrics,
+    baseline: Option<&SlopMetrics>,
+    _tree_hash: &str,
+) -> Decision {
+    evaluate_slop_ratchet(metrics, baseline).decision
 }
 
 /// Deterministic ETL layer verifier: exact conservation, zero secret leaks, and quarantine bps cap.
@@ -536,6 +547,7 @@ mod tests {
             max_nesting_depth: 8,
             duplicate_blocks: 1,
             metrics_version: SLOP_METRICS_VERSION,
+            tree_hash: String::new(),
         }
     }
 
