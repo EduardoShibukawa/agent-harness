@@ -115,8 +115,14 @@ fn brace_delta_state(
             continue;
         }
         if c == '\'' {
-            // Single quotes are strings only when a matching quote exists later
-            // on the line; otherwise treat as Rust lifetime/char punctuation.
+            // Rust lifetime (`'ident`) is punctuation, not a char literal: do not
+            // scan forward for a closing quote, which could swallow braces.
+            if i + 1 < chars.len() && (chars[i + 1].is_alphabetic() || chars[i + 1] == '_') {
+                i += 1;
+                continue;
+            }
+            // Single quotes are strings/chars only when a matching quote exists
+            // later on the line; otherwise treat as punctuation.
             if !has_closing_quote(&chars, i + 1) {
                 i += 1;
                 continue;
@@ -199,7 +205,6 @@ fn analyze_braced(source: &str) -> SourceComplexity {
             end = j;
         }
         if !found_close {
-            // Depth never returned to the starting level: do not report this span.
             continue;
         }
         let span = (end - i + 1) as u32;
@@ -368,6 +373,13 @@ mod tests {
         let src = "/* \nfn fake() {\nstill comment\n*/\nfn real() {\n    1\n}\n";
         let c = analyze_source_complexity("x.rs", src);
         assert_eq!(c.max_function_lines, 3, "got {}", c.max_function_lines);
+    }
+
+    #[test]
+    fn test_lifetime_does_not_swallow_brace() {
+        let src = "fn outer() { let x = a::<'a> } let t = \"it's\"; \n";
+        let c = analyze_source_complexity("t.rs", src);
+        assert_eq!(c.max_function_lines, 1, "got {}", c.max_function_lines);
     }
 
     #[test]
