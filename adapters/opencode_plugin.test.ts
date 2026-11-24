@@ -224,4 +224,98 @@ describe("hkit OpenCode plugin", () => {
       process.env.ORCA_AGENT = "opencode";
     }
   });
+
+  it("OpenCode v2 setup(ctx) hooks tools, records step tokens, enforces deny, and flushes on idle", async () => {
+    const prevFake = readFileSync(fakeHkit, "utf8");
+    writeFileSync(
+      fakeHkit,
+      '#!/bin/sh\ninput=$(cat)\ncase "$input" in *deny_me*) echo "denied by policy" >&2; exit 2;; *) exit 0;; esac\n',
+    );
+    chmodSync(fakeHkit, 0o755);
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      expect(typeof mod.default.setup).toBe("function");
+
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      let disposedHooks = 0;
+      let finishStream: (() => void) | null = null;
+      const readyToFinish = new Promise<void>((resolve) => {
+        finishStream = resolve;
+      });
+      let streamDoneResolve: (() => void) | null = null;
+      const streamDone = new Promise<void>((resolve) => {
+        streamDoneResolve = resolve;
+      });
+      const dispose = await mod.default.setup({
+        directory: REPO_ROOT,
+        tool: {
+          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
+            toolHooks.set(name, fn);
+            return {
+              dispose: () => {
+                disposedHooks += 1;
+              },
+            };
+          },
+        },
+        event: {
+          subscribe: async function* () {
+            yield {
+              type: "session.step.started",
+              data: { assistantMessageID: "msg_v2", model: { modelID: "hy4-flash-free" } },
+            };
+            await readyToFinish;
+            yield { type: "session.step.ended", data: { assistantMessageID: "msg_v2", tokens: { input: 220, output: 45 } } };
+            yield { type: "session.execution.succeeded", data: { sessionID: "sess_v2" } };
+            streamDoneResolve?.();
+          },
+        },
+      });
+
+      const before = toolHooks.get("execute.before");
+      const after = toolHooks.get("execute.after");
+      expect(typeof before).toBe("function");
+      expect(typeof after).toBe("function");
+
+      await before?.({ id: "call_1", tool: "shell", input: { command: "ls" } });
+      await after?.({ id: "call_1", tool: "shell", status: "completed" });
+      await expect(before?.({ id: "call_deny", tool: "shell", input: { command: "deny_me" } })).rejects.toThrow(
+        /denied by policy/,
+      );
+      await after?.({ id: "call_deny", tool: "shell", status: "error", error: "denied" });
+
+      finishStream?.();
+      await streamDone;
+      await dispose();
+      expect(disposedHooks).toBe(2);
+
+      const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+      const payload = JSON.parse(lines[lines.length - 1]);
+      const spans = payload.resourceSpans[0].scopeSpans[0].spans;
+      const names = spans.map((s: { name: string }) => s.name);
+      expect(names).toContain("agent.task");
+      expect(names.filter((n: string) => n === "tool.call").length).toBe(2);
+      const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
+      expect(llm.length).toBe(1);
+      const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
+        s.attributes.find((a) => a.key === key)?.value;
+      expect(attr(llm[0], "gen_ai.request.model").stringValue).toBe("hy4-flash-free");
+      expect(attr(llm[0], "gen_ai.usage.input_tokens").intValue).toBe("220");
+      expect(attr(llm[0], "gen_ai.usage.output_tokens").intValue).toBe("45");
+    } finally {
+      writeFileSync(fakeHkit, prevFake);
+      chmodSync(fakeHkit, 0o755);
+    }
+  });
+
+  it("OpenCode v2 setup(ctx) ignores TUI contexts safely", async () => {
+    const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+    const dispose = await mod.default.setup({
+      directory: REPO_ROOT,
+      ui: { router: { current: () => "/" } },
+      data: { listen: () => {} },
+    });
+    expect(typeof dispose).toBe("function");
+    await dispose();
+  });
 });

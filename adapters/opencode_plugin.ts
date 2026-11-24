@@ -246,6 +246,7 @@ export class OpencodeTracer {
     }
     const span = this.find(spanId);
     if (!span) return;
+    if (model && model !== "unknown") span.attributes["gen_ai.request.model"] = model;
     Object.assign(span.attributes, {
       "gen_ai.usage.input_tokens": inputTokens,
       "gen_ai.usage.output_tokens": outputTokens,
@@ -337,7 +338,11 @@ export class OpencodeTracer {
   }
 }
 
-export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) => {
+type ToolBeforeInput = { tool: string; callID?: string };
+type ToolAfterInput = { tool: string; callID?: string; error?: string };
+
+/** Create the shared tracer, hook runner, and v1 handler map for a workspace directory. */
+function createPluginRuntime(directory: string) {
   const root = findHarnessRoot(directory);
   let tracer: OpencodeTracer | null = null;
   if (root) {
@@ -369,13 +374,13 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
     if (!root) return { block: false };
     return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
   };
-  return {
-    "tool.execute.before": async (input: { tool: string }, output: { args?: Record<string, unknown> }) => {
+  const handlers = {
+    "tool.execute.before": async (input: ToolBeforeInput, output: { args?: Record<string, unknown> }) => {
       const res = hook("pre", { tool_name: input.tool, tool_input: output.args ?? {} });
       try {
         if (tracer) {
           const spanId = tracer.toolCall(input.tool);
-          toolSpans.set(String(input.tool), spanId);
+          toolSpans.set(String(input.callID || input.tool), spanId);
           tracer.addDecision(spanId, res.block ? "deny" : "allow");
         }
       } catch {
@@ -383,14 +388,16 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
       }
       return res.block ? { block: true, reason: res.reason } : undefined;
     },
-    "tool.execute.after": async (input: { tool: string; error?: string }) => {
+    "tool.execute.after": async (input: ToolAfterInput) => {
       // NOTE: the post-hook result is intentionally not propagated (same as the
       // pre-WS3a plugin): blocking after the fact cannot un-run the tool.
       hook("post", { tool_name: input.tool, error: input.error ?? null });
       try {
-        const spanId = toolSpans.get(String(input.tool));
+        const key = String(input.callID || input.tool);
+        const spanId = toolSpans.get(key) ?? toolSpans.get(String(input.tool));
         if (tracer && spanId) tracer.toolResult(spanId, input.error);
-        toolSpans.delete(String(input.tool));
+        toolSpans.delete(key);
+        if (key !== String(input.tool)) toolSpans.delete(String(input.tool));
       } catch {
         // Never let telemetry change the hook outcome.
       }
@@ -418,7 +425,180 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
       }
     },
   };
+  return { tracer, handlers };
+}
+
+export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =>
+  createPluginRuntime(directory).handlers;
+
+type OpenCode2Registration = { dispose?: () => Promise<void> | void } | void;
+type OpenCode2Event = { type?: string; data?: Record<string, unknown>; properties?: Record<string, unknown> };
+type OpenCode2Context = {
+  directory?: string;
+  worktree?: string;
+  ui?: { router?: { current?: unknown } };
+  data?: { listen?: unknown };
+  tool?: {
+    hook?: (
+      name: "execute.before" | "execute.after",
+      handler: (event: Record<string, unknown>) => Promise<void> | void,
+    ) => Promise<OpenCode2Registration> | OpenCode2Registration;
+  };
+  event?: {
+    subscribe?: (opts?: { signal?: AbortSignal }) => AsyncIterable<OpenCode2Event>;
+  };
 };
+
+const isTuiContext = (ctx: OpenCode2Context | undefined): boolean =>
+  typeof ctx?.ui?.router?.current === "function" && typeof ctx?.data?.listen === "function";
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+const extractModelId = (model: unknown): string => {
+  if (typeof model === "string" && model) return model;
+  const rec = asRecord(model);
+  if (!rec) return "unknown";
+  return String(rec.modelID || rec.id || rec.name || "unknown");
+};
+
+const extractErrorMessage = (err: unknown): string | undefined => {
+  if (!err) return undefined;
+  if (typeof err === "string") return err;
+  const rec = asRecord(err);
+  if (!rec) return String(err);
+  if (typeof rec.message === "string" && rec.message) return rec.message;
+  if (typeof rec.name === "string" && rec.name) return rec.name;
+  return "tool execution failed";
+};
+
+async function registerV2ToolHooks(
+  ctx: OpenCode2Context,
+  handlers: ReturnType<typeof createPluginRuntime>["handlers"],
+): Promise<OpenCode2Registration[]> {
+  if (typeof ctx.tool?.hook !== "function") return [];
+  const registrations: OpenCode2Registration[] = [];
+  registrations.push(
+    await ctx.tool.hook("execute.before", async (raw) => {
+      const tool = String(raw.tool || "");
+      if (!tool) return;
+      const callID = typeof raw.id === "string" ? raw.id : undefined;
+      const args = asRecord(raw.input) ?? asRecord(raw.args) ?? {};
+      const res = await handlers["tool.execute.before"]({ tool, callID }, { args });
+      if (res?.block) throw new Error(res.reason || `Tool '${tool}' blocked by hkit`);
+    }),
+  );
+  registrations.push(
+    await ctx.tool.hook("execute.after", async (raw) => {
+      const tool = String(raw.tool || "");
+      if (!tool) return;
+      const callID = typeof raw.id === "string" ? raw.id : undefined;
+      const err = raw.status === "error" || raw.error ? extractErrorMessage(raw.error) ?? "tool execution failed" : undefined;
+      await handlers["tool.execute.after"]({ tool, callID, error: err });
+    }),
+  );
+  return registrations;
+}
+
+async function handleV2Event(
+  raw: OpenCode2Event,
+  handlers: ReturnType<typeof createPluginRuntime>["handlers"],
+  tracer: OpencodeTracer | null,
+  stepModels: Map<string, string>,
+  hasToolHook: boolean,
+): Promise<void> {
+  const type = raw.type;
+  if (!type) return;
+  const data = raw.data ?? raw.properties ?? {};
+  if (type === "message.updated") {
+    await handlers.event({ event: { type, properties: data as { info?: Record<string, unknown> } } });
+    return;
+  }
+  if (type === "session.step.started") {
+    const id = String(data.assistantMessageID || "");
+    const model = extractModelId(data.model);
+    if (id) {
+      if (data.model !== undefined) stepModels.set(id, model);
+      // Seed the span at step start so endTimeUnixNano reflects actual LLM step latency.
+      tracer?.llmUsage(id, model, 0, 0);
+    }
+    return;
+  }
+  if (type === "session.step.ended" || type === "session.step.failed") {
+    const id = String(data.assistantMessageID || "");
+    const tokens = asRecord(data.tokens);
+    if (tracer && id && tokens && typeof tokens.input === "number" && typeof tokens.output === "number") {
+      const model = stepModels.get(id) ?? extractModelId(data.model);
+      tracer.llmUsage(id, model, tokens.input, tokens.output);
+    }
+    return;
+  }
+  if (!hasToolHook && type === "session.tool.called") {
+    const tool = String(data.name || data.tool || "");
+    const callID = typeof data.id === "string" ? data.id : undefined;
+    if (tool) await handlers["tool.execute.before"]({ tool, callID }, { args: asRecord(data.input) ?? {} });
+    return;
+  }
+  if (!hasToolHook && (type === "session.tool.success" || type === "session.tool.failed")) {
+    const tool = String(data.name || data.tool || "");
+    const callID = typeof data.id === "string" ? data.id : undefined;
+    const err = type === "session.tool.failed" ? extractErrorMessage(data.error) ?? "tool execution failed" : undefined;
+    if (tool || callID) await handlers["tool.execute.after"]({ tool: tool || "tool", callID, error: err });
+    return;
+  }
+  if (
+    type === "session.idle" ||
+    type === "session.execution.succeeded" ||
+    type === "session.execution.failed" ||
+    type === "session.execution.interrupted"
+  ) {
+    await handlers["session.idle"]();
+  }
+}
+
+/**
+ * OpenCode v2 plugin entrypoint: registers `ctx.tool.hook` guards/tracing and
+ * consumes `ctx.event.subscribe` for LLM token usage and session completion.
+ */
+async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promise<void>> {
+  const noop = async () => {};
+  if (!ctx || isTuiContext(ctx)) return noop;
+  if (typeof ctx.tool?.hook !== "function" && typeof ctx.event?.subscribe !== "function") return noop;
+  const directory =
+    (typeof ctx.directory === "string" && ctx.directory) ||
+    (typeof ctx.worktree === "string" && ctx.worktree) ||
+    process.cwd();
+  const { tracer, handlers } = createPluginRuntime(directory);
+  const registrations = await registerV2ToolHooks(ctx, handlers);
+  const hasToolHook = typeof ctx.tool?.hook === "function";
+  const controller = new AbortController();
+  const stepModels = new Map<string, string>();
+  const consuming =
+    typeof ctx.event?.subscribe === "function"
+      ? (async () => {
+          for await (const raw of ctx.event.subscribe({ signal: controller.signal })) {
+            if (controller.signal.aborted) break;
+            try {
+              await handleV2Event(raw, handlers, tracer, stepModels, hasToolHook);
+            } catch {
+              // Never break the OpenCode event loop.
+            }
+          }
+        })().catch(() => undefined)
+      : Promise.resolve();
+  return async () => {
+    controller.abort();
+    for (const reg of registrations) {
+      try {
+        await reg?.dispose?.();
+      } catch {
+        // Best-effort disposer cleanup.
+      }
+    }
+    await consuming;
+    await handlers["session.idle"]();
+  };
+}
 
 // OpenCode requires the default export to be a plugin definition object with
 // an `id` and a `setup` (or `effect`) function alongside `server`. The named
@@ -426,5 +606,5 @@ export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =
 export default {
   id: "hkit.opencode",
   server: HkitOpenCodePlugin,
-  async setup() {},
+  setup: setupHkitOpenCodeV2,
 };
