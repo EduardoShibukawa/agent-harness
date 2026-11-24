@@ -162,7 +162,7 @@ class RemoteLLMTurn:
             }
             try:
                 accepts_span = "llm_span" in inspect.signature(self._llm.complete_with_tools).parameters
-            except (TypeError, ValueError):  # noqa: BLE001 - builtins/doubles without a signature
+            except (TypeError, ValueError):  # builtins/doubles without a signature
                 accepts_span = False
             if accepts_span:
                 call_kwargs["llm_span"] = llm_span

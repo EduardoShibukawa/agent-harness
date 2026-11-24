@@ -62,7 +62,7 @@ self_improvement:
     max_candidates_per_cycle: 3                # candidates a testar por ciclo
   
   model:
-    provider: "openrouter"
-    model: "nvidia/nemotron-3-ultra-550b-a55b:free"
+    provider: "cent-ai"
+    model: "cent-ai/hy4-flash-free"
     temperature: 0.3
     max_tokens: 8192

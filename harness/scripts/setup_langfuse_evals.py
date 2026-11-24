@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -9,26 +10,26 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from langfuse import Langfuse  # type: ignore[import-not-found]
-from langfuse.api.commons.types.config_category import ConfigCategory  # type: ignore[import-not-found]
-from langfuse.api.commons.types.score_config_data_type import ScoreConfigDataType  # type: ignore[import-not-found]
-from langfuse.api.evaluation_commons.types.evaluator_output_definition import (  # type: ignore[import-not-found]
-    EvaluatorOutputDefinition_Numeric,
-)
-from langfuse.api.evaluation_commons.types.prompt_variable_mapping_input import (  # type: ignore[import-not-found]
-    PromptVariableMappingInput,
-)
-from langfuse.api.evaluation_rules.types.evaluation_rule_evaluator_assignment_input import (  # type: ignore[import-not-found]
-    EvaluationRuleEvaluatorAssignmentInput,
-)
-from langfuse.api.evaluators.types.create_evaluator_request import (  # type: ignore[import-not-found]
-    CreateEvaluatorRequest_LlmAsJudge,
-)
-from langfuse.api.evaluators.types.evaluator_model_config import EvaluatorModelConfig  # type: ignore[import-not-found]
-from langfuse.api.evaluators.types.update_llm_as_judge_evaluator_request import (  # type: ignore[import-not-found]
-    UpdateLlmAsJudgeEvaluatorRequest,
-)
-from langfuse.api.llm_connections.types.llm_adapter import LlmAdapter  # type: ignore[import-not-found]
+Langfuse = importlib.import_module("langfuse").Langfuse
+ConfigCategory = importlib.import_module("langfuse.api.commons.types.config_category").ConfigCategory
+ScoreConfigDataType = importlib.import_module("langfuse.api.commons.types.score_config_data_type").ScoreConfigDataType
+EvaluatorOutputDefinition_Numeric = importlib.import_module(
+    "langfuse.api.evaluation_commons.types.evaluator_output_definition"
+).EvaluatorOutputDefinition_Numeric
+PromptVariableMappingInput = importlib.import_module(
+    "langfuse.api.evaluation_commons.types.prompt_variable_mapping_input"
+).PromptVariableMappingInput
+EvaluationRuleEvaluatorAssignmentInput = importlib.import_module(
+    "langfuse.api.evaluation_rules.types.evaluation_rule_evaluator_assignment_input"
+).EvaluationRuleEvaluatorAssignmentInput
+CreateEvaluatorRequest_LlmAsJudge = importlib.import_module(
+    "langfuse.api.evaluators.types.create_evaluator_request"
+).CreateEvaluatorRequest_LlmAsJudge
+EvaluatorModelConfig = importlib.import_module("langfuse.api.evaluators.types.evaluator_model_config").EvaluatorModelConfig
+UpdateLlmAsJudgeEvaluatorRequest = importlib.import_module(
+    "langfuse.api.evaluators.types.update_llm_as_judge_evaluator_request"
+).UpdateLlmAsJudgeEvaluatorRequest
+LlmAdapter = importlib.import_module("langfuse.api.llm_connections.types.llm_adapter").LlmAdapter
 
 from src.config import settings
 

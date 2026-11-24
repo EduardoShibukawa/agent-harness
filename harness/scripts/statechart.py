@@ -22,13 +22,13 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from altpay.model_time import HOLD_EXPIRY_MARGIN_SECONDS, MODEL_BLOCK_COST_CENTS, MODEL_BLOCK_SECONDS  # noqa: E402
-from src.copilot.store.approvals import (  # noqa: E402
+from altpay.model_time import HOLD_EXPIRY_MARGIN_SECONDS, MODEL_BLOCK_COST_CENTS, MODEL_BLOCK_SECONDS
+from src.copilot.store.approvals import (
     APPROVAL_CLAIM_LEASE_SECONDS,
     build_approval_projection,
 )
-from src.copilot.routing import DECISION_TABLE, understand  # noqa: E402
-from src.copilot.turn_plan import PLAN_GUARDS, PLAN_MODES, TurnPlan, plan_turn  # noqa: E402
+from src.copilot.routing import DECISION_TABLE, understand
+from src.copilot.turn_plan import PLAN_GUARDS, PLAN_MODES, TurnPlan, plan_turn
 
 
 # 1. HITL Approval State Machine (derived by exercising live `build_approval_projection`)

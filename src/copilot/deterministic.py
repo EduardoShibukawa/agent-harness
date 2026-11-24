@@ -447,7 +447,7 @@ class DeterministicResponder:
             title = claimed_pending.get("title") or "pending action"
             try:
                 ans, executed, fresh, failure_error = self._tools.execute_claimed_approval(tctx, claimed_pending)
-            except Exception as err:  # noqa: BLE001 - any failure after the claim is a failed attempt
+            except Exception as err:  # any failure after the claim is a failed attempt
                 # Nothing finished (ARCH-28): the claim becomes a failed attempt with its error, so the
                 # draft is kept and Try again replays under the same idempotency key.
                 detail = (getattr(err, "detail", None) or str(err)).strip() or type(err).__name__

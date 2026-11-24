@@ -115,7 +115,10 @@ def collect_facts(tctx: ToolContext) -> dict[str, Any]:
 def _recommendation(f: dict[str, Any]) -> tuple[str, list[str], str | None]:
     """(headline, reasons, the request that drafts it) — a choice made only from the facts."""
     cur = f["currency"]
-    money = lambda cents: fmt_money(cents, cur)  # noqa: E731
+
+    def money(cents: int) -> str:
+        return fmt_money(cents, cur)
+
     email_to = next((c for c in f["contacts"] if c["email_valid"]), None)
     phone_to = next((c for c in f["contacts"] if c["phone"] and c["call_available_now"]), None) or next(
         (c for c in f["contacts"] if c["phone"]), None

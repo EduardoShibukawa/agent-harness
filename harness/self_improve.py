@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import signal
-import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
@@ -26,12 +24,18 @@ sys.path.insert(0, str(ROOT))
 from harness.diagnose import diagnose_failure_patterns, FailurePattern
 from harness.propose import propose_candidates, Candidate
 from harness.ab_test import run_ab_test, ABTestResult
-from harness.promote import evaluate_promotion, PromotionDecision, PromotionCriteria, load_criteria_from_yaml
-from harness.eval import EvalPipeline, RunMetrics, generate_markdown_report
+from harness.promote import (
+    apply_candidate,
+    evaluate_promotion,
+    PromotionDecision,
+    PromotionCriteria,
+    load_criteria_from_yaml,
+)
+from harness.eval import EvalPipeline
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 
-DEFAULT_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+DEFAULT_MODEL = "cent-ai/hy4-flash-free"
 DEFAULT_INTERVAL_MIN = 60
 DEFAULT_MAX_BACKOFF_MIN = 240
 DEFAULT_BACKOFF_MULTIPLIER = 2.0
@@ -137,6 +141,33 @@ def load_current_config() -> dict[str, Any]:
     return config
 
 
+def load_model_from_yaml(yaml_path: Path) -> str:
+    """Resolve the self-improvement LLM model from ``harness.yaml``.
+
+    Accepts either a flat ``self_improvement.model`` string or the nested
+    ``self_improvement.model.model`` form. Falls back to ``DEFAULT_MODEL`` when
+    the file is missing, malformed, or does not declare a model.
+    """
+    try:
+        import yaml
+
+        if not yaml_path.is_file():
+            return DEFAULT_MODEL
+        with yaml_path.open(encoding="utf-8") as f:
+            config = yaml.safe_load(f) or {}
+        si = config.get("self_improvement", {}) or {}
+        model_cfg = si.get("model", {})
+        if isinstance(model_cfg, str):
+            model = model_cfg.strip()
+        elif isinstance(model_cfg, dict):
+            model = str(model_cfg.get("model", "")).strip()
+        else:
+            model = ""
+        return model or DEFAULT_MODEL
+    except Exception:
+        return DEFAULT_MODEL
+
+
 def run_eval_pipeline(runs_dir: Path, golden_dir: Path, threshold: float = 0.80) -> dict[str, Any]:
     """Run the eval pipeline and return the report."""
     pipeline = EvalPipeline(runs_dir=runs_dir, golden_dir=golden_dir)
@@ -156,9 +187,9 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
     cycle_id = f"cycle_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{cycle_num:03d}"
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"[self-improve] Starting cycle: {cycle_id}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     result = CycleResult(
         cycle_id=cycle_id,
@@ -175,8 +206,10 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
         # Step 1: Ensure eval pipeline has run recently
         print("[self-improve] Step 1: Running eval pipeline...")
         eval_report = run_eval_pipeline(config.runs_dir, config.golden_dir)
-        print(f"[self-improve] Eval complete: {eval_report['summary']['total_runs']} runs, "
-              f"success_rate={eval_report['summary']['success_rate']:.1%}")
+        print(
+            f"[self-improve] Eval complete: {eval_report['summary']['total_runs']} runs, "
+            f"success_rate={eval_report['summary']['success_rate']:.1%}"
+        )
 
         # Step 2: Diagnose failure patterns
         print("[self-improve] Step 2: Diagnosing failure patterns...")
@@ -250,6 +283,8 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
 
                 if decision.promoted:
                     print(f"[self-improve] ✅ PROMOTED: {candidate.id} - {decision.reason}")
+                    # Apply only via derived state; never mutate source/Bronze files.
+                    decision.applied_changes = apply_candidate(candidate, decision, config.output_dir)
                     # Log the improvement
                     log_improvement(config.output_dir, candidate, ab_result, decision)
                 else:
@@ -261,11 +296,12 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
         result.error = f"{type(e).__name__}: {e}"
         print(f"[self-improve] ERROR in cycle {cycle_id}: {result.error}", file=sys.stderr)
         import traceback
+
         traceback.print_exc()
 
     result.completed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    completed_dt = datetime.fromisoformat(result.completed_at.replace('Z', '+00:00'))
-    started_dt = datetime.fromisoformat(started_at.replace('Z', '+00:00'))
+    completed_dt = datetime.fromisoformat(result.completed_at.replace("Z", "+00:00"))
+    started_dt = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
     elapsed = (completed_dt - started_dt).total_seconds()
     print(f"[self-improve] Cycle {cycle_id} completed in {elapsed:.1f}s")
     return result
@@ -307,8 +343,10 @@ def log_improvement(
 
 def run_daemon(config: LoopConfig) -> int:
     """Run the self-improvement loop as a daemon."""
-    print(f"[self-improve] Starting daemon mode (interval={config.interval_min}min, "
-          f"max_backoff={config.max_backoff_min}min)")
+    print(
+        f"[self-improve] Starting daemon mode (interval={config.interval_min}min, "
+        f"max_backoff={config.max_backoff_min}min)"
+    )
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
 
@@ -353,7 +391,7 @@ def run_daemon(config: LoopConfig) -> int:
         if result.error or not result.promotions:
             backoff_count += 1
             current_interval = min(
-                config.interval_min * (config.backoff_multiplier ** backoff_count),
+                config.interval_min * (config.backoff_multiplier**backoff_count),
                 config.max_backoff_min,
             )
             print(f"[self-improve] Backing off: next cycle in {current_interval} min (backoff #{backoff_count})")
@@ -365,7 +403,7 @@ def run_daemon(config: LoopConfig) -> int:
         elapsed = time.time() - cycle_start
         sleep_sec = max(0, current_interval * 60 - elapsed)
         if sleep_sec > 0:
-            print(f"[self-improve] Sleeping {sleep_sec/60:.1f} min until next cycle...")
+            print(f"[self-improve] Sleeping {sleep_sec / 60:.1f} min until next cycle...")
             for _ in range(int(sleep_sec)):
                 if _shutdown:
                     break
@@ -412,27 +450,73 @@ def run_once(config: LoopConfig) -> int:
 # ─── CLI Entry Point ──────────────────────────────────────────────────────────
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(default_model: str = DEFAULT_MODEL) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Self-Improvement Loop for Agent Harness")
     parser.add_argument("--once", action="store_true", help="Run a single cycle and exit")
     parser.add_argument("--daemon", action="store_true", help="Run continuously as a daemon")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"LLM model to use (default: {DEFAULT_MODEL})")
-    parser.add_argument("--interval-min", type=int, default=DEFAULT_INTERVAL_MIN, help=f"Cycle interval in minutes (default: {DEFAULT_INTERVAL_MIN})")
-    parser.add_argument("--max-backoff-min", type=int, default=DEFAULT_MAX_BACKOFF_MIN, help=f"Max backoff in minutes (default: {DEFAULT_MAX_BACKOFF_MIN})")
-    parser.add_argument("--backoff-multiplier", type=float, default=DEFAULT_BACKOFF_MULTIPLIER, help=f"Backoff multiplier (default: {DEFAULT_BACKOFF_MULTIPLIER})")
-    parser.add_argument("--max-candidates", type=int, default=DEFAULT_MAX_CANDIDATES, help=f"Max candidates per cycle (default: {DEFAULT_MAX_CANDIDATES})")
-    parser.add_argument("--sample-tasks", type=int, default=DEFAULT_SAMPLE_TASKS, help=f"Sample tasks per A/B test (default: {DEFAULT_SAMPLE_TASKS})")
-    parser.add_argument("--max-parallel", type=int, default=DEFAULT_MAX_PARALLEL, help=f"Max parallel runs (default: {DEFAULT_MAX_PARALLEL})")
-    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC, help=f"Timeout per run in seconds (default: {DEFAULT_TIMEOUT_SEC})")
-    parser.add_argument("--output-dir", type=Path, default=IMPROVEMENTS_DIR, help=f"Output directory for improvements (default: {IMPROVEMENTS_DIR})")
+    parser.add_argument("--model", default=default_model, help=f"LLM model to use (default: {default_model})")
+    parser.add_argument(
+        "--interval-min",
+        type=int,
+        default=DEFAULT_INTERVAL_MIN,
+        help=f"Cycle interval in minutes (default: {DEFAULT_INTERVAL_MIN})",
+    )
+    parser.add_argument(
+        "--max-backoff-min",
+        type=int,
+        default=DEFAULT_MAX_BACKOFF_MIN,
+        help=f"Max backoff in minutes (default: {DEFAULT_MAX_BACKOFF_MIN})",
+    )
+    parser.add_argument(
+        "--backoff-multiplier",
+        type=float,
+        default=DEFAULT_BACKOFF_MULTIPLIER,
+        help=f"Backoff multiplier (default: {DEFAULT_BACKOFF_MULTIPLIER})",
+    )
+    parser.add_argument(
+        "--max-candidates",
+        type=int,
+        default=DEFAULT_MAX_CANDIDATES,
+        help=f"Max candidates per cycle (default: {DEFAULT_MAX_CANDIDATES})",
+    )
+    parser.add_argument(
+        "--sample-tasks",
+        type=int,
+        default=DEFAULT_SAMPLE_TASKS,
+        help=f"Sample tasks per A/B test (default: {DEFAULT_SAMPLE_TASKS})",
+    )
+    parser.add_argument(
+        "--max-parallel",
+        type=int,
+        default=DEFAULT_MAX_PARALLEL,
+        help=f"Max parallel runs (default: {DEFAULT_MAX_PARALLEL})",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=DEFAULT_TIMEOUT_SEC,
+        help=f"Timeout per run in seconds (default: {DEFAULT_TIMEOUT_SEC})",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=IMPROVEMENTS_DIR,
+        help=f"Output directory for improvements (default: {IMPROVEMENTS_DIR})",
+    )
     parser.add_argument("--runs-dir", type=Path, default=RUNS_DIR, help=f"Runs directory (default: {RUNS_DIR})")
-    parser.add_argument("--eval-report", type=Path, default=EVAL_REPORT_PATH, help=f"Eval report path (default: {EVAL_REPORT_PATH})")
-    parser.add_argument("--golden-dir", type=Path, default=GOLDEN_DIR, help=f"Golden traces directory (default: {GOLDEN_DIR})")
+    parser.add_argument(
+        "--eval-report", type=Path, default=EVAL_REPORT_PATH, help=f"Eval report path (default: {EVAL_REPORT_PATH})"
+    )
+    parser.add_argument(
+        "--golden-dir", type=Path, default=GOLDEN_DIR, help=f"Golden traces directory (default: {GOLDEN_DIR})"
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    # Model defaults come from harness.yaml so the loop tracks the configured
+    # model; an explicit --model flag still wins.
+    args = _build_parser(default_model=load_model_from_yaml(HARNESS_YAML)).parse_args(argv)
 
     if not args.once and not args.daemon:
         print("Error: must specify --once or --daemon", file=sys.stderr)

@@ -204,7 +204,7 @@ for p in [
     add(p, "small_talk", "chat", "-", "hand-chat", p)
 
 # --- pt-BR examples (train_pt.py) --------------------------------------------------------------------------------
-from src.copilot.routing.train import train_pt  # noqa: E402
+from src.copilot.routing.train import train_pt
 
 
 def fill_kw(t: str, **slots) -> str:
@@ -242,7 +242,7 @@ for r in contract:
     add(r["phrase"], m, t, act, "contract", "c:" + r["phrase"].lower().rstrip("?. "), r["signal"], r["lang"])
 
 # --- canonical suggestion phrases (Draft it, "X or Y?" chips): each must route to what it names -------------------
-from src.copilot.routing import canonical as C  # noqa: E402
+from src.copilot.routing import canonical as C
 
 for lang in ("en", "pt"):
     for topic in V:

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -22,9 +21,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-# Find hkit binary (prefer local build)
-HKIT_BIN = ROOT / "target" / "release" / "hkit"
-if not HKIT_BIN.is_file():
+# Find hkit binary (prefer local build; HKIT_BIN selects it for tests)
+HKIT_BIN = Path(os.environ.get("HKIT_BIN", str(ROOT / "target" / "release" / "hkit")))
+if not HKIT_BIN.is_file() and "HKIT_BIN" not in os.environ:
     HKIT_BIN = Path("hkit")  # fallback to PATH
 
 from harness.eval import EvalPipeline, RunMetrics
@@ -61,22 +60,33 @@ def run_hkit_start(
     runs_dir: Path,
     budget_cents: int = 0,
     dispatch_id: str = "",
-) -> tuple[str, Path] | tuple[None, None]:
-    """Run `hkit run start` and return (run_id, run_dir)."""
-    # Generate run_id
-    run_id = f"run_{int(time.time())}_{os.getpid()}"
-    run_dir = runs_dir / run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
+) -> tuple[str, Path, dict[str, Any]] | tuple[None, None, None]:
+    """Run `hkit run start` and return ``(run_id, run_dir, meta)``.
 
-    # Build hkit run start command
+    The run directory is discovered from the ``output=`` line printed by hkit
+    (``run_id=... trace_id=... output=...``). A generated id is used only as a
+    fallback for older hkit binaries. The root span's ``meta.json`` is loaded
+    so its trace headers can be injected into the agent child process.
+    """
+    fallback_id = f"run_{int(time.time())}_{os.getpid()}"
+    fallback_dir = runs_dir / fallback_id
+
     cmd = [
-        str(HKIT_BIN), "run", "start",
-        "--spec", spec,
-        "--agent", agent,
-        "--model", model,
-        "--worktree", worktree,
-        "--budget-cents", str(budget_cents),
-        "--output", str(run_dir),
+        str(HKIT_BIN),
+        "run",
+        "start",
+        "--spec",
+        spec,
+        "--agent",
+        agent,
+        "--model",
+        model,
+        "--worktree",
+        worktree,
+        "--budget-cents",
+        str(budget_cents),
+        "--output",
+        str(fallback_dir),
     ]
     if dispatch_id:
         cmd.extend(["--dispatch-id", dispatch_id])
@@ -85,15 +95,124 @@ def run_hkit_start(
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
             print(f"[ab_test] hkit run start failed: {result.stderr}", file=sys.stderr)
-            return None, None
+            return None, None, None
     except subprocess.TimeoutExpired:
-        print(f"[ab_test] hkit run start timed out", file=sys.stderr)
-        return None, None
+        print("[ab_test] hkit run start timed out", file=sys.stderr)
+        return None, None, None
     except FileNotFoundError:
-        print(f"[ab_test] hkit not found in PATH", file=sys.stderr)
-        return None, None
+        print("[ab_test] hkit not found in PATH", file=sys.stderr)
+        return None, None, None
 
-    return run_id, run_dir
+    output = _parse_run_output(result.stdout)
+    run_id = output.get("run_id") or fallback_id
+    run_dir = Path(output["output"]) if output.get("output") else fallback_dir
+    return run_id, run_dir, _load_run_meta(run_dir)
+
+
+def _parse_run_output(stdout: str) -> dict[str, str]:
+    """Parse ``run_id=... trace_id=... output=...`` from hkit run start stdout."""
+    parsed: dict[str, str] = {}
+    for token in stdout.split():
+        if "=" not in token:
+            continue
+        key, _, value = token.partition("=")
+        if key in {"run_id", "trace_id", "output"}:
+            parsed[key] = value.strip()
+    return parsed
+
+
+def _load_run_meta(run_dir: Path) -> dict[str, Any]:
+    """Load ``meta.json`` written by ``hkit run start`` (best effort)."""
+    meta_path = run_dir / "meta.json"
+    try:
+        with meta_path.open(encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _trace_env_from_meta(
+    run_id: str,
+    worktree: str,
+    agent: str,
+    meta: dict[str, Any],
+    run_dir: Path | None = None,
+) -> dict[str, str]:
+    """Build the W3C trace env to inject into the agent child process.
+
+    ``HKIT_OTEL_JSONL`` is derived from the run directory (``<run_dir>/
+    trace.otlp.json``), mirroring the host shim's ``seedTraceEnv()``. The real
+    ``meta.json`` written by ``hkit run start`` does not carry this path, so
+    deriving it here is what lets the adapter append to the root trace.
+    """
+    otel_jsonl = str(meta.get("otel_jsonl", ""))
+    if not otel_jsonl and run_dir is not None:
+        otel_jsonl = str(run_dir / "trace.otlp.json")
+    return {
+        "TRACEPARENT": str(meta.get("traceparent", "")),
+        "TRACESTATE": str(meta.get("tracestate", "")),
+        "HKIT_OTEL_JSONL": otel_jsonl,
+        "ORCA_RUN_ID": str(meta.get("run_id", run_id)),
+        "ORCA_WORKSPACE_ID": str(meta.get("worktree", worktree)),
+        "ORCA_AGENT": str(meta.get("agent", agent)),
+        "HKIT_NO_WRAP": "1",
+    }
+
+
+def _run_agent(
+    spec: str,
+    model: str,
+    worktree: str,
+    agent: str,
+    timeout_sec: int,
+    trace_env: dict[str, str],
+) -> bool:
+    """Invoke the configured agent (opencode) on the task spec.
+
+    ``HKIT_OPENCODE_BIN`` selects the binary so tests can inject a fake. The
+    trace headers from ``meta.json`` are injected so the adapter appends its
+    spans to the root trace started by ``hkit run start``.
+    """
+    opencode_bin = os.environ.get("HKIT_OPENCODE_BIN", "opencode").strip() or "opencode"
+    cmd = [
+        opencode_bin,
+        "run",
+        "--model",
+        model,
+        "--format",
+        "json",
+        "--archived",
+        "--auto",
+        "--print",
+        spec,
+    ]
+    env = os.environ.copy()
+    env.update({k: v for k, v in trace_env.items() if v})
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"[ab_test] agent timed out after {timeout_sec}s", file=sys.stderr)
+        return False
+    except FileNotFoundError:
+        print(f"[ab_test] agent not found in PATH: {opencode_bin}", file=sys.stderr)
+        return False
+    if result.returncode != 0:
+        print(f"[ab_test] agent failed (exit {result.returncode}): {result.stderr[:200]}", file=sys.stderr)
+        return False
+    return True
+
+
+def _verify_run(receipt_repo: str | None) -> bool:
+    """Fail-closed verification before closing the run."""
+    cmd = [str(HKIT_BIN), "verify", "--diff", "--ratchet", "--layer", "all"]
+    if receipt_repo:
+        cmd.extend(["--repo", receipt_repo])
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return False
+    return result.returncode == 0
 
 
 def run_hkit_end(
@@ -104,9 +223,13 @@ def run_hkit_end(
 ) -> dict[str, Any] | None:
     """Run `hkit run end` and return the verdict JSON."""
     cmd = [
-        str(HKIT_BIN), "run", "end",
-        "--run-id", run_id,
-        "--runs-root", str(runs_dir),
+        str(HKIT_BIN),
+        "run",
+        "end",
+        "--run-id",
+        run_id,
+        "--runs-root",
+        str(runs_dir),
     ]
     if receipt_repo:
         cmd.extend(["--receipt-repo", receipt_repo])
@@ -118,10 +241,10 @@ def run_hkit_end(
             print(f"[ab_test] hkit run end error (exit {result.returncode}): {result.stderr}", file=sys.stderr)
             return None
     except subprocess.TimeoutExpired:
-        print(f"[ab_test] hkit run end timed out", file=sys.stderr)
+        print("[ab_test] hkit run end timed out", file=sys.stderr)
         return None
     except FileNotFoundError:
-        print(f"[ab_test] hkit not found in PATH", file=sys.stderr)
+        print("[ab_test] hkit not found in PATH", file=sys.stderr)
         return None
 
     # Parse verdict from stdout (JSON)
@@ -173,28 +296,35 @@ def run_single_task(
     timeout_sec: int = 300,
     receipt_repo: str | None = None,
 ) -> RunMetrics | None:
-    """Run a single task with hkit and return RunMetrics."""
-    run_id, run_dir = run_hkit_start(spec, agent, model, worktree, runs_dir)
-    if not run_id:
+    """Run one task end-to-end and return ``RunMetrics`` (or ``None``).
+
+    Flow: ``hkit run start`` → agent (with injected trace headers) →
+    fail-closed ``hkit verify --diff`` → ``hkit run end`` → eval pipeline.
+
+    The agent's ``output``, run directory and ``meta.json`` are produced by
+    ``hkit run start``; ``run_dir`` is discovered from its stdout so a real
+    hkit binary that picks its own id/dir is handled correctly.
+    """
+    run_id, run_dir, meta = run_hkit_start(spec, agent, model, worktree, runs_dir)
+    if not run_id or run_dir is None:
         return None
 
-    print(f"[ab_test] Started run {run_id} for spec: {spec[:50]}...")
+    print(f"[ab_test] Started run {run_id} in {run_dir} for spec: {spec[:50]}...")
 
-    # Wait for agent to do work
-    completed = wait_for_agent_completion(run_id, runs_dir, timeout_sec)
-    if not completed:
-        print(f"[ab_test] Run {run_id} did not complete in time", file=sys.stderr)
-        # Still try to run end to get whatever was captured
-        pass
+    trace_env = _trace_env_from_meta(run_id, worktree, agent, meta, run_dir)
+    if not _run_agent(spec, model, worktree, agent, timeout_sec, trace_env):
+        print(f"[ab_test] Agent failed for run {run_id}; closing run with failure", file=sys.stderr)
+
+    if not _verify_run(receipt_repo):
+        print(f"[ab_test] Verification FAILED for run {run_id}; refusing to promote", file=sys.stderr)
+        return None
 
     verdict = run_hkit_end(run_id, runs_dir, receipt_repo)
     if not verdict:
         return None
 
-    # Extract metrics via eval pipeline
     pipeline = EvalPipeline(runs_dir=runs_dir)
-    metrics = pipeline.extract_metrics(run_id)
-    return metrics
+    return pipeline.extract_metrics(run_id)
 
 
 def run_ab_test(
@@ -205,7 +335,7 @@ def run_ab_test(
     golden_dir: Path = ROOT / "harness" / "golden",
     max_parallel: int = 3,
     timeout_sec: int = 300,
-    model: str = "cent-ai/qwen3.8-flash-free",
+    model: str = "cent-ai/hy4-flash-free",
     agent: str = "opencode",
     worktree: str = "alti-mvp1",
     receipt_repo: str | None = None,
@@ -237,8 +367,6 @@ def run_ab_test(
         baseline_agg = average_metrics(baseline_metrics)
     else:
         # Use golden trace as baseline
-        pipeline = EvalPipeline(runs_dir=runs_dir, golden_dir=golden_dir)
-        # Create a synthetic baseline from golden
         baseline_agg = create_golden_baseline(golden_dir)
 
     # Apply candidate changes to create modified spec/config
@@ -249,7 +377,7 @@ def run_ab_test(
     # Run candidate on each task (sequential for now to respect single-slot)
     for i, task in enumerate(tasks):
         modified_spec = candidate_spec_modifier(task)
-        print(f"[ab_test] Running candidate task {i+1}/{len(tasks)}: {task[:50]}...")
+        print(f"[ab_test] Running candidate task {i + 1}/{len(tasks)}: {task[:50]}...")
 
         metrics = run_single_task(
             spec=modified_spec,
@@ -263,9 +391,9 @@ def run_ab_test(
 
         if metrics:
             candidate_metrics_list.append(metrics)
-            print(f"[ab_test] Task {i+1} completed: status={metrics.status}, tokens={metrics.tokens_total}")
+            print(f"[ab_test] Task {i + 1} completed: status={metrics.status}, tokens={metrics.tokens_total}")
         else:
-            print(f"[ab_test] Task {i+1} failed to produce metrics")
+            print(f"[ab_test] Task {i + 1} failed to produce metrics")
 
     # Aggregate candidate metrics
     candidate_agg = average_metrics(candidate_metrics_list) if candidate_metrics_list else None
@@ -426,7 +554,7 @@ def main() -> int:
     parser.add_argument("--golden-dir", type=Path, default=ROOT / "harness" / "golden")
     parser.add_argument("--max-parallel", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=300)
-    parser.add_argument("--model", default="cent-ai/qwen3.8-flash-free")
+    parser.add_argument("--model", default="cent-ai/hy4-flash-free")
     parser.add_argument("--agent", default="opencode")
     parser.add_argument("--worktree", default="alti-mvp1")
     parser.add_argument("--receipt-repo", type=str, help="Receipt repo for verification")
@@ -471,12 +599,17 @@ def main() -> int:
         save_ab_test_result(result, args.output)
         print(f"Wrote A/B test result to {args.output}")
     else:
-        print(json.dumps({
-            "candidate_id": result.candidate_id,
-            "baseline": asdict(result.baseline_metrics) if result.baseline_metrics else None,
-            "candidate": asdict(result.candidate_metrics) if result.candidate_metrics else None,
-            "tasks_tested": result.tasks_tested,
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "candidate_id": result.candidate_id,
+                    "baseline": asdict(result.baseline_metrics) if result.baseline_metrics else None,
+                    "candidate": asdict(result.candidate_metrics) if result.candidate_metrics else None,
+                    "tasks_tested": result.tasks_tested,
+                },
+                indent=2,
+            )
+        )
 
     return 0
 

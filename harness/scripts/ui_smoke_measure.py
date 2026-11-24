@@ -413,8 +413,8 @@ def seed_blocks() -> None:
     # No HTTP route writes a turn (ARCH-10: only the agent does, in-process), so the smoke seeds the running
     # server's own copilot.db directly, through the store, the same way the agent appends a turn.
     sys.path.insert(0, str(ROOT))
-    from src.config import settings  # noqa: PLC0415 - the checkout's config, as `make run` uses it
-    from src.copilot.store import CopilotStore  # noqa: PLC0415
+    from src.config import settings  # the checkout's config, as `make run` uses it
+    from src.copilot.store import CopilotStore
 
     store = CopilotStore(settings)
     store.append_turn(
@@ -434,7 +434,7 @@ def expected_settled_net_label() -> str:
     """
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from common.money import fmt_money  # noqa: PLC0415 - shared leaf, as the app uses it
+    from common.money import fmt_money  # shared leaf, as the app uses it
 
     with urllib.request.urlopen(f"{BASE}/api/customers/{CUSTOMER}", timeout=10) as response:
         detail = json.load(response)

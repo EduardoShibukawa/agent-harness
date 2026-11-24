@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Candidate proposal for self-improvement loop.
 
-Calls Nemotron 3 Ultra (via opencode) to generate candidate prompts/configs
+Calls an LLM (via opencode) to generate candidate prompts/configs
 based on failure patterns, current config, and golden traces.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
-import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+DEFAULT_MODEL = "cent-ai/hy4-flash-free"
 
 
 @dataclass
@@ -22,9 +24,9 @@ class Candidate:
     """A proposed improvement candidate."""
 
     id: str
-    type: str                  # "prompt" | "config" | "strategy"
+    type: str  # "prompt" | "config" | "strategy"
     description: str
-    changes: dict[str, Any]    # diff to apply
+    changes: dict[str, Any]  # diff to apply
     expected_improvement: dict[str, float]  # metric -> expected delta %
     created_at: str
     model_used: str
@@ -35,7 +37,7 @@ def build_propose_prompt(
     current_config: dict[str, Any],
     golden_traces: list[dict[str, Any]],
 ) -> str:
-    """Build the prompt for Nemotron 3 Ultra to generate candidates."""
+    """Build the prompt for the LLM to generate candidates."""
 
     patterns_json = json.dumps(failure_patterns, indent=2)
     config_json = json.dumps(current_config, indent=2)
@@ -109,62 +111,87 @@ Example:
 ]"""
 
 
-def call_opencode_model(prompt: str, model: str = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free") -> str:
-    """Call opencode with the given prompt and model, return the final text response."""
-    # Use --format json for structured output
-    # Use --archived to avoid polluting session list
-    # Use --auto to auto-approve permissions
+def call_opencode_model(prompt: str, model: str = DEFAULT_MODEL) -> str:
+    """Call opencode with the given prompt and model, return the final text response.
+
+    The binary and wrapping behaviour are configurable so tests can inject a fake
+    ``opencode`` and so the host shim's trace-wrapping can be disabled:
+    ``HKIT_OPENCODE_BIN`` selects the binary and ``HKIT_NO_WRAP=1`` sets
+    ``ORCA_AGENT_SESSION_ID=''`` on the child to skip trace seeding.
+    """
+    opencode_bin = os.environ.get("HKIT_OPENCODE_BIN", "opencode").strip() or "opencode"
+    # Use --format json for structured output, --archived to avoid polluting the
+    # session list, --auto to auto-approve permissions, --print for one-shot output.
     cmd = [
-        "opencode", "run",
-        "--model", model,
-        "--format", "json",
+        opencode_bin,
+        "run",
+        "--model",
+        model,
+        "--format",
+        "json",
         "--archived",
         "--auto",
-        prompt
+        "--print",
+        prompt,
     ]
+    env = os.environ.copy()
+    if os.environ.get("HKIT_NO_WRAP") == "1":
+        env["ORCA_AGENT_SESSION_ID"] = ""
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
         if result.returncode != 0:
             raise RuntimeError(f"opencode failed (exit {result.returncode}): {result.stderr}")
-        # Parse JSONL output - extract text from the last message part
+        # Parse JSONL output - extract text from the assistant message parts
         return parse_opencode_jsonl_output(result.stdout)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("opencode call timed out after 120s")
-    except FileNotFoundError:
-        raise RuntimeError("opencode not found in PATH")
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("opencode call timed out after 120s") from e
+    except FileNotFoundError as e:
+        raise RuntimeError(f"opencode not found in PATH: {opencode_bin}") from e
 
 
 def parse_opencode_jsonl_output(output: str) -> str:
-    """Parse opencode JSONL streaming output and extract the final text response."""
-    lines = output.strip().split('\n')
-    text_parts = []
-    for line in lines:
+    """Parse opencode ``run --format json`` JSONL output into final text.
+
+    Two wire formats are handled:
+
+    * v1: ``{"type":"text","part":{"text":"..."}}`` streamed parts.
+    * v2: assistant message records with ``parts`` where each part is either
+      ``{"type":"text","text":"..."}`` or ``{"text":"..."}``. Reasoning parts
+      are ignored; only text is returned.
+    """
+    text_parts: list[str] = []
+    for line in output.strip().split("\n"):
         line = line.strip()
         if not line:
             continue
         try:
             event = json.loads(line)
-            # Look for text parts in the message
-            if event.get("type") == "text":
-                part = event.get("part", {})
-                # The text content might be in the part directly or nested
-                if isinstance(part, dict):
-                    # Check for text field
-                    if "text" in part:
-                        text_parts.append(part["text"])
         except json.JSONDecodeError:
-            # Not a JSON line, might be the final response
-            pass
-    
+            # Not a JSON line, might be the final response (handled as fallback).
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "text":
+            part = event.get("part", {})
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                text_parts.append(part["text"])
+            elif isinstance(event.get("text"), str):
+                text_parts.append(event["text"])
+        elif event.get("role") == "assistant" or "parts" in event:
+            for part in event.get("parts", []):
+                if isinstance(part, dict) and part.get("type") in ("text", None):
+                    text = part.get("text")
+                    if isinstance(text, str):
+                        text_parts.append(text)
+
     if text_parts:
-        return '\n'.join(text_parts)
-    
-    # Fallback: return last line if it looks like JSON
-    for line in reversed(lines):
+        return "\n".join(text_parts)
+
+    # Fallback: return last line if it looks like a JSON payload.
+    for line in reversed(output.strip().split("\n")):
         line = line.strip()
-        if line.startswith('{') or line.startswith('['):
+        if line.startswith(("{", "[")):
             return line
-    
     return output.strip()
 
 
@@ -174,14 +201,14 @@ def parse_candidates_response(response: str, model: str) -> list[Candidate]:
         # Try to extract JSON array from response
         response = response.strip()
         # Find first [ and last ]
-        start = response.find('[')
-        end = response.rfind(']')
+        start = response.find("[")
+        end = response.rfind("]")
         if start == -1 or end == -1:
             raise ValueError("No JSON array found in response")
-        json_str = response[start:end+1]
+        json_str = response[start : end + 1]
         data = json.loads(json_str)
     except (json.JSONDecodeError, ValueError) as e:
-        raise RuntimeError(f"Failed to parse candidates JSON: {e}\nResponse: {response[:500]}")
+        raise RuntimeError(f"Failed to parse candidates JSON: {e}\nResponse: {response[:500]}") from e
 
     if not isinstance(data, list):
         raise RuntimeError(f"Expected JSON array, got {type(data)}")
@@ -210,10 +237,10 @@ def propose_candidates(
     failure_patterns: list[Any],
     current_config: dict[str, Any],
     golden_traces: list[dict[str, Any]],
-    model: str = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    model: str = DEFAULT_MODEL,
     max_candidates: int = 3,
 ) -> list[Candidate]:
-    """Generate improvement candidates by calling Nemotron 3 Ultra via opencode.
+    """Generate improvement candidates by calling the LLM via opencode.
 
     Args:
         failure_patterns: List of FailurePattern objects (from diagnose.py)
@@ -229,13 +256,15 @@ def propose_candidates(
     patterns_data = []
     for fp in failure_patterns:
         if hasattr(fp, "__dataclass_fields__"):
-            patterns_data.append({
-                "pattern_type": fp.pattern_type,
-                "severity": fp.severity,
-                "affected_run_ids": fp.affected_run_ids,
-                "suggested_focus": fp.suggested_focus,
-                "metric_values": fp.metric_values,
-            })
+            patterns_data.append(
+                {
+                    "pattern_type": fp.pattern_type,
+                    "severity": fp.severity,
+                    "affected_run_ids": fp.affected_run_ids,
+                    "suggested_focus": fp.suggested_focus,
+                    "metric_values": fp.metric_values,
+                }
+            )
         elif isinstance(fp, dict):
             patterns_data.append(fp)
         else:
@@ -270,7 +299,7 @@ def main() -> int:
     parser.add_argument("--failure-patterns", type=Path, required=True, help="Failure patterns JSON")
     parser.add_argument("--config", type=Path, help="Current config JSON (optional)")
     parser.add_argument("--golden", type=Path, help="Golden traces directory (optional)")
-    parser.add_argument("--model", default="openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", help="Model to use")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Model to use")
     parser.add_argument("--max-candidates", type=int, default=3, help="Max candidates to generate")
     parser.add_argument("--output", type=Path, help="Write candidates to this path")
     args = parser.parse_args()

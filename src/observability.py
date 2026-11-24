@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
@@ -229,7 +230,7 @@ class LangfuseTracer:
                 return self._client
             self._initialized = True
             try:
-                from langfuse import Langfuse  # type: ignore[import-not-found]
+                Langfuse = importlib.import_module("langfuse").Langfuse
 
                 effective_host = host or "https://cloud.langfuse.com"
                 if os.path.exists("/.dockerenv"):
@@ -345,7 +346,7 @@ class LangfuseTracer:
         pending_approval: dict[str, Any] | None,
     ) -> None:
         try:
-            from langfuse import propagate_attributes  # type: ignore[import-not-found]
+            propagate_attributes = importlib.import_module("langfuse").propagate_attributes
 
             tags = ["remote" if llm_provider.startswith("remote:") else "deterministic"]
             if hitl_status:

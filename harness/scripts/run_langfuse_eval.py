@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import shutil
 import sys
@@ -15,8 +16,8 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from langfuse import Langfuse  # type: ignore[import-not-found]
-from langfuse.experiment import Evaluation  # type: ignore[import-not-found]
+Langfuse = importlib.import_module("langfuse").Langfuse
+Evaluation = importlib.import_module("langfuse.experiment").Evaluation
 
 from altpay.engine import AltPayEngine
 from src.config import settings

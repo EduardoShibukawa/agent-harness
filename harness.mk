@@ -159,7 +159,7 @@ ci-gate: eval-pipeline
 .PHONY: self-improve-once self-improve-daemon
 
 SELF_IMPROVE_DIR ?= .storage/harness/improvements
-SELF_IMPROVE_MODEL ?= openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
+SELF_IMPROVE_MODEL ?= cent-ai/hy4-flash-free
 SELF_IMPROVE_RUNS_DIR ?= .storage/harness/runs
 SELF_IMPROVE_GOLDEN_DIR ?= harness/golden
 SELF_IMPROVE_INTERVAL_MIN ?= 60

@@ -56,7 +56,7 @@ def call_with_deadline(fn: Callable[[], Any], deadline_seconds: float) -> Any:
     def run() -> None:
         try:
             box["value"] = ctx.run(fn)
-        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
+        except BaseException as exc:  # re-raised in the caller's thread
             box["error"] = exc
         finally:
             done.set()

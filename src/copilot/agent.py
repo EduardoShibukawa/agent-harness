@@ -44,13 +44,18 @@ from src.knowledge.retriever import HybridRetriever
 from src.observability import (
     get_logger,
     get_request_id,
-    langfuse_tracer,  # noqa: F401  (tests patch the tracer through this module)
+    langfuse_tracer,
     log_event,
     new_request_id,
     observability_scope,
     set_turn_context,
 )
 from src.receivables.repository import ReceivablesRepository, receivables_repository
+
+__all__ = [
+    "CollectionsAgent",
+    "langfuse_tracer",  # tests patch the tracer through this module
+]
 
 
 _logger = get_logger("agent")
@@ -487,7 +492,7 @@ class CollectionsAgent:
                     name: self._tools.execute_read_tool(tctx, name) for name in names if self._tools.has_read_tool(name)
                 },
             )
-        except Exception as error:  # noqa: BLE001 - telemetry never fails a turn that is already stored
+        except Exception as error:  # telemetry never fails a turn that is already stored
             log_event(_logger, logging.ERROR, "turn_telemetry_failed", error=type(error).__name__)
 
         return {

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +18,11 @@ from typing import Any
 class PromotionCriteria:
     """Configurable thresholds for promoting a candidate improvement."""
 
-    min_success_rate_improvement_pct: float = 5.0   # +5% success rate required
-    max_tokens_regression_pct: float = -10.0        # -10% tokens (reduction is good)
-    max_deny_rate_regression_pct: float = -20.0     # -20% deny rate (reduction is good)
-    min_latency_improvement_pct: float = 0.0        # 0% latency improvement (no regression)
-    min_cost_improvement_pct: float = 0.0           # 0% cost improvement (no increase)
+    min_success_rate_improvement_pct: float = 5.0  # +5% success rate required
+    max_tokens_regression_pct: float = -10.0  # -10% tokens (reduction is good)
+    max_deny_rate_regression_pct: float = -20.0  # -20% deny rate (reduction is good)
+    min_latency_improvement_pct: float = 0.0  # 0% latency improvement (no regression)
+    min_cost_improvement_pct: float = 0.0  # 0% cost improvement (no increase)
 
     def __post_init__(self) -> None:
         # Ensure values make sense: negative means "must reduce", positive means "must increase"
@@ -150,9 +151,7 @@ def evaluate_promotion(
         checks.append(True)
     else:
         checks.append(False)
-        reasons.append(
-            f"tokens delta {tokens_delta_pct:.1f}% > allowed {criteria.max_tokens_regression_pct:.1f}%"
-        )
+        reasons.append(f"tokens delta {tokens_delta_pct:.1f}% > allowed {criteria.max_tokens_regression_pct:.1f}%")
 
     # 3. Deny rate: must not increase more than max_deny_rate_regression_pct
     if deny_rate_delta_pct <= criteria.max_deny_rate_regression_pct:
@@ -168,18 +167,14 @@ def evaluate_promotion(
         checks.append(True)
     else:
         checks.append(False)
-        reasons.append(
-            f"latency delta {latency_delta_pct:.1f}% > allowed {criteria.min_latency_improvement_pct:.1f}%"
-        )
+        reasons.append(f"latency delta {latency_delta_pct:.1f}% > allowed {criteria.min_latency_improvement_pct:.1f}%")
 
     # 5. Cost: must not increase more than min_cost_improvement_pct
     if cost_delta_pct <= criteria.min_cost_improvement_pct:
         checks.append(True)
     else:
         checks.append(False)
-        reasons.append(
-            f"cost delta {cost_delta_pct:.1f}% > allowed {criteria.min_cost_improvement_pct:.1f}%"
-        )
+        reasons.append(f"cost delta {cost_delta_pct:.1f}% > allowed {criteria.min_cost_improvement_pct:.1f}%")
 
     # 6. Single slot: candidate must not violate if baseline didn't
     if baseline.get("single_slot_valid", True) and not candidate.get("single_slot_valid", True):
@@ -205,6 +200,36 @@ def evaluate_promotion(
         metrics_comparison=comparison,
         applied_changes=None,  # Set by caller if promoted
     )
+
+
+def apply_candidate(candidate: Any, decision: PromotionDecision, output_dir: Path) -> dict[str, Any]:
+    """Persist a promoted candidate as the active improvement for the next run.
+
+    This writes *only* to derived state under ``output_dir`` (by convention
+    ``.storage/harness/improvements/``). It never mutates Bronze/source files:
+    no prompts, configs or code are edited in place. The active candidate is a
+    stable pointer that downstream runs may opt into consuming.
+
+    Returns the exact payload written to disk.
+    """
+    changes = getattr(candidate, "changes", None)
+    if not isinstance(changes, dict):
+        changes = {}
+    payload: dict[str, Any] = {
+        "schema": 1,
+        "candidate_id": getattr(candidate, "id", None),
+        "candidate_type": getattr(candidate, "type", None),
+        "description": getattr(candidate, "description", ""),
+        "changes": changes,
+        "reason": decision.reason,
+        "metrics_comparison": decision.metrics_comparison,
+        "applied_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    active_path = output_dir / "active_candidate.json"
+    with active_path.open("w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, sort_keys=True)
+    return payload
 
 
 def load_criteria_from_json(json_path: Path) -> PromotionCriteria:

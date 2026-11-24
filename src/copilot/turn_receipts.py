@@ -204,7 +204,7 @@ class TurnReceipts:
             )
         except _AlreadyStored:
             pass
-        except Exception as store_error:  # noqa: BLE001 - the answer still reaches the collector
+        except Exception as store_error:  # the answer still reaches the collector
             log_event(
                 _logger,
                 logging.ERROR,
@@ -217,7 +217,7 @@ class TurnReceipts:
         try:
             open_approval = self._copilot.get_open_approval(customer_id, conversation_id)
             budget = {k: v for k, v in self._altpay.get_budget().items() if k != "recent_entries"}
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return {
             **body,

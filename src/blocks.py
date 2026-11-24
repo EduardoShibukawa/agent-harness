@@ -591,7 +591,7 @@ def last_resort_turn_blocks(*, answer: Any, model_cost_cents: Any = 0, elapsed_m
     characters, bounded, plus the receipt. Valid by construction (the property tests prove it)."""
     try:
         text = sanitize_prose(answer)
-    except Exception:  # noqa: BLE001 - the last resort must never raise
+    except Exception:  # the last resort must never raise
         text = "(no answer text)"
     text = _CONTROL.sub("", text.replace("<", "‹"))[:MAX_TEXT_CHARS] or "(no answer text)"
     return {
