@@ -1,6 +1,7 @@
 //! CLI de observabilidade do Dream Loop, baseada em telemetria real.
 
 use crate::canonical_repo;
+use chrono::{Duration, Utc};
 use serde_json::Value;
 use std::fs;
 use std::io::BufRead;
@@ -36,8 +37,34 @@ fn load_verdict(repo: &Path, bot: &str) -> Option<Value> {
     serde_json::from_str(&content).ok()
 }
 
-fn since_filter(since: &str) -> bool {
-    since.is_empty() || since == "all"
+fn since_cutoff(since: &str) -> Option<String> {
+    let trimmed = since.trim();
+    if trimmed.is_empty() || trimmed == "all" {
+        return None;
+    }
+    if let Some(days) = trimmed
+        .strip_suffix('d')
+        .and_then(|n| n.parse::<i64>().ok())
+    {
+        return Some((Utc::now() - Duration::days(days)).to_rfc3339());
+    }
+    if let Some(hours) = trimmed
+        .strip_suffix('h')
+        .and_then(|n| n.parse::<i64>().ok())
+    {
+        return Some((Utc::now() - Duration::hours(hours)).to_rfc3339());
+    }
+    Some(trimmed.to_string())
+}
+
+fn filter_since<'a>(records: &'a [IterationRecord], since: &str) -> Vec<&'a IterationRecord> {
+    match since_cutoff(since) {
+        None => records.iter().collect(),
+        Some(cutoff) => records
+            .iter()
+            .filter(|r| r.timestamp_utc.as_str() >= cutoff.as_str())
+            .collect(),
+    }
 }
 
 pub(crate) fn run_dream_loop_status(bot: &str, repo: &Path) -> u8 {
@@ -71,14 +98,7 @@ pub(crate) fn run_dream_loop_quality(bot: &str, repo: &Path, since: &str) -> u8 
     let repo_abs = canonical_repo(repo);
     let repo = repo_abs.as_path();
     let records = load_records(repo, bot);
-    let used: Vec<_> = if since_filter(since) {
-        records.iter().collect()
-    } else {
-        records
-            .iter()
-            .filter(|r| r.timestamp_utc.as_str() >= since)
-            .collect()
-    };
+    let used = filter_since(&records, since);
     let n = used.len();
     let pass = used.iter().filter(|r| r.pass).count();
     let pass_rate = if n == 0 { 0.0 } else { pass as f64 / n as f64 };
@@ -117,15 +137,12 @@ pub(crate) fn run_dream_loop_cost(bot: &str, repo: &Path, since: &str) -> u8 {
     let repo_abs = canonical_repo(repo);
     let repo = repo_abs.as_path();
     let records = load_records(repo, bot);
-    let used: Vec<_> = if since_filter(since) {
-        records.iter().collect()
+    let used = filter_since(&records, since);
+    let total = if used.is_empty() {
+        0.0
     } else {
-        records
-            .iter()
-            .filter(|r| r.timestamp_utc.as_str() >= since)
-            .collect()
+        used.iter().map(|r| r.cost_usd).sum::<f64>().max(0.0)
     };
-    let total: f64 = used.iter().map(|r| r.cost_usd).sum();
     let tokens: u64 = used.iter().map(|r| r.tokens).sum();
     println!("dream-loop cost: bot={bot} since={since}");
     println!("  total_cost={total:.4} tokens={tokens}");
@@ -159,7 +176,7 @@ mod tests {
     fn write_record(path: &Path, iteration: u32, pass: bool, score: f64, cost: f64) {
         let record = IterationRecord {
             iteration,
-            timestamp_utc: "2026-11-24T00:00:00Z".to_string(),
+            timestamp_utc: Utc::now().to_rfc3339(),
             version: iteration + 1,
             score,
             pass,
@@ -185,10 +202,13 @@ mod tests {
         let path = telemetry_path(&tmp, "bot");
         write_record(&path, 1, false, 0.4, 0.01);
         write_record(&path, 2, true, 0.9, 0.02);
+        let records = load_records(&tmp, "bot");
+        assert_eq!(filter_since(&records, "7d").len(), 1);
+        assert_eq!(filter_since(&records, "30d").len(), 1);
         assert_eq!(run_dream_loop_status("bot", &tmp), 0);
-        assert_eq!(run_dream_loop_quality("bot", &tmp, "all"), 0);
+        assert_eq!(run_dream_loop_quality("bot", &tmp, "7d"), 0);
         assert_eq!(run_dream_loop_architect_report("bot", &tmp), 0);
-        assert_eq!(run_dream_loop_cost("bot", &tmp, "all"), 0);
+        assert_eq!(run_dream_loop_cost("bot", &tmp, "30d"), 0);
         assert_eq!(run_dream_loop_trace("bot", &tmp, 2), 0);
         let _ = fs::remove_dir_all(&tmp);
         Ok(())

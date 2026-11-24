@@ -7,18 +7,14 @@
 //! sobrescreve o modelo resolvido de `harness.yaml`. Toda iteração é registrada
 //! em `.storage/dream_loop/<bot>/iterations.jsonl`.
 
+use crate::dream_llm::{call_llm, resolve_model, LlmOutput};
 use crate::{canonical_repo, dream_metrics};
 use chrono::Utc;
-use hkit_core::{parse_harness_config, ModelPool};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
-use std::process::Command;
 use std::time::Instant;
-
-const DEFAULT_MODEL: &str = "cent-ai/hy4-flash-free";
 
 #[derive(Debug, Deserialize, Clone)]
 struct RoleConfig {
@@ -75,13 +71,6 @@ pub(crate) struct IterationRecord {
     pub approved: bool,
 }
 
-#[derive(Debug, Clone)]
-struct LlmOutput {
-    text: String,
-    tokens: u64,
-    cost_usd: f64,
-}
-
 fn load_config(path: &Path) -> Result<BotConfig, String> {
     let content = fs::read_to_string(path).map_err(|e| format!("falha ao ler bot.yaml: {e}"))?;
     yaml_serde::from_str(&content).map_err(|e| format!("bot.yaml inválido: {e}"))
@@ -91,117 +80,25 @@ fn env_flag(name: &str) -> bool {
     std::env::var(name).as_deref() == Ok("1")
 }
 
-fn harness_model(repo: &Path, pool: &str) -> Option<String> {
-    let raw = fs::read_to_string(repo.join("harness.yaml")).ok()?;
-    let config = parse_harness_config(&raw).ok()?;
-    let parsed: ModelPool = serde_json::from_value(Value::String(pool.to_string())).ok()?;
-    config
-        .routing_overrides
-        .pool_models
-        .for_pool(parsed)
-        .map(str::to_string)
-}
-
-fn resolve_model(repo: &Path, pool: &str) -> String {
-    if let Ok(model) = std::env::var("HKIT_DREAM_MODEL") {
-        if !model.trim().is_empty() {
-            return model;
-        }
-    }
-    harness_model(repo, pool).unwrap_or_else(|| DEFAULT_MODEL.to_string())
-}
-
-fn prompt_text(bot_dir: &Path, role: &RoleConfig) -> String {
+fn resolve_prompt_path(bot_dir: &Path, role: &RoleConfig) -> std::path::PathBuf {
     let candidate = Path::new(&role.prompt);
-    let resolved = if candidate.is_absolute() {
+    if candidate.is_absolute() {
         candidate.to_path_buf()
     } else {
         bot_dir.join(candidate)
-    };
+    }
+}
+
+fn prompt_text(bot_dir: &Path, role: &RoleConfig) -> String {
+    let resolved = resolve_prompt_path(bot_dir, role);
     fs::read_to_string(&resolved).unwrap_or_else(|_| role.prompt.clone())
 }
 
-fn call_llm(
-    repo: &Path,
-    model: &str,
-    role: &RoleConfig,
-    bot_dir: &Path,
-) -> Result<LlmOutput, String> {
-    let bin = std::env::var("HKIT_OPENCODE_BIN").unwrap_or_else(|_| "opencode".to_string());
-    let prompt = format!(
-        "You are the {} agent (pool {}).\n\n{}",
-        role.role,
-        role.pool,
-        prompt_text(bot_dir, role)
-    );
-    let output = Command::new(&bin)
-        .args([
-            "run",
-            "--model",
-            model,
-            "--format",
-            "json",
-            "--archived",
-            "--auto",
-        ])
-        .arg(&prompt)
-        .env("HKIT_NO_WRAP", "1")
-        .current_dir(repo)
-        .output()
-        .map_err(|e| format!("falha ao executar {bin}: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{bin} run falhou: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    let value: Value = serde_json::from_str(raw.trim())
-        .map_err(|e| format!("resposta opencode não é JSON: {e}; stdout={raw}"))?;
-    Ok(LlmOutput {
-        text: json_text(&value),
-        tokens: find_number(&value, "tokens").unwrap_or(0.0) as u64,
-        cost_usd: find_number(&value, "cost").unwrap_or(0.0),
-    })
-}
-
-fn json_text(value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            for key in ["text", "content", "output", "result"] {
-                if let Some(text) = map.get(key).and_then(Value::as_str) {
-                    return text.to_string();
-                }
-            }
-            map.values().map(json_text).collect::<Vec<_>>().join("\n")
-        }
-        Value::Array(items) => items.iter().map(json_text).collect::<Vec<_>>().join("\n"),
-        Value::String(text) => text.clone(),
-        _ => String::new(),
-    }
-}
-
-fn find_number(value: &Value, key: &str) -> Option<f64> {
-    match value {
-        Value::Object(map) => {
-            if let Some(n) = map.get(key).and_then(Value::as_f64) {
-                return Some(n);
-            }
-            map.values().find_map(|v| find_number(v, key))
-        }
-        Value::Array(items) => items.iter().find_map(|v| find_number(v, key)),
-        _ => None,
-    }
-}
-
-fn offline_output(role: &RoleConfig, bot_dir: &Path, context: &str) -> LlmOutput {
+fn offline_output(role: &RoleConfig, prompt_body: &str, context: &str) -> LlmOutput {
+    let summary = context.lines().next().unwrap_or("");
     let text = format!(
-        "# {} (offline backend)\n# role={} pool={}\n# context: {}\n\n{}\n",
-        role.role,
-        role.role,
-        role.pool,
-        context,
-        prompt_text(bot_dir, role)
+        "# {} (offline backend)\n# role={} pool={}\n# summary: {}\n\n{}\n",
+        role.role, role.role, role.pool, summary, prompt_body
     );
     LlmOutput {
         tokens: text.len() as u64,
@@ -214,13 +111,49 @@ fn run_role(
     repo: &Path,
     role: &RoleConfig,
     bot_dir: &Path,
+    prompt_override: Option<&str>,
     context: &str,
 ) -> Result<LlmOutput, String> {
+    let owned_body;
+    let body = match prompt_override {
+        Some(text) => text,
+        None => {
+            owned_body = prompt_text(bot_dir, role);
+            &owned_body
+        }
+    };
     if env_flag("HKIT_DREAM_OFFLINE") {
-        Ok(offline_output(role, bot_dir, context))
+        Ok(offline_output(role, body, context))
     } else {
-        call_llm(repo, &resolve_model(repo, &role.pool), role, bot_dir)
+        let model = resolve_model(repo, &role.pool);
+        call_llm(repo, &model, &role.role, &role.pool, body, context)
     }
+}
+
+fn parse_lucid_verdict(
+    lucid_text: &str,
+    dreamer_text: &str,
+    markers: &[String],
+    threshold: f64,
+) -> Verdict {
+    let mut verdict = score_output(dreamer_text, markers, threshold);
+    let trimmed = lucid_text.trim();
+    if trimmed.is_empty() {
+        return verdict;
+    }
+    let parsed = serde_json::from_str::<Verdict>(trimmed).ok().or_else(|| {
+        let start = trimmed.find('{')?;
+        let end = trimmed.rfind('}')?;
+        (start < end)
+            .then(|| serde_json::from_str::<Verdict>(&trimmed[start..=end]).ok())
+            .flatten()
+    });
+    if let Some(mut v) = parsed {
+        v.pass = v.score >= threshold;
+        return v;
+    }
+    verdict.rationale = format!("{} | lucid: {trimmed}", verdict.rationale);
+    verdict
 }
 
 fn expected_markers(answer_key: &Path) -> Vec<String> {
@@ -363,7 +296,9 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
         .to_string();
     let max_iters = config.loop_.max_iters.max(1) as u32;
     let answer_key = bot_dir.join("answer-key.md");
+    let answer_key_text = fs::read_to_string(&answer_key).unwrap_or_default();
     let markers = expected_markers(&answer_key);
+    let mut active_dreamer = prompt_text(&bot_dir, &config.dreamer);
     let telemetry_path = repo
         .join(".storage/dream_loop")
         .join(&bot_name)
@@ -385,6 +320,7 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
             repo,
             &config.dreamer,
             &bot_dir,
+            Some(&active_dreamer),
             &format!("iteration {iteration} version {version}"),
         ) {
             Ok(o) => o,
@@ -399,12 +335,14 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
         }
         total_tokens += dreamer.tokens;
 
-        let lucid = match run_role(
-            repo,
-            &config.lucid,
-            &bot_dir,
-            &format!("score output.md for iteration {iteration}"),
-        ) {
+        let lucid_ctx = format!(
+            "Evaluate dreamer output for iteration {iteration} (threshold={:.2}).\n\n\
+             ### outputs/output.md\n{}\n\n### answer-key.md\n{}\n\n\
+             Return ONLY valid JSON: \
+             {{\"score\": <0..1>, \"pass\": <bool>, \"cases\": [{{\"case_id\": str, \"expected\": str, \"matched\": bool}}], \"rationale\": str}}.",
+            config.loop_.eval_threshold, dreamer.text, answer_key_text
+        );
+        let lucid = match run_role(repo, &config.lucid, &bot_dir, None, &lucid_ctx) {
             Ok(o) => o,
             Err(e) => {
                 eprintln!("hkit orchestrate: lucid falhou: {e}");
@@ -413,15 +351,12 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
         };
         total_tokens += lucid.tokens;
 
-        let mut verdict = score_output(&dreamer.text, &markers, config.loop_.eval_threshold);
-        if !lucid.text.trim().is_empty() {
-            if let Ok(parsed) = serde_json::from_str::<Verdict>(lucid.text.trim()) {
-                verdict = parsed;
-                verdict.pass = verdict.score >= config.loop_.eval_threshold;
-            } else {
-                verdict.rationale = format!("{} | lucid: {}", verdict.rationale, lucid.text.trim());
-            }
-        }
+        let verdict = parse_lucid_verdict(
+            &lucid.text,
+            &dreamer.text,
+            &markers,
+            config.loop_.eval_threshold,
+        );
         if let Err(e) = write_verdict(&bot_dir.join("verdict.json"), &verdict) {
             eprintln!("hkit orchestrate: {e}");
             return 1;
@@ -432,15 +367,21 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
         } else {
             false
         };
+        let mut iter_tokens = dreamer.tokens + lucid.tokens;
+        let mut iter_cost = dreamer.cost_usd + lucid.cost_usd;
         let change_type = if verdict.pass {
             "none"
         } else {
-            let architect = match run_role(
-                repo,
-                &config.architect,
-                &bot_dir,
-                &format!("propose v{version} fix; verdict: {}", verdict.rationale),
-            ) {
+            let verdict_json = serde_json::to_string_pretty(&verdict).unwrap_or_default();
+            let arch_ctx = format!(
+                "Propose improved dreamer prompt v{} after failure.\n\n\
+                 ### Current dreamer prompt (v{version})\n{active_dreamer}\n\n\
+                 ### verdict.json\n{verdict_json}\n\n\
+                 ### answer-key.md\n{answer_key_text}\n\n\
+                 Return ONLY the improved dreamer system prompt text.",
+                version + 1
+            );
+            let architect = match run_role(repo, &config.architect, &bot_dir, None, &arch_ctx) {
                 Ok(o) => o,
                 Err(e) => {
                     eprintln!("hkit orchestrate: architect falhou: {e}");
@@ -448,8 +389,13 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
                 }
             };
             total_tokens += architect.tokens;
-            let propose = format!("{}\n\n{}", architect.text, dreamer.text);
-            if let Err(e) = write_version(&bot_dir, version + 1, &propose, &verdict) {
+            iter_tokens += architect.tokens;
+            iter_cost += architect.cost_usd;
+            let revised = architect.text.trim();
+            if !revised.is_empty() {
+                active_dreamer = revised.to_string();
+            }
+            if let Err(e) = write_version(&bot_dir, version + 1, &active_dreamer, &verdict) {
                 eprintln!("hkit orchestrate: {e}");
                 return 1;
             }
@@ -462,8 +408,8 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
             version: version + 1,
             score: verdict.score,
             pass: verdict.pass,
-            tokens: dreamer.tokens + lucid.tokens,
-            cost_usd: dreamer.cost_usd + lucid.cost_usd,
+            tokens: iter_tokens,
+            cost_usd: iter_cost,
             duration_secs: started.elapsed().as_secs_f64(),
             model: model.clone(),
             change_type: change_type.to_string(),
@@ -485,6 +431,13 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
         if verdict.pass {
             last_pass = true;
             if approved {
+                if iteration > 1 {
+                    let target = resolve_prompt_path(&bot_dir, &config.dreamer);
+                    if let Err(e) = fs::write(&target, &active_dreamer) {
+                        eprintln!("hkit orchestrate: promover dreamer falhou: {e}");
+                        return 1;
+                    }
+                }
                 println!("  aprovado: promovendo v{}", version + 1);
             }
             break;
@@ -538,6 +491,7 @@ mod tests {
 
     #[test]
     fn resolves_model_chain() -> Result<(), String> {
+        use crate::dream_llm::{harness_model, DEFAULT_MODEL};
         let tmp = std::env::temp_dir().join(format!("hkit-model-{}", std::process::id()));
         fs::create_dir_all(&tmp).map_err(|e| format!("{e:?}"))?;
         fs::write(
@@ -619,6 +573,53 @@ mod tests {
                 .map_err(|e| format!("{e:?}"))?;
         assert!(telemetry.contains("\"cost_usd\":0.04"));
         std::env::remove_var("HKIT_OPENCODE_BIN");
+        let _ = fs::remove_dir_all(&tmp);
+        Ok(())
+    }
+
+    #[test]
+    fn multi_iteration_refines_and_promotes_dreamer_prompt() -> Result<(), String> {
+        let _guard = env_guard();
+        let tmp = setup("orch-refine", &bot_yaml(2, 2), "expected: GOLD\n")?;
+        std::env::remove_var("HKIT_DREAM_OFFLINE");
+        std::env::set_var("HKIT_AUTO_APPROVE", "1");
+        let bin = tmp.join("fake-opencode");
+        let script = r###"#!/usr/bin/env python3
+import json, sys
+prompt = sys.argv[-1]
+def emit(text, tokens=5, cost=0.01):
+    print(json.dumps({"type": "text", "part": {"text": text}}))
+    print(json.dumps({"type": "step_finish", "part": {"tokens": {"total": tokens}, "cost": cost}}))
+if "You are the implementer agent" in prompt:
+    emit("GOOD-V2" if "REFINED-V2" in prompt else "BAD-V1")
+elif "You are the reviewer agent" in prompt:
+    ok = "GOOD-V2" in prompt
+    verdict = {"score": 1.0 if ok else 0.0, "pass": ok, "cases": [], "rationale": "checked"}
+    emit("```json\n" + json.dumps(verdict) + "\n```")
+else:
+    emit("# REFINED-V2\n")
+"###;
+        fs::write(&bin, script).map_err(|e| format!("{e:?}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&bin)
+                .map_err(|e| format!("{e:?}"))?
+                .permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&bin, perms).map_err(|e| format!("{e:?}"))?;
+        }
+        std::env::set_var("HKIT_OPENCODE_BIN", &bin);
+        let bot_dir = tmp.join(".hkit/bots/test-bot");
+        assert_eq!(run_orchestrate_bot(&bot_dir.join("bot.yaml"), &tmp), 0);
+        let promoted = fs::read_to_string(bot_dir.join("d.md")).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(promoted.trim(), "# REFINED-V2");
+        let telemetry =
+            fs::read_to_string(tmp.join(".storage/dream_loop/test-bot/iterations.jsonl"))
+                .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(telemetry.lines().count(), 2);
+        std::env::remove_var("HKIT_OPENCODE_BIN");
+        std::env::remove_var("HKIT_AUTO_APPROVE");
         let _ = fs::remove_dir_all(&tmp);
         Ok(())
     }

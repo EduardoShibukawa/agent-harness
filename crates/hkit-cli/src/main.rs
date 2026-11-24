@@ -6,6 +6,7 @@ mod cli;
 mod codeintel;
 mod config;
 mod curate;
+mod dream_llm;
 mod dream_metrics;
 mod dream_observability;
 mod hook;

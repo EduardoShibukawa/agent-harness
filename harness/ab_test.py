@@ -92,7 +92,7 @@ def run_hkit_start(
         cmd.extend(["--dispatch-id", dispatch_id])
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if result.returncode != 0:
             print(f"[ab_test] hkit run start failed: {result.stderr}", file=sys.stderr)
             return None, None, None
@@ -184,7 +184,6 @@ def _run_agent(
         "json",
         "--archived",
         "--auto",
-        "--print",
         spec,
     ]
     env = os.environ.copy()
@@ -230,13 +229,14 @@ def run_hkit_end(
         run_id,
         "--runs-root",
         str(runs_dir),
+        "--no-resource-profile",
     ]
     if receipt_repo:
         cmd.extend(["--receipt-repo", receipt_repo])
     cmd.extend(["--single-slot-max-gb", str(single_slot_max_gb)])
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if result.returncode not in (0, 1):  # 0=PASS, 1=FAIL (both valid)
             print(f"[ab_test] hkit run end error (exit {result.returncode}): {result.stderr}", file=sys.stderr)
             return None

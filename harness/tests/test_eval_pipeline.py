@@ -17,8 +17,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from harness.eval import EvalPipeline, generate_markdown_report  # noqa: E402
-from harness.eval_fixtures import write_run  # noqa: E402
+from harness.eval import EvalPipeline, generate_markdown_report
+from harness.eval_fixtures import write_run
 
 EVAL = ROOT / "harness" / "eval.py"
 GOLDEN = ROOT / "harness" / "golden"

@@ -30,10 +30,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+duckdb: Any | None
 try:
-    import duckdb
+    import duckdb as _duckdb
+    duckdb = _duckdb
 except ImportError:  # pragma: no cover - installed by `make sync`
-    duckdb = None  # type: ignore[assignment]
+    duckdb = None
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS_DIR = ROOT / ".storage" / "harness" / "runs"

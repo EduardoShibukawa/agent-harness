@@ -19,15 +19,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from harness import ab_test  # noqa: E402
-from harness.propose import (  # noqa: E402
+from harness import ab_test
+from harness.propose import (
     DEFAULT_MODEL,
     parse_candidates_response,
     parse_opencode_jsonl_output,
     propose_candidates,
 )
-from harness.promote import PromotionDecision, apply_candidate  # noqa: E402
-from harness.self_improve import load_model_from_yaml  # noqa: E402
+from harness.promote import PromotionDecision, apply_candidate
+from harness.self_improve import load_model_from_yaml
 
 
 FAKE_HKIT = """#!/usr/bin/env python3

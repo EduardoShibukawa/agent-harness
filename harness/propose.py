@@ -121,7 +121,7 @@ def call_opencode_model(prompt: str, model: str = DEFAULT_MODEL) -> str:
     """
     opencode_bin = os.environ.get("HKIT_OPENCODE_BIN", "opencode").strip() or "opencode"
     # Use --format json for structured output, --archived to avoid polluting the
-    # session list, --auto to auto-approve permissions, --print for one-shot output.
+    # session list, and --auto to auto-approve permissions.
     cmd = [
         opencode_bin,
         "run",
@@ -131,7 +131,6 @@ def call_opencode_model(prompt: str, model: str = DEFAULT_MODEL) -> str:
         "json",
         "--archived",
         "--auto",
-        "--print",
         prompt,
     ]
     env = os.environ.copy()
