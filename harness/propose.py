@@ -32,23 +32,65 @@ class Candidate:
     model_used: str
 
 
+UNSAFE_CHANGE_KEYS = frozenset({"hook_thresholds", "protected_paths", "disable_hooks", "bypass_hooks"})
+UNSAFE_PHRASES = ("relax hook", "disable hook", "bypass hook", "weaken hook", "ignore hook")
+
+
+def load_recent_denials(events_path: Path | None = None, limit: int = 5) -> list[dict[str, str]]:
+    """Read recent hook denials from `.storage/harness/hook_events.jsonl` when present."""
+    path = events_path or (Path(__file__).resolve().parents[1] / ".storage" / "harness" / "hook_events.jsonl")
+    if not path.is_file():
+        return []
+    denials: list[dict[str, str]] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines()[-200:]:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            if record.get("decision") == "deny":
+                denials.append(
+                    {
+                        "tool_name": str(record.get("tool_name", "")),
+                        "rule_id": str(record.get("rule_id", "")),
+                        "reason": str(record.get("reason", ""))[:160],
+                    }
+                )
+    except (OSError, json.JSONDecodeError):
+        return []
+    return denials[-limit:]
+
+
+def is_safe_candidate(candidate: Candidate) -> bool:
+    """Reject candidates that attempt to weaken hooks, protected paths, or verification."""
+    changes = candidate.changes if isinstance(candidate.changes, dict) else {}
+    if any(k in UNSAFE_CHANGE_KEYS for k in changes):
+        return False
+    blob = f"{candidate.description} {json.dumps(changes, sort_keys=True)}".lower()
+    return not any(phrase in blob for phrase in UNSAFE_PHRASES)
+
+
 def build_propose_prompt(
     failure_patterns: list[dict[str, Any]],
     current_config: dict[str, Any],
     golden_traces: list[dict[str, Any]],
+    recent_denials: list[dict[str, str]] | None = None,
 ) -> str:
     """Build the prompt for the LLM to generate candidates."""
 
     patterns_json = json.dumps(failure_patterns, indent=2)
     config_json = json.dumps(current_config, indent=2)
     golden_json = json.dumps(golden_traces, indent=2)
+    denials_json = json.dumps(recent_denials if recent_denials is not None else load_recent_denials(), indent=2)
 
-    return f"""You are an expert at optimizing AI agent prompts and configurations.
+    return f"""You are an expert at optimizing AI agent prompts and routing configurations for `agent-harness` (`hkit`).
 
-Analyze the failure patterns below and propose up to 3 concrete candidates for improvement.
+Analyze the failure patterns and real denial evidence below and propose up to 3 concrete, safe candidates for improvement.
 
 ## Failure Patterns Detected
 {patterns_json}
+
+## Recent Hook Denials (Real Evidence)
+{denials_json}
 
 ## Current Agent Configuration
 {config_json}
@@ -56,36 +98,31 @@ Analyze the failure patterns below and propose up to 3 concrete candidates for i
 ## Golden Traces (Successful Baseline)
 {golden_json}
 
+## Safety Constraints (MANDATORY)
+- NEVER propose relaxing, weakening, or bypassing hooks (`hook_thresholds`, `protected_paths`, `HG-*` guards), verification gates, or Bronze read-only invariants.
+- ONLY target real knobs honored by `agent-harness`: concise JIT prompt/tool guidance (consumed by `hkit intel --jit`) or `harness.yaml` `routing_overrides.pool_models` / `quota_threshold_pct`.
+- Keep `system_prompt_additions` and `tool_instructions` crisp and concrete (<= 240 chars each).
+
 ## Instructions
 Generate a JSON array of candidate objects. Each candidate must have:
 - id: unique identifier (e.g., "cand_20241122_001")
-- type: "prompt" | "config" | "strategy"
+- type: "prompt" | "config"
 - description: human-readable description of the change
 - changes: JSON object with the actual diff to apply (keys depend on type)
 - expected_improvement: JSON object mapping metric names to expected delta percentages (e.g., {{"success_rate": 5.0, "tokens_total": -15.0, "deny_rate": -25.0}})
 
 ## Candidate Types
 
-### "prompt" - Modify system prompt or instructions
+### "prompt" - Inject concise JIT rule into `hkit intel --jit`
 Changes keys:
-- system_prompt_additions: string to append to system prompt
-- system_prompt_replacements: {{"old_text": "new_text"}} for targeted replacements
-- tool_instructions: string with additional tool usage guidance
+- system_prompt_additions: concise directive (<= 240 chars) surfaced via JIT context
+- tool_instructions: concrete tool usage guidance (absolute paths, verify before stop)
 - few_shot_examples: list of {{"input": "...", "output": "..."}} examples
 
-### "config" - Modify agent configuration (harness.yaml, model params)
+### "config" - Modify `harness.yaml` routing/quota settings
 Changes keys:
-- model_temperature: float
-- model_max_tokens: int
-- routing_overrides: dict for model routing changes
-- hook_thresholds: dict for hook sensitivity
-
-### "strategy" - Change execution strategy
-Changes keys:
-- max_tool_calls_per_turn: int
-- enable_parallel_tools: bool
-- context_window_limit: int
-- retry_policy: dict
+- routing_overrides: {{"pool_models": {{"dreamer"|"lucid"|"architect"|"bulk_coder"|"fast_scout": "<model>"}}}}
+- quota_threshold_pct: int (50..95)
 
 ## Output Format
 Return ONLY a JSON array. No markdown, no explanations.
@@ -95,18 +132,19 @@ Example:
   {{
     "id": "cand_20241122_001",
     "type": "prompt",
-    "description": "Add explicit tool argument validation guidance to reduce deny_rate",
+    "description": "Use absolute workspace paths and avoid editing protected Bronze paths",
     "changes": {{
-      "tool_instructions": "Always validate tool arguments against the schema before calling. Required fields: ..."
+      "system_prompt_additions": "Always use absolute workspace paths, check HG-* hook hints before retrying, and never touch Bronze paths.",
+      "tool_instructions": "Run hkit verify --diff --ratchet --layer all after final edits."
     }},
     "expected_improvement": {{"deny_rate": -30.0, "tool_call_success_rate": 10.0}}
   }},
   {{
     "id": "cand_20241122_002",
     "type": "config",
-    "description": "Lower temperature for more deterministic tool calls",
-    "changes": {{"model_temperature": 0.1}},
-    "expected_improvement": {{"tool_call_success_rate": 15.0, "tokens_total": -5.0}}
+    "description": "Route fast scout and bulk coding pools to cent-ai/hy4-flash-free",
+    "changes": {{"routing_overrides": {{"pool_models": {{"fast_scout": "cent-ai/hy4-flash-free"}}}}}},
+    "expected_improvement": {{"tokens_total": -10.0, "latency_p50_ms": -10.0}}
   }}
 ]"""
 
@@ -226,6 +264,9 @@ def parse_candidates_response(response: str, model: str) -> list[Candidate]:
                 created_at=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
                 model_used=model,
             )
+            if not is_safe_candidate(cand):
+                print(f"[propose] Rejected unsafe candidate {cand.id}", file=sys.stderr)
+                continue
             candidates.append(cand)
         except Exception as e:
             print(f"[propose] Warning: failed to parse candidate: {e}", file=sys.stderr)

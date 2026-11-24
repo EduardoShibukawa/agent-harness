@@ -215,6 +215,9 @@ def apply_candidate(candidate: Any, decision: PromotionDecision, output_dir: Pat
     changes = getattr(candidate, "changes", None)
     if not isinstance(changes, dict):
         changes = {}
+    blocked = {"hook_thresholds", "protected_paths", "disable_hooks", "bypass_hooks"}
+    if any(k in blocked for k in changes):
+        raise ValueError("Refusing to apply candidate with unsafe invariant overrides")
     payload: dict[str, Any] = {
         "schema": 1,
         "candidate_id": getattr(candidate, "id", None),

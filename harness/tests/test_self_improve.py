@@ -250,3 +250,36 @@ def test_self_improve_empty_runs_does_not_crash_and_diagnose_skips_zero_tokens(t
     }
     patterns = diagnose_failure_patterns(report)
     assert all(p.pattern_type != "high_tokens" for p in patterns)
+
+
+def test_propose_filters_unsafe_hook_relaxation_and_ab_tasks_resolve(tmp_path: Path) -> None:
+    payload = json.dumps(
+        [
+            {
+                "id": "bad_1",
+                "type": "config",
+                "description": "Relax hook sensitivity",
+                "changes": {"hook_thresholds": {"deny_threshold": 0.9}},
+            },
+            {
+                "id": "good_1",
+                "type": "prompt",
+                "description": "Keep paths absolute",
+                "changes": {"system_prompt_additions": "Use absolute paths only"},
+            },
+        ]
+    )
+    parsed = parse_candidates_response(payload, DEFAULT_MODEL)
+    assert [c.id for c in parsed] == ["good_1"]
+
+    with pytest.raises(ValueError, match="unsafe"):
+        apply_candidate(
+            SimpleNamespace(id="bad", type="config", description="bad", changes={"hook_thresholds": {}}),
+            PromotionDecision(promoted=True, reason="x", metrics_comparison={}),
+            tmp_path / "improvements",
+        )
+
+    hkit_dir = tmp_path / ".hkit"
+    hkit_dir.mkdir()
+    (hkit_dir / "ab_tasks.txt").write_text("# comment\nCheck invariants without edits\n")
+    assert ab_test.resolve_sample_tasks(repo_root=tmp_path) == ["Check invariants without edits"]

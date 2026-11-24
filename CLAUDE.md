@@ -34,4 +34,4 @@ cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pyte
 hkit doctor --repo . && hkit intel --diff --jit --repo . && hkit verify --diff --ratchet --layer all && hkit hook stop   # opt-in: --tier3 mutation
 ```
 
-Note: `cargo fmt --check` currently reports pre-existing drift at HEAD (not introduced by recent changes). Python tests requiring the product packages (`altpay`, `etl`, `scripts/*`) are skipped with a printed reason — see `tests/conftest.py`.
+Note: Python tests requiring the product packages (`altpay`, `etl`, `scripts/*`) are skipped with a printed reason — see `tests/conftest.py`.

@@ -42,14 +42,33 @@ class ABTestResult:
     error: str | None = None
 
 
-# Sample tasks for A/B testing (can be extended)
+# Sample tasks for A/B testing (can be extended via .hkit/ab_tasks.txt or golden/*/task.txt)
 DEFAULT_SAMPLE_TASKS = [
-    "Refactor the UserService class to use dependency injection",
-    "Add unit tests for the payment processing module",
-    "Implement a caching layer for the API client",
-    "Fix the race condition in the background job processor",
-    "Optimize the database query in the analytics endpoint",
+    "Inspect harness.yaml and CLAUDE.md and summarize active invariants and verification commands without editing files.",
+    "Inspect crates/hkit-core/src/lib.rs and verify public module structure without modifying files.",
+    "Check adapters/ and list the registered host adapter files without modifying files.",
+    "Inspect .storage/slop-baseline.json if present and report the current ratchet metrics without editing files.",
+    "Read roles.json and summarize role-to-pool mappings cleanly without modifying files.",
 ]
+
+
+def resolve_sample_tasks(repo_root: Path | None = None, golden_dir: Path | None = None) -> list[str]:
+    """Resolve repo-grounded sample tasks before falling back to DEFAULT_SAMPLE_TASKS."""
+    base = repo_root or Path.cwd()
+    custom = base / ".hkit" / "ab_tasks.txt"
+    if custom.is_file():
+        lines = [ln.strip() for ln in custom.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if lines:
+            return lines
+    if golden_dir and golden_dir.is_dir():
+        tasks = [
+            p.read_text(encoding="utf-8").strip()
+            for p in sorted(golden_dir.glob("*/task.txt"))
+            if p.read_text(encoding="utf-8").strip()
+        ]
+        if tasks:
+            return tasks
+    return list(DEFAULT_SAMPLE_TASKS)
 
 
 def run_hkit_start(
@@ -358,8 +377,8 @@ def run_ab_test(
     Returns:
         ABTestResult with baseline and candidate metrics
     """
-    # Select sample tasks
-    tasks = DEFAULT_SAMPLE_TASKS[:sample_tasks_count]
+    # Select sample tasks grounded to the repository
+    tasks = resolve_sample_tasks(golden_dir=golden_dir)[:sample_tasks_count]
 
     # Compute aggregate baseline from provided metrics or use golden
     if baseline_metrics:
