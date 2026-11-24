@@ -157,6 +157,36 @@ fn summary_renders_status_metrics_receipt_and_profile() {
     assert!(summary.contains("**Spec:** do things"), "{summary}");
 }
 
+#[test]
+fn aggregate_llm_spans_counts_synthetic_trace() {
+    let trace = json!({
+        "resourceSpans": [{
+            "scopeSpans": [{
+                "spans": [
+                    {
+                        "name": "llm.call",
+                        "attributes": [
+                            {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "10"}},
+                            {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "20"}}
+                        ]
+                    },
+                    {
+                        "name": "llm.call",
+                        "attributes": [
+                            {"key": "llm.usage.input_tokens", "value": {"intValue": "30"}},
+                            {"key": "llm.usage.output_tokens", "value": {"intValue": "40"}}
+                        ]
+                    }
+                ]
+            }]
+        }]
+    });
+    let (count, tin, tout) = aggregate_llm_spans(&trace);
+    assert_eq!(count, 2);
+    assert_eq!(tin, 40);
+    assert_eq!(tout, 60);
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-run-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

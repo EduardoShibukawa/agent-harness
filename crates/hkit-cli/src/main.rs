@@ -21,6 +21,7 @@ mod opencode_shim;
 mod ptop;
 mod route;
 mod run;
+mod run_llm;
 mod run_wrap;
 mod skills;
 mod tia;

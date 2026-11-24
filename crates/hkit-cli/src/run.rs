@@ -439,12 +439,31 @@ pub(crate) fn build_verdict(
     single_slot_max_gb: f64,
 ) -> Value {
     let correlation = correlate_spans(spans);
-    let cost_cents = spans
+    let verify_cost = spans
         .iter()
         .find(|span| span.get("name").and_then(Value::as_str) == Some("hkit.verify"))
         .map(|span| attr_i64(span, "hkit.cost_cents"))
         .unwrap_or(0);
+    let llm_cost: i64 = spans
+        .iter()
+        .filter(|span| span.get("name").and_then(Value::as_str) == Some("llm.call"))
+        .map(llm_span_cost_cents)
+        .sum();
+    let cost_cents = if verify_cost != 0 {
+        verify_cost
+    } else {
+        llm_cost
+    };
+    let (llm_calls, tokens_input, tokens_output) = aggregate_llm_spans(spans);
     let metrics = RunMetrics::from_spans(spans, cost_cents);
+    let mut metrics_json = metrics.to_json();
+    if let Some(obj) = metrics_json.as_object_mut() {
+        obj.insert("llm_calls".to_string(), json!(llm_calls));
+        obj.insert("tokens_input".to_string(), json!(tokens_input));
+        obj.insert("tokens_output".to_string(), json!(tokens_output));
+        obj.insert("cost_cents".to_string(), json!(cost_cents));
+        obj.insert("cost_per_task".to_string(), json!(cost_cents));
+    }
     let mut verify = json!({
         "verdict": "", "tests_run": 0, "tests_passed": 0, "tests_failed": 0, "receipt_hash": "",
     });
@@ -521,13 +540,15 @@ pub(crate) fn build_verdict(
         "started_at": meta.get("started_at").cloned().unwrap_or(Value::Null),
         "duration_ms": correlation.duration_ms,
         "spans_total": spans.len(),
-        "metrics": metrics.to_json(),
+        "metrics": metrics_json,
         "verify": verify,
         "receipt": receipt_json,
         "resource_profile": profile_json,
         "correlation": correlation_json,
     })
 }
+
+pub(crate) use crate::run_llm::{aggregate_llm_spans, llm_span_cost_cents};
 
 /// Render the human-readable `summary.md` from the verdict document.
 fn render_summary(verdict: &Value, meta: &Value) -> String {
