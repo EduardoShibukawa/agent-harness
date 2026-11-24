@@ -376,12 +376,31 @@ pub(crate) fn build_verdict(
     single_slot_max_gb: f64,
 ) -> Value {
     let correlation = correlate_spans(spans);
-    let cost_cents = spans
+    let verify_cost = spans
         .iter()
         .find(|span| span.get("name").and_then(Value::as_str) == Some("hkit.verify"))
         .map(|span| attr_i64(span, "hkit.cost_cents"))
         .unwrap_or(0);
+    let llm_cost: i64 = spans
+        .iter()
+        .filter(|span| span.get("name").and_then(Value::as_str) == Some("llm.call"))
+        .map(llm_span_cost_cents)
+        .sum();
+    let cost_cents = if verify_cost != 0 {
+        verify_cost
+    } else {
+        llm_cost
+    };
+    let (llm_calls, tokens_input, tokens_output) = aggregate_llm_spans(spans);
     let metrics = RunMetrics::from_spans(spans, cost_cents);
+    let mut metrics_json = metrics.to_json();
+    if let Some(obj) = metrics_json.as_object_mut() {
+        obj.insert("llm_calls".to_string(), json!(llm_calls));
+        obj.insert("tokens_input".to_string(), json!(tokens_input));
+        obj.insert("tokens_output".to_string(), json!(tokens_output));
+        obj.insert("cost_cents".to_string(), json!(cost_cents));
+        obj.insert("cost_per_task".to_string(), json!(cost_cents));
+    }
     let mut verify = json!({
         "verdict": "", "tests_run": 0, "tests_passed": 0, "tests_failed": 0, "receipt_hash": "",
     });
@@ -458,12 +477,210 @@ pub(crate) fn build_verdict(
         "started_at": meta.get("started_at").cloned().unwrap_or(Value::Null),
         "duration_ms": correlation.duration_ms,
         "spans_total": spans.len(),
-        "metrics": metrics.to_json(),
+        "metrics": metrics_json,
         "verify": verify,
         "receipt": receipt_json,
         "resource_profile": profile_json,
         "correlation": correlation_json,
     })
+}
+
+/// Pure aggregation of `llm.call` spans: (count, input tokens, output tokens).
+/// Accepts a parsed trace JSON value, a span slice, or a JSON string/OTLP
+/// payload; missing/malformed data degrades to zeros (fail-open).
+pub(crate) fn aggregate_llm_spans(input: impl LlmTraceInput) -> (i64, i64, i64) {
+    let mut count = 0i64;
+    let mut tin = 0i64;
+    let mut tout = 0i64;
+    for span in input.llm_spans() {
+        if span.get("name").and_then(Value::as_str) != Some("llm.call") {
+            continue;
+        }
+        count += 1;
+        tin += span_attr_i64(&span, LLM_INPUT_KEYS).unwrap_or(0);
+        tout += span_attr_i64(&span, LLM_OUTPUT_KEYS).unwrap_or(0);
+    }
+    (count, tin, tout)
+}
+
+pub(crate) trait LlmTraceInput {
+    fn llm_spans(&self) -> Vec<Value>;
+}
+
+impl LlmTraceInput for &Value {
+    fn llm_spans(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        collect_spans(self, &mut out);
+        out.into_iter().cloned().collect()
+    }
+}
+impl LlmTraceInput for Value {
+    fn llm_spans(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        collect_spans(self, &mut out);
+        out.into_iter().cloned().collect()
+    }
+}
+impl LlmTraceInput for &[Value] {
+    fn llm_spans(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for span in *self {
+            collect_spans(span, &mut out);
+        }
+        out.into_iter().cloned().collect()
+    }
+}
+impl LlmTraceInput for Vec<Value> {
+    fn llm_spans(&self) -> Vec<Value> {
+        let slice: &[Value] = self.as_slice();
+        LlmTraceInput::llm_spans(&slice)
+    }
+}
+impl LlmTraceInput for &Vec<Value> {
+    fn llm_spans(&self) -> Vec<Value> {
+        let slice: &[Value] = self.as_slice();
+        LlmTraceInput::llm_spans(&slice)
+    }
+}
+impl LlmTraceInput for &str {
+    fn llm_spans(&self) -> Vec<Value> {
+        parse_trace_str(self)
+    }
+}
+impl LlmTraceInput for String {
+    fn llm_spans(&self) -> Vec<Value> {
+        parse_trace_str(self)
+    }
+}
+
+fn parse_trace_str(raw: &str) -> Vec<Value> {
+    // Support JSONL: try whole string, then line-by-line.
+    let mut out = Vec::new();
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        let mut refs = Vec::new();
+        collect_spans(&v, &mut refs);
+        out.extend(refs.into_iter().cloned());
+        return out;
+    }
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            let mut refs = Vec::new();
+            collect_spans(&v, &mut refs);
+            out.extend(refs.into_iter().cloned());
+        }
+    }
+    out
+}
+
+fn collect_spans<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                collect_spans(item, out);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(rs) = map.get("resourceSpans").and_then(Value::as_array) {
+                for r in rs {
+                    collect_spans(r, out);
+                }
+                return;
+            }
+            if let Some(ss) = map.get("scopeSpans").and_then(Value::as_array) {
+                for s in ss {
+                    collect_spans(s, out);
+                }
+                return;
+            }
+            if let Some(sp) = map.get("spans").and_then(Value::as_array) {
+                for s in sp {
+                    collect_spans(s, out);
+                }
+                return;
+            }
+            if map.get("name").and_then(Value::as_str).is_some() {
+                out.push(value);
+            } else {
+                for v in map.values() {
+                    collect_spans(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+const LLM_INPUT_KEYS: &[&str] = &[
+    "gen_ai.usage.input_tokens",
+    "llm.usage.input_tokens",
+    "gen_ai.usage.input",
+    "llm.usage.input",
+    "input_tokens",
+    "prompt_tokens",
+];
+const LLM_OUTPUT_KEYS: &[&str] = &[
+    "gen_ai.usage.output_tokens",
+    "llm.usage.output_tokens",
+    "gen_ai.usage.output",
+    "llm.usage.output",
+    "output_tokens",
+    "completion_tokens",
+];
+
+fn span_attr_i64(span: &Value, keys: &[&str]) -> Option<i64> {
+    let attrs = span.get("attributes").and_then(Value::as_array)?;
+    for key in keys {
+        if let Some(kv) = attrs
+            .iter()
+            .find(|kv| kv.get("key").and_then(Value::as_str) == Some(*key))
+        {
+            let v = kv.get("value")?;
+            let n = v.get("intValue").or_else(|| v.get("doubleValue"));
+            let parsed = match n {
+                Some(Value::String(s)) => s.parse().ok(),
+                Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+                _ => None,
+            };
+            if parsed.is_some() {
+                return parsed;
+            }
+            // Present but non-numeric: treat as 0 if key present.
+            if attrs
+                .iter()
+                .any(|kv| kv.get("key").and_then(Value::as_str) == Some(*key))
+            {
+                return Some(0);
+            }
+        }
+    }
+    None
+}
+
+fn llm_span_cost_cents(span: &Value) -> i64 {
+    for key in [
+        "hkit.cost_cents",
+        "gen_ai.usage.cost_cents",
+        "llm.usage.cost_cents",
+        "cost_cents",
+    ] {
+        if span
+            .get("attributes")
+            .and_then(Value::as_array)
+            .map(|attrs| {
+                attrs
+                    .iter()
+                    .any(|kv| kv.get("key").and_then(Value::as_str) == Some(key))
+            })
+            .unwrap_or(false)
+        {
+            return attr_i64(span, key);
+        }
+    }
+    0
 }
 
 /// Render the human-readable `summary.md` from the verdict document.
