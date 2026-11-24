@@ -32,3 +32,23 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 - *"What was I able to delete, merge, or simplify before finishing?"*
 - Exact verification command output + commit SHA (never `--no-verify`).
 - **NO AMEND:** use incremental fixup commits; amended SHAs invalidate the coordinator's merge gate.
+
+## 7. worker_result JSON example (copy this exact shape)
+```json
+{
+  "schema_version": "worker_result/1",
+  "task_id": "<T-id>",
+  "role": "implementer",
+  "pool": "bulk_coder",
+  "model_slug": "<provider/model>",
+  "status": "DONE",
+  "branch": "<branch>",
+  "commit_sha": "abc1234",
+  "files_changed": [{ "path": "<path>", "lines_after": 0 }],
+  "tests_added": 0,
+  "commands": [{ "cmd": "<command>", "exit_code": 0 }],
+  "summary": "<=1200 chars",
+  "blockers": []
+}
+```
+Required fields above; `tests_added` is an integer count, `commands[].cmd` (not `command`). Validate before commit.
