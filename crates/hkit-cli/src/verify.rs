@@ -698,10 +698,7 @@ mod tests {
 
         // Stale tree, no metric regression (new file shorter than the max file):
         // the baseline must re-ratify automatically instead of silently aging.
-        let _ = fs::write(
-            dir.join("src/lib.rs"),
-            "fn helper() {\n    let y = 2;\n}\n",
-        );
+        let _ = fs::write(dir.join("src/lib.rs"), "fn helper() {\n    let y = 2;\n}\n");
         assert_eq!(
             run_verify_with(ratchet_options(), &dir),
             0,
