@@ -272,3 +272,34 @@ fn root_span_attrs_are_written_to_trace() {
     assert!(trace.traceparent().starts_with("00-"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn worker_env_prints_valid_traceparent_format() {
+    let dir = temp_dir("worker_env");
+    let output = dir.join("run_we");
+    std::env::set_var("HKIT_PTOP_PIDS", "");
+    std::env::set_var("HKIT_PTOP_SKIP_RSS", "1");
+    let code = run_worker_env(
+        Some("X"),
+        RunAgent::Opencode,
+        ".",
+        "m",
+        0,
+        Some(&output),
+        "",
+    );
+    std::env::remove_var("HKIT_PTOP_SKIP_RSS");
+    std::env::remove_var("HKIT_PTOP_PIDS");
+    assert_eq!(code, 0);
+    let meta = read_json(&output.join("meta.json"));
+    let tp = meta["traceparent"].as_str().unwrap_or_default();
+    let parts: Vec<&str> = tp.split('-').collect();
+    assert_eq!(parts.len(), 4, "{tp}");
+    assert_eq!(parts[0], "00");
+    assert_eq!(parts[1].len(), 32);
+    assert!(parts[1].chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(parts[2].len(), 16);
+    assert!(parts[2].chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(parts[3], "01");
+    let _ = fs::remove_dir_all(&dir);
+}
