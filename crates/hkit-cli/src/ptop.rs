@@ -1,11 +1,11 @@
 //! WS5: ptop background capture, single-slot gate and OTel resource spans.
 //!
-//! The Python wrapper (`harness/ptop.py` in this repo, shelling out to the
-//! `ptop` binary from https://github.com/trentas/ptop) owns JSON parsing;
-//! this module owns process discovery, subprocess launching and
-//! appending the resulting `resource.profile` span to the run's OTLP JSONL
-//! trace. All knobs are env-overridable so the gate is testable without a
-//! real ollama process or a 5-minute capture.
+//! Invokes the `ptop` binary directly (`PTOP_BIN` → PATH → `~/.local/bin/ptop`
+//! → `/tmp/ptop/ptop`), parses its JSON report into the flat hkit profile
+//! contract, and appends the resulting `resource.profile` span to the run's
+//! OTLP JSONL trace. All knobs are env-overridable for deterministic tests.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::derive_span_id;
 use crate::run::RunAgent;
@@ -15,11 +15,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// Default capture window: five minutes, ptop's `--for` maximum.
 pub(crate) const DEFAULT_DURATION: &str = "300s";
 /// RSS ceiling for one local model slot on a 48 GB M3 Max.
 pub(crate) const SINGLE_SLOT_MAX_RSS_GB: f64 = 26.0;
+/// ptop reports `memory.rssBytes`; the hkit contract exposes GB.
+const BYTES_PER_GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// Ornith/Qwen run on the single local GPU slot; the cloud agents do not.
 pub(crate) fn is_local_worker(agent: RunAgent) -> bool {
@@ -65,9 +68,6 @@ pub(crate) fn find_ollama_pids() -> Vec<u32> {
     pids
 }
 
-/// Where the Python ptop wrapper lives; overridable for tests/portable packs.
-/// Defaults to `harness/ptop.py` relative to the CWD, falling back to the
-/// repo root resolved at compile time (crates/hkit-cli -> ../..).
 /// Return the child of `parent` with the highest (recent) CPU utilisation.
 ///
 /// Reads the host process table via `ps`; fail-open (returns `None` when the
@@ -146,26 +146,59 @@ fn parent_pid_of(pid: u32) -> Option<u32> {
         .and_then(|t| t.parse::<u32>().ok())
 }
 
-fn wrapper_path() -> PathBuf {
-    std::env::var("HKIT_PTOP_WRAPPER")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            let cwd_rel = PathBuf::from("harness/ptop.py");
-            if cwd_rel.exists() {
-                return cwd_rel;
-            }
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../harness/ptop.py")
-        })
+/// Is `path` a regular executable file? Mirrors the wrapper's `os.access(X_OK)`.
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
-/// Default capture window: five minutes, ptop's `--for` maximum. Tests and
-/// smoke runs can shorten it with `HKIT_PTOP_DURATION`.
+/// Resolve the ptop binary in the wrapper's original precedence order:
+/// `$PTOP_BIN`, `ptop` on the enhanced PATH, `~/.local/bin/ptop`, `/tmp/ptop/ptop`.
+/// An explicit but invalid `$PTOP_BIN` fails closed (no PATH fallthrough).
+fn find_ptop() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("PTOP_BIN") {
+        if !explicit.is_empty() {
+            let path = PathBuf::from(explicit);
+            return is_executable(&path).then_some(path);
+        }
+    }
+    if let Some(found) = which("ptop", &enhanced_path()) {
+        return Some(found);
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    [
+        PathBuf::from(format!("{home}/.local/bin/ptop")),
+        PathBuf::from("/tmp/ptop/ptop"),
+    ]
+    .into_iter()
+    .find(|candidate| is_executable(candidate))
+}
+
+fn which(name: &str, path: &str) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable(candidate))
+}
+
+/// Capture window; `HKIT_PTOP_DURATION` overrides the 5-minute default.
 pub(crate) fn capture_duration() -> String {
     std::env::var("HKIT_PTOP_DURATION").unwrap_or_else(|_| DEFAULT_DURATION.to_string())
 }
 
-/// Extra argv flags passed to the Python wrapper (e.g. `--no-ebpf`).
-fn wrapper_flags() -> Vec<&'static str> {
+/// Extra argv flags passed to ptop (e.g. `--no-ebpf`).
+fn ptop_flags() -> Vec<&'static str> {
     let mut flags = Vec::new();
     if std::env::var("HKIT_PTOP_NO_EBPF").as_deref() == Ok("1") {
         flags.push("--no-ebpf");
@@ -173,27 +206,39 @@ fn wrapper_flags() -> Vec<&'static str> {
     flags
 }
 
-/// Python interpreter used for the wrapper.
-fn python_bin() -> String {
-    std::env::var("HKIT_PTOP_PYTHON").unwrap_or_else(|_| "python3".to_string())
+/// Exact argv the wrapper used for the binary invocation. macOS has no eBPF,
+/// so `--no-ebpf` is always appended there (without duplicating the flag).
+fn ptop_argv(pid: u32, duration: &str) -> Option<(PathBuf, Vec<String>)> {
+    let binary = find_ptop()?;
+    let flags = ptop_flags();
+    let pid_text = pid.to_string();
+    let mut args: Vec<String> = [
+        "--for",
+        duration,
+        "--pid",
+        &pid_text,
+        "--probes",
+        "cpu,memory",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_string())
+    .collect();
+    args.extend(flags.iter().map(|flag| (*flag).to_string()));
+    if cfg!(target_os = "macos") && !flags.contains(&"--no-ebpf") {
+        args.push("--no-ebpf".to_string());
+    }
+    Some((binary, args))
 }
 
-/// Build the shared argv for the Python ptop wrapper (gate probes and capture).
-fn wrapper_command(pid: u32, duration: &str) -> Command {
-    let mut cmd = Command::new(python_bin());
-    cmd.arg(wrapper_path())
-        .arg(pid.to_string())
-        .arg(duration)
-        .args(wrapper_flags())
-        .env("PATH", enhanced_path());
-    cmd
+fn ptop_command(pid: u32, duration: &str) -> Option<Command> {
+    let (binary, args) = ptop_argv(pid, duration)?;
+    let mut cmd = Command::new(binary);
+    cmd.args(&args).env("PATH", enhanced_path());
+    Some(cmd)
 }
 
-/// Validate single-slot before a local worker starts.
-///
-/// Returns `(false, reason)` on 2+ local model processes or when the RSS probe
-/// fails/overruns the cap. With no local model the run is allowed to start.
-/// `pids` is injectable for tests; a `None` value discovers from the host.
+/// Validate single-slot before a local worker starts; `pids` is injectable.
+/// Returns `(false, reason)` on 2+ models or an over-cap RSS probe.
 pub(crate) fn check_single_slot_with(pids: Option<&[u32]>) -> (bool, String) {
     let pids = pids.map(std::borrow::Cow::Borrowed).unwrap_or_else(|| {
         let found = find_ollama_pids();
@@ -211,21 +256,23 @@ pub(crate) fn check_single_slot_with(pids: Option<&[u32]>) -> (bool, String) {
             format!("RSS check skipped by HKIT_PTOP_SKIP_RSS (pid {pid})"),
         );
     }
-    let output = wrapper_command(*pid, "10s").output();
-    let Ok(output) = output else {
-        return (false, "failed to spawn the ptop RSS probe".to_string());
+    let Some((binary, args)) = ptop_argv(*pid, "10s") else {
+        return (false, "ptop binary not found (set PTOP_BIN)".to_string());
     };
-    if !output.status.success() {
-        return (
-            false,
-            format!(
-                "ptop RSS probe failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        );
+    // The 10s probe gets the wrapper's 30s grace period before failing closed.
+    let budget = Duration::from_secs(40);
+    let args_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let binary_str = binary.to_string_lossy();
+    let (ok, stdout) =
+        crate::util::run_cmd_bounded(Path::new("."), &binary_str, &args_refs, budget);
+    if !ok {
+        return (false, format!("ptop RSS probe failed for pid {pid}"));
     }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    match profile_number(&raw, "memory.rss_gb") {
+    let profile = match parse_ptop_report(&stdout) {
+        Ok(profile) => profile,
+        Err(err) => return (false, format!("ptop RSS probe: {err}")),
+    };
+    match profile.get("memory.rss_gb").and_then(Value::as_f64) {
         Some(rss) if rss >= SINGLE_SLOT_MAX_RSS_GB => (
             false,
             format!("RSS {rss:.1}GB exceeds 26GB single-slot cap"),
@@ -238,24 +285,70 @@ pub(crate) fn check_single_slot_with(pids: Option<&[u32]>) -> (bool, String) {
     }
 }
 
-/// Read one numeric field from the Python wrapper's JSON output.
-pub(crate) fn profile_number(raw: &str, key: &str) -> Option<f64> {
-    let value: Value = serde_json::from_str(raw).ok()?;
-    value.get(key)?.as_f64()
+/// Read one statistic from a ptop section object (`max`, then `mean`).
+fn stat_number(root: &Value, section: &str, key: &str, preferred: &[&str]) -> Option<f64> {
+    let node = root.get(section)?.get(key)?.as_object()?;
+    preferred
+        .iter()
+        .find_map(|name| node.get(*name).and_then(Value::as_f64))
 }
 
-/// Spawn a background capture, redirecting the wrapper's JSON to `out`.
-/// Returns the child PID so `meta.json` can evidence the launch.
+fn round4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
+}
+
+/// Translate a raw ptop report into the flat JSON contract hkit consumes.
+pub(crate) fn parse_ptop_report(raw: &str) -> Result<Value, String> {
+    let start = raw.find('{').ok_or("no JSON object in ptop output")?;
+    let report: Value = serde_json::from_str(&raw[start..])
+        .map_err(|err| format!("could not parse ptop JSON: {err}"))?;
+    let rss_bytes = stat_number(&report, "memory", "rssBytes", &["max", "mean"])
+        .ok_or("ptop report has no memory.rssBytes")?;
+    let rss_gb = rss_bytes / BYTES_PER_GB;
+    let mut out = json!({
+        "memory.rss_gb": round4(rss_gb),
+        "single_slot_valid": rss_gb < SINGLE_SLOT_MAX_RSS_GB,
+    });
+    if let Some(cpu) = stat_number(&report, "cpu", "usagePct", &["mean"]) {
+        out["cpu.utilization_percent"] = json!(round4(cpu));
+    }
+    if let Some(version) = report
+        .get("target")
+        .and_then(|node| node.get("ptop"))
+        .and_then(|node| node.get("version"))
+        .and_then(Value::as_str)
+    {
+        if !version.is_empty() {
+            out["ptop.version"] = json!(version);
+        }
+    }
+    Ok(out)
+}
+
+/// Rewrite a captured raw ptop report into the flat profile contract.
+/// Fail-open: already-flat or unparseable files are left untouched.
+fn normalize_capture(path: &Path) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(profile) = parse_ptop_report(&raw) else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(&profile) {
+        let _ = fs::write(path, json);
+    }
+}
+
+/// Spawn a background ptop capture to `out`; return the child PID for `meta.json`.
 pub(crate) fn launch_capture(out: &Path) -> Result<u32, String> {
     let pid = *find_ollama_pids()
         .first()
         .ok_or("no ollama pid to capture")?;
     let file = File::create(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let mut cmd = wrapper_command(pid, &capture_duration());
+    let mut cmd = ptop_command(pid, &capture_duration())
+        .ok_or("ptop binary not found (set PTOP_BIN, or install to ~/.local/bin/ptop)")?;
     cmd.stdout(Stdio::from(file)).stderr(Stdio::null());
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("spawn ptop wrapper: {e}"))?;
+    let child = cmd.spawn().map_err(|e| format!("spawn ptop: {e}"))?;
     let primary = child.id();
     // Best-effort: also capture the dominant child process of this run's parent
     // when a build/test subcommand is driving the host. Fail-open on any error.
@@ -267,7 +360,9 @@ pub(crate) fn launch_capture(out: &Path) -> Result<u32, String> {
     };
     let sidecar_out = out.with_file_name("resource_profile_raw.child.json");
     if let Ok(file) = File::create(&sidecar_out) {
-        let mut cmd = wrapper_command(sidecar_target, &capture_duration());
+        let Some(mut cmd) = ptop_command(sidecar_target, &capture_duration()) else {
+            return Ok(primary);
+        };
         cmd.stdout(Stdio::from(file)).stderr(Stdio::null());
         if let Ok(child) = cmd.spawn() {
             let _ = fs::write(
@@ -311,10 +406,12 @@ fn wait_for_one(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
     );
 }
 
-/// Wait for a background capture file to contain non-empty JSON, up to the
-/// configured capture duration. Stops early if the capture process exits.
+/// Wait for the background capture to contain non-empty JSON, up to the
+/// configured capture duration. Stops early if the capture process exits,
+/// then normalizes the raw ptop reports into the flat profile contract.
 pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: Option<&str>) {
     wait_for_one(out, capture_pid, duration);
+    normalize_capture(out);
     // Best-effort: also wait for the secondary (dominant child) capture.
     let dir = out.parent().unwrap_or_else(|| Path::new("."));
     let sidecar_pid_path = dir.join("resource_profile_raw.child.pid");
@@ -322,23 +419,16 @@ pub(crate) fn wait_for_capture(out: &Path, capture_pid: Option<u32>, duration: O
     if let Ok(pid_str) = fs::read_to_string(&sidecar_pid_path) {
         if let Ok(pid) = pid_str.trim().parse::<u32>() {
             wait_for_one(&sidecar_out, Some(pid), duration);
+            normalize_capture(&sidecar_out);
         }
     }
-    promote_child_samples(dir, duration);
+    promote_child_samples(dir);
 }
 
 /// Promote the secondary (dominant child) capture into an extra OTLP span,
 /// fail-open. Idempotent via a marker file.
-fn promote_child_samples(dir: &Path, duration: Option<&str>) {
-    let sidecar_pid_path = dir.join("resource_profile_raw.child.pid");
+fn promote_child_samples(dir: &Path) {
     let sidecar_out = dir.join("resource_profile_raw.child.json");
-    if let Ok(pid_str) = fs::read_to_string(&sidecar_pid_path) {
-        if let Ok(pid) = pid_str.trim().parse::<u32>() {
-            // Ensure the capture has finished before reading.
-            let _ = (pid,);
-        }
-    }
-    let _ = duration;
     let marker = dir.join("resource_profile_raw.child.appended");
     if marker.exists() {
         return;
@@ -382,7 +472,7 @@ pub(crate) fn collect_capture(run_dir: &Path) -> Option<Value> {
     let raw = fs::read_to_string(run_dir.join("resource_profile.json")).ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
     value.get("memory.rss_gb").and_then(Value::as_f64)?;
-    promote_child_samples(run_dir, None);
+    promote_child_samples(run_dir);
     Some(value)
 }
 
@@ -456,6 +546,28 @@ pub(crate) fn append_resource_span(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hkit-ptop-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn install_fake_ptop(dir: &Path, script: &str) -> Result<PathBuf, String> {
+        let bin = dir.join("ptop");
+        fs::write(&bin, script).map_err(|e| format!("write fake ptop: {e}"))?;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod fake ptop: {e}"))?;
+        Ok(bin)
+    }
 
     #[test]
     fn local_worker_gate_only_blocks_local_agents() -> Result<(), String> {
@@ -467,19 +579,43 @@ mod tests {
     }
 
     #[test]
-    fn profile_number_reads_wrapper_output() -> Result<(), String> {
-        let raw = r#"{"memory.rss_gb": 25.5, "single_slot_valid": true}"#;
-        assert_eq!(profile_number(raw, "memory.rss_gb"), Some(25.5));
-        assert_eq!(profile_number(raw, "missing"), None);
-        assert_eq!(profile_number("not json", "memory.rss_gb"), None);
+    fn parse_ptop_report_extracts_flat_contract() -> Result<(), String> {
+        let raw = r#"ptop log prefix {"memory":{"rssBytes":{"max":12884901888}},"cpu":{"usagePct":{"mean":45.23456}},"target":{"ptop":{"version":"0.9.1"}}}"#;
+        let profile = parse_ptop_report(raw).map_err(|err| err.to_string())?;
+        assert_eq!(profile["memory.rss_gb"], json!(12.0));
+        assert_eq!(profile["single_slot_valid"], json!(true));
+        assert_eq!(profile["cpu.utilization_percent"], json!(45.2346));
+        assert_eq!(profile["ptop.version"], json!("0.9.1"));
+        let over_cap = r#"{"memory":{"rssBytes":{"max":32212254720}}}"#;
+        let profile = parse_ptop_report(over_cap).map_err(|err| err.to_string())?;
+        assert_eq!(profile["memory.rss_gb"], json!(30.0));
+        assert_eq!(profile["single_slot_valid"], json!(false));
+        assert!(parse_ptop_report("not json").is_err());
+        assert!(parse_ptop_report(r#"{"cpu":{}}"#).is_err());
         Ok(())
     }
 
     #[test]
     fn find_pids_honours_injection_and_dedups() -> Result<(), String> {
+        let _guard = env_lock();
         std::env::set_var("HKIT_PTOP_PIDS", "42, 42,not-a-pid,43");
         assert_eq!(find_ollama_pids(), vec![42, 43]);
         std::env::remove_var("HKIT_PTOP_PIDS");
+        Ok(())
+    }
+
+    #[test]
+    fn find_ptop_honours_explicit_override() -> Result<(), String> {
+        let _guard = env_lock();
+        let dir = temp_dir("bin");
+        let bin = install_fake_ptop(&dir, "#!/bin/sh\nexit 0\n")?;
+        std::env::set_var("PTOP_BIN", &bin);
+        assert_eq!(find_ptop(), Some(bin));
+        let missing = dir.join("missing-ptop");
+        std::env::set_var("PTOP_BIN", &missing);
+        assert_eq!(find_ptop(), None);
+        std::env::remove_var("PTOP_BIN");
+        let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
 
@@ -500,20 +636,69 @@ mod tests {
     }
 
     #[test]
+    fn check_single_slot_reads_direct_ptop_report() -> Result<(), String> {
+        let _guard = env_lock();
+        let dir = temp_dir("gate");
+        let bin = install_fake_ptop(
+            &dir,
+            "#!/bin/sh\necho '{\"memory\":{\"rssBytes\":{\"max\":10737418240}},\"cpu\":{\"usagePct\":{\"mean\":1.0}}}'\n",
+        )?;
+        std::env::set_var("PTOP_BIN", &bin);
+        let old_skip = std::env::var_os("HKIT_PTOP_SKIP_RSS");
+        std::env::remove_var("HKIT_PTOP_SKIP_RSS");
+        let (ok, msg) = check_single_slot_with(Some(&[42]));
+        match old_skip {
+            Some(value) => std::env::set_var("HKIT_PTOP_SKIP_RSS", value),
+            None => std::env::remove_var("HKIT_PTOP_SKIP_RSS"),
+        }
+        std::env::remove_var("PTOP_BIN");
+        assert!(ok, "direct ptop probe must pass under the cap: {msg}");
+        assert!(msg.contains("10.0GB"), "{msg}");
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
     fn capture_knobs_are_env_overridable() -> Result<(), String> {
+        let _guard = env_lock();
+        let dir = temp_dir("knobs");
+        let bin = install_fake_ptop(&dir, "#!/bin/sh\nexit 0\n")?;
+        std::env::set_var("PTOP_BIN", &bin);
         std::env::set_var("HKIT_PTOP_DURATION", "12s");
         std::env::set_var("HKIT_PTOP_NO_EBPF", "1");
         assert_eq!(capture_duration(), "12s");
-        assert_eq!(wrapper_flags(), vec!["--no-ebpf"]);
-        std::env::remove_var("HKIT_PTOP_DURATION");
+        assert_eq!(ptop_flags(), vec!["--no-ebpf"]);
+        let (resolved, args) = ptop_argv(42, &capture_duration()).ok_or("ptop argv")?;
+        assert_eq!(resolved, bin);
+        let expected = [
+            "--for",
+            "12s",
+            "--pid",
+            "42",
+            "--probes",
+            "cpu,memory",
+            "--no-ebpf",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        assert_eq!(args, expected);
         std::env::remove_var("HKIT_PTOP_NO_EBPF");
+        let (_, plain_args) = ptop_argv(42, "12s").ok_or("ptop argv")?;
+        let no_ebpf = plain_args
+            .iter()
+            .filter(|arg| arg.as_str() == "--no-ebpf")
+            .count();
+        assert_eq!(no_ebpf, usize::from(cfg!(target_os = "macos")));
+        std::env::remove_var("HKIT_PTOP_DURATION");
+        std::env::remove_var("PTOP_BIN");
+        let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
 
     #[test]
     fn wait_for_capture_returns_after_file_is_written() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("hkit-ptop-wait-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let _guard = env_lock();
+        let dir = temp_dir("wait");
         fs::create_dir_all(&dir).map_err(|e| format!("create temp dir: {e:?}"))?;
         let out = dir.join("resource_profile_raw.json");
         std::env::set_var("HKIT_PTOP_DURATION", "2s");
@@ -536,9 +721,7 @@ mod tests {
 
     #[test]
     fn emit_span_is_readable_as_otlp_and_correlated() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("hkit-ptop-span-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|e| format!("create temp dir: {e:?}"))?;
+        let dir = temp_dir("span");
         let profile = json!({
             "cpu.utilization_percent": 45.2,
             "memory.rss_gb": 12.5,
