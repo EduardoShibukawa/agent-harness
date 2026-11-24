@@ -1,0 +1,181 @@
+//! Hook state persistence, circuit-breaker updates, and working-tree hashing.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::{git_head_sha, run_cmd_in};
+use hkit_core::{update_circuit_breaker, HookDecision, HookState};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+pub(crate) fn load_hook_state(state_path: &Path) -> Result<HookState, String> {
+    if !state_path.exists() {
+        return Ok(HookState::default());
+    }
+    fs::read_to_string(state_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .ok_or_else(|| format!("corrupt hook state file '{}'", state_path.display()))
+}
+
+pub(crate) fn record_deny(repo: &Path) {
+    let state_path = repo.join(".storage/hook_state.json");
+    let mut state = load_hook_state(&state_path).unwrap_or_default();
+    state.total_denies = state.total_denies.saturating_add(1);
+    state.recent_denies = state.recent_denies.saturating_add(1);
+    write_hook_state(&state_path, &state);
+}
+
+pub(crate) fn write_hook_state(state_path: &Path, state: &HookState) {
+    if let Some(parent) = state_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(serialized) = serde_json::to_string_pretty(state) {
+        let _ = fs::write(state_path, serialized);
+    }
+}
+
+/// PostToolUse hook: update the circuit breaker state file with the latest outcome.
+pub(crate) fn run_hook_post(
+    repo: &Path,
+    failure_sig: Option<String>,
+    ok: bool,
+    payload: Option<&Value>,
+) -> HookDecision {
+    let state_path = repo.join(".storage/hook_state.json");
+    let mut state = match load_hook_state(&state_path) {
+        Ok(state) => state,
+        Err(err) => {
+            return HookDecision::deny(
+                "HG-HOOK-CORRUPT-STATE",
+                err,
+                "Remove or repair .storage/hook_state.json before continuing.",
+            )
+        }
+    };
+    let resolved_sig = if ok {
+        None
+    } else if let Some(sig) = failure_sig {
+        Some(sig)
+    } else {
+        payload.and_then(extract_post_failure_sig)
+    };
+    let decision = update_circuit_breaker(&mut state, resolved_sig.as_deref());
+    write_hook_state(&state_path, &state);
+    if resolved_sig.is_none() {
+        crate::intel::refresh_jit_delta(repo, extract_touched_path(payload).as_deref());
+    }
+    decision
+}
+
+const TOUCHED_PATH_KEYS: &[&str] = &["Path", "TargetFile", "file_path", "path"];
+
+/// Extract an optional touched file path from a PostToolUse payload.
+pub(crate) fn extract_touched_path(payload: Option<&Value>) -> Option<String> {
+    let val = payload?;
+    let args = val
+        .get("toolCall")
+        .and_then(|c| c.get("args"))
+        .or_else(|| val.get("tool_input"))
+        .or_else(|| val.get("input"))
+        .unwrap_or(val);
+    TOUCHED_PATH_KEYS
+        .iter()
+        .find_map(|key| args.get(*key).and_then(Value::as_str))
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// Extract an optional failure signature from a PostToolUse payload.
+fn extract_post_failure_sig(val: &Value) -> Option<String> {
+    let text = |key: &str| {
+        val.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+    };
+    if let Some(sig) = text("failure_signature").or_else(|| text("error")) {
+        return Some(sig);
+    }
+    let is_err = val
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || val
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .is_some_and(|code| code != 0);
+    is_err.then(|| {
+        text("content")
+            .or_else(|| text("tool_response"))
+            .unwrap_or_else(|| "tool execution error".to_string())
+    })
+}
+
+/// Hash HEAD + status + diff + untracked files to detect any working-tree change.
+pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
+    let sha = git_head_sha(repo);
+    let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
+    let (_, diff) = run_cmd_in(repo, "git", &["diff", "HEAD"]);
+    let (_, untracked) = run_cmd_in(repo, "git", &["ls-files", "--others", "--exclude-standard"]);
+    let mut untracked_paths: Vec<&str> = untracked
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    untracked_paths.sort_unstable();
+    untracked_paths.dedup();
+    let mut hasher = blake3::Hasher::new();
+    for part in [&sha, &status, &diff] {
+        hasher.update(part.as_bytes());
+        hasher.update(b"\0");
+    }
+    for rel in untracked_paths {
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        if let Ok(bytes) = fs::read(repo.join(rel)) {
+            hasher.update(blake3::hash(&bytes).as_bytes());
+        }
+        hasher.update(b"\0");
+    }
+    format!("blake3:{}", hasher.finalize().to_hex())
+}
+
+/// Stop hook: verify receipt integrity before delegating to the stop gate.
+pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
+    use hkit_core::{compute_canonical_receipt_hash, evaluate_stop_gate, EvidenceReceipt};
+    let tampered = |reason: String| {
+        HookDecision::deny(
+            "HG-STOP-TAMPERED-RECEIPT",
+            reason,
+            "Re-run `hkit verify` to regenerate a valid receipt.",
+        )
+    };
+    let tree_hash = compute_working_tree_hash(repo);
+    let receipt_path = repo.join(".storage/receipts/latest.json");
+    let receipt: Option<EvidenceReceipt> = if receipt_path.exists() {
+        match fs::read_to_string(&receipt_path) {
+            Ok(raw) => match serde_json::from_str::<EvidenceReceipt>(&raw) {
+                Ok(r) => Some(r),
+                Err(e) => return tampered(format!("latest.json failed JSON parse: {e}")),
+            },
+            Err(e) => return tampered(format!("latest.json unreadable: {e}")),
+        }
+    } else {
+        None
+    };
+    if let Some(r) = receipt.as_ref() {
+        let expected = compute_canonical_receipt_hash(r);
+        if r.receipt_hash != expected {
+            return tampered(format!(
+                "receipt hash mismatch: stored '{}' != computed '{expected}'",
+                r.receipt_hash
+            ));
+        }
+    }
+    evaluate_stop_gate(
+        receipt.as_ref(),
+        &tree_hash,
+        max_age_secs,
+        crate::now_epoch_secs(),
+    )
+}
