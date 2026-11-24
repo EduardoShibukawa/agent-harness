@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/run_verdict.schema.json",
+  "title": "RunVerdict",
+  "description": "Contract for the JSON emitted by `hkit run end` (verdict.json and stdout) and consumed by harness/ab_test.py. Nullable fields mirror Rust Option values that serialize as JSON null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "status",
+    "trace_id",
+    "agent",
+    "worktree",
+    "model",
+    "budget_cents",
+    "started_at",
+    "duration_ms",
+    "spans_total",
+    "metrics",
+    "verify",
+    "receipt",
+    "resource_profile",
+    "correlation"
+  ],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "status": { "type": "string", "enum": ["PASS", "FAIL"] },
+    "trace_id": { "type": ["string", "null"] },
+    "agent": { "type": ["string", "null"] },
+    "worktree": { "type": ["string", "null"] },
+    "model": { "type": ["string", "null"] },
+    "budget_cents": { "type": ["integer", "null"] },
+    "started_at": { "type": ["string", "null"] },
+    "ended_at": { "type": ["string", "null"], "description": "Legacy field consumed by harness/eval.py; absent from current run.rs verdicts." },
+    "duration_ms": { "type": "number", "minimum": 0 },
+    "spans_total": { "type": "integer", "minimum": 0 },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "success_rate",
+        "tool_calls_total",
+        "tool_calls_failed",
+        "hook_denies",
+        "hook_allows",
+        "llm_calls",
+        "tokens_input",
+        "tokens_output",
+        "cost_cents",
+        "cost_per_task",
+        "latency_p50_ms",
+        "latency_p95_ms",
+        "gpu_peak_gb",
+        "cpu_avg_percent",
+        "memory_peak_gb",
+        "deny_rate",
+        "token_efficiency"
+      ],
+      "properties": {
+        "success_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "tool_calls_total": { "type": "integer", "minimum": 0 },
+        "tool_calls_failed": { "type": "integer", "minimum": 0 },
+        "hook_denies": { "type": "integer", "minimum": 0 },
+        "hook_allows": { "type": "integer", "minimum": 0 },
+        "llm_calls": { "type": "integer", "minimum": 0 },
+        "tokens_input": { "type": "integer", "minimum": 0 },
+        "tokens_output": { "type": "integer", "minimum": 0 },
+        "cost_cents": { "type": "integer" },
+        "cost_per_task": { "type": "integer" },
+        "latency_p50_ms": { "type": "number", "minimum": 0 },
+        "latency_p95_ms": { "type": "number", "minimum": 0 },
+        "gpu_peak_gb": { "type": "number", "minimum": 0 },
+        "cpu_avg_percent": { "type": "number", "minimum": 0 },
+        "memory_peak_gb": { "type": "number", "minimum": 0 },
+        "deny_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "token_efficiency": { "type": "number", "minimum": 0 }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "tests_run", "tests_passed", "tests_failed", "receipt_hash"],
+      "properties": {
+        "verdict": { "type": "string", "maxLength": 64 },
+        "tests_run": { "type": "integer", "minimum": 0 },
+        "tests_passed": { "type": "integer", "minimum": 0 },
+        "tests_failed": { "type": "integer", "minimum": 0 },
+        "receipt_hash": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "receipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "present",
+            "verdict",
+            "tests_run",
+            "tests_passed",
+            "tests_failed",
+            "receipt_id",
+            "receipt_hash",
+            "git_sha",
+            "timestamp_utc"
+          ],
+          "properties": {
+            "present": { "const": true },
+            "verdict": { "type": "string", "enum": ["PASS", "FAIL"] },
+            "tests_run": { "type": "integer", "minimum": 0 },
+            "tests_passed": { "type": "integer", "minimum": 0 },
+            "tests_failed": { "type": "integer", "minimum": 0 },
+            "receipt_id": { "type": "string", "minLength": 1 },
+            "receipt_hash": { "type": "string", "minLength": 1 },
+            "git_sha": { "type": "string", "minLength": 1 },
+            "timestamp_utc": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "verdict", "error"],
+          "properties": {
+            "present": { "const": false },
+            "verdict": { "const": "MISSING" },
+            "error": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "resource_profile": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "samples",
+        "cpu_utilization_percent",
+        "memory_rss_gb",
+        "gpu_vram_gb",
+        "heap_allocations_per_sec",
+        "single_slot_valid"
+      ],
+      "properties": {
+        "samples": { "type": "integer", "minimum": 0 },
+        "cpu_utilization_percent": { "type": "number", "minimum": 0 },
+        "memory_rss_gb": { "type": "number", "minimum": 0 },
+        "gpu_vram_gb": { "type": "number", "minimum": 0 },
+        "heap_allocations_per_sec": { "type": "number", "minimum": 0 },
+        "single_slot_valid": { "type": "boolean" }
+      }
+    },
+    "correlation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "trace_id",
+        "root_span_id",
+        "span_count",
+        "span_kinds",
+        "orphan_spans",
+        "cycle_spans",
+        "time_gap_ms",
+        "trace_ids"
+      ],
+      "properties": {
+        "run_id": { "type": "string" },
+        "trace_id": { "type": ["string", "null"] },
+        "root_span_id": { "type": ["string", "null"] },
+        "span_count": { "type": "integer", "minimum": 0 },
+        "span_kinds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "count"],
+            "properties": {
+              "name": { "type": "string" },
+              "count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "orphan_spans": { "type": "array", "items": { "type": "string" } },
+        "cycle_spans": { "type": "array", "items": { "type": "string" } },
+        "time_gap_ms": { "type": "number", "minimum": 0 },
+        "trace_ids": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

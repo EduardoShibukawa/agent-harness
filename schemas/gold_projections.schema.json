@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/gold_projections.schema.json",
+  "title": "GoldProjections",
+  "description": "Compact, bounded, redacted JSON projections materialized beside the Gold Parquet tables. Each artifact selects exactly one variant via its `kind` discriminator.",
+  "oneOf": [
+    { "$ref": "#/$defs/routing_hit_rates" },
+    { "$ref": "#/$defs/module_health_top" },
+    { "$ref": "#/$defs/co_change_top" },
+    { "$ref": "#/$defs/pi_telemetry" }
+  ],
+  "$defs": {
+    "routing_hit_rates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "kind", "rows"],
+      "properties": {
+        "schema_version": { "const": "gold-projections/1" },
+        "kind": { "const": "routing_hit_rates" },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model",
+              "agent",
+              "pool",
+              "hit_rate_bps",
+              "total_sessions",
+              "success_sessions",
+              "failed_sessions"
+            ],
+            "properties": {
+              "model": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "agent": { "type": "string", "maxLength": 128 },
+              "pool": { "type": "string", "enum": ["bulk_coder", "frontier_reasoner"] },
+              "hit_rate_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+              "total_sessions": { "type": "integer", "minimum": 0 },
+              "success_sessions": { "type": "integer", "minimum": 0 },
+              "failed_sessions": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "module_health_top": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "kind", "rows"],
+      "properties": {
+        "schema_version": { "const": "gold-projections/1" },
+        "kind": { "const": "module_health_top" },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["module", "token_tax_index", "rework", "churn", "decision"],
+            "properties": {
+              "module": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "token_tax_index": { "type": "integer", "minimum": 0 },
+              "rework": { "type": "integer", "minimum": 0 },
+              "churn": { "type": "integer", "minimum": 0 },
+              "decision": { "type": "string", "enum": ["escalate", "watch", "ok"] }
+            }
+          }
+        }
+      }
+    },
+    "co_change_top": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "kind", "rows"],
+      "properties": {
+        "schema_version": { "const": "gold-projections/1" },
+        "kind": { "const": "co_change_top" },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "top_pairs"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "top_pairs": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["other", "co_change_count"],
+                  "properties": {
+                    "other": { "type": "string", "minLength": 1, "maxLength": 512 },
+                    "co_change_count": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pi_telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "kind", "rows"],
+      "properties": {
+        "schema_version": { "const": "gold-projections/1" },
+        "kind": { "const": "pi_telemetry" },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "agent",
+              "content_redacted",
+              "timestamp_utc",
+              "pain_score",
+              "user_correction_count",
+              "error_count"
+            ],
+            "properties": {
+              "agent": { "type": "string", "maxLength": 128 },
+              "content_redacted": { "type": "string", "maxLength": 512 },
+              "timestamp_utc": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+              },
+              "pain_score": { "type": "integer", "minimum": 0 },
+              "user_correction_count": { "type": "integer", "minimum": 0 },
+              "error_count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

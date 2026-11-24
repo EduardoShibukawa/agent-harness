@@ -429,6 +429,99 @@ _QUARANTINE_SCHEMA = (
     "error_reason VARCHAR, raw_excerpt_redacted VARCHAR"
 )
 
+_GOLD_JSON_LIMIT = 50
+_CO_CHANGE_TOP_K = 5
+_PI_CONTENT_LIMIT = 400
+_GOLD_PROJECTION_VERSION = "gold-projections/1"
+
+
+def _write_gold_json_projections(silver_path: Path, out_dir: Path, config: BronzeConfig) -> None:
+    """Emit compact, bounded, redacted JSON projections beside the Gold Parquet tables."""
+    import jsonschema
+
+    schema_path = config.schemas_dir / "gold_projections.schema.json"
+    if not schema_path.exists():
+        schema_path = _REPO_ROOT / "schemas/gold_projections.schema.json"
+    validator = jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
+    gold = out_dir / "gold"
+    with duckdb.connect() as conn:
+        routing = [
+            {
+                "model": str(r[0]),
+                "agent": str(r[1]),
+                "pool": str(r[2]),
+                "hit_rate_bps": int(r[3]),
+                "total_sessions": int(r[4]),
+                "success_sessions": int(r[5]),
+                "failed_sessions": int(r[6]),
+            }
+            for r in conn.execute(
+                "SELECT model_slug, agent, recommended_pool, hit_rate_bps, total_sessions, "
+                "success_sessions, failed_sessions FROM read_parquet(?) "
+                "ORDER BY total_sessions DESC, hit_rate_bps DESC, model_slug ASC LIMIT ?",
+                [str(gold / "routing_outcomes.parquet"), _GOLD_JSON_LIMIT],
+            ).fetchall()
+        ]
+        health = [
+            {
+                "module": str(r[0]),
+                "token_tax_index": int(r[1]),
+                "rework": int(r[2]),
+                "churn": int(r[3]),
+                "decision": "escalate" if r[1] >= 100 else ("watch" if r[1] >= 40 else "ok"),
+            }
+            for r in conn.execute(
+                "SELECT module_key, token_tax_index, total_rework, total_errors + total_thrash "
+                "FROM read_parquet(?) ORDER BY token_tax_index DESC, module_key ASC LIMIT ?",
+                [str(gold / "module_health.parquet"), _GOLD_JSON_LIMIT],
+            ).fetchall()
+        ]
+        pairs: dict[str, list[dict[str, Any]]] = {}
+        for a, b, count in conn.execute(
+            "SELECT file_a, file_b, co_change_count FROM read_parquet(?) "
+            "ORDER BY co_change_count DESC, file_a ASC, file_b ASC",
+            [str(gold / "co_change_pairs.parquet")],
+        ).fetchall():
+            for file_name, other in ((str(a), str(b)), (str(b), str(a))):
+                bucket = pairs.setdefault(file_name, [])
+                if len(bucket) < _CO_CHANGE_TOP_K:
+                    bucket.append({"other": other, "co_change_count": int(count)})
+        co_change = [
+            {"file": name, "top_pairs": pairs[name]} for name in sorted(pairs)[:_GOLD_JSON_LIMIT]
+        ]
+        pi = [
+            {
+                "agent": str(r[0]),
+                "content_redacted": redact_text(str(r[1])[:_PI_CONTENT_LIMIT])[0][
+                    :_PI_CONTENT_LIMIT
+                ],
+                "timestamp_utc": str(r[2]),
+                "pain_score": int(r[3]),
+                "user_correction_count": int(r[4]),
+                "error_count": int(r[5]),
+            }
+            for r in conn.execute(
+                "SELECT agent, content_redacted, timestamp_utc, pain_score, "
+                "user_correction_count, error_count FROM read_parquet(?) "
+                "WHERE source_type = 'pi_session' "
+                "ORDER BY pain_score DESC, timestamp_utc DESC LIMIT ?",
+                [str(silver_path), _GOLD_JSON_LIMIT],
+            ).fetchall()
+        ]
+    payloads = {
+        name: {"schema_version": _GOLD_PROJECTION_VERSION, "kind": kind, "rows": rows}
+        for name, kind, rows in (
+            ("routing_hit_rates.json", "routing_hit_rates", routing),
+            ("module_health_top.json", "module_health_top", health),
+            ("co_change_top.json", "co_change_top", co_change),
+            ("pi_telemetry.json", "pi_telemetry", pi),
+        )
+    }
+    for payload in payloads.values():
+        validator.validate(payload)
+    for name, payload in payloads.items():
+        (gold / name).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
 
 def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     from hkit_data.reporting import (
@@ -515,6 +608,7 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     routing = build_routing_outcomes(silver_path, out_dir)
     copairs = build_co_change_pairs(cfg.alti_repo_dir, out_dir)
     laya = build_laya_calibration(out_dir)
+    _write_gold_json_projections(silver_path, out_dir, cfg)
     return {
         **manifest,
         "gold_rows": gold_n,

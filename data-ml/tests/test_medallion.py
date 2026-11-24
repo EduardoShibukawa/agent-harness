@@ -17,11 +17,50 @@ from jsonschema import Draft202012Validator
 from hkit_data.connectors import _clip_redacted, _ingest_opencode_db
 from hkit_data.medallion import (
     BronzeConfig,
+    _contains_unredacted_secret,
     build_laya_calibration,
     compute_table_checksum,
     run_medallion,
     validate_mining_candidate,
 )
+from hkit_data.verify_common import validate_payload
+
+_BASE_CANARIES = (
+    "sk-live-secret9876543210",
+    "tok_canary_abcdefgh123",
+    "alice.canary@example.com",
+    "sess_canary_99887766",
+    "supersecret_123456",
+)
+_LAYERS = (
+    "silver/records.parquet",
+    "silver/quarantine.parquet",
+    "gold/session_signals.parquet",
+)
+_GOLD_PROJECTIONS = (
+    "routing_hit_rates.json",
+    "module_health_top.json",
+    "co_change_top.json",
+    "pi_telemetry.json",
+)
+
+
+def _assert_layers_clean(
+    cfg: BronzeConfig, rels: tuple[str, ...], canaries: tuple[str, ...]
+) -> None:
+    """Fail if any canary survives redaction in any Parquet layer."""
+    with duckdb.connect() as conn:
+        dumps = {
+            rel: json.dumps(
+                conn.execute(
+                    f"SELECT * FROM read_parquet('{(cfg.output_dir / rel).as_posix()}')"
+                ).fetchall()
+            )
+            for rel in rels
+        }
+    for label, text in dumps.items():
+        for canary in canaries:
+            assert canary not in text, f"canary {canary!r} leaked into {label}"
 
 
 def _setup_canary_bronze(tmp_path: Path) -> BronzeConfig:
@@ -109,29 +148,7 @@ def test_secret_pii_canary_zero_leak(tmp_path: Path) -> None:
     cfg = _setup_canary_bronze(tmp_path)
     run_medallion(cfg)
 
-    canaries = [
-        "sk-live-secret9876543210",
-        "tok_canary_abcdefgh123",
-        "alice.canary@example.com",
-        "sess_canary_99887766",
-        "supersecret_123456",
-    ]
-    conn = duckdb.connect()
-    try:
-        for rel in (
-            "silver/records.parquet",
-            "silver/quarantine.parquet",
-            "gold/session_signals.parquet",
-        ):
-            text_dump = json.dumps(
-                conn.execute(
-                    f"SELECT * FROM read_parquet('{(cfg.output_dir / rel).as_posix()}')"
-                ).fetchall()
-            )
-            for canary in canaries:
-                assert canary not in text_dump, f"Secret canary {canary} leaked into {rel}"
-    finally:
-        conn.close()
+    _assert_layers_clean(cfg, _LAYERS, _BASE_CANARIES)
 
 
 def test_medallion_idempotency_2x(tmp_path: Path) -> None:
@@ -595,31 +612,10 @@ def test_agy_pi_hkit_connectors_canary_quarantine_conservation_and_idempotency(
     assert "hkit_receipt" in gold_types and "hkit_hook_state" in gold_types
 
     # Zero secret/PII leakage across all Parquet layers, including 300-char blob.
-    canaries = [
-        secret_canary,
-        bearer_canary,
-        email_canary,
-        kv_canary,
-        blob_canary,
-        "sk-live-secret9876543210",
-        "tok_canary_abcdefgh123",
-        "alice.canary@example.com",
-        "sess_canary_99887766",
-        "supersecret_123456",
-    ]
-    for rel in (
-        "silver/records.parquet",
-        "silver/quarantine.parquet",
-        "gold/session_signals.parquet",
-    ):
-        with duckdb.connect() as leak_conn:
-            text_dump = json.dumps(
-                leak_conn.execute(
-                    f"SELECT * FROM read_parquet('{(cfg.output_dir / rel).as_posix()}')"
-                ).fetchall()
-            )
-        for canary in canaries:
-            assert canary not in text_dump, f"canary {canary!r} leaked into {rel}"
+    canaries = (*_BASE_CANARIES, secret_canary, bearer_canary, email_canary, kv_canary, blob_canary)
+    _assert_layers_clean(cfg, _LAYERS, canaries)
+    pi_projection = json.loads((cfg.output_dir / "gold/pi_telemetry.json").read_text("utf-8"))
+    assert pi_projection["rows"] and all(c not in json.dumps(pi_projection) for c in canaries)
 
     # Connector excerpt clipping is capped at 256 chars, including for a
     # 300-char unredacted blob delivered through the hkit receipt summary.
@@ -720,29 +716,35 @@ def test_hkit_history_jsonl_conservation_redaction_idempotency(tmp_path: Path) -
     assert stats["silver_rows"] == 5 and stats["quarantine_rows"] == 3
     assert stats["conservation_ok"] is True
 
-    silver_rel = "silver/records.parquet"
     with duckdb.connect() as conn:
-
-        def dump(rel: str) -> str:
-            sql = f"SELECT * FROM read_parquet('{(cfg.output_dir / rel).as_posix()}')"
-            return json.dumps(conn.execute(sql).fetchall())
-
         ids = sorted(
             r[0]
             for r in conn.execute(
-                f"SELECT record_id FROM read_parquet('{cfg.output_dir / silver_rel}')"
-                " WHERE source_type = 'hkit_receipt'"
+                "SELECT record_id FROM read_parquet('"
+                f"{(cfg.output_dir / 'silver/records.parquet').as_posix()}"
+                "') WHERE source_type = 'hkit_receipt'"
             ).fetchall()
         )
-        rels = (silver_rel, "silver/quarantine.parquet", "gold/session_signals.parquet")
-        dumps = [dump(rel) for rel in rels]
     assert ids == ["hkit:history:1:RCP-H1", "hkit:history:2:RCP-H2"]
-    for dump_text in dumps:
-        for canary in (secret, token, email):
-            assert canary not in dump_text, "canary leaked into a medallion layer"
+    _assert_layers_clean(cfg, _LAYERS, (secret, token, email))
 
+    silver_rel = _LAYERS[0]
     s1 = compute_table_checksum(cfg.output_dir / silver_rel)
     g1 = compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet")
     run_medallion(cfg)
     assert compute_table_checksum(cfg.output_dir / silver_rel) == s1
     assert compute_table_checksum(cfg.output_dir / "gold/session_signals.parquet") == g1
+
+
+@pytest.mark.parametrize("name", _GOLD_PROJECTIONS)
+def test_gold_json_projection_contract(tmp_path: Path, name: str, monkeypatch) -> None:
+    monkeypatch.setattr("hkit_data.medallion._GOLD_JSON_LIMIT", 1)
+    cfg = _setup_canary_bronze(tmp_path)
+    run_medallion(cfg)
+    payload = json.loads((cfg.output_dir / "gold" / name).read_text("utf-8"))
+    validate_payload("gold_projections.schema.json", payload)
+    assert len(payload["rows"]) <= 1
+    assert all(c not in json.dumps(payload) for c in _BASE_CANARIES)
+    assert all(not _contains_unredacted_secret(json.dumps(r)) for r in payload["rows"])
+    with pytest.raises(jsonschema.ValidationError):
+        validate_payload("gold_projections.schema.json", {**payload, "extra": True})
