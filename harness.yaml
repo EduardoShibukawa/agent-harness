@@ -32,9 +32,9 @@ quota_threshold_pct: 90
 
 routing_overrides:
   pool_models:
-    orchestrator: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    orchestrator: "cent-ai/hy4-flash-free"
     dreamer: "cent-ai/hy4-flash-free"
-    lucid: "openrouter/google/gemini-1.5-pro"
+    lucid: "cent-ai/hy4-flash-free"
     architect: "cent-ai/hy4-flash-free"
     bulk_coder: "cent-ai/hy4-flash-free"
     frontier_reasoner: "openrouter/anthropic/claude-3.5-sonnet"

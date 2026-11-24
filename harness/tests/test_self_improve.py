@@ -218,3 +218,35 @@ def test_no_suppressions_added_in_edited_modules() -> None:
         text = (ROOT / "harness" / name).read_text()
         assert "# noqa" not in text
         assert "# type: ignore" not in text
+
+
+def test_self_improve_empty_runs_does_not_crash_and_diagnose_skips_zero_tokens(tmp_path: Path) -> None:
+    from harness.diagnose import diagnose_failure_patterns
+    from harness.self_improve import LoopConfig, execute_cycle
+
+    cfg = LoopConfig(
+        runs_dir=tmp_path / "empty_runs",
+        output_dir=tmp_path / "improvements",
+        eval_report_path=tmp_path / "report.json",
+        golden_dir=ROOT / "harness" / "golden",
+    )
+    res = execute_cycle(cfg, 1)
+    assert res.error is None
+    assert res.failure_patterns == []
+
+    report = {
+        "runs": [
+            {
+                "run_id": "incomplete",
+                "tokens_total": 0,
+                "token_efficiency": 0.0,
+                "deny_rate": 0.0,
+                "latency_p95_ms": 0.0,
+                "tool_call_success_rate": 1.0,
+                "cost_cents": 0,
+                "single_slot_valid": True,
+            }
+        ]
+    }
+    patterns = diagnose_failure_patterns(report)
+    assert all(p.pattern_type != "high_tokens" for p in patterns)

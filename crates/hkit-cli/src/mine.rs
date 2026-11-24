@@ -1,6 +1,6 @@
 //! `hkit mine eval-cases`: extrai casos de eval a partir do Gold.
 
-use crate::canonical_repo;
+use crate::{canonical_repo, data_ml_dir};
 use std::path::Path;
 use std::process::Command;
 
@@ -21,7 +21,11 @@ pub(crate) fn run_mine_eval_cases(bot_slug: &str, repo: &Path) -> u8 {
         return 1;
     }
 
-    let python = repo.join("data-ml/verify_eval.py");
+    let Some(py_dir) = data_ml_dir(repo) else {
+        eprintln!("hkit mine: data-ml não encontrado");
+        return 1;
+    };
+    let python = py_dir.join("verify_eval.py");
     if !python.exists() {
         eprintln!("hkit mine: data-ml/verify_eval.py não encontrado");
         return 1;
@@ -31,14 +35,14 @@ pub(crate) fn run_mine_eval_cases(bot_slug: &str, repo: &Path) -> u8 {
         .args([
             "run",
             "python",
-            python.to_str().unwrap_or("data-ml/verify_eval.py"),
+            python.to_str().unwrap_or("verify_eval.py"),
             "mine",
             "--bot",
             bot_slug,
             "--repo",
             repo.to_str().unwrap_or("."),
         ])
-        .current_dir(repo)
+        .current_dir(&py_dir)
         .output();
 
     match output {

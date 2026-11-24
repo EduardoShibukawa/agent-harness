@@ -168,16 +168,24 @@ def load_model_from_yaml(yaml_path: Path) -> str:
         return DEFAULT_MODEL
 
 
-def run_eval_pipeline(runs_dir: Path, golden_dir: Path, threshold: float = 0.80) -> dict[str, Any]:
+def run_eval_pipeline(
+    runs_dir: Path,
+    golden_dir: Path,
+    threshold: float = 0.80,
+    output_path: Path = EVAL_REPORT_PATH,
+) -> dict[str, Any]:
     """Run the eval pipeline and return the report."""
     pipeline = EvalPipeline(runs_dir=runs_dir, golden_dir=golden_dir)
     all_metrics = pipeline.run_all()
     if not all_metrics:
-        return {"summary": {"total_runs": 0}, "runs": [], "ci_gate": {"status": "FAIL", "reasons": ["no runs found"]}}
+        return {
+            "summary": {"total_runs": 0, "success_rate": 0.0},
+            "runs": [],
+            "ci_gate": {"status": "FAIL", "reasons": ["no runs found"]},
+        }
     report = pipeline.generate_report(all_metrics, threshold=threshold)
-    # Write report to standard location
-    EVAL_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with EVAL_REPORT_PATH.open("w", encoding="utf-8") as f:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, sort_keys=True)
     return report
 
@@ -205,10 +213,15 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
     try:
         # Step 1: Ensure eval pipeline has run recently
         print("[self-improve] Step 1: Running eval pipeline...")
-        eval_report = run_eval_pipeline(config.runs_dir, config.golden_dir)
+        eval_report = run_eval_pipeline(
+            config.runs_dir,
+            config.golden_dir,
+            output_path=config.eval_report_path,
+        )
+        summary = eval_report.get("summary", {})
         print(
-            f"[self-improve] Eval complete: {eval_report['summary']['total_runs']} runs, "
-            f"success_rate={eval_report['summary']['success_rate']:.1%}"
+            f"[self-improve] Eval complete: {summary.get('total_runs', 0)} runs, "
+            f"success_rate={summary.get('success_rate', 0.0):.1%}"
         )
 
         # Step 2: Diagnose failure patterns

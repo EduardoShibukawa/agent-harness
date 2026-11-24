@@ -78,10 +78,11 @@ def diagnose_failure_patterns(
             }
         ))
 
-    # 2. High tokens / low token efficiency
+    # 2. High tokens / low token efficiency (skip telemetry-incomplete zero-token runs)
     token_runs = [
         r for r in runs
-        if r.get("token_efficiency", float("inf")) < effective_thresholds.get("token_efficiency", 100.0)
+        if r.get("tokens_total", 0) > 0
+        and r.get("token_efficiency", float("inf")) < effective_thresholds.get("token_efficiency", 100.0)
     ]
     if token_runs:
         avg_eff = sum(r["token_efficiency"] for r in token_runs) / len(token_runs)

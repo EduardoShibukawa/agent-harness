@@ -315,6 +315,8 @@ pub(crate) fn run_orchestrate_bot(bot_path: &Path, repo: &Path) -> u8 {
     for iteration in 1..=max_iters {
         let started = Instant::now();
         let version = iteration;
+        let _ = fs::remove_file(bot_dir.join("outputs").join("output.md"));
+        let _ = fs::remove_file(bot_dir.join("verdict.json"));
         let model = resolve_model(repo, &config.dreamer.pool);
         let dreamer = match run_role(
             repo,

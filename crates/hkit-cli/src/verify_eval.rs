@@ -1,6 +1,6 @@
 //! `hkit verify --eval`: avalia o dreamer contra o answer-key.
 
-use crate::canonical_repo;
+use crate::{canonical_repo, data_ml_dir};
 use std::path::Path;
 use std::process::Command;
 
@@ -17,7 +17,11 @@ pub(crate) fn run_verify_eval(eval_path: &Path, bot_slug: &str, repo: &Path) -> 
         return 1;
     }
 
-    let python = repo.join("data-ml/verify_eval.py");
+    let Some(py_dir) = data_ml_dir(repo) else {
+        eprintln!("hkit verify --eval: data-ml não encontrado");
+        return 1;
+    };
+    let python = py_dir.join("verify_eval.py");
     if !python.exists() {
         eprintln!("hkit verify --eval: data-ml/verify_eval.py não encontrado");
         return 1;
@@ -27,7 +31,7 @@ pub(crate) fn run_verify_eval(eval_path: &Path, bot_slug: &str, repo: &Path) -> 
         .args([
             "run",
             "python",
-            python.to_str().unwrap_or("data-ml/verify_eval.py"),
+            python.to_str().unwrap_or("verify_eval.py"),
             "verify",
             "--bot",
             bot_slug,
@@ -36,7 +40,7 @@ pub(crate) fn run_verify_eval(eval_path: &Path, bot_slug: &str, repo: &Path) -> 
             "--answer-key",
             eval_path.to_str().unwrap_or("answer-key.md"),
         ])
-        .current_dir(repo)
+        .current_dir(&py_dir)
         .output();
 
     match output {
