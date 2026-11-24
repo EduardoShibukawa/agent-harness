@@ -1,7 +1,7 @@
 //! Pure, sans-I/O structural complexity analyzers used by the anti-slop ratchet.
 //! No regex crate, no I/O, no panics: both public functions are total on any UTF-8.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Structural complexity of one source file: longest function and deepest nesting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -274,34 +274,65 @@ fn trimmed_line_is_blank(line: &str) -> bool {
     line.trim().is_empty()
 }
 
-/// Count normalized line windows that appear in at least two distinct files.
+/// Count maximal runs of duplicated normalized lines across distinct files.
 /// Lines are trimmed, internal whitespace collapsed, and empty lines dropped.
 pub fn count_duplicate_blocks(files: &[(String, String)], min_lines: usize) -> u32 {
     let window = min_lines.max(1);
-    // Non-overlapping windows: a duplicated region of L lines counts once
-    // (ceil(L/window)), not L-window+1 as with sliding windows, which inflated
-    // the metric ~4x for long runs (audit: docs/reports/findings-dup-blocks.md).
-    let mut seen: HashMap<String, HashSet<usize>> = HashMap::new();
-    for (file_idx, (_, content)) in files.iter().enumerate() {
-        let normalized: Vec<String> = content
-            .lines()
-            .map(|l| l.split_whitespace().collect::<Vec<&str>>().join(" "))
-            .filter(|s| !s.is_empty())
-            .collect();
-        if normalized.len() < window {
-            continue;
-        }
-        for block in normalized.chunks(window) {
-            if block.len() < window {
+    let normalized: Vec<Vec<String>> = files
+        .iter()
+        .map(|(_, content)| {
+            content
+                .lines()
+                .map(|l| l.split_whitespace().collect::<Vec<&str>>().join(" "))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .collect();
+
+    let mut total = 0u32;
+    for a in 0..normalized.len() {
+        for b in (a + 1)..normalized.len() {
+            let a_lines = &normalized[a];
+            let b_lines = &normalized[b];
+            if a_lines.len() < window || b_lines.len() < window {
                 continue;
             }
-            let key = block.join("\n");
-            seen.entry(key).or_default().insert(file_idx);
+            let mut positions: HashMap<String, Vec<usize>> = HashMap::new();
+            for (idx, line) in b_lines.iter().enumerate() {
+                positions.entry(line.clone()).or_default().push(idx);
+            }
+            for i in 0..a_lines.len() {
+                let Some(js) = positions.get(&a_lines[i]) else {
+                    continue;
+                };
+                for &j in js {
+                    let left_maximal = i == 0 || j == 0 || a_lines[i - 1] != b_lines[j - 1];
+                    if !left_maximal {
+                        continue;
+                    }
+                    let mut l = 0usize;
+                    while l < window
+                        && i + l < a_lines.len()
+                        && j + l < b_lines.len()
+                        && a_lines[i + l] == b_lines[j + l]
+                    {
+                        l += 1;
+                    }
+                    if l < window {
+                        continue;
+                    }
+                    while i + l < a_lines.len()
+                        && j + l < b_lines.len()
+                        && a_lines[i + l] == b_lines[j + l]
+                    {
+                        l += 1;
+                    }
+                    total += 1;
+                }
+            }
         }
     }
-    seen.values()
-        .filter(|files_set| files_set.len() >= 2)
-        .count() as u32
+    total
 }
 
 #[cfg(test)]
@@ -366,7 +397,16 @@ mod tests {
         let block: String = (0..16).map(|i| format!("line{i} text\n")).collect();
         let a = ("a.rs".to_string(), block.clone());
         let b = ("b.rs".to_string(), block);
-        assert_eq!(count_duplicate_blocks(&[a, b], 8), 2);
+        assert_eq!(count_duplicate_blocks(&[a, b], 8), 1);
+    }
+
+    #[test]
+    fn test_duplicate_misaligned_region_counts_one_run() {
+        // Duplicated region is shifted by a leading line in each file.
+        let block: String = (0..16).map(|i| format!("line{i} text\n")).collect();
+        let a = ("a.rs".to_string(), format!("header a\n{block}"));
+        let b = ("b.rs".to_string(), format!("header b\n{block}"));
+        assert_eq!(count_duplicate_blocks(&[a, b], 8), 1);
     }
 
     #[test]
