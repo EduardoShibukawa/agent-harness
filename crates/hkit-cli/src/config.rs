@@ -317,7 +317,7 @@ pub(crate) fn run_install_user(home_override: Option<&Path>) -> u8 {
             return 1;
         }
     }
-    if let Err(e) = crate::opencode_shim::install_opencode_shim(&home) {
+    if let Err(e) = crate::agent_shim::install_agent_shims(&home) {
         eprintln!("FAIL [HG-INSTALL-USER] {e}");
         return 1;
     }
