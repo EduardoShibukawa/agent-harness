@@ -158,6 +158,24 @@ fn check_slop_ratchet(
     )
 }
 
+/// Slop ratchet scope: product and harness sources only (crates, data-ml/src,
+/// adapters, src, harness). Tests and Bronze-adjacent trees are out of scope.
+pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(repo) else {
+        return false;
+    };
+    let mut comps = rel.components();
+    let Some(first) = comps.next().and_then(|c| c.as_os_str().to_str()) else {
+        return false;
+    };
+    match first {
+        "crates" | "adapters" | "src" => true,
+        "data-ml" => comps.next().and_then(|c| c.as_os_str().to_str()) == Some("src"),
+        "harness" => comps.next().and_then(|c| c.as_os_str().to_str()) == Some("scripts"),
+        _ => false,
+    }
+}
+
 /// Collect slop metrics, counting suppression markers defined by active packs.
 pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMetrics {
     let claude_md_lines = fs::read_to_string(repo.join("CLAUDE.md"))
@@ -177,6 +195,9 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     let mut max_nesting_depth = 0u32;
     let mut sources: Vec<(String, String)> = Vec::new();
     for path in collect_repo_source_files(repo) {
+        if !is_slop_scan_path(repo, &path) {
+            continue;
+        }
         let Ok(src) = fs::read_to_string(&path) else {
             continue;
         };
@@ -550,6 +571,38 @@ mod tests {
             update_ratchet: false,
             layer: LayerArg::All,
             layers: LayerInputs::default(),
+        }
+    }
+
+    #[test]
+    fn test_slop_scan_scope_excludes_tests_and_bronze_adjacent_trees() {
+        let repo = Path::new("/repo");
+        let inside = [
+            "crates/hkit-cli/src/main.rs",
+            "data-ml/src/hkit_data/medallion.py",
+            "adapters/pi_extension.ts",
+            "src/copilot/app.py",
+            "harness/scripts/orchestrate.py",
+        ];
+        let outside = [
+            "tests/unit/test_routing.py",
+            "tests/integration/test_focused_workspace.py",
+            "data-ml/tests/test_medallion.py",
+            "harness/tests/test_orchestrate.py",
+            "docs/reports/findings.md",
+            "harness/eval.py",
+        ];
+        for p in inside {
+            assert!(
+                is_slop_scan_path(repo, &repo.join(p)),
+                "expected in-scope: {p}"
+            );
+        }
+        for p in outside {
+            assert!(
+                !is_slop_scan_path(repo, &repo.join(p)),
+                "expected out-of-scope: {p}"
+            );
         }
     }
 

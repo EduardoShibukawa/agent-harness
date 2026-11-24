@@ -709,8 +709,9 @@ mod tests {
             dir.join("packs/typescript.json"),
             serde_json::to_string_pretty(&valid_ts_pack()).unwrap_or_default(),
         );
+        let _ = fs::create_dir_all(dir.join("src"));
         let _ = fs::write(
-            dir.join("sample.ts"),
+            dir.join("src/sample.ts"),
             "const a = 1;\n// @ts-ignore\nexport const b = 2;\n",
         );
 
