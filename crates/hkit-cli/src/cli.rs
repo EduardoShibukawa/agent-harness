@@ -206,6 +206,22 @@ pub(crate) enum RunAction {
         #[arg(long)]
         model: Option<String>,
     },
+    WorkerEnv {
+        #[arg(long)]
+        spec: Option<String>,
+        #[arg(long, value_enum)]
+        agent: RunAgent,
+        #[arg(long, default_value = ".")]
+        worktree: String,
+        #[arg(long, default_value = "unknown")]
+        model: String,
+        #[arg(long, default_value_t = 0)]
+        budget_cents: i64,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value = "")]
+        dispatch_id: String,
+    },
 }
 
 #[derive(Subcommand)]

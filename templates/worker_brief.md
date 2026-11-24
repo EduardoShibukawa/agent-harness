@@ -1,5 +1,13 @@
 # Worker Brief Template (`hkit`)
 
+## 0. Trace Seed (dogfood gap #2 — faça isto primeiro)
+```bash
+export TRACEPARENT="00-<trace-id-32hex>-<span-id-16hex>-01"
+export TRACESTATE="orca.worktree=<worktree>,orca.run_id=<run_id>,parent=<task>"
+~/.local/bin/hkit run worker-env --spec "<spec>" --agent opencode --worktree <worktree> --model <model>
+```
+Cole os blocos `export` impressos pelo comando acima no spec do worker.
+
 ## 1. Verifiable Objective (What, Not How)
 - **Task ID:** `<T-id>`
 - **Deliverable & Acceptance Criteria:** `<exact schema/behavior/command checks>`

@@ -4,7 +4,7 @@
 use crate::util::{format_utc_iso, now_epoch_secs};
 use clap::ValueEnum;
 use hkit_core::metrics::{resource_profile, RunMetrics};
-use hkit_core::otel::{attr, attr_i64, read_otlp_jsonl, RootSpanAttrs, TRACEPARENT, TRACESTATE};
+use hkit_core::otel::{attr, attr_i64, read_otlp_jsonl, RootSpanAttrs};
 use hkit_core::{compute_canonical_receipt_hash, correlate_spans, EvidenceReceipt};
 use serde_json::{json, Value};
 use std::env;
@@ -50,7 +50,8 @@ fn gen_ai_system(agent: &str) -> &'static str {
 /// start the root span and print the propagation environment
 /// (`TRACEPARENT`/`TRACESTATE`). When `output` is omitted the run directory
 /// defaults to `.storage/harness/runs/<generated run_id>`.
-pub(crate) fn run_start(
+#[allow(clippy::too_many_arguments)]
+fn run_start_impl(
     spec: Option<&str>,
     agent: RunAgent,
     worktree: &str,
@@ -58,6 +59,7 @@ pub(crate) fn run_start(
     budget_cents: i64,
     output: Option<&Path>,
     dispatch_id: &str,
+    print_run_id: bool,
 ) -> u8 {
     // WS5: gate the single local GPU slot BEFORE starting any trace or writing
     // any artifact, so a violation fails closed with zero cost/side effects.
@@ -182,14 +184,62 @@ pub(crate) fn run_start(
             return 1;
         }
     }
-    println!("export {}={}", TRACEPARENT, trace.traceparent());
-    println!("export {}={}", TRACESTATE, trace.tracestate());
-    println!(
-        "run_id={run_id} trace_id={} output={}",
-        trace.trace_id(),
-        output.display()
-    );
+    let traceparent = trace.traceparent().to_string();
+    let tracestate = trace.tracestate().to_string();
+    let trace_id = trace.trace_id().to_string();
+    println!("export TRACEPARENT={}", traceparent);
+    println!("export TRACESTATE={}", tracestate);
+    if print_run_id {
+        println!(
+            "run_id={run_id} trace_id={trace_id} output={}",
+            output.display()
+        );
+    }
     0
+}
+
+/// `hkit run start` - create a correlated OTel trace per agent run.
+pub(crate) fn run_start(
+    spec: Option<&str>,
+    agent: RunAgent,
+    worktree: &str,
+    model: &str,
+    budget_cents: i64,
+    output: Option<&Path>,
+    dispatch_id: &str,
+) -> u8 {
+    run_start_impl(
+        spec,
+        agent,
+        worktree,
+        model,
+        budget_cents,
+        output,
+        dispatch_id,
+        true,
+    )
+}
+
+/// `hkit run worker-env` - print W3C trace propagation exports for worker specs.
+pub(crate) fn run_worker_env(
+    spec: Option<&str>,
+    agent: RunAgent,
+    worktree: &str,
+    model: &str,
+    budget_cents: i64,
+    output: Option<&Path>,
+    dispatch_id: &str,
+) -> u8 {
+    run_start_impl(
+        spec,
+        agent,
+        worktree,
+        model,
+        budget_cents,
+        output,
+        dispatch_id,
+        false,
+    )
 }
 
 /// Generated run id when `--output` is omitted: monotonic per process.

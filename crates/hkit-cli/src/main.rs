@@ -215,6 +215,23 @@ fn main() -> ExitCode {
                 worktree.as_deref(),
                 model.as_deref(),
             ),
+            RunAction::WorkerEnv {
+                spec,
+                agent,
+                worktree,
+                model,
+                budget_cents,
+                output,
+                dispatch_id,
+            } => run::run_worker_env(
+                spec.as_deref(),
+                agent,
+                &worktree,
+                &model,
+                budget_cents,
+                output.as_deref(),
+                &dispatch_id,
+            ),
         },
     };
     ExitCode::from(code)
