@@ -9,8 +9,9 @@ use crate::{
 };
 use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
-    evaluate_slop_ratchet_with_budget, format_verify_output, validate_language_pack, Decision,
-    EvidenceReceipt, HookState, LanguagePack, SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
+    evaluate_slop_ratchet_with_budget, format_verify_output, is_stale_tree, validate_language_pack,
+    Decision, EvidenceReceipt, HookState, LanguagePack, SlopBudget, SlopMetrics,
+    SLOP_METRICS_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -127,6 +128,12 @@ fn check_slop_ratchet(
         .flatten()
         .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok());
     let decision = evaluate_slop_ratchet_with_budget(&metrics, baseline.as_ref(), budget);
+    // Stale-tree detection: the baseline's scanned sources changed. Regression
+    // dominates staleness — a deny is still a deny; a clean stale tree is
+    // re-ratified automatically so the baseline never silently ages out.
+    let stale_tree = baseline
+        .as_ref()
+        .is_some_and(|b| is_stale_tree(&b.tree_hash, &metrics.tree_hash));
     let allowed = !enforce || decision.decision == Decision::Allow;
     // Migrate a legacy (pre-v2) baseline once the current metrics pass, so the
     // new structural metrics become the ratified floor going forward. Never
@@ -137,25 +144,31 @@ fn check_slop_ratchet(
             .is_some_and(|b| b.metrics_version < SLOP_METRICS_VERSION);
     let should_write = baseline.is_none()
         || legacy_migration
+        || stale_tree
         || (update_baseline && (!enforce || decision.decision == Decision::Allow));
+    let mut log = String::new();
     if should_write {
         let _ = fs::create_dir_all(repo.join(".storage"));
         if let Ok(json) = serde_json::to_string_pretty(&metrics) {
             let _ = fs::write(&baseline_path, json);
         }
     }
-    if allowed {
-        return (true, String::new());
+    if stale_tree && decision.decision == Decision::Allow {
+        log.push_str(&format!(
+            "\n[HG-RATCHET-REBASE] scanned sources changed (tree {}…); baseline re-ratified (no metric regressed).",
+            &metrics.tree_hash[..16.min(metrics.tree_hash.len())]
+        ));
     }
-    (
-        false,
-        format!(
-            "\n[{}] {} (hint: {})\n",
-            decision.rule_id,
-            decision.reason,
-            decision.remediation.unwrap_or_default()
-        ),
-    )
+    if allowed {
+        return (true, log);
+    }
+    log.push_str(&format!(
+        "\n[{}] {} (hint: {})\n",
+        decision.rule_id,
+        decision.reason,
+        decision.remediation.unwrap_or_default()
+    ));
+    (false, log)
 }
 
 /// Slop ratchet scope: product and harness sources only (crates, data-ml/src,
@@ -225,6 +238,17 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         sources.push((path.to_string_lossy().into_owned(), src));
     }
     let duplicate_blocks = count_duplicate_blocks(&sources, DUPLICATE_BLOCK_MIN_LINES);
+    // Tree hash over exactly the scanned sources (path + content), so a baseline
+    // is stale iff the scanned tree changed — independent of git HEAD state.
+    let mut hasher = blake3::Hasher::new();
+    sources.sort();
+    for (path, src) in &sources {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(src.as_bytes());
+        hasher.update(b"\0");
+    }
+    let tree_hash = hasher.finalize().to_hex().to_string();
     SlopMetrics {
         claude_md_lines,
         suppression_count,
@@ -234,7 +258,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         max_nesting_depth,
         duplicate_blocks,
         metrics_version: SLOP_METRICS_VERSION,
-        tree_hash: String::new(),
+        tree_hash,
     }
 }
 
@@ -650,6 +674,57 @@ mod tests {
         .unwrap_or_default();
         assert_eq!(receipt["verdict"], "FAIL");
         assert_eq!(receipt["ratchet_status"], "FAIL");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression() {
+        let dir = temp_dir("ratchet-rebase");
+        let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
+        let _ = fs::create_dir_all(dir.join("packs"));
+        let _ = fs::write(dir.join("packs/rust.json"), pack);
+        let _ = fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='0.1.0'\n",
+        );
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("src/main.rs"), "fn main() {\n    let x = 1;\n}\n");
+        assert_eq!(run_verify_with(ratchet_options(), &dir), 0);
+        let original: SlopMetrics = serde_json::from_str(
+            &fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert!(!original.tree_hash.is_empty());
+
+        // Stale tree, no metric regression (new file shorter than the max file):
+        // the baseline must re-ratify automatically instead of silently aging.
+        let _ = fs::write(
+            dir.join("src/lib.rs"),
+            "fn helper() {\n    let y = 2;\n}\n",
+        );
+        assert_eq!(
+            run_verify_with(ratchet_options(), &dir),
+            0,
+            "stale tree without regression must rebase (exit 0)"
+        );
+        let rebased: SlopMetrics = serde_json::from_str(
+            &fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_ne!(rebased.tree_hash, original.tree_hash);
+
+        // Regression dominates staleness: exceed the baseline file-lines budget.
+        let mut giant = String::from("fn giant() {\n");
+        for _ in 0..(rebased.max_file_lines + 60) {
+            giant.push_str("    let value = 1;\n");
+        }
+        giant.push_str("}\n");
+        let _ = fs::write(dir.join("src/main.rs"), giant);
+        assert_eq!(
+            run_verify_with(ratchet_options(), &dir),
+            1,
+            "stale tree WITH regression must still deny (fail-closed)"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
