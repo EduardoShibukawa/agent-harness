@@ -3,8 +3,8 @@
 
 use crate::hooks::tokenize_shell;
 use crate::{
-    Decision, EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics,
-    SymbolSignature, MAX_FAIL_OUTPUT_BYTES, SLOP_METRICS_VERSION,
+    EtlLayerMetrics, HookDecision, LanguagePack, SlopBudget, SlopMetrics, SymbolSignature,
+    MAX_FAIL_OUTPUT_BYTES, SLOP_METRICS_VERSION,
 };
 use serde_json::{Map, Value};
 
@@ -227,15 +227,11 @@ pub fn evaluate_slop_ratchet_with_budget(
     HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
 }
 
-/// Pure baseline decision: deny on regression, allow otherwise (including a stale
-/// tree that can be re-ratified by the caller). `tree_hash` is accepted for
-/// API symmetry with the CLI-side ratchet; regression dominates staleness.
-pub fn baseline_decision(
-    metrics: &SlopMetrics,
-    baseline: Option<&SlopMetrics>,
-    _tree_hash: &str,
-) -> Decision {
-    evaluate_slop_ratchet(metrics, baseline).decision
+/// Pure staleness check for a slop baseline's scanned-source tree hash.
+/// An empty baseline hash is treated as "not stale" for backwards compatibility
+/// with baselines written before `tree_hash` existed.
+pub fn is_stale_tree(baseline_tree_hash: &str, current_tree_hash: &str) -> bool {
+    !baseline_tree_hash.is_empty() && baseline_tree_hash != current_tree_hash
 }
 
 /// Deterministic ETL layer verifier: exact conservation, zero secret leaks, and quarantine bps cap.
@@ -598,6 +594,16 @@ mod tests {
             evaluate_slop_ratchet(&equal, Some(&base)).decision,
             Decision::Allow
         );
+    }
+
+    #[test]
+    fn test_is_stale_tree_backwards_compat_and_diff() {
+        // Empty baseline hash (pre-tree_hash baselines) is never stale.
+        assert!(!is_stale_tree("", "blake3:current"));
+        // Equal hashes are not stale.
+        assert!(!is_stale_tree("blake3:same", "blake3:same"));
+        // Differing hashes are stale.
+        assert!(is_stale_tree("blake3:old", "blake3:new"));
     }
 
     const VALID_VERDICT: &str = r#"{
