@@ -556,6 +556,39 @@ async function handleV2Event(
   }
 }
 
+async function consumeV2Events(
+  subscribe: NonNullable<OpenCode2Context["event"]>["subscribe"],
+  controller: AbortController,
+  handlers: ReturnType<typeof createPluginRuntime>["handlers"],
+  tracer: OpencodeTracer | null,
+  hasToolHook: boolean,
+): Promise<void> {
+  if (typeof subscribe !== "function") return;
+  const stepModels = new Map<string, string>();
+  try {
+    for await (const raw of subscribe({ signal: controller.signal })) {
+      if (controller.signal.aborted) break;
+      try {
+        await handleV2Event(raw, handlers, tracer, stepModels, hasToolHook);
+      } catch {
+        // Never break the OpenCode event loop.
+      }
+    }
+  } catch {
+    // Event stream termination on abort/disconnect is expected.
+  }
+}
+
+async function disposeRegistrations(registrations: OpenCode2Registration[]): Promise<void> {
+  for (const reg of registrations) {
+    try {
+      await reg?.dispose?.();
+    } catch {
+      // Best-effort disposer cleanup.
+    }
+  }
+}
+
 /**
  * OpenCode v2 plugin entrypoint: registers `ctx.tool.hook` guards/tracing and
  * consumes `ctx.event.subscribe` for LLM token usage and session completion.
@@ -572,29 +605,10 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
   const registrations = await registerV2ToolHooks(ctx, handlers);
   const hasToolHook = typeof ctx.tool?.hook === "function";
   const controller = new AbortController();
-  const stepModels = new Map<string, string>();
-  const consuming =
-    typeof ctx.event?.subscribe === "function"
-      ? (async () => {
-          for await (const raw of ctx.event.subscribe({ signal: controller.signal })) {
-            if (controller.signal.aborted) break;
-            try {
-              await handleV2Event(raw, handlers, tracer, stepModels, hasToolHook);
-            } catch {
-              // Never break the OpenCode event loop.
-            }
-          }
-        })().catch(() => undefined)
-      : Promise.resolve();
+  const consuming = consumeV2Events(ctx.event?.subscribe, controller, handlers, tracer, hasToolHook);
   return async () => {
     controller.abort();
-    for (const reg of registrations) {
-      try {
-        await reg?.dispose?.();
-      } catch {
-        // Best-effort disposer cleanup.
-      }
-    }
+    await disposeRegistrations(registrations);
     await consuming;
     await handlers["session.idle"]();
   };
