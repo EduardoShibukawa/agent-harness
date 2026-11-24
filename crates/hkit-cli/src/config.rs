@@ -164,6 +164,13 @@ pub(crate) fn run_detach(repo_path: &Path) -> u8 {
 /// Diagnose repo portability readiness: validate `harness.yaml`, `packs/*.json`, adapters,
 /// `.storage/`, and Orca quota visibility without mutating repo files.
 pub(crate) fn run_doctor(repo: &Path) -> u8 {
+    run_doctor_with(repo, None)
+}
+
+/// Doctor variant that checks user-level adapters under `home_override` as well as repo-local
+/// paths. `None` home (no override and unset `HOME`) degrades user checks to `false` rather than
+/// failing the whole command.
+pub(crate) fn run_doctor_with(repo: &Path, home_override: Option<&Path>) -> u8 {
     let repo_abs = canonical_repo(repo);
     if !repo_abs.exists() {
         eprintln!("FAIL target repo does not exist: {}", repo_abs.display());
@@ -194,13 +201,8 @@ pub(crate) fn run_doctor(repo: &Path) -> u8 {
         ),
         Err(invalid) => (false, invalid),
     };
-    let adapters = serde_json::json!({
-        "claude": repo_abs.join(".claude/settings.local.json").exists(),
-        "opencode": repo_abs.join(".opencode/plugins/hkit.ts").exists(),
-        "pi": repo_abs.join(".pi/extensions/hkit.ts").exists(),
-        "agents_hooks": repo_abs.join(".agents/hooks.json").exists(),
-        "storage": repo_abs.join(".storage").exists(),
-    });
+    let home = resolve_home(home_override);
+    let adapters = doctor_adapters(&repo_abs, home.as_deref());
     let (orca_ok, orca_out) = run_cmd_in(&repo_abs, "orca", &["account", "list", "--json"]);
     let quota_probe = if orca_ok {
         match parse_orca_account_list_json(&orca_out, crate::now_epoch_secs(), "orca") {
@@ -228,6 +230,28 @@ pub(crate) fn run_doctor(repo: &Path) -> u8 {
     } else {
         1
     }
+}
+
+/// Build the `adapters` doctor report: repo-local paths plus user-level installs under `home`.
+/// A `None` home makes every user-level check `false` by design (never fails `doctor`).
+fn doctor_adapters(repo: &Path, home: Option<&Path>) -> Value {
+    let user_file = |rel: &str| -> bool { home.is_some_and(|h| h.join(rel).is_file()) };
+    let user_hooks = home.is_some_and(|h| {
+        read_json_object(&h.join(".gemini/config/hooks.json"))
+            .is_ok_and(|hooks| hooks.contains_key("hkit"))
+    });
+    let opencode_shim = home.is_some_and(|h| h.join(".opencode/bin/opencode.real").exists());
+    serde_json::json!({
+        "claude": repo.join(".claude/settings.local.json").exists(),
+        "opencode": repo.join(".opencode/plugins/hkit.ts").exists()
+            || user_file(".config/opencode/plugins/hkit.ts"),
+        "pi": repo.join(".pi/extensions/hkit.ts").exists()
+            || user_file(".pi/agent/extensions/hkit.ts"),
+        "agents_hooks": repo.join(".agents/hooks.json").exists(),
+        "storage": repo.join(".storage").exists(),
+        "user_hooks": user_hooks,
+        "opencode_shim": opencode_shim,
+    })
 }
 
 /// Merge every top-level key from `source` into the JSON object at `path`, preserving others.
@@ -609,5 +633,50 @@ mod tests {
         assert_eq!(run_init(&dir, false), 1, "second run must fail closed");
         assert_eq!(run_init(&dir, true), 0, "--force must overwrite");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_doctor_adapters_reports_false_without_local_or_user_adapters() {
+        let repo = temp_dir("doctor-missing-repo");
+        let home = temp_dir("doctor-missing-home");
+        let adapters = doctor_adapters(&repo, Some(&home));
+        for key in ["opencode", "pi", "user_hooks", "opencode_shim"] {
+            assert_eq!(
+                adapters[key],
+                serde_json::json!(false),
+                "{key} must be false"
+            );
+        }
+        assert_eq!(
+            run_doctor_with(&repo, Some(&home)),
+            0,
+            "missing adapters must not fail doctor"
+        );
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn test_doctor_adapters_detects_user_level_installs_and_succeeds() {
+        let repo = temp_dir("doctor-user-repo");
+        let home = temp_dir("doctor-user-home");
+        let _ = fs::create_dir_all(home.join(".opencode/bin"));
+        let _ = fs::write(
+            home.join(".opencode/bin/opencode"),
+            "#!/bin/sh\necho FAKE \"$@\"\n",
+        );
+        assert_eq!(run_install_user(Some(&home)), 0);
+        assert!(
+            home.join(".opencode/bin/opencode.real").exists(),
+            "install must rename the real opencode binary"
+        );
+
+        let adapters = doctor_adapters(&repo, Some(&home));
+        for key in ["opencode", "pi", "user_hooks", "opencode_shim"] {
+            assert_eq!(adapters[key], serde_json::json!(true), "{key} must be true");
+        }
+        assert_eq!(run_doctor_with(&repo, Some(&home)), 0);
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&home);
     }
 }
