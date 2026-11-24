@@ -59,19 +59,19 @@ pub(crate) fn run_verify_eval(eval_path: &Path, bot_slug: &str, repo: &Path) -> 
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::fs;
 
     #[test]
-    fn test_verify_eval_rejects_missing_repo() {
+    fn test_verify_eval_rejects_missing_repo() -> Result<(), String> {
         let tmp = std::env::temp_dir().join(format!("hkit-verifyeval-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        fs::create_dir_all(&tmp).map_err(|e| format!("{e:?}"))?;
         let ak = tmp.join("answer-key.md");
         let _ = fs::write(&ak, "# ak\n");
         assert_eq!(run_verify_eval(&ak, "x", &tmp), 1);
         let _ = fs::remove_dir_all(&tmp);
+        Ok(())
     }
 }

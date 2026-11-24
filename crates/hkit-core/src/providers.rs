@@ -258,18 +258,18 @@ pub fn parse_deepseek_quota_json(raw: &str) -> Result<QuotaCheck, String> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]
-    fn test_parse_centai_models_json_free_and_qwen_only() {
+    fn test_parse_centai_models_json_free_and_qwen_only() -> Result<(), String> {
         let raw = r#"{"object":"list","data":[
             {"id":"qwen3:8b-flash-free","object":"model","owned_by":"cent"},
             {"id":"qwen3:14b-free","object":"model","owned_by":"cent"},
             {"id":"deepseek-v4-pro","object":"model","owned_by":"cent"},
             {"id":"hy4-flash-free","object":"model","owned_by":"cent"}
         ]}"#;
-        let models = parse_centai_models_json(raw).expect("parse centai models");
+        let models =
+            parse_centai_models_json(raw).map_err(|e| format!("parse centai models: {e:?}"))?;
         let slugs: Vec<&str> = models.iter().map(|m| m.slug.as_str()).collect();
         assert_eq!(
             slugs,
@@ -289,15 +289,17 @@ mod tests {
         }
         let arr_form =
             parse_centai_models_json(r#"[{"id":"qwen3:8b-flash-free"},{"id":"gpt-6-luna-free"}]"#)
-                .expect("array envelope");
+                .map_err(|e| format!("array envelope: {e:?}"))?;
         assert_eq!(arr_form.len(), 2);
         assert!(parse_centai_models_json("not json").is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_parse_deepseek_models_json_reasoner_tier_and_cost() {
+    fn test_parse_deepseek_models_json_reasoner_tier_and_cost() -> Result<(), String> {
         let raw = r#"[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"},{"id":"gpt-5"}]"#;
-        let models = parse_deepseek_models_json(raw).expect("parse deepseek models");
+        let models =
+            parse_deepseek_models_json(raw).map_err(|e| format!("parse deepseek models: {e:?}"))?;
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].slug, "deepseek/deepseek-chat");
         assert!(
@@ -314,15 +316,19 @@ mod tests {
         let envelope = parse_deepseek_models_json(
             r#"{"data":[{"id":"deepseek-r1"},{"id":"deepseek-coder"}]}"#,
         )
-        .expect("envelope");
+        .map_err(|e| format!("envelope: {e:?}"))?;
         assert_eq!(envelope.len(), 2);
         assert!(envelope[0].capability_tier >= 3);
-        assert!(parse_deepseek_models_json("[]").unwrap().is_empty());
+        assert!(parse_deepseek_models_json("[]")
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_centai_quota_check_availability_and_snapshot() {
-        let ok = parse_centai_quota_json(r#"{"free_remaining": 42}"#).expect("quota");
+    fn test_centai_quota_check_availability_and_snapshot() -> Result<(), String> {
+        let ok = parse_centai_quota_json(r#"{"free_remaining": 42}"#)
+            .map_err(|e| format!("quota: {e:?}"))?;
         assert!(ok.available);
         assert_eq!(ok.remaining_requests, Some(42));
         assert_eq!(ok.provider, "cent-ai");
@@ -330,36 +336,41 @@ mod tests {
         assert_eq!(snap.providers.len(), 1);
         assert_eq!(snap.providers[0].provider, "cent-ai");
         assert_eq!(snap.providers[0].status, "ok");
-        let empty = parse_centai_quota_json(r#"{"free_remaining": 0}"#).expect("quota");
+        let empty = parse_centai_quota_json(r#"{"free_remaining": 0}"#)
+            .map_err(|e| format!("quota: {e:?}"))?;
         assert!(!empty.available);
         let snap_empty = empty.to_snapshot(1_000);
         assert_eq!(snap_empty.providers[0].status, "exhausted");
         assert_eq!(snap_empty.providers[0].used_pct, 100);
         // Unknown shape fails safe as exhausted, not an error.
-        let unknown = parse_centai_quota_json(r#"{"weird": true}"#).expect("quota");
+        let unknown =
+            parse_centai_quota_json(r#"{"weird": true}"#).map_err(|e| format!("quota: {e:?}"))?;
         assert!(!unknown.available);
         let envelope = parse_centai_quota_json(r#"{"data":{"free_remaining":5,"reset_at":99}}"#)
-            .expect("quota");
+            .map_err(|e| format!("quota: {e:?}"))?;
         assert!(envelope.available);
         assert_eq!(envelope.reset_at_epoch_secs, Some(99));
+        Ok(())
     }
 
     #[test]
-    fn test_deepseek_quota_check_balance_and_flag() {
-        let paid =
-            parse_deepseek_quota_json(r#"{"is_available":true,"balance":"12.50"}"#).expect("quota");
+    fn test_deepseek_quota_check_balance_and_flag() -> Result<(), String> {
+        let paid = parse_deepseek_quota_json(r#"{"is_available":true,"balance":"12.50"}"#)
+            .map_err(|e| format!("quota: {e:?}"))?;
         assert!(paid.available);
         assert_eq!(paid.provider, "deepseek");
-        let broke =
-            parse_deepseek_quota_json(r#"{"is_available":true,"balance":"0.00"}"#).expect("quota");
+        let broke = parse_deepseek_quota_json(r#"{"is_available":true,"balance":"0.00"}"#)
+            .map_err(|e| format!("quota: {e:?}"))?;
         assert!(!broke.available);
-        let tokens = parse_deepseek_quota_json(r#"{"remaining_tokens": 100}"#).expect("quota");
+        let tokens = parse_deepseek_quota_json(r#"{"remaining_tokens": 100}"#)
+            .map_err(|e| format!("quota: {e:?}"))?;
         assert!(tokens.available);
         let balance_infos = parse_deepseek_quota_json(
             r#"{"balance_infos":[{"currency":"CNY","total_balance":3.5}]}"#,
         )
-        .expect("quota");
+        .map_err(|e| format!("quota: {e:?}"))?;
         assert!(balance_infos.available);
         assert!(parse_deepseek_quota_json("nope").is_err());
+        Ok(())
     }
 }

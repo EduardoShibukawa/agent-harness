@@ -261,7 +261,6 @@ fn average(values: impl Iterator<Item = f64>) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use serde_json::json;
 
@@ -293,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn metrics_count_tools_tokens_and_latencies() {
+    fn metrics_count_tools_tokens_and_latencies() -> Result<(), String> {
         let spans = vec![
             llm_span(1_000_000_000, 2_000_000_000, 100, 40),
             llm_span(3_000_000_000, 3_500_000_000, 50, 20),
@@ -323,10 +322,11 @@ mod tests {
             "60/(2+1)"
         );
         assert!((metrics.deny_rate() - 0.0).abs() < 1e-9);
+        Ok(())
     }
 
     #[test]
-    fn metrics_count_hook_events_and_status() {
+    fn metrics_count_hook_events_and_status() -> Result<(), String> {
         let deny = json!([{"name": "hook.pre", "attributes": [
             {"key": "hkit.decision", "value": {"stringValue": "deny"}}]}]);
         let allow = json!([
@@ -343,24 +343,27 @@ mod tests {
         assert_eq!(metrics.hook_allows, 1);
         assert!((metrics.deny_rate() - 0.5).abs() < 1e-9);
         assert!((metrics.success_rate - (2.0 / 3.0)).abs() < 1e-9);
+        Ok(())
     }
 
     #[test]
-    fn resource_profile_aggregates_ptop_samples() {
+    fn resource_profile_aggregates_ptop_samples() -> Result<(), String> {
         let spans = vec![profile_span(40.0, 20.0, 0.0), profile_span(50.0, 24.0, 4.0)];
-        let profile = resource_profile(&spans).expect("profile");
+        let profile = resource_profile(&spans).ok_or_else(|| "profile missing".to_string())?;
         assert_eq!(profile.samples, 2);
         assert!((profile.cpu_utilization_percent - 45.0).abs() < 0.001);
         assert!((profile.memory_rss_gb - 24.0).abs() < 0.001);
         assert!((profile.gpu_vram_gb - 4.0).abs() < 0.001);
         assert!(profile.single_slot_valid());
-        let over = resource_profile(&[profile_span(40.0, 30.0, 0.0)]).expect("profile");
+        let over = resource_profile(&[profile_span(40.0, 30.0, 0.0)])
+            .ok_or_else(|| "over profile missing".to_string())?;
         assert!(!over.single_slot_valid(), "RSS above the single-slot cap");
         assert!(resource_profile(&[]).is_none());
+        Ok(())
     }
 
     #[test]
-    fn metrics_json_matches_spec_field_names() {
+    fn metrics_json_matches_spec_field_names() -> Result<(), String> {
         let metrics = RunMetrics::from_spans(&[llm_span(1, 2, 10, 5)], 25);
         let json = metrics.to_json();
         assert_eq!(json["tokens_input"], 10);
@@ -370,5 +373,6 @@ mod tests {
         assert_eq!(json["deny_rate"], 0.0);
         // No tool calls: tokens_output / (0 + 1) = 5.0.
         assert_eq!(json["token_efficiency"], 5.0);
+        Ok(())
     }
 }

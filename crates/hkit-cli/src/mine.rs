@@ -62,17 +62,17 @@ pub(crate) fn run_mine_eval_cases(bot_slug: &str, repo: &Path) -> u8 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::fs;
 
     #[test]
-    fn test_mine_rejects_missing_repo() {
+    fn test_mine_rejects_missing_repo() -> Result<(), String> {
         let tmp = std::env::temp_dir().join(format!("hkit-mine-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        fs::create_dir_all(&tmp).map_err(|e| format!("{e:?}"))?;
         assert_eq!(run_mine_eval_cases("x", &tmp), 1);
         let _ = fs::remove_dir_all(&tmp);
+        Ok(())
     }
 }

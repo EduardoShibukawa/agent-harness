@@ -257,7 +257,6 @@ pub fn evaluate_curation_hotspot(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::{Decision, QuotaCheck};
 
@@ -278,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn test_select_model_route_filters_failed_and_404_slugs() {
+    fn test_select_model_route_filters_failed_and_404_slugs() -> Result<(), String> {
         let models = vec![
             dm("cent-ai", "cent-ai/deepseek-v4.1-flash-free", 3, 0),
             dm("cent-ai", "cent-ai/hy4-flash-free", 2, 0),
@@ -311,10 +310,11 @@ mod tests {
                 pool: ModelPool::FastScout
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn test_arch_reviewer_cross_provider_fallback() {
+    fn test_arch_reviewer_cross_provider_fallback() -> Result<(), String> {
         let models = vec![
             dm("anthropic", "anthropic/opus-a", 5, 3),
             dm("anthropic", "anthropic/sonnet-b", 4, 2),
@@ -326,10 +326,11 @@ mod tests {
             assert_eq!(sel.primary, "anthropic/opus-a");
             assert_eq!(sel.fallback.as_deref(), Some("openai/codex-tier"));
         }
+        Ok(())
     }
 
     #[test]
-    fn test_vision_judge_never_selects_non_vision_model() {
+    fn test_vision_judge_never_selects_non_vision_model() -> Result<(), String> {
         let mut blind = dm("cent-ai", "cent-ai/hy4-flash-free", 3, 0);
         blind.hit_rate_bps = Some(9000);
         assert_eq!(
@@ -345,10 +346,11 @@ mod tests {
             ok.map(|s| s.primary),
             Ok("nvidia/stepfun-ai/step-5-preview".into())
         );
+        Ok(())
     }
 
     #[test]
-    fn test_unverified_payg_never_outranks_subscription_models() {
+    fn test_unverified_payg_never_outranks_subscription_models() -> Result<(), String> {
         let mut payg = dm("openrouter", "openrouter/openai/gpt-5.4", 5, 3);
         payg.supports_vision = true;
         let mut neon = dm("antigravity", "antigravity/gemini-4-neon", 4, 0);
@@ -361,10 +363,11 @@ mod tests {
             let sel = select_model_route(pool, &models, &[]);
             assert_eq!(sel.map(|s| s.primary), Ok("antigravity/claude-opus".into()));
         }
+        Ok(())
     }
 
     #[test]
-    fn test_bulk_coder_prioritizes_hy4_flash_free_and_hit_rate_bps() {
+    fn test_bulk_coder_prioritizes_hy4_flash_free_and_hit_rate_bps() -> Result<(), String> {
         let models = vec![
             dm("ollama", "ollama/deepseek-coder-v2:16b", 3, 0),
             dm("opencode", "opencode/hy4-flash-free", 3, 0),
@@ -387,10 +390,11 @@ mod tests {
             sel2.map(|s| s.primary),
             Ok("opencode/hy4-flash-free".into())
         );
+        Ok(())
     }
 
     #[test]
-    fn test_evaluate_escalation_policy_and_curation_hotspot() {
+    fn test_evaluate_escalation_policy_and_curation_hotspot() -> Result<(), String> {
         assert_eq!(
             evaluate_escalation_policy(ModelPool::FastScout, 2, 0, false),
             ModelPool::BulkCoder
@@ -427,10 +431,11 @@ mod tests {
             evaluate_curation_hotspot(99, 9, 800).decision,
             Decision::Allow
         );
+        Ok(())
     }
 
     #[test]
-    fn test_classify_discovered_model_tiers() {
+    fn test_classify_discovered_model_tiers() -> Result<(), String> {
         let opus =
             classify_discovered_model("anthropic".into(), "claude-opus-4".into(), 200_000, false);
         assert_eq!(opus.capability_tier, 5);
@@ -467,10 +472,11 @@ mod tests {
         assert_eq!(inkling.capability_tier, 1);
         assert_eq!(inkling.cost_tier, 0);
         assert!(inkling.supports_vision);
+        Ok(())
     }
 
     #[test]
-    fn test_llamacpp_inkling_local_free_vision_fallback() {
+    fn test_llamacpp_inkling_local_free_vision_fallback() -> Result<(), String> {
         let mut m = vec![
             dm("llamacpp", "llamacpp/inkling-2-mini", 1, 0),
             dm("anthropic", "anthropic/opus-tier", 5, 3),
@@ -479,14 +485,12 @@ mod tests {
         for model in &mut m {
             model.supports_vision = true;
         }
-        let s = select_model_route(ModelPool::VisionJudge, &m, &[]);
-        assert!(s.is_ok(), "VisionJudge route failed: {:?}", s.err());
-        let s = s.unwrap_or_else(|_| unreachable!());
+        let s = select_model_route(ModelPool::VisionJudge, &m, &[])
+            .map_err(|e| format!("VisionJudge route failed: {e:?}"))?;
         assert_eq!(s.primary, "anthropic/opus-tier");
         assert_eq!(s.fallback, Some("openai/codex-tier".into()));
-        let s2 = select_model_route(ModelPool::ArchReviewer, &m, &[]);
-        assert!(s2.is_ok(), "ArchReviewer route failed: {:?}", s2.err());
-        let s2 = s2.unwrap_or_else(|_| unreachable!());
+        let s2 = select_model_route(ModelPool::ArchReviewer, &m, &[])
+            .map_err(|e| format!("ArchReviewer route failed: {e:?}"))?;
         assert_eq!(
             (s2.primary, s2.fallback),
             (
@@ -494,10 +498,11 @@ mod tests {
                 Some("openai/codex-tier".into())
             )
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cloud_free_preferred_for_bulk_coder_and_fast_scout() {
+    fn test_cloud_free_preferred_for_bulk_coder_and_fast_scout() -> Result<(), String> {
         let free = dm("cent-ai", "cent-ai/qwen3:8b-flash-free", 1, 0);
         let free14 = dm("cent-ai", "cent-ai/qwen3:14b-free", 2, 0);
         let paid = dm("deepseek", "deepseek/deepseek-chat", 1, 1);
@@ -511,40 +516,43 @@ mod tests {
         };
         for pool in [ModelPool::BulkCoder, ModelPool::FastScout] {
             let selection = crate::select_model_route_with_quotas(pool, &models, None, &opts)
-                .expect("worker route");
+                .map_err(|e| format!("worker route: {e:?}"))?;
             assert_eq!(selection.primary, "cent-ai/qwen3:8b-flash-free");
         }
         // Without a preferred slug, cloud free still outranks paid and local.
-        let bulk = select_model_route(ModelPool::BulkCoder, &models, &[]).expect("bulk route");
+        let bulk = select_model_route(ModelPool::BulkCoder, &models, &[])
+            .map_err(|e| format!("bulk route: {e:?}"))?;
         assert!(
             scoring::is_cloud_free(
                 models
                     .iter()
                     .find(|m| m.slug == bulk.primary)
-                    .expect("selected model exists")
+                    .ok_or_else(|| "selected model exists".to_string())?
             ),
             "cloud free outranks local: {}",
             bulk.primary
         );
-        let scout = select_model_route(ModelPool::FastScout, &models, &[]).expect("scout route");
+        let scout = select_model_route(ModelPool::FastScout, &models, &[])
+            .map_err(|e| format!("scout route: {e:?}"))?;
         assert!(
             scoring::is_cloud_free(
                 models
                     .iter()
                     .find(|m| m.slug == scout.primary)
-                    .expect("selected model exists")
+                    .ok_or_else(|| "selected model exists".to_string())?
             ),
             "scout cloud free outranks local: {}",
             scout.primary
         );
         // Without free cloud, local still wins for BulkCoder.
-        let local_only =
-            select_model_route(ModelPool::BulkCoder, &[local, paid], &[]).expect("local route");
+        let local_only = select_model_route(ModelPool::BulkCoder, &[local, paid], &[])
+            .map_err(|e| format!("local route: {e:?}"))?;
         assert_eq!(local_only.primary, "ollama/qwen3.8:27b");
+        Ok(())
     }
 
     #[test]
-    fn test_laya_escalation_prefers_free_cloud_over_local() {
+    fn test_laya_escalation_prefers_free_cloud_over_local() -> Result<(), String> {
         let w = LayaWeights {
             error_weight_bps: 100,
             thrash_weight_bps: 50,
@@ -586,10 +594,11 @@ mod tests {
         // Public wrapper also consults free cloud when called with empty lists.
         let wrapped = evaluate_laya_escalation(ModelPool::BulkCoder, &w, 10, 0, 0, 0, false);
         assert_eq!(wrapped.mode, "escalate_only");
+        Ok(())
     }
 
     #[test]
-    fn test_laya_default_one_error_no_escalation_two_escalate() {
+    fn test_laya_default_one_error_no_escalation_two_escalate() -> Result<(), String> {
         let w = LayaWeights::default();
         assert_eq!(w.error_weight_bps, 450);
         assert_eq!(w.escalate_threshold_bps, 900);
@@ -604,10 +613,11 @@ mod tests {
         let two = evaluate_laya_escalation(ModelPool::FastScout, &calibrated, 2, 0, 0, 0, false);
         assert_eq!(two.risk_score_bps, 900);
         assert!(two.escalated);
+        Ok(())
     }
 
     #[test]
-    fn test_evaluate_laya_escalation_strictly_escalate_only() {
+    fn test_evaluate_laya_escalation_strictly_escalate_only() -> Result<(), String> {
         let w = LayaWeights {
             error_weight_bps: 100,
             thrash_weight_bps: 50,
@@ -647,5 +657,6 @@ mod tests {
             false,
         );
         assert_eq!(sat.risk_score_bps, u32::MAX);
+        Ok(())
     }
 }

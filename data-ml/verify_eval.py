@@ -2,8 +2,55 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any
+
+FALLBACK_GOLD = Path(".storage/medallion/gold/session_signals.parquet")
+PROJECT_GOLD_GLOB = ".storage/medallion/projects/*/gold/session_signals.parquet"
+
+
+def project_name(repo: Path) -> str:
+    """Read `project_name:` from harness.yaml with a minimal line scan."""
+    harness = repo / "harness.yaml"
+    if not harness.exists():
+        return ""
+    for line in harness.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("project_name:"):
+            continue
+        value = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip("\"'")
+        return value
+    return ""
+
+
+def resolve_gold_path(repo: Path) -> Path | None:
+    """Resolve session_signals.parquet: project path, scan, legacy fallback."""
+    project = project_name(repo)
+    if project:
+        safe = re.sub(r"[^A-Za-z0-9._-]", "-", project)
+        candidate = repo / ".storage/medallion/projects" / safe / "gold" / "session_signals.parquet"
+        if candidate.exists():
+            return candidate
+    matches = sorted(repo.glob(PROJECT_GOLD_GLOB))
+    if matches:
+        return matches[0]
+    fallback = repo / FALLBACK_GOLD
+    if fallback.exists():
+        return fallback
+    return None
+
+
+def expected_markers(content: str) -> list[str]:
+    """Extract non-empty `expected:` markers from answer-key text."""
+    markers = []
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("expected:"):
+            marker = stripped.removeprefix("expected:").strip()
+            if marker:
+                markers.append(marker)
+    return markers
 
 
 def mine_eval_cases(bot_slug: str, repo_path: str) -> list[dict[str, Any]]:
@@ -13,9 +60,9 @@ def mine_eval_cases(bot_slug: str, repo_path: str) -> list[dict[str, Any]]:
     for sessions with pain_score >= 0.3 (the pain threshold from bot.yaml).
     """
     repo = Path(repo_path)
-    gold = repo / ".storage" / "medallion" / "gold" / "session_signals.parquet"
-    if not gold.exists():
-        raise FileNotFoundError(f"gold dir missing: {gold}")
+    gold = resolve_gold_path(repo)
+    if gold is None:
+        raise FileNotFoundError(f"gold session_signals.parquet missing under: {repo}")
 
     import duckdb
 
@@ -41,6 +88,32 @@ def mine_eval_cases(bot_slug: str, repo_path: str) -> list[dict[str, Any]]:
     return cases
 
 
+def append_expected_cases(bot_slug: str, repo_path: str, cases: list[dict[str, Any]]) -> int:
+    """Append `expected:` markers for mined cases to answer-key.md, deduped.
+
+    Returns the number of markers actually appended.
+    """
+    repo = Path(repo_path)
+    ak_path = repo / ".hkit" / "bots" / bot_slug / "answer-key.md"
+    ak_path.parent.mkdir(parents=True, exist_ok=True)
+    existing = ak_path.read_text(encoding="utf-8") if ak_path.exists() else ""
+    seen = set(expected_markers(existing))
+
+    additions: list[str] = []
+    for case in cases:
+        marker = str(case.get("case_id") or "").strip()
+        if not marker or marker in seen:
+            continue
+        seen.add(marker)
+        additions.append(f"expected: {marker}")
+
+    if additions:
+        separator = "" if not existing or existing.endswith("\n") else "\n"
+        with ak_path.open("a", encoding="utf-8") as handle:
+            handle.write(separator + "\n".join(additions) + "\n")
+    return len(additions)
+
+
 def verify_eval(bot_slug: str, repo_path: str, answer_key: str) -> dict[str, Any]:
     """Run dreamer on answer-key inputs and emit verdict.
 
@@ -55,13 +128,7 @@ def verify_eval(bot_slug: str, repo_path: str, answer_key: str) -> dict[str, Any
     if not ak_path.exists():
         raise FileNotFoundError(f"answer-key missing: {ak_path}")
 
-    ak_content = ak_path.read_text(encoding="utf-8")
-    expected = [
-        line.strip().removeprefix("expected:").strip()
-        for line in ak_content.splitlines()
-        if line.strip().startswith("expected:")
-    ]
-    expected = [e for e in expected if e]
+    expected = expected_markers(ak_path.read_text(encoding="utf-8"))
 
     bot_dir = repo / ".hkit" / "bots" / bot_slug
     output_path = bot_dir / "outputs" / "output.md"
@@ -90,7 +157,7 @@ def verify_eval(bot_slug: str, repo_path: str, answer_key: str) -> dict[str, Any
         "matched_count": matched,
     }
 
-    out = repo / ".hkit" / "bots" / bot_slug / "verdict.json"
+    out = bot_dir / "verdict.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(verdict, indent=2))
     return verdict
@@ -113,7 +180,10 @@ def main() -> int:
     if args.cmd == "mine":
         try:
             cases = mine_eval_cases(args.bot, args.repo)
-            print(json.dumps({"cases_mined": len(cases), "cases": cases}))
+            appended = append_expected_cases(args.bot, args.repo, cases)
+            print(
+                json.dumps({"cases_mined": len(cases), "cases_appended": appended, "cases": cases})
+            )
             return 0
         except FileNotFoundError as e:
             print(str(e), flush=True)

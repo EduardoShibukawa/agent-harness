@@ -1,7 +1,5 @@
 //! Tests for `hkit run start/end` verdict building and fail-closed gates.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use super::*;
 use hkit_core::otel::RootSpanAttrs;
 use serde_json::json;
@@ -339,7 +337,7 @@ fn local_worker_gate_blocks_run_start_but_cloud_proceeds() {
 }
 
 #[test]
-fn root_span_attrs_are_written_to_trace() {
+fn root_span_attrs_are_written_to_trace() -> Result<(), String> {
     let dir = temp_dir("attrs");
     let output = dir.join("run_attrs");
     let attrs = RootSpanAttrs {
@@ -352,10 +350,12 @@ fn root_span_attrs_are_written_to_trace() {
         version: "0.1.0",
     };
     let trace_path = output.join("trace.otlp.json");
-    let trace = hkit_core::otel::start_root_trace(&attrs, &trace_path, &[]).expect("start trace");
+    let trace = hkit_core::otel::start_root_trace(&attrs, &trace_path, &[])
+        .map_err(|e| format!("start trace: {e:?}"))?;
     assert!(trace_path.exists());
     assert!(trace.traceparent().starts_with("00-"));
     let _ = fs::remove_dir_all(&dir);
+    Ok(())
 }
 
 #[test]

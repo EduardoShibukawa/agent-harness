@@ -2,17 +2,8 @@
 //! (dreamer/lucid/architect) dentro do repo.
 
 use crate::canonical_repo;
-use serde::Deserialize;
 use std::fs;
 use std::path::Path;
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct BootstrapConfig {
-    slug: String,
-    level: u8,
-    fs_globs: String,
-}
 
 /// Cria `.hkit/bots/<slug>/{bot.yaml,dreamer.md,lucid.md,architect.md,answer-key.md,versions/}`.
 pub(crate) fn run_bootstrap_dream_loop(name: &str, level: u8, fs_globs: &str, repo: &Path) -> u8 {
@@ -117,22 +108,21 @@ metrics:
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_bootstrap_creates_structure() {
+    fn test_bootstrap_creates_structure() -> Result<(), String> {
         let tmp = std::env::temp_dir().join(format!("hkit-bootstrap-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        fs::create_dir_all(&tmp).map_err(|e| format!("{e:?}"))?;
 
         // Cria harness.yaml mínimo
         fs::write(
             tmp.join("harness.yaml"),
             "version: 1\nproject_name: test\nstacks: [rust]\n",
         )
-        .unwrap();
+        .map_err(|e| format!("{e:?}"))?;
 
         assert_eq!(run_bootstrap_dream_loop("test-bot", 2, "src/**", &tmp), 0);
         assert!(tmp.join(".hkit/bots/test-bot/bot.yaml").exists());
@@ -143,5 +133,6 @@ mod tests {
         assert!(tmp.join(".hkit/bots/test-bot/versions").is_dir());
 
         let _ = fs::remove_dir_all(&tmp);
+        Ok(())
     }
 }

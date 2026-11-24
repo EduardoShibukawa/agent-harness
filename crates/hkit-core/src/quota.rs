@@ -513,7 +513,6 @@ pub fn select_model_route_with_quotas(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     fn run(
@@ -554,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn test_live_quota_excludes_saturated_providers_and_buckets() {
+    fn test_live_quota_excludes_saturated_providers_and_buckets() -> Result<(), String> {
         let parsed = parse_orca_account_list_json(sample_orca_json(), 1000, "test");
         assert!(parsed.is_ok());
         if let Ok(snap) = parsed {
@@ -588,9 +587,10 @@ mod tests {
             });
             assert!(run(ModelPool::FrontierReasoner, &models, Some(&snap), &strict).is_err());
         }
+        Ok(())
     }
     #[test]
-    fn test_cloud_quota_checks_block_exhausted_provider() {
+    fn test_cloud_quota_checks_block_exhausted_provider() -> Result<(), String> {
         let models = vec![
             dm("cent-ai", "cent-ai/qwen3:8b-flash-free", 0, "centai"),
             dm("deepseek", "deepseek/deepseek-chat", 1, "omp"),
@@ -626,10 +626,11 @@ mod tests {
             ok.map(|d| d.primary),
             Ok("cent-ai/qwen3:8b-flash-free".into())
         );
+        Ok(())
     }
 
     #[test]
-    fn test_free_only_runtime_filter_and_preferred_slug() {
+    fn test_free_only_runtime_filter_and_preferred_slug() -> Result<(), String> {
         let models = vec![
             dm("antigravity", "antigravity/gemini-4-neon", 0, "orca"),
             dm("openrouter", "openrouter/openai/gpt-5.4", 3, "opencode"),
@@ -666,10 +667,11 @@ mod tests {
         });
         let got = full(run(ModelPool::BulkCoder, &models, None, &fell));
         assert_eq!(got.0, "opencode/deepseek-v4.1-flash-free");
+        Ok(())
     }
 
     #[test]
-    fn fallback_chain_decides_primary_and_fallback_order() {
+    fn fallback_chain_decides_primary_and_fallback_order() -> Result<(), String> {
         let models = vec![
             dm("ollama", "ollama/qwen3.8:27b", 0, "ollama"),
             dm("deepseek", "deepseek/deepseek-chat", 1, "omp"),
@@ -684,13 +686,15 @@ mod tests {
                 "ollama/qwen3.8:27b".into(),
             ];
         });
-        let got = run(ModelPool::BulkCoder, &models, None, &o).expect("route");
+        let got =
+            run(ModelPool::BulkCoder, &models, None, &o).map_err(|e| format!("route: {e:?}"))?;
         assert_eq!(got.primary, "cent-ai/qwen3:8b-flash-free");
         assert_eq!(got.fallback.as_deref(), Some("cent-ai/qwen3:14b-free"));
+        Ok(())
     }
 
     #[test]
-    fn fallback_chain_skips_missing_skus() {
+    fn fallback_chain_skips_missing_skus() -> Result<(), String> {
         let models = vec![
             dm("ollama", "ollama/qwen3.8:27b", 0, "ollama"),
             dm("cent-ai", "cent-ai/qwen3:14b-free", 0, "centai"),
@@ -701,8 +705,10 @@ mod tests {
                 "cent-ai/qwen3:14b-free".into(),
             ];
         });
-        let got = run(ModelPool::BulkCoder, &models, None, &o).expect("route");
+        let got =
+            run(ModelPool::BulkCoder, &models, None, &o).map_err(|e| format!("route: {e:?}"))?;
         assert_eq!(got.primary, "cent-ai/qwen3:14b-free");
         assert_eq!(got.fallback.as_deref(), Some("ollama/qwen3.8:27b"));
+        Ok(())
     }
 }
