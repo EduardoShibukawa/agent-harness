@@ -296,7 +296,17 @@ fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
     false
 }
 
-fn split_shell_segments(cmd: &str) -> Vec<String> {
+pub fn split_shell_segments(cmd: &str) -> Vec<String> {
+    split_shell_with(cmd, true)
+}
+
+/// Split shell command into top-level chains (`;`, `&&`, `||`, `\n`) while
+/// keeping `|` pipelines intact inside each item.
+pub fn split_shell_lists(cmd: &str) -> Vec<String> {
+    split_shell_with(cmd, false)
+}
+
+fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
     let (mut segments, mut cur, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
     let (mut in_single, mut in_double, mut escaped) = (false, false, false);
     while let Some(ch) = chars.next() {
@@ -332,11 +342,16 @@ fn split_shell_segments(cmd: &str) -> Vec<String> {
                     continue;
                 }
                 '|' => {
-                    if chars.peek() == Some(&'|') {
+                    let is_or = chars.peek() == Some(&'|');
+                    if is_or {
                         chars.next();
+                        push_segment(&mut segments, &mut cur);
+                        continue;
                     }
-                    push_segment(&mut segments, &mut cur);
-                    continue;
+                    if split_pipes {
+                        push_segment(&mut segments, &mut cur);
+                        continue;
+                    }
                 }
                 _ => {}
             }
@@ -359,7 +374,7 @@ fn push_segment(segments: &mut Vec<String>, cur: &mut String) {
     cur.clear();
 }
 
-pub(crate) fn tokenize_shell(seg: &str) -> Vec<String> {
+pub fn tokenize_shell(seg: &str) -> Vec<String> {
     let (mut tokens, mut cur) = (Vec::new(), String::new());
     let (mut in_single, mut in_double, mut escaped, mut had_token) = (false, false, false, false);
     for ch in seg.chars() {
@@ -400,7 +415,7 @@ pub(crate) fn tokenize_shell(seg: &str) -> Vec<String> {
     tokens
 }
 
-fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
+pub fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
     for (idx, tok) in tokens.iter().enumerate() {
         let t = tok.as_str();
         if matches!(

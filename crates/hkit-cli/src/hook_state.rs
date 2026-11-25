@@ -75,24 +75,20 @@ pub(crate) fn run_hook_post(
             let mut store = crate::loop_guard_state::load(repo);
             hkit_core::loop_guard::reset_session(store.session_mut(&session));
             crate::loop_guard_state::save(repo, &store);
-        } else if tool.as_deref().is_some_and(is_mutating_tool) {
-            if let Some(path) = extract_touched_path(payload) {
+        } else {
+            let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
+            if !mutated.is_empty() {
                 let mut store = crate::loop_guard_state::load(repo);
-                hkit_core::loop_guard::reset_path(
-                    store.session_mut(&session),
-                    &rel_path(repo, &path),
-                );
+                let guard = store.session_mut(&session);
+                for path in &mutated {
+                    hkit_core::loop_guard::reset_path(guard, path);
+                }
                 crate::loop_guard_state::save(repo, &store);
             }
-        } else if let Some(sig) = crate::loop_guard_state::from_payload(repo, payload) {
-            let mut store = crate::loop_guard_state::load(repo);
-            let guard = store.session_mut(&session);
-            hkit_core::loop_guard::ensure_day(
-                guard,
-                &chrono::Utc::now().format("%Y-%m-%d").to_string(),
-            );
-            loop_warnings = hkit_core::loop_guard::record_read(guard, &sig);
-            crate::loop_guard_state::save(repo, &store);
+            if !tool.as_deref().is_some_and(is_mutating_tool) {
+                loop_warnings =
+                    crate::loop_guard_state::record_post_excluding(repo, payload, &mutated);
+            }
         }
     }
 
@@ -124,16 +120,12 @@ pub(crate) fn run_hook_post(
     (decision, hint)
 }
 
-/// Normalize a touched path to a repo-relative path for loop-guard reset.
-fn rel_path(repo: &std::path::Path, path: &str) -> String {
-    crate::rel(repo, std::path::Path::new(path.trim_start_matches("./")))
-}
-
 /// Write tools that legitimately change files and therefore refresh JIT state.
 const MUTATING_TOOLS: &[&str] = &[
     "edit",
     "write",
     "patch",
+    "apply_patch",
     "multiedit",
     "write_file",
     "write_to_file",

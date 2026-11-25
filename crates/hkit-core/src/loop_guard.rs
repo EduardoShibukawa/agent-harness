@@ -7,21 +7,25 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Rule id emitted when an identical read/search is attempted a third time or
 /// a two-step read cycle is detected.
 pub const LOOP_GUARD_RULE_ID: &str = "HG-LOOP-READ-3X";
 
-/// Read-only tools that participate in loop detection. Kept here as the single
-/// canonical list shared with hook evaluation (previously private to `hooks`).
-const READ_ONLY_TOOLS: &[&str] = &[
+/// File-reading tools tracked for cumulative per-file warnings.
+const FILE_READ_TOOLS: &[&str] = &[
     "read",
     "read_file",
     "view",
     "view_file",
     "view_file_outline",
     "view_code_item",
+];
+
+/// Directory/pattern search tools that participate in exact-repeat & cycle guards
+/// without emitting per-file "consolidate into one range" noise.
+const SEARCH_TOOLS: &[&str] = &[
     "list_dir",
     "find_by_name",
     "grep_search",
@@ -30,10 +34,17 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "search",
 ];
 
+/// True when `tool_name` is a directory or pattern search tool.
+pub fn is_search_tool(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    SEARCH_TOOLS.iter().any(|known| lower == *known)
+}
+
 /// True when `tool_name` is a recognized read-only tool.
 pub fn is_read_only_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
-    READ_ONLY_TOOLS.iter().any(|known| lower == *known)
+    FILE_READ_TOOLS.iter().any(|known| lower == *known)
+        || SEARCH_TOOLS.iter().any(|known| lower == *known)
 }
 
 /// Maximum number of coarse read keys retained for cycle detection.
@@ -94,9 +105,19 @@ impl ReadSignature {
         limit: Option<u64>,
         pattern: Option<String>,
     ) -> Self {
+        let raw_path = path.into();
+        let path = if raw_path.is_empty() {
+            ".".to_string()
+        } else {
+            raw_path
+        };
+        // OpenCode `read.offset` is 1-based (`None` and `Some(1)` both start at
+        // line 1), so normalize `Some(1)` to `None` so `head -n N`,
+        // `sed -n '1,Np'`, and `read(limit=N)` share one canonical key.
+        let offset = offset.filter(|&n| n > 1);
         Self {
             tool: tool.into().to_ascii_lowercase(),
-            path: path.into(),
+            path,
             offset,
             limit,
             pattern,
@@ -133,15 +154,20 @@ pub struct LoopGuardState {
     pub file_read_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub block_counts: BTreeMap<String, u32>,
+    /// Exact signatures decayed by compaction whose first refresh read should not
+    /// emit the "Already ran identical ... reuse existing context" warning.
+    #[serde(default)]
+    pub post_compact_refresh: BTreeSet<String>,
 }
 
 /// Clear day-scoped counters when the UTC day changes. Cumulative per-path
-/// reads (`file_read_counts`) survive the rollover, matching compaction reset.
+/// reads (`file_read_counts`) survive the rollover, matching non-compaction turns.
 pub fn ensure_day(state: &mut LoopGuardState, today: &str) {
     if state.day != today {
         state.exact_counts.clear();
         state.recent.clear();
         state.block_counts.clear();
+        state.post_compact_refresh.clear();
         state.day = today.to_string();
     }
 }
@@ -173,30 +199,48 @@ pub fn should_deny(state: &LoopGuardState, sig: &ReadSignature) -> bool {
 /// prefixed with `[hkit loop-guard]`). Called only after a post-hook allows the
 /// read, so denied reads never inflate counters.
 pub fn record_read(state: &mut LoopGuardState, sig: &ReadSignature) -> Vec<String> {
+    record_read_with_cycle(state, sig, true)
+}
+
+/// Like `record_read`, but lets multi-file shell batches suppress intermediate
+/// cycle-buffer pushes so `cat A B` does not poison `A,B,A,B` detection.
+pub fn record_read_with_cycle(
+    state: &mut LoopGuardState,
+    sig: &ReadSignature,
+    push_cycle: bool,
+) -> Vec<String> {
     let exact = signature_key(sig);
-    let exact_count = state.exact_counts.entry(exact).or_insert(0);
+    let exact_count = state.exact_counts.entry(exact.clone()).or_insert(0);
     *exact_count = exact_count.saturating_add(1);
     let exact_count = *exact_count;
+    let suppressed_refresh = state.post_compact_refresh.remove(&exact);
 
-    let file_count = state.file_read_counts.entry(sig.path.clone()).or_insert(0);
-    *file_count = file_count.saturating_add(1);
-    let file_count = *file_count;
+    let track_file_count = !sig.path.is_empty() && sig.path != "." && !is_search_tool(&sig.tool);
+    let file_count = if track_file_count {
+        let entry = state.file_read_counts.entry(sig.path.clone()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
+    } else {
+        0
+    };
 
-    let coarse = cycle_key(sig);
-    state.recent.push(coarse);
-    if state.recent.len() > MAX_RECENT {
-        let drain = state.recent.len() - MAX_RECENT;
-        state.recent.drain(..drain);
+    if push_cycle {
+        let coarse = cycle_key(sig);
+        state.recent.push(coarse);
+        if state.recent.len() > MAX_RECENT {
+            let drain = state.recent.len() - MAX_RECENT;
+            state.recent.drain(..drain);
+        }
     }
 
     let mut warnings = Vec::new();
-    if exact_count == 2 {
+    if exact_count == 2 && !suppressed_refresh {
         warnings.push(format!(
             "[hkit loop-guard] Already ran identical {} on '{}' without an intervening edit; reuse existing context or switch to editing.",
             sig.tool, sig.path
         ));
     }
-    if file_count >= 3 && file_count.is_multiple_of(3) {
+    if track_file_count && file_count >= 3 && file_count.is_multiple_of(3) {
         warnings.push(format!(
             "[hkit loop-guard] '{}' read {}x this session; consolidate into one range or edit next.",
             sig.path, file_count
@@ -218,24 +262,29 @@ pub fn record_deny(state: &mut LoopGuardState, sig: &ReadSignature) {
     }
 }
 
-/// Clear exact/cycle state for a single path after a mutating edit. Cumulative
-/// `file_read_counts` are preserved so long-session warnings still fire.
+/// Clear exact/cycle state for a single path after a mutating edit.
 pub fn reset_path(state: &mut LoopGuardState, path: &str) {
     state.exact_counts.retain(|key, _| key_path(key) != path);
     state.recent.retain(|key| key_path(key) != path);
+    state
+        .post_compact_refresh
+        .retain(|key| key_path(key) != path);
     state.block_counts.remove(path);
 }
 
-/// Decay exact loop state on context compaction: grant one refresh read per
-/// signature (`>= 2 -> 1`) instead of wiping history completely.
+/// Decay exact loop state on context compaction: grant one quiet refresh read
+/// per signature (`>= 2 -> 1`) and reset per-compaction-window file read counts
+/// so legitimate post-compaction re-reads do not spam `read Nx` warnings.
 pub fn reset_session(state: &mut LoopGuardState) {
-    for count in state.exact_counts.values_mut() {
+    for (key, count) in state.exact_counts.iter_mut() {
         if *count >= 2 {
             *count = 1;
+            state.post_compact_refresh.insert(key.clone());
         }
     }
     state.recent.clear();
     state.block_counts.clear();
+    state.file_read_counts.clear();
 }
 
 #[cfg(test)]
@@ -287,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn compaction_reset_clears_session_but_preserves_file_counts() {
+    fn compaction_reset_clears_session_and_suppresses_first_refresh_warning() {
         let mut state = LoopGuardState::default();
         let s = sig("src/a.rs", None);
         record_read(&mut state, &s);
@@ -297,10 +346,10 @@ mod tests {
         assert!(!should_deny(&state, &s));
         assert_eq!(state.exact_counts[&signature_key(&s)], 1);
         assert!(state.recent.is_empty());
-        assert_eq!(state.file_read_counts["src/a.rs"], 2);
-        // One post-compaction refresh read is allowed (with warning); the second denies again.
+        assert!(state.file_read_counts.is_empty());
+        // First post-compaction refresh is allowed without 2x warning spam; the next denies again.
         let warns = record_read(&mut state, &s);
-        assert_eq!(warns.len(), 2);
+        assert!(warns.is_empty());
         assert!(should_deny(&state, &s));
     }
 
@@ -386,5 +435,22 @@ mod tests {
         // After 1 allowed escape read, the lock re-engages.
         record_read(&mut state, &a);
         assert!(should_deny(&state, &a));
+    }
+
+    #[test]
+    fn root_search_normalizes_empty_path_and_skips_cumulative_file_warning() {
+        let mut state = LoopGuardState::default();
+        for p in ["alpha", "beta", "gamma", "delta"] {
+            let s = ReadSignature::new("grep", "", None, None, Some(p.to_string()));
+            assert_eq!(s.path, ".");
+            assert!(record_read(&mut state, &s).is_empty());
+        }
+        assert!(state.file_read_counts.is_empty());
+        // Repeating the identical search pattern still warns on 2x and denies on 3x.
+        let dup = ReadSignature::new("grep", "", None, None, Some("alpha".to_string()));
+        let warns = record_read(&mut state, &dup);
+        assert_eq!(warns.len(), 1);
+        assert!(warns[0].contains("Already ran identical grep on '.'"));
+        assert!(should_deny(&state, &dup));
     }
 }

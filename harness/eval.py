@@ -66,6 +66,7 @@ MUTATING_TOOLS = frozenset(
         "edit",
         "write",
         "patch",
+        "apply_patch",
         "multiedit",
         "write_file",
         "write_to_file",

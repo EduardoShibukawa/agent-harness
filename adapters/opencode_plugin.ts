@@ -95,14 +95,25 @@ const extractExtraTokens = (tokens: Record<string, unknown>): LlmExtraTokens => 
     cacheWrite: nonNegNum(cache?.write),
   };
 };
-const readModeForTool = (tool: string, args?: Record<string, unknown>): "range" | "full" | undefined => {
+const totalContextTokens = (tokens: Record<string, unknown>, extra?: LlmExtraTokens): number =>
+  (typeof tokens.input === "number" ? tokens.input : 0) + (extra?.cacheRead ?? 0) + (extra?.cacheWrite ?? 0);
+const readModeForTool = (tool: string, args?: Record<string, unknown>): "range" | "full" | "shell_range" | "shell_full" | undefined => {
   const lower = tool.toLowerCase();
-  if (lower !== "read" && lower !== "view_file") return undefined;
-  const target = typeof args?.filePath === "string" ? args.filePath : typeof args?.path === "string" ? args.path : "";
-  if (target) { try { if (statSync(target).isDirectory()) return undefined; } catch { /* Missing file still counts as file read. */ } }
-  return (args?.limit !== undefined && args?.limit !== null) || (typeof args?.offset === "number" && args.offset > 0)
-    ? "range"
-    : "full";
+  if (lower === "read" || lower === "view_file") {
+    const target = typeof args?.filePath === "string" ? args.filePath : typeof args?.path === "string" ? args.path : "";
+    if (target) { try { if (statSync(target).isDirectory()) return undefined; } catch { /* Missing file still counts. */ } }
+    return (args?.limit !== undefined && args?.limit !== null) || (typeof args?.offset === "number" && args.offset > 0) ? "range" : "full";
+  }
+  if (lower === "shell" || lower === "bash" || lower === "sh" || lower === "zsh" || lower === "run_command") {
+    const raw = String(args?.command ?? args?.CommandLine ?? args?.cmd ?? "").split("<<")[0] ?? "";
+    const cmd = raw.replace(/(?:2>>?|1?>\/dev\/null|2>&1|>&2)/g, "");
+    if (!cmd || /(?:^|[^&])>{1,2}\s*[^&\s]/.test(cmd)) return undefined;
+    if (/\b(?:head|tail)\b/.test(cmd) || /\bsed\b[^\n;|&]*\s-[^\s]*n/.test(cmd)) {
+      if (/\b(?:cat|bat|nl|head|tail|sed)\b[^\n|;&]*\s[^\s-][^\s|;&]*/.test(cmd)) return "shell_range";
+    }
+    if (/\b(?:cat|bat|nl)\b[^\n|;&]*\s[^\s-][^\s|;&]*/.test(cmd)) return "shell_full";
+  }
+  return undefined;
 };
 const popCall = <T>(map: Map<string, T>, key: string, tool: string): T | undefined => {
   const val = map.get(key) ?? map.get(tool);
@@ -203,11 +214,9 @@ export class OpencodeTracer {
   private runAttributes(env: NodeJS.ProcessEnv): Record<string, AttrValue> {
     const agent = (env.ORCA_AGENT || "opencode").trim();
     const attrs: Record<string, AttrValue> = {
-      "orca.agent": agent,
-      "gen_ai.system": genAiSystem(agent),
+      "orca.agent": agent, "gen_ai.system": genAiSystem(agent),
       "orca.run_id": (env.ORCA_RUN_ID || "").trim(),
-      "orca.workspace_id": (env.ORCA_WORKSPACE_ID || "").trim(),
-      "service.name": "agent.opencode",
+      "orca.workspace_id": (env.ORCA_WORKSPACE_ID || "").trim(), "service.name": "agent.opencode",
     };
     const sessionId = (env.ORCA_AGENT_SESSION_ID || "").trim() || tracestateValue("orcasess");
     if (sessionId) attrs["orca.session_id"] = sessionId;
@@ -225,21 +234,13 @@ export class OpencodeTracer {
     return spanId;
   }
 
-  private find(spanId: string): Span | undefined {
-    return this.spans.find((s) => s.spanId === spanId);
-  }
-
+  private find(spanId: string): Span | undefined { return this.spans.find((s) => s.spanId === spanId); }
   addDecision(spanId: string, decision: "allow" | "deny"): void {
     this.find(spanId)?.events.push({ name: "hook.pre", attributes: { "hkit.decision": decision } });
   }
 
   toolCall(tool: string, args?: Record<string, unknown>): string {
-    const attrs: Record<string, AttrValue> = {
-      "code.function": tool,
-      "code.namespace": "agent.tools",
-      "hkit.phase": "pre",
-      "tool.error": "",
-    };
+    const attrs: Record<string, AttrValue> = { "code.function": tool, "code.namespace": "agent.tools", "hkit.phase": "pre", "tool.error": "" };
     const readMode = readModeForTool(tool, args);
     if (readMode) attrs["hkit.read_mode"] = readMode;
     return this.start("tool.call", 1, this.runRootSpanId, attrs);
@@ -249,10 +250,7 @@ export class OpencodeTracer {
     const span = this.find(spanId);
     if (!span) return;
     const isError = Boolean(error);
-    Object.assign(span.attributes, {
-      "hkit.phase": "post",
-      "tool.error": isError ? String(error).slice(0, 200) : "",
-    });
+    Object.assign(span.attributes, { "hkit.phase": "post", "tool.error": isError ? String(error).slice(0, 200) : "" });
     if (hint) {
       span.attributes["hkit.hint_claimed"] = String(hint.claimed);
       span.attributes["hkit.hint_delivered"] = String(hint.delivered);
@@ -260,10 +258,7 @@ export class OpencodeTracer {
     }
     // `hkit.error` presence marks failure in metrics.rs — only set on error.
     if (isError) span.attributes["hkit.error"] = String(error).slice(0, 200);
-    span.events.push({
-      name: "hook.post",
-      attributes: { "hkit.circuit_breaker": isError ? "recorded" : "reset" },
-    });
+    span.events.push({ name: "hook.post", attributes: { "hkit.circuit_breaker": isError ? "recorded" : "reset" } });
     span.endTimeUnixNano = nowNanos();
   }
 
@@ -273,13 +268,7 @@ export class OpencodeTracer {
    * refreshed on every subsequent update; the end time tracks the last update.
    * Only metadata is recorded — never prompt/completion content.
    */
-  llmUsage(
-    messageId: string,
-    model: string,
-    inputTokens: number,
-    outputTokens: number,
-    extra?: LlmExtraTokens,
-  ): void {
+  llmUsage(messageId: string, model: string, inputTokens: number, outputTokens: number, extra?: LlmExtraTokens): void {
     const extraAttrs: Record<string, AttrValue> = {};
     if (extra?.reasoning !== undefined) extraAttrs["gen_ai.usage.reasoning_tokens"] = extra.reasoning;
     if (extra?.cacheRead !== undefined) extraAttrs["gen_ai.usage.cache_read.input_tokens"] = extra.cacheRead;
@@ -288,11 +277,8 @@ export class OpencodeTracer {
     if (!spanId) {
       spanId = this.start("llm.call", 3, this.runRootSpanId, {
         "gen_ai.system": genAiSystem((process.env.ORCA_AGENT || "opencode").trim()),
-        "gen_ai.request.model": model,
-        "gen_ai.operation.name": "chat",
-        "gen_ai.usage.input_tokens": inputTokens,
-        "gen_ai.usage.output_tokens": outputTokens,
-        ...extraAttrs,
+        "gen_ai.request.model": model, "gen_ai.operation.name": "chat",
+        "gen_ai.usage.input_tokens": inputTokens, "gen_ai.usage.output_tokens": outputTokens, ...extraAttrs,
       });
       this.llmSpans.set(messageId, spanId);
       return;
@@ -300,11 +286,7 @@ export class OpencodeTracer {
     const span = this.find(spanId);
     if (!span) return;
     if (model && model !== "unknown") span.attributes["gen_ai.request.model"] = model;
-    Object.assign(span.attributes, {
-      "gen_ai.usage.input_tokens": inputTokens,
-      "gen_ai.usage.output_tokens": outputTokens,
-      ...extraAttrs,
-    });
+    Object.assign(span.attributes, { "gen_ai.usage.input_tokens": inputTokens, "gen_ai.usage.output_tokens": outputTokens, ...extraAttrs });
     span.endTimeUnixNano = nowNanos();
   }
 
@@ -314,9 +296,7 @@ export class OpencodeTracer {
    * token counts already recorded via `message.updated`.
    */
   finishLlmSpan(messageId: string): void {
-    const spanId = this.llmSpans.get(messageId);
-    if (!spanId) return;
-    const span = this.find(spanId);
+    const span = this.find(this.llmSpans.get(messageId) ?? "");
     if (span) span.endTimeUnixNano = nowNanos();
   }
 
@@ -340,62 +320,29 @@ export class OpencodeTracer {
       key,
       value: Array.isArray(value)
         ? { arrayValue: { values: value.map((v) => ({ stringValue: v })) } }
-        : typeof value === "number"
-          ? { intValue: String(value) }
-          : typeof value === "boolean"
-            ? { boolValue: value }
-            : { stringValue: value },
+        : typeof value === "number" ? { intValue: String(value) } : typeof value === "boolean" ? { boolValue: value } : { stringValue: value },
     });
     const spans = this.spans.map((s) => ({
-      name: s.name,
-      traceId: s.traceId,
-      spanId: s.spanId,
-      parentSpanId: s.parentSpanId,
-      kind: s.kind,
-      flags: this.flags,
-      startTimeUnixNano: s.startTimeUnixNano,
-      endTimeUnixNano: s.endTimeUnixNano,
+      name: s.name, traceId: s.traceId, spanId: s.spanId, parentSpanId: s.parentSpanId, kind: s.kind, flags: this.flags,
+      startTimeUnixNano: s.startTimeUnixNano, endTimeUnixNano: s.endTimeUnixNano,
       attributes: Object.entries(s.attributes).map(encodeAttr),
       events: s.events.map((e) => ({
-        name: e.name,
-        timeUnixNano: nowNanos(),
-        attributes: Object.entries(e.attributes).map(([key, value]) => ({
-          key,
-          value: { stringValue: String(value) },
-        })),
+        name: e.name, timeUnixNano: nowNanos(),
+        attributes: Object.entries(e.attributes).map(([key, value]) => ({ key, value: { stringValue: String(value) } })),
       })),
       status: { code: s.attributes["hkit.error"] ? 2 : 1 },
     }));
-    const resourceAttrs = Object.entries(this.runAttributes(process.env)).map(([key, value]) => ({
-      key,
-      value: { stringValue: String(value) },
-    }));
+    const resourceAttrs = Object.entries(this.runAttributes(process.env)).map(([key, value]) => ({ key, value: { stringValue: String(value) } }));
     if (this.tracestate) resourceAttrs.push({ key: "w3c.tracestate", value: { stringValue: this.tracestate } });
-    return JSON.stringify({
-      resourceSpans: [{ resource: { attributes: resourceAttrs }, scopeSpans: [{ scope: { name: "agent.opencode.ts" }, spans }] }],
-    });
+    return JSON.stringify({ resourceSpans: [{ resource: { attributes: resourceAttrs }, scopeSpans: [{ scope: { name: "agent.opencode.ts" }, spans }] }] });
   }
 
   private export(): void {
     const body = this.payload();
     if (this.jsonl) {
-      try {
-        mkdirSync(dirname(this.jsonl), { recursive: true });
-        appendFileSync(this.jsonl, body + "\n", "utf8");
-      } catch {
-        // The JSONL mirror is optional; OTLP HTTP remains the primary sink.
-      }
+      try { mkdirSync(dirname(this.jsonl), { recursive: true }); appendFileSync(this.jsonl, body + "\n", "utf8"); } catch { /* Optional JSONL mirror. */ }
     }
-    try {
-      // Fire-and-forget: a dead collector must never block or fail the session.
-      void fetch(this.endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-      }).catch(() => undefined);
-    } catch {
-      // Tracing is strictly best-effort.
-    }
+    try { void fetch(this.endpoint, { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => undefined); } catch { /* Best-effort. */ }
   }
 }
 
@@ -424,6 +371,7 @@ function createPluginRuntime(directory: string) {
   let rootSessionID: string | undefined;
   const lastInBySess = new Map<string, number>();
   const compactedMsgs = new Set<string>();
+  const compactedPending = new Set<string>();
   const noteSession = (sid?: string) => { if (!rootSessionID && sid) rootSessionID = sid; };
   /** Extract usage from an assistant `message.updated` info payload. */
   const llmUsageFromEvent = (info: Record<string, unknown> | undefined) => {
@@ -441,17 +389,28 @@ function createPluginRuntime(directory: string) {
     if (!root) return { block: false };
     return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
   };
-  const maybeCompact = (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) => {
+  const emitCompaction = (sid: string | undefined, fromExplicitEvent: boolean) => {
     noteSession(sid);
     const key = sid || "__root";
+    if (fromExplicitEvent && compactedPending.has(key)) return;
+    compactedPending.add(key);
+    hook("post", { event: "session.compacted", compaction: true, session_id: sid });
+  };
+  const maybeCompact = (sid: string | undefined, msgId: string, ctxTokens: number, info?: Record<string, unknown>) => {
+    noteSession(sid);
+    const key = sid || "__root";
+    if (compactedPending.delete(key)) {
+      if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens);
+      return;
+    }
     const prev = lastInBySess.get(key) ?? 0;
     const explicit = info?.summary === true || info?.mode === "compaction" || info?.type === "compaction";
-    const dropped = inputTokens >= 1000 && prev >= 15_000 && inputTokens <= prev * 0.55;
+    const dropped = ctxTokens >= 1000 && prev >= 20_000 && ctxTokens <= prev * 0.55;
     if ((explicit || dropped) && (!msgId || !compactedMsgs.has(msgId))) {
       if (msgId) compactedMsgs.add(msgId);
       hook("post", { event: "session.compacted", compaction: true, session_id: sid });
     }
-    if (inputTokens >= 1000) lastInBySess.set(key, inputTokens);
+    if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens);
   };
   const handlers = {
     "tool.execute.before": async (input: ToolBeforeInput, output: { args?: Record<string, unknown> }) => {
@@ -513,8 +472,10 @@ function createPluginRuntime(directory: string) {
       try { tracer?.finish(); } catch { /* Never let telemetry fail the session. */ }
       hook("stop", {});
     },
-    "session.compacted": async (input?: { sessionID?: string }) => {
-      hook("post", { event: "session.compacted", compaction: true, session_id: input?.sessionID });
+    "session.compacted": async (input?: { sessionID?: string; clearOnly?: boolean }) => {
+      const key = input?.sessionID || "__root";
+      if (input?.clearOnly) { compactedPending.delete(key); return; }
+      emitCompaction(input?.sessionID, true);
     },
     event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown>; sessionID?: string } } }) => {
       try {
@@ -523,8 +484,8 @@ function createPluginRuntime(directory: string) {
         const sid = typeof info?.sessionID === "string" ? info.sessionID : event.properties?.sessionID;
         const usage = llmUsageFromEvent(info);
         const rawTokens = asRecord(info?.tokens);
-        const inTok = typeof rawTokens?.input === "number" ? rawTokens.input : 0;
-        maybeCompact(sid, String(info?.id ?? ""), inTok, info);
+        const ctxTok = rawTokens ? totalContextTokens(rawTokens, usage?.extra) : 0;
+        maybeCompact(sid, String(info?.id ?? ""), ctxTok, info);
         if (usage) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output, usage.extra);
       } catch { /* Never let telemetry fail the event stream. */ }
     },
@@ -643,8 +604,17 @@ async function handleV2Event(
   const data = raw.data ?? raw.properties ?? {};
   const info = asRecord(data.info);
   const sid = typeof data.sessionID === "string" ? data.sessionID : typeof info?.sessionID === "string" ? info.sessionID : undefined;
-  if (type === "session.compacted" || type === "compaction") {
+  if (
+    type === "session.compacted"
+    || type === "compaction"
+    || type === "session.compaction.started"
+    || type === "session.compaction.ended"
+  ) {
     await handlers["session.compacted"]({ sessionID: sid });
+    return;
+  }
+  if (type === "session.compaction.failed") {
+    await handlers["session.compacted"]({ sessionID: sid, clearOnly: true });
     return;
   }
   if (type === "message.updated") {
@@ -665,9 +635,10 @@ async function handleV2Event(
     const tokens = asRecord(data.tokens);
     if (!tracer || !id) return;
     if (tokens && typeof tokens.input === "number" && typeof tokens.output === "number") {
-      handlers.checkCompaction(sid, id, tokens.input);
+      const extra = extractExtraTokens(tokens);
+      handlers.checkCompaction(sid, id, totalContextTokens(tokens, extra));
       const model = stepModels.get(id) ?? extractModelId(data.model);
-      tracer.llmUsage(id, model, tokens.input, tokens.output, extractExtraTokens(tokens));
+      tracer.llmUsage(id, model, tokens.input, tokens.output, extra);
     } else {
       tracer.finishLlmSpan(id);
     }
