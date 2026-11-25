@@ -251,6 +251,7 @@ pub(crate) fn dispatch_pre(
     require_harness_yaml: bool,
     payload: Option<&Value>,
 ) -> u8 {
+    let receipt_cmd = crate::hook_state::extract_pre_command(flags.0.as_deref(), payload);
     let (cmd, tool, path) = flags;
     let agy = is_antigravity(host, payload);
     let root = resolve_repo_root(repo, payload);
@@ -275,6 +276,18 @@ pub(crate) fn dispatch_pre(
             Ok(input) => evaluate_pre(input, &root),
             Err(err) => bad_input(err),
         }
+    };
+    let decision = if decision.decision == Decision::Allow {
+        receipt_cmd
+            .and_then(|text| crate::hook_state::pre_receipt_gate(&root, &text))
+            .map_or(decision, |gated| {
+                if gated.decision == Decision::Deny {
+                    crate::hook_state::record_deny(&root);
+                }
+                gated
+            })
+    } else {
+        decision
     };
     log_hook_event(
         &root,
@@ -441,7 +454,7 @@ pub(crate) fn dispatch_stop(
         println!("{}", agy_json(&decision, "continue"));
         return 0;
     }
-    let decision = run_hook_stop(&root, max_age_secs);
+    let decision = crate::hook_state::evaluate_stop_with_cap(&root, payload, max_age_secs);
     let event = HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),
         phase: "stop".to_string(),
@@ -465,6 +478,11 @@ pub(crate) fn dispatch_stop(
         hint: None,
     };
     append_hook_event(&root, &event);
+    if decision.rule_id == "HG-STOP-UNSATISFIED" {
+        let out = r#"{"rule_id":"HG-STOP-UNSATISFIED","hookSpecificOutput":{"additionalContext":"[hkit] HG-STOP-UNSATISFIED: stop gate retry cap reached"}}"#;
+        println!("{out}");
+        return 0;
+    }
     emit_standard(&decision)
 }
 

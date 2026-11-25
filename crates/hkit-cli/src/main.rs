@@ -30,6 +30,7 @@ mod skills;
 mod tia;
 mod util;
 mod verify;
+mod verify_rules;
 mod verify_span;
 
 use clap::Parser;

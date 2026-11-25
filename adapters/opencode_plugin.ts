@@ -17,24 +17,13 @@ function findHarnessRoot(start: string): string | null {
 
 const HKIT_BIN = (process.env.HKIT_BIN || "hkit").trim();
 
-/**
- * Trace auto-injection (run-wrap wiring): if the host (Orca) did not seed
- * TRACEPARENT but did provide ORCA_AGENT_SESSION_ID, derive the run via
- * `hkit run wrap -- true` and publish the trace context into this process env
- * so the tracer below parents to the hkit root span and every subprocess
- * opencode spawns (shell tool calls) inherits TRACEPARENT/HKIT_OTEL_JSONL.
- * Best-effort: any failure leaves the env untouched and never blocks the session.
- */
+/** Derive TRACEPARENT from ORCA_AGENT_SESSION_ID via `hkit run wrap` so the tracer parents to the hkit root span; best-effort. */
 function seedTraceEnv(): void {
   const sessionId = (process.env.ORCA_AGENT_SESSION_ID || "").trim();
   if (!sessionId || (process.env.TRACEPARENT || "").trim()) return;
   let stdout: string;
   try {
-    stdout = execFileSync(HKIT_BIN, ["run", "wrap", "--", "true"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 30_000,
-    });
+    stdout = execFileSync(HKIT_BIN, ["run", "wrap", "--", "true"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
   } catch {
     return;
   }
@@ -54,10 +43,13 @@ function seedTraceEnv(): void {
   }
 }
 
-type HookResult = { block: boolean; reason?: string; context?: string };
+type HookResult = { block: boolean; reason?: string; context?: string; ruleId?: string };
+const STOP_UNSATISFIED = "HG-STOP-UNSATISFIED";
+const STOP_FALLBACK = "HG-STOP-NO-RECEIPT: run `hkit verify --diff` and fix any failures before finishing.";
 
 function runHkit(args: string[], payload: unknown): HookResult {
   const isPost = args[0] === "hook" && args[1] === "post";
+  const isStop = args[0] === "hook" && args[1] === "stop";
   const options: ExecFileSyncOptions = {
     input: JSON.stringify(payload),
     stdio: ["pipe", "pipe", "pipe"],
@@ -68,17 +60,24 @@ function runHkit(args: string[], payload: unknown): HookResult {
   try {
     stdout = String(execFileSync(HKIT_BIN, args, options) ?? "");
   } catch (err: unknown) {
-    // The tool already ran, so a post timeout/error always fails open. Pre and
-    // stop keep their existing fail-closed semantics.
+    // A post timeout/error fails open; pre and stop stay fail-closed.
     if (isPost) return { block: false };
     const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
-    return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit ${(err as { status?: number })?.status ?? 2})` };
+    const m = stderr?.match(/\[hkit\s+(HG-[A-Z0-9-]+)\]|\((HG-[A-Z0-9-]+)\)/);
+    return {
+      block: true,
+      reason: stderr || `hkit ${args.join(" ")} denied (exit ${(err as { status?: number })?.status ?? 2})`,
+      ...(m ? { ruleId: m[1] ?? m[2] } : {}),
+    };
   }
-  if (!isPost || !stdout.trim()) return { block: false };
+  if (!(isPost || isStop) || !stdout.trim()) return { block: false };
   try {
-    const parsed = JSON.parse(stdout) as { hookSpecificOutput?: { additionalContext?: unknown } } | null;
+    const parsed = JSON.parse(stdout) as { rule_id?: string; hookSpecificOutput?: { additionalContext?: unknown } } | null;
     const context = parsed?.hookSpecificOutput?.additionalContext;
-    return typeof context === "string" ? { block: false, context } : { block: false };
+    const result: HookResult = { block: false };
+    if (typeof parsed?.rule_id === "string") result.ruleId = parsed.rule_id;
+    if (typeof context === "string") result.context = context;
+    return result;
   } catch {
     return { block: false };
   }
@@ -89,11 +88,7 @@ const nonNegNum = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 const extractExtraTokens = (tokens: Record<string, unknown>): LlmExtraTokens => {
   const cache = asRecord(tokens.cache);
-  return {
-    reasoning: nonNegNum(tokens.reasoning),
-    cacheRead: nonNegNum(cache?.read),
-    cacheWrite: nonNegNum(cache?.write),
-  };
+  return { reasoning: nonNegNum(tokens.reasoning), cacheRead: nonNegNum(cache?.read), cacheWrite: nonNegNum(cache?.write) };
 };
 const totalContextTokens = (tokens: Record<string, unknown>, extra?: LlmExtraTokens): number =>
   (typeof tokens.input === "number" ? tokens.input : 0) + (extra?.cacheRead ?? 0) + (extra?.cacheWrite ?? 0);
@@ -117,14 +112,11 @@ const readModeForTool = (tool: string, args?: Record<string, unknown>): "range" 
 };
 const popCall = <T>(map: Map<string, T>, key: string, tool: string): T | undefined => {
   const val = map.get(key) ?? map.get(tool);
-  map.delete(key);
-  if (key !== tool) map.delete(tool);
+  map.delete(key); if (key !== tool) map.delete(tool);
   return val;
 };
-// The opencode plugin runtime does not ship @opentelemetry/* packages, so spans are emitted
-// directly as OTLP/HTTP JSON (same approach as adapters/pi_extension.ts). Export is strictly
-// best-effort: a broken collector or a malformed TRACEPARENT must never change the hook
-// decision or fail the tool call.
+// No @opentelemetry/* packages: spans are emitted directly as OTLP/HTTP JSON. Export is
+// best-effort — a broken collector or bad TRACEPARENT must never change a hook decision.
 
 export type AttrValue = string | number | boolean | string[];
 export type SpanEvent = { name: string; attributes: Record<string, AttrValue> };
@@ -152,10 +144,7 @@ export function parseTraceparent(raw: string | undefined): { traceId: string; sp
   return { traceId: parts[1].toLowerCase(), spanId: parts[2].toLowerCase(), flags: Number.isFinite(flags) ? flags : 1 };
 }
 
-/// Normalize `gen_ai.system` from the agent identity. Mirrors the Rust
-/// `gen_ai_system()` mapping (`run.rs`/`run_wrap.rs`) so plugin spans and the
-/// hkit root span agree; the agent itself comes from the run's `meta.json`
-/// (`seedTraceEnv`), never invented here.
+/// Normalize `gen_ai.system` from the agent identity, mirroring the Rust mapping so plugin and root spans agree.
 export function genAiSystem(agent: string): string {
   switch (agent) {
     case "centai":
@@ -262,12 +251,7 @@ export class OpencodeTracer {
     span.endTimeUnixNano = nowNanos();
   }
 
-  /**
-   * Record (or update) the `llm.call` span for one assistant message. The span
-   * is created on first sight of the message and its token counters are
-   * refreshed on every subsequent update; the end time tracks the last update.
-   * Only metadata is recorded — never prompt/completion content.
-   */
+  /** Create/update the `llm.call` span for one message (metadata only, never prompt/completion content). */
   llmUsage(messageId: string, model: string, inputTokens: number, outputTokens: number, extra?: LlmExtraTokens): void {
     const extraAttrs: Record<string, AttrValue> = {};
     if (extra?.reasoning !== undefined) extraAttrs["gen_ai.usage.reasoning_tokens"] = extra.reasoning;
@@ -290,14 +274,16 @@ export class OpencodeTracer {
     span.endTimeUnixNano = nowNanos();
   }
 
-  /**
-   * Stamp the end time of an active `llm.call` span when a step ends without a
-   * usable token payload. This captures real step latency without overwriting
-   * token counts already recorded via `message.updated`.
-   */
+  /** Stamp the end time of an active `llm.call` span when a step ends without a token payload. */
   finishLlmSpan(messageId: string): void {
     const span = this.find(this.llmSpans.get(messageId) ?? "");
     if (span) span.endTimeUnixNano = nowNanos();
+  }
+
+  /** Mark an active/root span as having exhausted the stop retry cap. */
+  markStopUnsatisfied(): void {
+    const root = this.find(this.runRootSpanId);
+    if (root) root.attributes["hkit.stop_unsatisfied"] = "true";
   }
 
   /** End the root span and export every span of this run, once. */
@@ -318,8 +304,7 @@ export class OpencodeTracer {
   payload(): string {
     const encodeAttr = ([key, value]: [string, AttrValue]) => ({
       key,
-      value: Array.isArray(value)
-        ? { arrayValue: { values: value.map((v) => ({ stringValue: v })) } }
+      value: Array.isArray(value) ? { arrayValue: { values: value.map((v) => ({ stringValue: v })) } }
         : typeof value === "number" ? { intValue: String(value) } : typeof value === "boolean" ? { boolValue: value } : { stringValue: value },
     });
     const spans = this.spans.map((s) => ({
@@ -340,7 +325,7 @@ export class OpencodeTracer {
   private export(): void {
     const body = this.payload();
     if (this.jsonl) {
-      try { mkdirSync(dirname(this.jsonl), { recursive: true }); appendFileSync(this.jsonl, body + "\n", "utf8"); } catch { /* Optional JSONL mirror. */ }
+      try { mkdirSync(dirname(this.jsonl), { recursive: true }); appendFileSync(this.jsonl, body + "\n", "utf8"); } catch { /* Optional mirror. */ }
     }
     try { void fetch(this.endpoint, { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => undefined); } catch { /* Best-effort. */ }
   }
@@ -355,16 +340,8 @@ function createPluginRuntime(directory: string) {
   const root = findHarnessRoot(directory);
   let tracer: OpencodeTracer | null = null;
   if (root) {
-    try {
-      seedTraceEnv();
-    } catch {
-      // Seeding is best-effort; the tracer below still works unseeded.
-    }
-    try {
-      tracer = new OpencodeTracer();
-    } catch {
-      tracer = null;
-    }
+    try { seedTraceEnv(); } catch { /* Best-effort seeding. */ }
+    try { tracer = new OpencodeTracer(); } catch { tracer = null; }
   }
   const toolSpans = new Map<string, string>();
   const toolArgs = new Map<string, Record<string, unknown>>();
@@ -374,6 +351,8 @@ function createPluginRuntime(directory: string) {
   const compactedPending = new Set<string>();
   const activeCompactions = new Set<string>();
   const noteSession = (sid?: string) => { if (!rootSessionID && sid) rootSessionID = sid; };
+  /** When an active experimental.idle hook owns the stop gate, passive idle only flushes telemetry. */
+  let idleHookActive = false;
   /** Extract usage from an assistant `message.updated` info payload. */
   const llmUsageFromEvent = (info: Record<string, unknown> | undefined) => {
     if (!info || info.role !== "assistant") return null;
@@ -442,30 +421,23 @@ function createPluginRuntime(directory: string) {
       }
       return res.block ? { block: true, reason: res.reason } : undefined;
     },
-    "tool.execute.after": async (
-      input: ToolAfterInput,
-      output?: ToolOutput,
-      deliver?: (ctx: string) => boolean,
-    ) => {
+    "tool.execute.after": async (input: ToolAfterInput, output?: ToolOutput, deliver?: (ctx: string) => boolean) => {
       noteSession(input.sessionID);
       const key = String(input.callID || input.tool);
       const args = popCall(toolArgs, key, String(input.tool)) ?? {};
       // Blocking after the fact cannot un-run the tool; only append context.
       const res = hook("post", {
-        tool_name: input.tool,
-        tool_input: args,
+        tool_name: input.tool, tool_input: args,
         tool_response: typeof output?.output === "string" ? output.output.slice(0, 8192) : undefined,
-        session_id: input.sessionID,
-        error: input.error ?? null,
+        session_id: input.sessionID, error: input.error ?? null,
       });
       const lines = (res.context ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
       const loopWarned = lines.some((l) => l.startsWith("[hkit loop-guard]"));
       const claimed = lines.some((l) => !l.startsWith("[hkit loop-guard]"));
       let delivered = false;
       if (res.context) {
-        if (deliver) {
-          delivered = deliver(res.context);
-        } else if (output && typeof output.output === "string") {
+        if (deliver) delivered = deliver(res.context);
+        else if (output && typeof output.output === "string") {
           output.output = `${output.output}\n\n${res.context}`;
           delivered = true;
         }
@@ -482,7 +454,8 @@ function createPluginRuntime(directory: string) {
       // Child subagent idle events must never finalize the shared root tracer.
       if (rootSessionID && input?.sessionID && input.sessionID !== rootSessionID) return;
       try { tracer?.finish(); } catch { /* Never let telemetry fail the session. */ }
-      hook("stop", {});
+      // The active idle hook runs the stop gate; passive idle must not double-call it.
+      if (!idleHookActive) hook("stop", { session_id: input?.sessionID, require_dirty: true });
     },
     "session.compacted": async (input?: { sessionID?: string; clearOnly?: boolean; stage?: "legacy" | "started" | "ended" }) => {
       const key = input?.sessionID || "__root";
@@ -503,8 +476,12 @@ function createPluginRuntime(directory: string) {
     },
     checkCompaction: (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) =>
       maybeCompact(sid, msgId, inputTokens, info),
+    checkStop: (sid?: string): HookResult =>
+      hook("stop", { session_id: sid, require_dirty: true }),
+    activateIdleHook: () => { idleHookActive = true; },
+    getRootSessionID: () => rootSessionID,
   };
-  return { tracer, handlers };
+  return { tracer, handlers, hasHarnessRoot: Boolean(root) };
 }
 
 export const HkitOpenCodePlugin = async ({ directory }: { directory: string }) =>
@@ -524,6 +501,10 @@ type OpenCode2Context = {
     ) => Promise<OpenCode2Registration> | OpenCode2Registration;
   };
   event?: { subscribe?: (opts?: { signal?: AbortSignal }) => AsyncIterable<OpenCode2Event> };
+  session?: {
+    hook?: (name: string, handler: (event: Record<string, unknown>) => Promise<void> | void, opts?: Record<string, unknown>) => Promise<OpenCode2Registration> | OpenCode2Registration;
+    synthetic?: (input: Record<string, unknown>) => Promise<unknown>;
+  };
 };
 
 const isTuiContext = (ctx: OpenCode2Context | undefined): boolean =>
@@ -616,20 +597,9 @@ async function handleV2Event(
   const data = raw.data ?? raw.properties ?? {};
   const info = asRecord(data.info);
   const sid = typeof data.sessionID === "string" ? data.sessionID : typeof info?.sessionID === "string" ? info.sessionID : undefined;
-  if (type === "session.compacted" || type === "compaction") {
-    await handlers["session.compacted"]({ sessionID: sid, stage: "legacy" });
-    return;
-  }
-  if (type === "session.compaction.started") {
-    await handlers["session.compacted"]({ sessionID: sid, stage: "started" });
-    return;
-  }
-  if (type === "session.compaction.ended") {
-    await handlers["session.compacted"]({ sessionID: sid, stage: "ended" });
-    return;
-  }
-  if (type === "session.compaction.failed") {
-    await handlers["session.compacted"]({ sessionID: sid, clearOnly: true });
+  const compactionStage = type === "session.compaction.started" ? "started" : type === "session.compaction.ended" ? "ended" : type === "session.compaction.failed" ? "failed" : type === "session.compacted" || type === "compaction" ? "legacy" : null;
+  if (compactionStage) {
+    await handlers["session.compacted"]({ sessionID: sid, stage: compactionStage === "failed" ? undefined : compactionStage, clearOnly: compactionStage === "failed" });
     return;
   }
   if (type === "message.updated") {
@@ -709,9 +679,36 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
   if (!ctx || isTuiContext(ctx)) return noop;
   if (typeof ctx.tool?.hook !== "function" && typeof ctx.event?.subscribe !== "function") return noop;
   const directory = (typeof ctx.directory === "string" && ctx.directory) || (typeof ctx.worktree === "string" && ctx.worktree) || process.cwd();
-  const { tracer, handlers } = createPluginRuntime(directory);
+  const { tracer, handlers, hasHarnessRoot } = createPluginRuntime(directory);
   const registrations = await registerV2ToolHooks(ctx, handlers);
   const hasToolHook = typeof ctx.tool?.hook === "function";
+  const hasExperimentalIdleHook =
+    hasHarnessRoot && typeof ctx.session?.hook === "function" && typeof ctx.session?.synthetic === "function";
+  if (hasExperimentalIdleHook) {
+    handlers.activateIdleHook();
+    registrations.push(
+      await ctx.session!.hook!("experimental.idle", async (evt: Record<string, unknown>) => {
+        const rootSid = handlers.getRootSessionID();
+        if (!rootSid || evt?.background === true) return;
+        const sid = typeof evt?.sessionID === "string" ? evt.sessionID : rootSid;
+        if (sid !== rootSid) return; // Ignore child subagent sessions.
+        const res = handlers.checkStop(sid);
+        if (res.block) {
+          try {
+            await ctx.session!.synthetic!({
+              sessionID: sid,
+              text: `<hkit> ${res.reason || STOP_FALLBACK}`,
+              metadata: { source: "hkit", rule_id: res.ruleId || "HG-STOP-NO-RECEIPT" },
+            });
+          } catch { /* Best-effort: never crash OpenCode. */ }
+          return; // Continue the session; do not finalize the tracer here.
+        }
+        if (res.ruleId === STOP_UNSATISFIED || (res.context ?? "").includes(STOP_UNSATISFIED)) {
+          try { tracer?.markStopUnsatisfied(); } catch { /* Best-effort telemetry. */ }
+        }
+      }),
+    );
+  }
   const controller = new AbortController();
   const consuming = consumeV2Events(ctx.event?.subscribe, controller, handlers, tracer, hasToolHook);
   return async () => {
@@ -720,7 +717,9 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
       try { await reg?.dispose?.(); } catch { /* Best-effort disposer cleanup. */ }
     }
     await consuming;
-    await handlers["session.idle"]();
+    // The active idle hook owns the stop gate; shutdown only flushes telemetry.
+    if (!hasExperimentalIdleHook) await handlers["session.idle"]();
+    else { try { tracer?.finish(); } catch { /* Best-effort telemetry. */ } }
   };
 }
 

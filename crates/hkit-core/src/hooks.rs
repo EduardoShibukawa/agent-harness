@@ -132,57 +132,37 @@ pub fn evaluate_stop_gate(
     let Some(r) = receipt else {
         return HookDecision::deny(
             "HG-STOP-NO-RECEIPT",
-            "no verification EvidenceReceipt found",
-            "Run `hkit verify --diff` to produce a fresh blake3-bound receipt before stopping.",
+            "no verification EvidenceReceipt found".to_string(),
+            "Run `hkit verify --diff`.".to_string(),
         );
     };
-    if r.receipt_hash != compute_canonical_receipt_hash(r) {
-        return HookDecision::deny(
+    let checks = [
+        (
+            r.receipt_hash != compute_canonical_receipt_hash(r),
             "HG-STOP-TAMPERED-RECEIPT",
-            format!(
-                "receipt_hash '{}' does not match canonical recomputation",
-                r.receipt_hash
-            ),
-            "Receipt was mutated after signing; rerun `hkit verify --diff` to produce a fresh receipt.",
-        );
-    }
-    if r.verdict != "PASS" {
-        return HookDecision::deny(
-            "HG-STOP-VERDICT-FAIL",
-            format!("latest receipt verdict is '{}', expected 'PASS'", r.verdict),
-            "Fix failing checks and rerun `hkit verify --diff` until verdict is PASS.",
-        );
-    }
-    if r.tests_run == 0 || r.tests_failed > 0 || r.tests_passed == 0 {
-        return HookDecision::deny(
+        ),
+        (r.verdict != "PASS", "HG-STOP-VERDICT-FAIL"),
+        (
+            r.tests_run == 0 || r.tests_failed > 0 || r.tests_passed == 0,
             "HG-STOP-ZERO-TESTS",
-            format!(
-                "fail-closed stop gate: tests_run={}, tests_passed={}, tests_failed={}",
-                r.tests_run, r.tests_passed, r.tests_failed
-            ),
-            "Ensure at least one real test executes and passes via `hkit verify --diff`.",
-        );
-    }
-    if r.working_tree_hash != current_tree_hash {
-        return HookDecision::deny(
+        ),
+        (
+            r.working_tree_hash != current_tree_hash,
             "HG-STOP-STALE-TREE",
-            format!(
-                "receipt working_tree_hash '{}' does not match current tree '{}'",
-                r.working_tree_hash, current_tree_hash
-            ),
-            "Working tree changed after verification; rerun `hkit verify --diff`.",
-        );
-    }
-    if now_epoch_secs.saturating_sub(r.epoch_secs) > max_age_secs {
-        return HookDecision::deny(
+        ),
+        (
+            now_epoch_secs.saturating_sub(r.epoch_secs) > max_age_secs,
             "HG-STOP-EXPIRED-RECEIPT",
-            format!(
-                "receipt age {}s exceeds max_age_secs {}s",
-                now_epoch_secs.saturating_sub(r.epoch_secs),
-                max_age_secs
-            ),
-            "Rerun `hkit verify --diff` to refresh the verification receipt.",
-        );
+        ),
+    ];
+    for (bad, id) in checks {
+        if bad {
+            return HookDecision::deny(
+                id,
+                "receipt failed the stop gate".to_string(),
+                "Rerun `hkit verify --diff`.".to_string(),
+            );
+        }
     }
     HookDecision::allow("HG-STOP-OK", "fresh content-bound PASS receipt verified")
 }
@@ -464,67 +444,121 @@ fn is_sleep_polling_loop(segments: &[String]) -> bool {
     has_loop && has_sleep
 }
 
-fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecision> {
-    let (mut i, mut repo_dir, mut subcmd_idx) = (0, None, None);
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "-C" {
-            if let Some(dir) = args.get(i + 1) {
-                repo_dir = Some(dir.as_str());
-                i += 2;
-                continue;
-            }
-        } else if let Some(dir) = arg.strip_prefix("-C") {
-            if !dir.is_empty() {
-                repo_dir = Some(dir);
-                i += 1;
-                continue;
-            }
-        } else if let Some(dir) = arg.strip_prefix("--git-dir=") {
-            repo_dir = Some(dir);
-            i += 1;
-            continue;
-        } else if let Some(dir) = arg.strip_prefix("--work-tree=") {
-            repo_dir = Some(dir);
-            i += 1;
-            continue;
-        } else if matches!(
-            arg,
-            "-c" | "--git-dir"
-                | "--work-tree"
-                | "--namespace"
-                | "--super-prefix"
-                | "--config-env"
-                | "--exec-path"
-        ) {
+#[rustfmt::skip]
+const GIT_2ARG_OPTS: &[&str] = &["--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"];
+
+#[rustfmt::skip]
+fn hookspath(v: &str) -> bool { v.split('=').next().unwrap_or(v).trim().eq_ignore_ascii_case("core.hookspath") }
+
+/// Walk git global options: `(repo_dir, hookspath_override, subcmd_idx)`.
+fn scan_git_globals(a: &[String]) -> (Option<String>, bool, Option<usize>) {
+    let (mut dir, mut hp, mut i) = (None, false, 0);
+    while i < a.len() {
+        let s = a[i].as_str();
+        let val = |p: &str| {
+            s.strip_prefix(p)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        if s == "-C" {
+            dir = a.get(i + 1).cloned();
             i += 2;
-            continue;
-        } else if arg.starts_with('-') {
+        } else if let Some(v) = val("-C")
+            .or_else(|| val("--git-dir="))
+            .or_else(|| val("--work-tree="))
+        {
+            dir = Some(v);
             i += 1;
-            continue;
+        } else if s == "-c" {
+            hp |= a.get(i + 1).is_some_and(|v| hookspath(v));
+            i += 2;
+        } else if let Some(v) = val("-c").or_else(|| val("--config-env=")) {
+            hp |= hookspath(&v);
+            i += 1;
+        } else if GIT_2ARG_OPTS.contains(&s) {
+            i += 2;
+        } else if !s.starts_with('-') {
+            return (dir, hp, Some(i));
+        } else {
+            i += 1;
         }
-        subcmd_idx = Some(i);
-        break;
     }
+    (dir, hp, None)
+}
+
+/// True when `cmd` runs a real `git commit` (not text inside `-m "git commit"`).
+pub fn is_git_commit_command(cmd: &str) -> bool {
+    split_shell_segments(cmd).into_iter().any(|seg| {
+        let t = tokenize_shell(&seg);
+        find_command_head(&t).is_some_and(|(i, n)| {
+            let sub = scan_git_globals(&t[i + 1..]).2;
+            n == "git" && sub.is_some_and(|j| t[i + 1 + j] == "commit")
+        })
+    })
+}
+
+/// True when `cmd` sends a successful `orca orchestration send --type worker_done`.
+pub fn is_worker_done_success_command(cmd: &str) -> bool {
+    split_shell_segments(cmd).into_iter().any(|seg| {
+        let t = tokenize_shell(&seg);
+        find_command_head(&t).is_some_and(|(i, n)| {
+            let r = &t[i + 1..];
+            let has = |s: &str| r.iter().any(|x| x == s);
+            let pair = |f: &str, v: &str| {
+                r.iter().enumerate().any(|(k, x)| {
+                    x == &format!("{f}={v}") || (x == f && r.get(k + 1).is_some_and(|n| n == v))
+                })
+            };
+            let orca = n == "orca" || n.ends_with("/orca");
+            orca && has("orchestration")
+                && has("send")
+                && !pair("--outcome", "failed")
+                && (r
+                    .iter()
+                    .any(|x| x.contains("worker_done") && x.contains("succeeded"))
+                    || pair("--type", "worker_done") && pair("--outcome", "succeeded"))
+        })
+    })
+}
+
+fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecision> {
+    let (repo_dir, hookspath_config, subcmd_idx) = scan_git_globals(args);
     let idx = subcmd_idx?;
     let subcmd = args[idx].as_str();
     let rest = &args[idx + 1..];
+    let d = |why: String| {
+        Some(HookDecision::deny(
+            "HG-NO-VERIFY-BYPASS",
+            why,
+            "Remove the bypass flag/override and pass the harness gates cleanly.".to_string(),
+        ))
+    };
+    if hookspath_config && matches!(subcmd, "commit" | "push" | "merge") {
+        return d("blocked 'git -c core.hooksPath=...' hook bypass".into());
+    }
+    if subcmd == "config" && rest.iter().any(|a| hookspath(a)) {
+        let ro = [
+            "--get",
+            "--get-all",
+            "--get-regexp",
+            "--list",
+            "-l",
+            "--show-origin",
+        ];
+        if !rest.iter().any(|a| ro.contains(&a.as_str())) {
+            return d("blocked mutating 'git config core.hooksPath'".into());
+        }
+    }
     if let Some(dir) = repo_dir {
-        if path_hits_protected(dir, protected) && !is_read_only_git_subcmd(subcmd, rest) {
-            return Some(HookDecision::deny(
-                "HG-BRONZE-READONLY",
-                format!(
-                    "blocked mutating git subcommand '{subcmd}' on protected Bronze repo '{dir}'"
-                ),
-                "Create a detached worktree outside Bronze (`git -C <bronze> worktree add --detach /tmp/...`).",
-            ));
+        if path_hits_protected(&dir, protected) && !is_read_only_git_subcmd(subcmd, rest) {
+            return Some(HookDecision::deny("HG-BRONZE-READONLY", format!("blocked mutating git subcommand '{subcmd}' on protected Bronze repo '{dir}'"), "Create a detached worktree outside Bronze (`git -C <bronze> worktree add --detach /tmp/...`).".to_string()));
         }
     }
     if matches!(subcmd, "commit" | "push" | "merge") {
-        let mut skip_next = false;
+        let mut skip = false;
         for arg in rest {
-            if skip_next {
-                skip_next = false;
+            if skip {
+                skip = false;
                 continue;
             }
             let a = arg.as_str();
@@ -537,14 +571,12 @@ fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecisi
                     "-m" | "-F" | "-C" | "-c" | "-t" | "-S" | "--message" | "--file"
                 )
             {
-                skip_next = true;
+                skip = true;
                 continue;
             }
             if a == "--no-verify" {
-                return Some(HookDecision::deny(
-                    "HG-NO-VERIFY-BYPASS",
-                    format!("blocked 'git {subcmd} --no-verify' harness gate bypass"),
-                    "Fix the failing hook or verification issue instead of bypassing with --no-verify.",
+                return d(format!(
+                    "blocked 'git {subcmd} --no-verify' harness gate bypass"
                 ));
             }
             if subcmd == "commit"
@@ -552,10 +584,8 @@ fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecisi
                 && !a.starts_with("--")
                 && a[1..].contains('n')
             {
-                return Some(HookDecision::deny(
-                    "HG-NO-VERIFY-BYPASS",
-                    format!("blocked 'git commit {a}' (--no-verify) harness gate bypass"),
-                    "Remove -n/--no-verify and pass the harness gates cleanly.",
+                return d(format!(
+                    "blocked 'git commit {a}' (--no-verify) harness gate bypass"
                 ));
             }
         }
@@ -677,4 +707,34 @@ fn normalize_failure_signature(sig: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+#[rustfmt::skip]
+mod hook_tests {
+    use super::*;
+
+    fn bash(c: &str) -> PreToolInput {
+        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, protected_paths: vec![] }
+    }
+
+    #[test]
+    fn hookspath_bypass_and_config() {
+        for c in ["git -c core.hooksPath=/dev/null commit -m x", "git -cCore.Hookspath=/dev/null push origin main", "git -c core.hooksPath=/dev/null merge feat", "git config core.hooksPath /tmp/x"] {
+            assert_eq!(evaluate_pre_tool_use(&bash(c)).rule_id, "HG-NO-VERIFY-BYPASS", "{c}");
+        }
+        assert_eq!(evaluate_pre_tool_use(&bash("git config --get core.hooksPath")).decision, Decision::Allow);
+    }
+
+    #[test]
+    fn commit_and_worker_done_detectors() {
+        let commit = ["git commit -m 'git commit'", "git -C /tmp/repo commit -m x"];
+        let no_commit = ["echo -m 'git commit'", "git -m \"git commit\" status"];
+        let done = ["orca orchestration send --type worker_done --outcome succeeded", "orca orchestration send --outcome=succeeded --type=worker_done"];
+        let no_done = ["orca orchestration send --type worker_done --outcome failed", "orca orchestration send --type status --outcome succeeded"];
+        assert!(commit.iter().all(|c| is_git_commit_command(c)));
+        assert!(no_commit.iter().all(|c| !is_git_commit_command(c)));
+        assert!(done.iter().all(|c| is_worker_done_success_command(c)));
+        assert!(no_done.iter().all(|c| !is_worker_done_success_command(c)));
+    }
 }
