@@ -21,13 +21,32 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": false },
-        "endpoint": { "type": "string", "minLength": 1 },
+        "endpoint": {
+          "type": "string",
+          "minLength": 0
+        },
         "api_key_env": { "type": "string", "minLength": 1 },
         "model": { "type": "string", "minLength": 1 },
         "timeout_ms": { "type": "integer", "minimum": 0 },
         "confidence_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
         "on_offline": { "type": "string", "enum": ["skip", "escalate"] },
-        "questions": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "questions": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "kind": { "type": "string", "enum": ["noul", "choice", "score"] }
+                }
+              },
+              { "type": "string", "minLength": 1 }
+            ]
+          }
+        }
       }
     },
     "system2": {

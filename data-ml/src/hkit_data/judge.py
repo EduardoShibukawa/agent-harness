@@ -170,13 +170,94 @@ def _base_for_name(base: str | None) -> str:
     return (base or "none")[:12]
 
 
+def _ai_assessment(
+    repo: Path,
+    config: dict[str, Any],
+    base: str | None,
+    *,
+    receipt_summary: str,
+    brief: str,
+    implementer_family: str | None,
+    jev_post: Any,
+    system2_runner: Any,
+    route_runner: Any,
+) -> tuple[Any, Any, str, dict[str, Any]] | None:
+    """Run the opt-in cascade; return semantic-pillar inputs or None when no AI verdict."""
+    from hkit_data import judge_cascade as jc
+
+    jev_cfg = config.get("jev") or {}
+    s2_cfg = config.get("system2") or {}
+    jev_on, s2_on = bool(jev_cfg.get("enabled")), bool(s2_cfg.get("enabled"))
+    if not jev_on and not s2_on:
+        return None
+    files = jc.changed_files(repo, base)
+    risk_hit_flag = jc.risk_hit(files, jc.merged_risk_paths(config))
+    jev_summary: dict[str, Any] | None = None
+    escalated = False
+    jev: dict[str, Any] = {}
+    if jev_on:
+        jev = jc.run_jev_pr(
+            repo,
+            config,
+            brief=brief,
+            receipt_summary=receipt_summary,
+            base=base,
+            post=jev_post,
+        )
+        keys = (
+            "executed",
+            "confidences",
+            "min_confidence",
+            "anti_slop_risk",
+            "risk_hit",
+            "escalate",
+            "offline",
+            "reason",
+            "judge_path",
+        )
+        jev_summary = {key: jev.get(key) for key in keys}
+        escalated = bool(jev.get("escalate"))
+        risk_hit_flag = risk_hit_flag or bool(jev.get("risk_hit"))
+        if jev.get("judge_path") == "skipped_offline":
+            return (jev_summary, None, "skipped_offline", {})
+    verdict = None
+    if s2_on:
+        verdict = jc.run_system2_pr(
+            repo,
+            config,
+            escalated=escalated,
+            risk_hit_flag=risk_hit_flag,
+            implementer_family=implementer_family,
+            task_id="pr",
+            state=jc.build_state(repo, brief, receipt_summary, base),
+            system2_runner=system2_runner,
+            route_runner=route_runner,
+        )
+    if verdict is not None:
+        score, status = jc.verdict_score(verdict)
+        judge_path = "escalated_system2"
+        notes = f"System-2 gate={verdict['gate']} verdict={verdict['verdict']}"
+    elif jev_on and jev.get("judge_path") == "jev_confident":
+        score, status = 100.0, "PASS"
+        judge_path = "jev_confident"
+        notes = f"JEV confident min_confidence={jev.get('min_confidence')}"
+    else:
+        return None
+    return (jev_summary, verdict, judge_path, {"score": score, "status": status, "notes": notes})
+
+
 def deterministic_scorecard(
     repo: Path,
     *,
     config: dict[str, Any] | None,
     base: str | None,
+    brief: str = "",
+    implementer_family: str | None = None,
+    jev_post: Any = None,
+    system2_runner: Any = None,
+    route_runner: Any = None,
 ) -> dict[str, Any]:
-    """Build a fully-validated $0 scorecard from repo-only deterministic facts."""
+    """Build a fully-validated scorecard from repo-only facts plus opt-in AI gates."""
     enabled, threshold, enforcement = _config_flags(config)
     receipt = _stop_receipt(repo)
     rule_id = receipt.get("rule_id") if receipt else None
@@ -198,44 +279,67 @@ def deterministic_scorecard(
             "evidence": budget_notes,
         },
     ]
+    jev_summary, validation_verdict, semantic = None, None, {}
+    judge_path = "deterministic_only" if enabled else "disabled"
+    # P0 FAIL never reaches the AI gates: no JEV, no System-2.
+    ai = None
+    if receipt_ok and enabled and config:
+        ai = _ai_assessment(
+            repo,
+            config,
+            base,
+            receipt_summary=json.dumps(receipt, sort_keys=True),
+            brief=brief,
+            implementer_family=implementer_family,
+            jev_post=jev_post,
+            system2_runner=system2_runner,
+            route_runner=route_runner,
+        )
+    has_semantic = bool(ai and ai[3])
+    if ai:
+        jev_summary, validation_verdict, judge_path, semantic = ai
     pillars = [
         {
             "id": "verification_and_layers",
-            "weight": 0.55,
+            "weight": 0.45 if has_semantic else 0.55,
             "score": 100.0 if receipt_ok else 0.0,
             "status": "PASS" if receipt_ok else "FAIL",
             "notes": "fresh HG-STOP-OK receipt verified with stdin=DEVNULL",
         },
         {
             "id": "slop_and_budget_discipline",
-            "weight": 0.45,
+            "weight": 0.35 if has_semantic else 0.45,
             "score": budget_score,
             "status": "PASS" if budget_score >= 100 else "FAIL",
             "notes": budget_notes,
         },
     ]
-    scored = score_report(
-        {
-            "hard_gates": gates,
-            "pillars": pillars,
-        },
-        threshold,
-    )
+    if has_semantic:
+        pillars.append(
+            {
+                "id": "semantic_scope_and_review",
+                "weight": 0.20,
+                "score": semantic["score"],
+                "status": semantic["status"],
+                "notes": semantic["notes"],
+            }
+        )
+    scored = score_report({"hard_gates": gates, "pillars": pillars}, threshold)
     return {
         "schema_version": "pr_scorecard/1",
         "git_sha": git_sha(repo),
         "base_sha": base,
-        "judge_path": "deterministic_only" if enabled else "disabled",
+        "judge_path": judge_path,
         "enforcement": enforcement,
         "verdict": scored["verdict"],
         "effective_score": scored["effective_score"],
         "grade": scored["grade"],
         "score_interval": scored["score_interval"],
-        "evidence_coverage": 1.0,
+        "evidence_coverage": scored["evidence_coverage"],
         "hard_gates": gates,
         "pillars": pillars,
-        "jev_summary": None,
-        "validation_verdict": None,
+        "jev_summary": jev_summary,
+        "validation_verdict": validation_verdict,
         "receipt_rule_id": rule_id,
     }
 
@@ -254,10 +358,29 @@ def _default_output(repo: Path, scorecard: dict[str, Any], base: str | None) -> 
     return repo / ".storage" / "judge" / name
 
 
-def run_pr(repo: Path, base: str | None, output: Path | None) -> dict[str, Any]:
-    """Orchestrate config load -> deterministic scoring -> validation -> persistence."""
+def run_pr(
+    repo: Path,
+    base: str | None,
+    output: Path | None,
+    *,
+    brief: str = "",
+    implementer_family: str | None = None,
+    jev_post: Any = None,
+    system2_runner: Any = None,
+    route_runner: Any = None,
+) -> dict[str, Any]:
+    """Orchestrate config load -> scoring -> validation -> persistence."""
     config = load_config(repo, base)
-    scorecard = deterministic_scorecard(repo, config=config, base=base)
+    scorecard = deterministic_scorecard(
+        repo,
+        config=config,
+        base=base,
+        brief=brief,
+        implementer_family=implementer_family,
+        jev_post=jev_post,
+        system2_runner=system2_runner,
+        route_runner=route_runner,
+    )
     validate_scorecard(scorecard)
     target = output or _default_output(repo, scorecard, base)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -265,7 +388,50 @@ def run_pr(repo: Path, base: str | None, output: Path | None) -> dict[str, Any]:
     return scorecard
 
 
-def main(argv: list[str] | None = None) -> int:
+def run_compare(
+    repo: Path,
+    *,
+    task_id: str,
+    candidate_a: str,
+    candidate_b: str,
+    seed: str = "",
+    jev_post: Any = None,
+    system2_runner: Any = None,
+    route_runner: Any = None,
+) -> tuple[int, dict[str, Any] | None]:
+    """Blind A/B comparison; return (cli_code, result); 3 for no config/candidates."""
+    from hkit_data import judge_cascade as jc
+
+    config = load_config(repo, None)
+    if not config or not config.get("enabled"):
+        return 3, None
+    if not candidate_a or not candidate_b:
+        return 3, None
+    jev_on = bool((config.get("jev") or {}).get("enabled"))
+    s2_on = bool((config.get("system2") or {}).get("enabled"))
+    if not jev_on and not s2_on:
+        return 3, None
+    result = jc.run_compare(
+        repo,
+        config,
+        task_id=task_id,
+        candidate_a=candidate_a,
+        candidate_b=candidate_b,
+        seed=seed,
+        post=jev_post,
+        system2_runner=system2_runner,
+        route_runner=route_runner,
+    )
+    return 0, result
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    jev_post: Any = None,
+    system2_runner: Any = None,
+    route_runner: Any = None,
+) -> int:
     parser = argparse.ArgumentParser(description="hkit opt-in PR judge (E1-T01, $0 deterministic)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -273,17 +439,43 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--repo", type=Path, default=Path("."))
     pr.add_argument("--base", help="base commit SHA to read .hkit/judge.yaml from")
     pr.add_argument("--output", type=Path, help="override the .storage/judge persistence path")
+    pr.add_argument("--brief", default="", help="bounded task brief passed to the cascade")
+    pr.add_argument("--implementer-family", default=None, help="exclude this family from routing")
     pr.add_argument("--format", choices=["json"], default="json")
 
-    compare = sub.add_parser("compare", help="placeholder for E1-T02 cascade comparison")
+    compare = sub.add_parser("compare", help="blind A/B comparison via the JEV/System-2 cascade")
     compare.add_argument("--repo", type=Path, default=Path("."))
+    compare.add_argument("--task-id", default="pr")
+    compare.add_argument("--candidate-a", default="")
+    compare.add_argument("--candidate-b", default="")
+    compare.add_argument("--seed", default="")
 
     args = parser.parse_args(argv)
     if args.cmd == "compare":
-        print("hkit-judge compare: not implemented (owned by E1-T02)", file=sys.stderr)
-        return 3
+        code, result = run_compare(
+            args.repo,
+            task_id=args.task_id,
+            candidate_a=args.candidate_a,
+            candidate_b=args.candidate_b,
+            seed=args.seed,
+            jev_post=jev_post,
+            system2_runner=system2_runner,
+            route_runner=route_runner,
+        )
+        if code == 0 and result is not None:
+            print(json.dumps(result, indent=2))
+        return code
     try:
-        scorecard = run_pr(args.repo, args.base, args.output)
+        scorecard = run_pr(
+            args.repo,
+            args.base,
+            args.output,
+            brief=args.brief,
+            implementer_family=args.implementer_family,
+            jev_post=jev_post,
+            system2_runner=system2_runner,
+            route_runner=route_runner,
+        )
     except ConfigError as exc:
         print(f"hkit-judge: {exc}", file=sys.stderr)
         return 2
