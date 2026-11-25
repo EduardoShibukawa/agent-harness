@@ -25,6 +25,7 @@ otel = [
 ]
 dev = [
     "hypothesis>=6.170.16",
+    "jsonschema>=4.22.0",
     "pytest==9.2.0",
     "ruff>=0.17.6",
 ]

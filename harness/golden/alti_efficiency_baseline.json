@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "provenance": {
+    "report": ".storage/reports/pr2-treesitter-hints-ab-report.md",
+    "harness_commit": "01694d0",
+    "target_repo": "alti",
+    "base_commit": "4f9f1a6",
+    "model": "opencode/hy4-flash-free",
+    "task_id": "aging_buckets"
+  },
+  "policy": {
+    "min_runs": 3,
+    "aggregation": "median",
+    "tolerance_pct": 10.0,
+    "ratio_abs_tol": 0.01,
+    "cache_eviction_floor": 0.95,
+    "small_count_slack": 2,
+    "gate_mode": "advisory_until_n3_arms",
+    "ratchet_rebase": "manual_owner_only"
+  },
+  "arms": {
+    "no_harness": {
+      "runs": 1,
+      "source": {
+        "run_id": "alti-pr2-nohkit",
+        "note": "Control without harness on alti @ 4f9f1a6"
+      },
+      "active_tokens": 160777,
+      "tokens_input": 133108,
+      "tokens_output": 11832,
+      "tokens_reasoning": 15837,
+      "tokens_cache_read": 4990976,
+      "cache_hit_ratio": 0.9740,
+      "duration_ms": 574200,
+      "llm_calls": 58,
+      "tool_calls_total": 91,
+      "explore_before_edit": 43,
+      "full_reads": 12,
+      "range_reads": 17,
+      "hints_claimed": 0,
+      "hints_delivered": 0,
+      "status": "PASS",
+      "single_slot_valid": true
+    },
+    "pre_pr2": {
+      "runs": 1,
+      "source": {
+        "run_id": "alti-complex-hkit",
+        "note": "Pre-PR-2 baseline on alti @ 4f9f1a6"
+      },
+      "active_tokens": 160266,
+      "tokens_input": 133124,
+      "tokens_output": 12026,
+      "tokens_reasoning": 15116,
+      "tokens_cache_read": 5846016,
+      "cache_hit_ratio": 0.9777,
+      "duration_ms": 495900,
+      "llm_calls": 70,
+      "tool_calls_total": 79,
+      "explore_before_edit": null,
+      "full_reads": 12,
+      "range_reads": 16,
+      "hints_claimed": 0,
+      "hints_delivered": 0,
+      "status": "PASS",
+      "single_slot_valid": true
+    },
+    "current_ratchet": {
+      "runs": 1,
+      "source": {
+        "run_id": "alti-pr2-hkit-v3",
+        "note": "PR-2 final @ 01694d0 on alti @ 4f9f1a6"
+      },
+      "active_tokens": 129414,
+      "tokens_input": 106016,
+      "tokens_output": 10796,
+      "tokens_reasoning": 12602,
+      "tokens_cache_read": 3137792,
+      "cache_hit_ratio": 0.9673,
+      "duration_ms": 405600,
+      "llm_calls": 44,
+      "tool_calls_total": 65,
+      "explore_before_edit": 23,
+      "full_reads": 10,
+      "range_reads": 12,
+      "hints_claimed": 6,
+      "hints_delivered": 6,
+      "hints_search": 1,
+      "hints_edit": 5,
+      "status": "PASS",
+      "single_slot_valid": true
+    }
+  }
+}

@@ -26,12 +26,16 @@ description = "Agent catalog contract tests (bun test)"
 run = "bun test harness/agent-catalogs/catalog.test.js"
 
 [tasks.test-adapters]
-description = "Adapter contract tests (opencode plugin OTel, bun test)"
-run = "bun test adapters/opencode_plugin.test.ts"
+description = "Adapter contract tests (opencode plugin & pi extension, bun test)"
+run = "bun test adapters/opencode_plugin.test.ts adapters/pi_extension.test.ts"
+
+[tasks.test-harness]
+description = "Active harness eval, self-improvement and efficiency-ratchet contract tests"
+run = "uv run pytest harness/tests/test_eval_pipeline.py harness/tests/test_self_improve.py harness/tests/test_efficiency_eval.py -q"
 
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-python", "test-data-ml", "test-catalogs", "test-adapters"]
+depends = ["test", "test-python", "test-harness", "test-data-ml", "test-catalogs", "test-adapters"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
@@ -47,6 +51,10 @@ run = [
   "uv run python -c \"import sys; sys.path.insert(0, '.'); from pathlib import Path; from harness.eval_fixtures import write_run; write_run(Path('.storage/harness/eval_smoke/runs'), 'run_smoke', tool_calls=10, llm_calls=3, input_tokens=15000, output_tokens=4000, llm_latencies_ms=[1000, 2000, 5000])\"",
   "uv run python harness/eval.py --all --runs-dir .storage/harness/eval_smoke/runs --golden simple_refactor --threshold 0.80 --output .storage/harness/eval_report.json --report-md .storage/harness/eval_report.md",
 ]
+
+[tasks."eval-efficiency"]
+description = "Camada 2B — gate de eficiência ratchet sobre runs offline (fora de hkit verify / ci-gate)"
+run = "uv run python harness/efficiency_eval.py --evaluate-runs-dir .storage/harness/efficiency_runs"
 
 [tasks.ci-gate]
 description = "Fail unless the eval pipeline passes the success-rate gate"
