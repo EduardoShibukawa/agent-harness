@@ -49,3 +49,22 @@ fn match_locations_normalizes_claude_opencode_and_pi_payloads() {
         assert_eq!(got, expected, "payload: {payload}");
     }
 }
+
+#[test]
+fn read_and_shell_tools_never_consume_edit_hint_slots() {
+    let dir = std::env::temp_dir().join(format!("hkit-hints-skip-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(dir.join("src"));
+    let _ = std::fs::write(dir.join("src/a.rs"), "pub fn f() {}\n");
+    for tool in ["read", "view_file", "shell", "bash"] {
+        let payload = json!({
+            "tool_name": tool,
+            "session_id": "s1",
+            "tool_input": {"path": "src/a.rs"}
+        });
+        assert!(
+            crate::hints::build_post_hint(&dir, Some(&payload), &["src/a.rs".into()]).is_none(),
+            "tool {tool} must not emit hints"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

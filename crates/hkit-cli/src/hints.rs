@@ -255,9 +255,11 @@ pub(crate) fn build_post_hint(
         tool.as_str(),
         "grep" | "glob" | "grep_search" | "find_by_name"
     );
+    let edit = crate::hook_state::is_mutating_tool(tool.as_str());
     if mode == HintMode::Off
+        || (!search && !edit)
         || (search && mode == HintMode::Edit)
-        || (!search && mode == HintMode::Search)
+        || (edit && mode == HintMode::Search)
     {
         return None;
     }

@@ -79,18 +79,6 @@ pub(crate) fn run_hook_post(
     (decision, hint)
 }
 
-/// Read-only tools must never spawn git status/diff or overwrite JIT state.
-/// Matching is case-insensitive on the exact tool name.
-const READ_ONLY_TOOLS: &[&str] = &[
-    "read",
-    "grep",
-    "glob",
-    "find_by_name",
-    "list_dir",
-    "view_file",
-    "grep_search",
-];
-
 /// Write tools that legitimately change files and therefore refresh JIT state.
 const MUTATING_TOOLS: &[&str] = &[
     "edit",
@@ -116,15 +104,16 @@ pub(crate) fn extract_tool_name(payload: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// True when `name` is a recognized mutating/editing tool.
+pub(crate) fn is_mutating_tool(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    MUTATING_TOOLS.iter().any(|known| lower == *known)
+}
+
 /// Only recognized mutating tools (or legacy payloads with no tool name)
 /// refresh JIT state; read-only and unrecognized tools are skipped.
 fn should_refresh_jit(tool: Option<&str>) -> bool {
-    let Some(name) = tool else {
-        return true;
-    };
-    let lower = name.to_ascii_lowercase();
-    !READ_ONLY_TOOLS.iter().any(|known| lower == *known)
-        && MUTATING_TOOLS.iter().any(|known| lower == *known)
+    tool.is_none_or(is_mutating_tool)
 }
 
 pub(crate) const TOUCHED_PATH_KEYS: &[&str] = &[
