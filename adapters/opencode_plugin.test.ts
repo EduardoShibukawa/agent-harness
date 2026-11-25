@@ -723,6 +723,7 @@ describe("hkit OpenCode plugin", () => {
         event: { subscribe: async function* () {
           yield { type: "message.updated", data: { info: { id: "m1", role: "assistant", sessionID: "s", modelID: "m", tokens: { input: 30000, output: 100, cache: { read: 18000 } } } } };
           yield { type: "session.compaction.started", data: { sessionID: "s" } };
+          yield { type: "message.updated", data: { info: { id: "m_sum", role: "assistant", sessionID: "s", modelID: "m", summary: true, tokens: { input: 2000, output: 300 } } } };
           yield { type: "session.compaction.ended", data: { sessionID: "s" } };
           yield { type: "message.updated", data: { info: { id: "m2", role: "assistant", sessionID: "s", modelID: "m", tokens: { input: 1000, output: 100, cache: { read: 15000 } } } } };
           yield { type: "message.updated", data: { info: { id: "m3", role: "assistant", sessionID: "s", modelID: "m", tokens: { input: 42000, output: 100, cache: { read: 500 } } } } };

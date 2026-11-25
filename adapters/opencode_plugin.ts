@@ -372,6 +372,7 @@ function createPluginRuntime(directory: string) {
   const lastInBySess = new Map<string, number>();
   const compactedMsgs = new Set<string>();
   const compactedPending = new Set<string>();
+  const activeCompactions = new Set<string>();
   const noteSession = (sid?: string) => { if (!rootSessionID && sid) rootSessionID = sid; };
   /** Extract usage from an assistant `message.updated` info payload. */
   const llmUsageFromEvent = (info: Record<string, unknown> | undefined) => {
@@ -389,16 +390,27 @@ function createPluginRuntime(directory: string) {
     if (!root) return { block: false };
     return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
   };
-  const emitCompaction = (sid: string | undefined, fromExplicitEvent: boolean) => {
+  const emitCompaction = (sid: string | undefined, stage: "legacy" | "started" | "ended") => {
     noteSession(sid);
     const key = sid || "__root";
-    if (fromExplicitEvent && compactedPending.has(key)) return;
+    if (stage === "started") {
+      if (activeCompactions.has(key)) return;
+      activeCompactions.add(key);
+    } else if (stage === "ended") {
+      const hadStarted = activeCompactions.delete(key);
+      compactedPending.add(key);
+      if (hadStarted) return;
+    }
     compactedPending.add(key);
     hook("post", { event: "session.compacted", compaction: true, session_id: sid });
   };
   const maybeCompact = (sid: string | undefined, msgId: string, ctxTokens: number, info?: Record<string, unknown>) => {
     noteSession(sid);
     const key = sid || "__root";
+    if (activeCompactions.has(key)) {
+      if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens);
+      return;
+    }
     if (compactedPending.delete(key)) {
       if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens);
       return;
@@ -472,10 +484,10 @@ function createPluginRuntime(directory: string) {
       try { tracer?.finish(); } catch { /* Never let telemetry fail the session. */ }
       hook("stop", {});
     },
-    "session.compacted": async (input?: { sessionID?: string; clearOnly?: boolean }) => {
+    "session.compacted": async (input?: { sessionID?: string; clearOnly?: boolean; stage?: "legacy" | "started" | "ended" }) => {
       const key = input?.sessionID || "__root";
-      if (input?.clearOnly) { compactedPending.delete(key); return; }
-      emitCompaction(input?.sessionID, true);
+      if (input?.clearOnly) { activeCompactions.delete(key); compactedPending.delete(key); return; }
+      emitCompaction(input?.sessionID, input?.stage ?? "legacy");
     },
     event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown>; sessionID?: string } } }) => {
       try {
@@ -604,13 +616,16 @@ async function handleV2Event(
   const data = raw.data ?? raw.properties ?? {};
   const info = asRecord(data.info);
   const sid = typeof data.sessionID === "string" ? data.sessionID : typeof info?.sessionID === "string" ? info.sessionID : undefined;
-  if (
-    type === "session.compacted"
-    || type === "compaction"
-    || type === "session.compaction.started"
-    || type === "session.compaction.ended"
-  ) {
-    await handlers["session.compacted"]({ sessionID: sid });
+  if (type === "session.compacted" || type === "compaction") {
+    await handlers["session.compacted"]({ sessionID: sid, stage: "legacy" });
+    return;
+  }
+  if (type === "session.compaction.started") {
+    await handlers["session.compacted"]({ sessionID: sid, stage: "started" });
+    return;
+  }
+  if (type === "session.compaction.ended") {
+    await handlers["session.compacted"]({ sessionID: sid, stage: "ended" });
     return;
   }
   if (type === "session.compaction.failed") {

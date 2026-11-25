@@ -174,13 +174,17 @@ pub fn ensure_day(state: &mut LoopGuardState, today: &str) {
 
 /// Whether an incoming read/search must be denied.
 ///
-/// Denies on the third identical signature (stored count `>= 2`) or when the
-/// last three coarse keys form an `x, y, x` alternation and the incoming coarse
-/// key is `y` (i.e. `A, B, A, B` with incoming `A`/`B`).
+/// Denies on the third identical signature (stored count `>= 2`) or when a
+/// file-reading tool oscillates `A, B, A, B` across two distinct files (`A != B`)
+/// and the target file already has `>= 2` tracked reads in the current window.
 pub fn should_deny(state: &LoopGuardState, sig: &ReadSignature) -> bool {
     let exact = signature_key(sig);
     if state.exact_counts.get(&exact).copied().unwrap_or(0) >= 2 {
         return true;
+    }
+    if is_search_tool(&sig.tool) || state.file_read_counts.get(&sig.path).copied().unwrap_or(0) < 2
+    {
+        return false;
     }
     let coarse = cycle_key(sig);
     let len = state.recent.len();
@@ -188,7 +192,7 @@ pub fn should_deny(state: &LoopGuardState, sig: &ReadSignature) -> bool {
         let x = &state.recent[len - 3];
         let y = &state.recent[len - 2];
         let z = &state.recent[len - 1];
-        if x == z && x != y && y == &coarse {
+        if x == z && x != y && y == &coarse && key_path(x) != key_path(y) {
             return true;
         }
     }
@@ -224,7 +228,7 @@ pub fn record_read_with_cycle(
         0
     };
 
-    if push_cycle {
+    if push_cycle && !is_search_tool(&sig.tool) {
         let coarse = cycle_key(sig);
         state.recent.push(coarse);
         if state.recent.len() > MAX_RECENT {
@@ -452,5 +456,30 @@ mod tests {
         assert_eq!(warns.len(), 1);
         assert!(warns[0].contains("Already ran identical grep on '.'"));
         assert!(should_deny(&state, &dup));
+    }
+
+    #[test]
+    fn grep_and_ranged_read_alternation_on_same_file_does_not_false_deny() {
+        let mut state = LoopGuardState::default();
+        let g1 = ReadSignature::new(
+            "grep",
+            "tests/ui/test_ui_js.py",
+            None,
+            None,
+            Some("invoices".into()),
+        );
+        let r1 = ReadSignature::new("read", "tests/ui/test_ui_js.py", Some(990), Some(340), None);
+        let g2 = ReadSignature::new(
+            "grep",
+            "tests/ui/test_ui_js.py",
+            None,
+            None,
+            Some("search".into()),
+        );
+        record_read(&mut state, &g1);
+        record_read(&mut state, &r1);
+        record_read(&mut state, &g2);
+        let r2 = ReadSignature::new("read", "tests/ui/test_ui_js.py", Some(1), Some(120), None);
+        assert!(!should_deny(&state, &r2));
     }
 }
