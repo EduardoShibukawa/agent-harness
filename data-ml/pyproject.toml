@@ -12,6 +12,7 @@ dependencies = [
 
 [project.scripts]
 hkit-dream = "hkit_data.dream:main"
+hkit-harness2 = "hkit_data.recursion:main"
 hkit-judge = "hkit_data.judge:main"
 hkit-medallion = "hkit_data.medallion:main"
 hkit-verify-etl = "hkit_data.verify_etl:main"
