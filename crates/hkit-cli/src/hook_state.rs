@@ -67,7 +67,15 @@ pub(crate) fn run_hook_post(
     decision
 }
 
-const TOUCHED_PATH_KEYS: &[&str] = &["Path", "TargetFile", "file_path", "path"];
+pub(crate) const TOUCHED_PATH_KEYS: &[&str] = &[
+    "Path",
+    "TargetFile",
+    "AbsolutePath",
+    "filePath",
+    "file_path",
+    "target_path",
+    "path",
+];
 
 /// Extract an optional touched file path from a PostToolUse payload.
 pub(crate) fn extract_touched_path(payload: Option<&Value>) -> Option<String> {

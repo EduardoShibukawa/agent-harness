@@ -292,12 +292,7 @@ pub(crate) fn dispatch_post(
         .and_then(|c| c.get("name"))
         .and_then(|n| n.as_str())
         .map(|s| s.to_string());
-    let target_path = payload
-        .and_then(|v| v.get("toolCall"))
-        .and_then(|c| c.get("args"))
-        .and_then(|a| a.get("Path"))
-        .and_then(|p| p.as_str())
-        .map(|s| s.to_string());
+    let target_path = crate::hook_state::extract_touched_path(payload);
     let event = HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),
         phase: "post".to_string(),
@@ -529,15 +524,6 @@ fn parse_pre_tool_input(
     Ok(agy_pre_input(Some(payload)))
 }
 
-const AGY_PATH_KEYS: &[&str] = &[
-    "Path",
-    "TargetFile",
-    "AbsolutePath",
-    "file_path",
-    "target_path",
-    "path",
-];
-
 /// Extract the Antigravity `toolCall` shape into the shared PreToolUse input.
 fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
     let Some(val) = payload else {
@@ -565,7 +551,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             .or_else(|| text(val, &["tool_name", "tool"]))
             .unwrap_or_else(|| "Bash".to_string()),
         command: text(args, &["CommandLine", "command", "cmd"]),
-        target_path: text(args, AGY_PATH_KEYS),
+        target_path: text(args, crate::hook_state::TOUCHED_PATH_KEYS),
         protected_paths: Vec::new(),
     }
 }
@@ -659,6 +645,50 @@ mod tests {
         let out = agy_json(&dirty, "continue");
         assert_eq!(out["decision"], "continue");
         assert!(out["reason"].as_str().is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
+        let dir = temp_repo("opencode-filepath");
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("src/mod.rs"), "pub fn alpha() -> u8 { 1 }\n");
+
+        let pre_blocked = json!({
+            "tool_name": "edit",
+            "tool_input": {"filePath": dir.join("data/bronze.csv").display().to_string()}
+        });
+        assert_eq!(
+            evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir).decision,
+            Decision::Deny,
+            "OpenCode camelCase filePath must be enforced by HG-BRONZE-READONLY"
+        );
+
+        let post_payload = json!({
+            "tool_name": "edit",
+            "tool_input": {"filePath": "src/mod.rs"},
+            "error": null
+        });
+        assert_eq!(
+            dispatch_post(
+                None,
+                true,
+                &dir,
+                HookHost::Standard,
+                false,
+                Some(&post_payload)
+            ),
+            0
+        );
+        let jit = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+        assert!(
+            jit.contains("src/mod.rs"),
+            "jit_context must record filePath"
+        );
+        assert!(
+            jit.contains("pub fn alpha"),
+            "jit_context must extract symbols"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

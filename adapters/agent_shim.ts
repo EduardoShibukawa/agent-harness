@@ -67,7 +67,8 @@ async function main() {
   if (UTILITY.has(args[0] ?? "")) return run([REAL, ...args])
   // Gate 4: no harness.yaml upward -> fail open.
   if (!harnessUpward()) return run([REAL, ...args])
-  // Otherwise: birth the agent inside a traceable `hkit run wrap` session.
+  // Otherwise: birth the agent inside a traceable `hkit run wrap` session with compact CLI output by default.
+  if (process.env.HKIT_COMPACT === undefined) process.env.HKIT_COMPACT = "1"
   return run([HKIT, "run", "wrap", "--", REAL, ...args])
 }
 

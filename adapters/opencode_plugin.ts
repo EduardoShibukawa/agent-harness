@@ -370,6 +370,7 @@ function createPluginRuntime(directory: string) {
     }
   }
   const toolSpans = new Map<string, string>();
+  const toolArgs = new Map<string, Record<string, unknown>>();
   /**
    * Extract usage from an assistant `message.updated` info payload. Returns
    * null unless the shape matches — defensive against host schema drift.
@@ -388,11 +389,14 @@ function createPluginRuntime(directory: string) {
   };
   const handlers = {
     "tool.execute.before": async (input: ToolBeforeInput, output: { args?: Record<string, unknown> }) => {
-      const res = hook("pre", { tool_name: input.tool, tool_input: output.args ?? {} });
+      const key = String(input.callID || input.tool);
+      const args = output.args ?? {};
+      toolArgs.set(key, args);
+      const res = hook("pre", { tool_name: input.tool, tool_input: args });
       try {
         if (tracer) {
           const spanId = tracer.toolCall(input.tool);
-          toolSpans.set(String(input.callID || input.tool), spanId);
+          toolSpans.set(key, spanId);
           tracer.addDecision(spanId, res.block ? "deny" : "allow");
         }
       } catch {
@@ -401,11 +405,14 @@ function createPluginRuntime(directory: string) {
       return res.block ? { block: true, reason: res.reason } : undefined;
     },
     "tool.execute.after": async (input: ToolAfterInput) => {
+      const key = String(input.callID || input.tool);
+      const args = toolArgs.get(key) ?? toolArgs.get(String(input.tool)) ?? {};
+      toolArgs.delete(key);
+      if (key !== String(input.tool)) toolArgs.delete(String(input.tool));
       // NOTE: the post-hook result is intentionally not propagated (same as the
       // pre-WS3a plugin): blocking after the fact cannot un-run the tool.
-      hook("post", { tool_name: input.tool, error: input.error ?? null });
+      hook("post", { tool_name: input.tool, tool_input: args, error: input.error ?? null });
       try {
-        const key = String(input.callID || input.tool);
         const spanId = toolSpans.get(key) ?? toolSpans.get(String(input.tool));
         if (tracer && spanId) tracer.toolResult(spanId, input.error);
         toolSpans.delete(key);

@@ -371,4 +371,31 @@ describe("hkit OpenCode plugin", () => {
     expect(typeof dispose).toBe("function");
     await dispose();
   });
+
+  it("forwards tool_input with filePath from tool.execute.before to post hook", async () => {
+    const logPath = join(tmp, "hook_calls.jsonl");
+    const spyHkit = join(tmp, "hkit-spy");
+    writeFileSync(
+      spyHkit,
+      `#!/bin/sh\ninput=$(cat)\necho "$*" "::" "$input" >> "${logPath}"\nexit 0\n`,
+    );
+    chmodSync(spyHkit, 0o755);
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = spyHkit;
+    try {
+      const factory = await loadPlugin();
+      const plugin = await factory({ directory: REPO_ROOT });
+      await plugin["tool.execute.before"](
+        { tool: "edit", callID: "c1" } as never,
+        { args: { filePath: "src/app.ts" } } as never,
+      );
+      await plugin["tool.execute.after"]({ tool: "edit", callID: "c1" } as never, undefined as never);
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+    const calls = readFileSync(logPath, "utf8").trim().split("\n");
+    const postCall = calls.find((line) => line.startsWith("hook post "));
+    expect(postCall).toBeDefined();
+    expect(postCall).toContain("src/app.ts");
+  });
 });

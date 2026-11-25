@@ -136,6 +136,11 @@ pub fn infer_failure_hint(code: &str, text: &str) -> Option<&'static str> {
     if code_upper.contains("NO-STACK") {
         return Some("pass --repo pointing to a project with Cargo.toml/pyproject.toml/tsconfig.json or omit --diff");
     }
+    if lower.contains("hg-ratchet") {
+        return Some(
+            "reduce code/slop metrics below baseline or run `--update-ratchet` if justified",
+        );
+    }
     if lower.contains("diff in ")
         || lower.contains("would reformat")
         || lower.contains("cargo fmt")
@@ -147,13 +152,8 @@ pub fn infer_failure_hint(code: &str, text: &str) -> Option<&'static str> {
     if lower.contains("clippy") || lower.contains("ruff") || lower.contains("error[e") {
         return Some("fix the reported compiler/lint diagnostics above and re-run `hkit verify`");
     }
-    if lower.contains("tests_run=0") || lower.contains("0 tests") || lower.contains("0 passed") {
+    if lower.contains("tests_run=0") || lower.contains("0 tests executed") {
         return Some("ensure at least 1 test executes in target scope");
-    }
-    if lower.contains("hg-ratchet") {
-        return Some(
-            "reduce code/slop metrics below baseline or run `--update-ratchet` if justified",
-        );
     }
     None
 }
