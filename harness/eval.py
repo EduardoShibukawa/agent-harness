@@ -33,6 +33,7 @@ from typing import Any
 duckdb: Any | None
 try:
     import duckdb as _duckdb
+
     duckdb = _duckdb
 except ImportError:  # pragma: no cover - installed by `make sync`
     duckdb = None
@@ -45,26 +46,118 @@ REPORT_TEMPLATE = ROOT / "harness" / "report" / "template.md"
 
 DEFAULT_SUCCESS_THRESHOLD = 0.80
 DEFAULT_GOLDEN_TOLERANCE_PCT = 10.0
+RATIO_ABS_TOL = 0.01
 
 # Span names/attributes/events produced by common.tracing.py and the harness hooks.
 TOOL_SPAN = "tool.call"
 LLM_SPAN = "llm.call"
 INPUT_TOKENS = "gen_ai.usage.input_tokens"
 OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
+REASONING_TOKENS = "gen_ai.usage.reasoning_tokens"
+CACHE_READ_TOKENS = "gen_ai.usage.cache_read.input_tokens"
 ERROR_STATUS = "STATUS_CODE_ERROR"
+
+EXPLORE_SEARCH_TOOLS = frozenset({"grep", "glob", "grep_search", "find_by_name"})
+EXPLORE_TOOLS = EXPLORE_SEARCH_TOOLS | frozenset({"read", "view_file"})
+READ_TOOLS = frozenset({"read", "view_file"})
+# Mirror crates/hkit-cli/src/hook_state.rs MUTATING_TOOLS exactly.
+MUTATING_TOOLS = frozenset(
+    {
+        "edit",
+        "write",
+        "patch",
+        "multiedit",
+        "write_file",
+        "write_to_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+    }
+)
+
+LOWER_IS_BETTER_METRICS = frozenset(
+    {
+        "tokens_input",
+        "tokens_output",
+        "tokens_total",
+        "tokens_reasoning",
+        "tokens_cache_read",
+        "active_tokens",
+        "duration_ms",
+        "latency_p50_ms",
+        "latency_p95_ms",
+        "latency_p99_ms",
+        "cost_cents",
+        "tool_calls_total",
+        "tool_calls_failed",
+        "hook_denies",
+        "deny_rate",
+        "llm_calls",
+        "full_reads",
+        "explore_before_edit",
+    }
+)
+HIGHER_IS_BETTER_METRICS = frozenset({"tool_call_success_rate", "cache_hit_ratio", "hints_delivered"})
+EXACT_MATCH_METRICS = frozenset({"status", "single_slot_valid"})
+INFORMATIONAL_METRICS = frozenset(
+    {
+        "run_id",
+        "trace_id",
+        "started_at",
+        "ended_at",
+        "hook_allows",
+        "read_calls",
+        "range_reads",
+        "token_efficiency",
+        "cpu_avg_percent",
+        "memory_peak_gb",
+        "gpu_peak_gb",
+        "hints_claimed",
+        "hints_search",
+        "hints_edit",
+    }
+)
+RATIO_METRICS = frozenset({"deny_rate", "tool_call_success_rate", "cache_hit_ratio"})
 
 PASS_VERDICTS = frozenset({"PASS", "SUCCESS", "OK", "COMPLETED"})
 FAIL_VERDICTS = frozenset({"FAIL", "FAILED", "ERROR", "TIMEOUT"})
 
 
 def telemetry_complete(metrics: RunMetrics) -> bool:
-    """A run is telemetry-complete if it produced at least one LLM or tool span.
+    """A run is telemetry-complete only when spans and token/read telemetry are intact.
 
-    A run with neither is almost always a broken instrumented agent (e.g. a
-    plugin that failed to load), yet it still carries a PASS verdict. Without
-    this check such runs silently inflate the success rate and mask outages.
+    Prevents silent instrumentation drops (e.g. llm_calls>0 with 0 tokens) from
+    masquerading as a -100% improvement under monotonic golden comparisons.
     """
-    return metrics.llm_calls > 0 or metrics.tool_calls_total > 0
+    if metrics.llm_calls == 0 and metrics.tool_calls_total == 0:
+        return False
+    if metrics.llm_calls > 0 and (metrics.tokens_input + metrics.tokens_output) <= 0:
+        return False
+    if (metrics.full_reads + metrics.range_reads) > 0 and (
+        metrics.full_reads + metrics.range_reads
+    ) != metrics.read_calls:
+        return False
+    return True
+
+
+def recompute_derived_metrics(metrics: RunMetrics) -> RunMetrics:
+    """Recompute derived totals, active tokens, cache-hit ratio, and token efficiency."""
+    metrics.tokens_total = metrics.tokens_input + metrics.tokens_output
+    metrics.active_tokens = metrics.tokens_input + metrics.tokens_output + metrics.tokens_reasoning
+    cache_denom = metrics.tokens_cache_read + metrics.tokens_input
+    metrics.cache_hit_ratio = round(metrics.tokens_cache_read / cache_denom, 6) if cache_denom > 0 else 0.0
+    metrics.token_efficiency = round(metrics.tokens_output / max(1, metrics.tool_calls_total), 6)
+    return metrics
+
+
+def metric_direction(name: str) -> str:
+    """Return comparison direction for a RunMetrics field."""
+    if name in LOWER_IS_BETTER_METRICS:
+        return "lower_is_better"
+    if name in HIGHER_IS_BETTER_METRICS:
+        return "higher_is_better"
+    if name in EXACT_MATCH_METRICS:
+        return "exact"
+    return "informational"
 
 
 @dataclass
@@ -94,6 +187,18 @@ class RunMetrics:
     single_slot_valid: bool
     started_at: str
     ended_at: str
+    tokens_reasoning: int = 0
+    tokens_cache_read: int = 0
+    active_tokens: int = 0
+    cache_hit_ratio: float = 0.0
+    read_calls: int = 0
+    full_reads: int = 0
+    range_reads: int = 0
+    explore_before_edit: int = 0
+    hints_claimed: int = 0
+    hints_delivered: int = 0
+    hints_search: int = 0
+    hints_edit: int = 0
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -200,28 +305,61 @@ class EvalPipeline:
         llm_calls = 0
         tokens_in = 0
         tokens_out = 0
+        tokens_reasoning = 0
+        tokens_cache_read = 0
+        read_calls = 0
+        full_reads = 0
+        range_reads = 0
+        explore_before_edit = 0
+        seen_edit = False
+        hints_claimed = 0
+        hints_delivered = 0
+        hints_search = 0
+        hints_edit = 0
         latencies: list[float] = []
-        metrics_rows = span_rows if span_rows is not None else [
-            row[1:] for row in self._query("metrics.sql", run_id)
-        ]
+        metrics_rows = span_rows if span_rows is not None else [row[1:] for row in self._query("metrics.sql", run_id)]
         for span_name, span_status, start_ns, end_ns, attrs_json in metrics_rows:
             latency = max(0.0, (_num(end_ns) - _num(start_ns)) / 1_000_000)
             if span_name == TOOL_SPAN:
                 tool_total += 1
                 if span_status == ERROR_STATUS:
                     tool_failed += 1
+                attrs = _json_attribute_values(attrs_json)
+                tool = str(attrs.get("code.function") or "").strip().lower()
+                if tool in READ_TOOLS:
+                    read_calls += 1
+                    mode = str(attrs.get("hkit.read_mode") or "").strip().lower()
+                    if mode == "full":
+                        full_reads += 1
+                    elif mode == "range":
+                        range_reads += 1
+                if not seen_edit:
+                    if tool in MUTATING_TOOLS:
+                        seen_edit = True
+                    elif tool in EXPLORE_TOOLS:
+                        explore_before_edit += 1
+                if str(attrs.get("hkit.hint_claimed") or "").strip().lower() == "true":
+                    hints_claimed += 1
+                if str(attrs.get("hkit.hint_delivered") or "").strip().lower() == "true":
+                    hints_delivered += 1
+                    if tool in EXPLORE_SEARCH_TOOLS:
+                        hints_search += 1
+                    elif tool in MUTATING_TOOLS:
+                        hints_edit += 1
             elif span_name == LLM_SPAN:
                 llm_calls += 1
                 latencies.append(latency)
                 attrs = _json_attribute_values(attrs_json)
                 tokens_in += int(_num(attrs.get(INPUT_TOKENS)))
                 tokens_out += int(_num(attrs.get(OUTPUT_TOKENS)))
+                tokens_reasoning += int(_num(attrs.get(REASONING_TOKENS)))
+                tokens_cache_read += int(_num(attrs.get(CACHE_READ_TOKENS)))
 
         hook_allows = 0
         hook_denies = 0
-        hook_rows = anomaly_rows if anomaly_rows is not None else [
-            row[1:] for row in self._query("anomalies.sql", run_id)
-        ]
+        hook_rows = (
+            anomaly_rows if anomaly_rows is not None else [row[1:] for row in self._query("anomalies.sql", run_id)]
+        )
         for decision, count in hook_rows:
             amount = int(_num(count))
             if str(decision or "").strip().lower() == "deny":
@@ -247,32 +385,44 @@ class EvalPipeline:
             status = "UNKNOWN"
 
         metrics = verdict.get("metrics") if isinstance(verdict.get("metrics"), dict) else {}
-        return RunMetrics(
-            run_id=run_id,
-            trace_id=str(verdict.get("trace_id") or ""),
-            status=status,
-            duration_ms=int(_num(verdict.get("duration_ms"))),
-            tool_calls_total=tool_total,
-            tool_calls_failed=tool_failed,
-            tool_call_success_rate=round(tool_success, 6),
-            hook_allows=hook_allows,
-            hook_denies=hook_denies,
-            deny_rate=round(deny_rate, 6),
-            llm_calls=llm_calls,
-            tokens_input=tokens_in,
-            tokens_output=tokens_out,
-            tokens_total=tokens_in + tokens_out,
-            token_efficiency=round(tokens_out / max(1, tool_total), 6),
-            latency_p50_ms=round(_percentile(latencies, 0.50), 3),
-            latency_p95_ms=round(_percentile(latencies, 0.95), 3),
-            latency_p99_ms=round(_percentile(latencies, 0.99), 3),
-            cost_cents=int(_num(metrics.get("cost_cents"))),
-            cpu_avg_percent=resource.get("cpu_utilization_percent"),
-            memory_peak_gb=resource.get("memory_rss_gb"),
-            gpu_peak_gb=resource.get("gpu_vram_gb"),
-            single_slot_valid=bool(resource.get("single_slot_valid", True)),
-            started_at=str(verdict.get("started_at") or ""),
-            ended_at=str(verdict.get("ended_at") or ""),
+        return recompute_derived_metrics(
+            RunMetrics(
+                run_id=run_id,
+                trace_id=str(verdict.get("trace_id") or ""),
+                status=status,
+                duration_ms=int(_num(verdict.get("duration_ms"))),
+                tool_calls_total=tool_total,
+                tool_calls_failed=tool_failed,
+                tool_call_success_rate=round(tool_success, 6),
+                hook_allows=hook_allows,
+                hook_denies=hook_denies,
+                deny_rate=round(deny_rate, 6),
+                llm_calls=llm_calls,
+                tokens_input=tokens_in,
+                tokens_output=tokens_out,
+                tokens_total=tokens_in + tokens_out,
+                token_efficiency=round(tokens_out / max(1, tool_total), 6),
+                latency_p50_ms=round(_percentile(latencies, 0.50), 3),
+                latency_p95_ms=round(_percentile(latencies, 0.95), 3),
+                latency_p99_ms=round(_percentile(latencies, 0.99), 3),
+                cost_cents=int(_num(metrics.get("cost_cents"))),
+                cpu_avg_percent=resource.get("cpu_utilization_percent"),
+                memory_peak_gb=resource.get("memory_rss_gb"),
+                gpu_peak_gb=resource.get("gpu_vram_gb"),
+                single_slot_valid=bool(resource.get("single_slot_valid", True)),
+                started_at=str(verdict.get("started_at") or ""),
+                ended_at=str(verdict.get("ended_at") or ""),
+                tokens_reasoning=tokens_reasoning,
+                tokens_cache_read=tokens_cache_read,
+                read_calls=read_calls,
+                full_reads=full_reads,
+                range_reads=range_reads,
+                explore_before_edit=explore_before_edit,
+                hints_claimed=hints_claimed,
+                hints_delivered=hints_delivered,
+                hints_search=hints_search,
+                hints_edit=hints_edit,
+            )
         )
 
     def run_all(self) -> list[RunMetrics]:
@@ -305,8 +455,9 @@ class EvalPipeline:
         metrics: RunMetrics,
         golden_name: str,
         tolerance_pct: float = DEFAULT_GOLDEN_TOLERANCE_PCT,
+        ratio_abs_tol: float = RATIO_ABS_TOL,
     ) -> dict[str, Any]:
-        """Compare run metrics to `harness/golden/<name>/expected_metrics.json`."""
+        """Compare run metrics to `harness/golden/<name>/expected_metrics.json` one-sidedly."""
         golden_path = self.golden_dir / golden_name / "expected_metrics.json"
         if not golden_path.is_file():
             return {"status": "NO_GOLDEN", "golden": golden_name, "diffs": {}}
@@ -317,21 +468,62 @@ class EvalPipeline:
             actual_value = getattr(metrics, key, None)
             if actual_value is None:
                 continue
-            if isinstance(expected_value, (bool, str)):
-                if actual_value != expected_value:
-                    diffs[key] = {"expected": expected_value, "actual": actual_value, "diff": "mismatch"}
-            elif isinstance(expected_value, (int, float)):
-                expected_num = float(expected_value)
-                actual_num = float(actual_value)
-                diff_pct = ((actual_num - expected_num) / expected_num * 100) if expected_num else (
-                    0.0 if actual_num == 0 else 100.0
-                )
+            direction = metric_direction(key)
+            if direction == "informational":
                 diffs[key] = {
                     "expected": expected_value,
                     "actual": actual_value,
-                    "diff_pct": round(diff_pct, 4),
-                    "within_tolerance": abs(diff_pct) <= tolerance_pct,
+                    "direction": "informational",
+                    "within_tolerance": True,
                 }
+            elif direction == "exact":
+                matched = actual_value == expected_value
+                entry: dict[str, Any] = {
+                    "expected": expected_value,
+                    "actual": actual_value,
+                    "direction": "exact",
+                    "within_tolerance": matched,
+                }
+                if not matched:
+                    entry["diff"] = "mismatch"
+                diffs[key] = entry
+            elif isinstance(expected_value, (int, float)) and not isinstance(expected_value, bool):
+                expected_num = float(expected_value)
+                actual_num = float(actual_value)
+                diff_pct = (
+                    ((actual_num - expected_num) / expected_num * 100)
+                    if expected_num
+                    else (0.0 if actual_num == 0 else 100.0)
+                )
+                if direction == "lower_is_better":
+                    if key in RATIO_METRICS:
+                        within = actual_num <= expected_num + ratio_abs_tol
+                    elif expected_num > 0:
+                        within = actual_num <= expected_num * (1.0 + tolerance_pct / 100.0)
+                    else:
+                        within = actual_num <= 0.0
+                    if expected_num > 0 and diff_pct < -50.0:
+                        entry = {"suspicious_improvement": True}
+                    else:
+                        entry = {}
+                else:  # higher_is_better
+                    if key in RATIO_METRICS:
+                        within = actual_num >= expected_num - ratio_abs_tol
+                    elif expected_num > 0:
+                        within = actual_num >= expected_num * (1.0 - tolerance_pct / 100.0)
+                    else:
+                        within = actual_num >= 0.0
+                    entry = {}
+                entry.update(
+                    {
+                        "expected": expected_value,
+                        "actual": actual_value,
+                        "direction": direction,
+                        "within_tolerance": within,
+                        "diff_pct": round(diff_pct, 4),
+                    }
+                )
+                diffs[key] = entry
 
         regressions = [
             name
@@ -342,6 +534,7 @@ class EvalPipeline:
             "status": "PASS" if not regressions else "FAIL",
             "golden": golden_name,
             "tolerance_pct": tolerance_pct,
+            "ratio_abs_tol": ratio_abs_tol,
             "regressions": regressions,
             "diffs": diffs,
         }
@@ -373,7 +566,9 @@ class EvalPipeline:
                 "failed": total - passed,
                 "success_rate": round(success_rate, 6),
                 "avg_duration_ms": round(statistics.mean([m.duration_ms for m in all_metrics]), 3) if total else 0.0,
-                "avg_tokens_per_task": round(statistics.mean([m.tokens_total for m in all_metrics]), 3) if total else 0.0,
+                "avg_tokens_per_task": round(statistics.mean([m.tokens_total for m in all_metrics]), 3)
+                if total
+                else 0.0,
                 "avg_deny_rate": round(statistics.mean([m.deny_rate for m in all_metrics]), 6) if total else 0.0,
                 "avg_cost_cents": round(statistics.mean([m.cost_cents for m in all_metrics]), 3) if total else 0.0,
                 "single_slot_violations": len(violations),
@@ -406,7 +601,9 @@ class EvalPipeline:
         if violations:
             reasons.append(f"single-slot violations: {', '.join(violations)}")
         if telemetry_incomplete:
-            reasons.append(f"telemetry-incomplete runs (no llm.call/tool.call spans): {', '.join(telemetry_incomplete)}")
+            reasons.append(
+                f"telemetry-incomplete runs (no llm.call/tool.call spans): {', '.join(telemetry_incomplete)}"
+            )
         return result
 
 
@@ -473,7 +670,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-id", help="Evaluate a single run directory")
     parser.add_argument("--golden", help="Golden trace name to compare against (default: run id)")
     parser.add_argument("--all", action="store_true", help="Evaluate every run and emit the CI gate")
-    parser.add_argument("--runs-dir", type=Path, default=RUNS_DIR, help="Root of runs/ (default: .storage/harness/runs)")
+    parser.add_argument(
+        "--runs-dir", type=Path, default=RUNS_DIR, help="Root of runs/ (default: .storage/harness/runs)"
+    )
     parser.add_argument("--golden-dir", type=Path, default=GOLDEN_DIR, help="Root of golden traces")
     parser.add_argument("--output", type=Path, help="Write JSON report to this path (default: stdout)")
     parser.add_argument("--report-md", type=Path, help="Write Markdown report to this path")

@@ -6,3 +6,4 @@ SELECT run_id, span_name, status_code, start_ns, end_ns, attributes_json
 FROM spans
 WHERE run_id = ?
   AND span_name IN ('tool.call', 'llm.call')
+ORDER BY run_id, start_ns, span_ordinal

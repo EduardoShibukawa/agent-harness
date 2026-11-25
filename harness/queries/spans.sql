@@ -15,8 +15,9 @@ SELECT
     CAST(json_extract_string(to_json(span), '$.endTimeUnixNano') AS BIGINT) AS end_ns,
     CAST(json_extract_string(to_json(span), '$.status.code') AS VARCHAR) AS status_code,
     CAST(json_extract(to_json(span), '$.attributes') AS JSON) AS attributes_json,
-    CAST(json_extract(to_json(span), '$.events') AS JSON) AS events_json
+    CAST(json_extract(to_json(span), '$.events') AS JSON) AS events_json,
+    CAST(span_table.span_ordinal AS BIGINT) AS span_ordinal
 FROM read_json_auto('{{TRACE_GLOB}}', filename = true, maximum_object_size = 100000000) AS trace_file,
      UNNEST(trace_file.resourceSpans) AS resource_span,
      UNNEST(resource_span.scopeSpans) AS scope_span,
-     UNNEST(scope_span.spans) AS span
+     UNNEST(scope_span.spans) WITH ORDINALITY AS span_table(span, span_ordinal)

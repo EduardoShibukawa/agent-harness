@@ -67,6 +67,8 @@ def write_run(
     llm_calls: int = 3,
     input_tokens: int = 5000,
     output_tokens: int = 1333,
+    reasoning_tokens: int = 0,
+    cache_read_tokens: int = 0,
     deny_events: int = 0,
     allow_events: int = 0,
     legacy_deny_events: int = 0,
@@ -76,6 +78,7 @@ def write_run(
     single_slot_valid: bool = True,
     latency_ms: int = 2000,
     llm_latencies_ms: list[int] | None = None,
+    tool_specs: list[dict[str, Any]] | None = None,
 ) -> Path:
     """Write trace.otlp.json + verdict.json + resource_profile.json for one run.
 
@@ -86,30 +89,51 @@ def write_run(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     spans: list[dict[str, Any]] = []
-    latencies = llm_latencies_ms or [latency_ms] * llm_calls
+    latencies = llm_latencies_ms if llm_latencies_ms is not None else [latency_ms] * llm_calls
     cursor_ms = 0
     call_count = max(1, len(latencies))
     # Golden baselines specify tokens per task; distribute exactly across LLM calls.
     in_per_call, in_remainder = divmod(input_tokens, call_count)
     out_per_call, out_remainder = divmod(output_tokens, call_count)
+    reas_per_call, reas_remainder = divmod(reasoning_tokens, call_count)
+    cache_per_call, cache_remainder = divmod(cache_read_tokens, call_count)
     for index, latency in enumerate(latencies):
         attributes = [
             _attr("gen_ai.usage.input_tokens", in_per_call + (in_remainder if index == 0 else 0)),
             _attr("gen_ai.usage.output_tokens", out_per_call + (out_remainder if index == 0 else 0)),
         ]
+        if reasoning_tokens:
+            attributes.append(
+                _attr("gen_ai.usage.reasoning_tokens", reas_per_call + (reas_remainder if index == 0 else 0))
+            )
+        if cache_read_tokens:
+            attributes.append(
+                _attr("gen_ai.usage.cache_read.input_tokens", cache_per_call + (cache_remainder if index == 0 else 0))
+            )
         spans.append(
             _span("llm.call", cursor_ms, cursor_ms + latency, attributes=attributes)
         )
         cursor_ms += latency
-    for index in range(tool_calls):
+    total_tools = len(tool_specs) if tool_specs is not None else tool_calls
+    for index in range(total_tools):
         events = []
         if index == 0:
             events = [_decision("hkit.decision", "deny") for _ in range(deny_events)]
             events += [_decision("hkit.decision", "allow") for _ in range(allow_events)]
             events += [_legacy_decision("deny") for _ in range(legacy_deny_events)]
             events += [_legacy_decision("allow") for _ in range(legacy_allow_events)]
-        status_code = "STATUS_CODE_ERROR" if index < failed_tools else "STATUS_CODE_OK"
-        spans.append(_span("tool.call", index * 100, index * 100 + 50, status=status_code, events=events))
+        spec = tool_specs[index] if tool_specs is not None else {}
+        tool_attrs: list[dict[str, Any]] = []
+        for k, v in spec.items():
+            if k in {"status", "start_ms", "end_ms"} or v is None:
+                continue
+            tool_attrs.append(_attr(k, str(v), as_string=True))
+        status_code = spec.get("status") or ("STATUS_CODE_ERROR" if index < failed_tools else "STATUS_CODE_OK")
+        start_ms = int(spec.get("start_ms", index * 100))
+        end_ms = int(spec.get("end_ms", start_ms + 50))
+        spans.append(
+            _span("tool.call", start_ms, end_ms, status=status_code, attributes=tool_attrs, events=events)
+        )
 
     trace = {"resourceSpans": [{"scopeSpans": [{"scope": {"name": "quellbrook.tracing"}, "spans": spans}]}]}
     (run_dir / "trace.otlp.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
