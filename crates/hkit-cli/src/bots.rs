@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, format_utc_iso, now_epoch_secs, run_cmd_bounded,
-    util::{gold_dir, truncate_utf8},
+    canonical_repo, format_utc_iso, now_epoch_secs,
+    util::{read_gold_json, truncate_utf8},
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -13,10 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const SOUL_MAX_LINES: usize = 40;
-const TELEMETRY_BUDGET: Duration = Duration::from_secs(10);
 const DIGEST_BOTS_MAX_BYTES: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -193,57 +191,29 @@ struct TelemetryRow {
     errors: i64,
 }
 
-fn parse_rows(value: &Value) -> Vec<TelemetryRow> {
-    value
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| {
-                    let a = v.as_array()?;
-                    Some(TelemetryRow {
-                        agent: a.first()?.as_str()?.to_string(),
-                        content: a.get(1)?.as_str()?.to_string(),
-                        timestamp: a.get(2)?.as_str()?.to_string(),
-                        pain: a.get(3)?.as_i64().unwrap_or(0),
-                        corrections: a.get(4)?.as_i64().unwrap_or(0),
-                        errors: a.get(5)?.as_i64().unwrap_or(0),
-                    })
+/// Parse the rows of a `pi_telemetry` Gold projection into typed telemetry.
+fn parse_rows(doc: &Value) -> Option<Vec<TelemetryRow>> {
+    let rows = doc.get("rows")?.as_array()?;
+    Some(
+        rows.iter()
+            .filter_map(|v| {
+                Some(TelemetryRow {
+                    agent: v.get("agent")?.as_str()?.to_string(),
+                    content: v.get("content_redacted")?.as_str()?.to_string(),
+                    timestamp: v.get("timestamp_utc")?.as_str()?.to_string(),
+                    pain: v.get("pain_score")?.as_i64().unwrap_or(0),
+                    corrections: v.get("user_correction_count")?.as_i64().unwrap_or(0),
+                    errors: v.get("error_count")?.as_i64().unwrap_or(0),
                 })
-                .collect()
-        })
-        .unwrap_or_default()
+            })
+            .collect(),
+    )
 }
 
 /// Best-effort Gold read via the same resolver as `route.rs`. `None` => unavailable.
 fn load_telemetry(repo: &Path) -> Option<Vec<TelemetryRow>> {
-    let parquet = gold_dir(repo).join("session_signals.parquet");
-    if !parquet.exists() {
-        return None;
-    }
-    let py_dir = if repo.join("data-ml/pyproject.toml").exists() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
-    };
-    let literal = parquet
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let script = format!("import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT agent, content_redacted, timestamp_utc, pain_score, user_correction_count, error_count FROM read_parquet('{literal}') WHERE source_type='pi_session'\").fetchall(); print(json.dumps([[str(a), str(b), str(c or ''), int(d or 0), int(e or 0), int(f or 0)] for a,b,c,d,e,f in rows]))");
-    let (ok, raw) = run_cmd_bounded(
-        &py_dir,
-        "uv",
-        &["run", "python", "-c", &script],
-        TELEMETRY_BUDGET,
-    );
-    if !ok {
-        return None;
-    }
-    let parsed = raw
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())?;
-    Some(parse_rows(&parsed))
+    let doc = read_gold_json(repo, "pi_telemetry.json")?;
+    parse_rows(&doc)
 }
 
 fn metrics(rows: &[&TelemetryRow]) -> Map<String, Value> {
@@ -550,6 +520,36 @@ mod tests {
             Some(approved_at)
         );
         assert_eq!(after_edit, snapshot_bytes(&bots_dir));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn telemetry_reads_gold_projection_without_uv() {
+        let root = temp_dir("gold-telemetry");
+        let gold = root.join(".storage/medallion/gold");
+        let _ = fs::create_dir_all(&gold);
+        let _ = fs::write(
+            gold.join("pi_telemetry.json"),
+            r#"{"schema_version":"gold-projections/1","kind":"pi_telemetry","rows":[{"agent":"bot:oracle","content_redacted":"bot:/.orca/bots/oracle/SOUL.md","timestamp_utc":"2026-01-02T03:04:05Z","pain_score":42,"user_correction_count":2,"error_count":1},{"agent":"bot:other","content_redacted":"x","timestamp_utc":"2026-01-01T00:00:00Z","pain_score":7,"user_correction_count":0,"error_count":0}]}"#,
+        );
+        // Gold JSON only: no uv/python subprocess is spawned on this path.
+        let rows = load_telemetry(&root).unwrap_or_default();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].agent, "bot:oracle");
+        assert_eq!(rows[0].content, "bot:/.orca/bots/oracle/SOUL.md");
+        assert_eq!(rows[0].timestamp, "2026-01-02T03:04:05Z");
+        assert_eq!(rows[0].pain, 42);
+        assert_eq!(rows[0].corrections, 2);
+        assert_eq!(rows[0].errors, 1);
+        let summary = metrics(&rows.iter().collect::<Vec<_>>());
+        assert_eq!(summary.get("sessions").and_then(Value::as_u64), Some(2));
+        assert_eq!(
+            summary.get("user_corrections").and_then(Value::as_u64),
+            Some(2)
+        );
+        assert_eq!(summary.get("errors").and_then(Value::as_u64), Some(1));
+        assert!(load_telemetry(&root.join("missing")).is_none());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

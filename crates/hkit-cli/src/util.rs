@@ -94,15 +94,6 @@ pub(crate) fn data_ml_dir(repo: &Path) -> Option<PathBuf> {
         .filter(|p| p.join("pyproject.toml").is_file())
 }
 
-/// Resolve `uv run python` cwd: the data-ml project when it has a pyproject, else the repo root.
-pub(crate) fn uv_work_dir(repo: &Path) -> PathBuf {
-    if repo.join("data-ml/pyproject.toml").is_file() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
-    }
-}
-
 /// Truncate `s` to `max` bytes at a UTF-8 boundary, then append `suffix` if truncated.
 pub(crate) fn truncate_utf8(mut s: String, max: usize, suffix: &str) -> String {
     if s.len() <= max {
@@ -116,20 +107,10 @@ pub(crate) fn truncate_utf8(mut s: String, max: usize, suffix: &str) -> String {
     s
 }
 
-/// Run `uv run python -c <script>` and parse the last stdout line as a JSON array, else empty.
-pub(crate) fn run_uv_json_array(work_dir: &Path, script: &str) -> Vec<Value> {
-    let (ok, out) = run_cmd_in(work_dir, "uv", &["run", "python", "-c", script]);
-    if !ok {
-        return Vec::new();
-    }
-    let Some(Value::Array(rows)) = out
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-    else {
-        return Vec::new();
-    };
-    rows
+/// Read and parse a Gold JSON projection from `gold_dir(repo)/filename`.
+pub(crate) fn read_gold_json(repo: &Path, filename: &str) -> Option<Value> {
+    let raw = fs::read_to_string(gold_dir(repo).join(filename)).ok()?;
+    serde_json::from_str(&raw).ok()
 }
 
 /// Drain a child's stdout into an mpsc channel in bounded chunks.

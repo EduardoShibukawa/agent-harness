@@ -1,12 +1,9 @@
 //! Test Impact Analysis: map changed files + Gold co-change pairs to a bounded
-//! set of likely test files and verification commands. The duckdb parquet
-//! reader here is shared with `codeintel` so the Gold table is read in one place.
+//! set of likely test files and verification commands. Co-change data comes from
+//! the compact `co_change_top.json` projection in the Gold directory.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{
-    collect_repo_source_files, rel,
-    util::{gold_dir, run_uv_json_array, uv_work_dir},
-};
+use crate::{collect_repo_source_files, rel, util::read_gold_json};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -15,9 +12,8 @@ use std::path::Path;
 pub(crate) const CO_CHANGE_LIMIT: usize = 10;
 const MAX_TEST_FILES: usize = 20;
 
-/// Read `co_change_pairs.parquet` from the project Gold directory via a bounded
-/// `uv run python -c` duckdb query, restricted to rows relevant to `changed`.
-/// Returns normalized `[{"file","partner","count"}]`, sorted by count desc.
+/// Read `co_change_top.json` and return normalized `[{"file","partner","count"}]`
+/// pairs restricted to `changed`, sorted by count desc and capped at `limit`.
 /// Callers keep their own JSON fallback when this returns an empty vector.
 pub(crate) fn load_co_change_parquet(
     repo: &Path,
@@ -27,35 +23,44 @@ pub(crate) fn load_co_change_parquet(
     if changed.is_empty() {
         return Vec::new();
     }
-    let parquet = gold_dir(repo).join("co_change_pairs.parquet");
-    if !parquet.is_file() {
+    let Some(doc) = read_gold_json(repo, "co_change_top.json") else {
         return Vec::new();
-    }
-    let work_dir = uv_work_dir(repo);
-    let literal = parquet
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let files = serde_json::to_string(&changed.iter().collect::<Vec<_>>())
-        .unwrap_or_else(|_| "[]".to_string());
-    let script = format!(
-        "import json, duckdb; ch=json.loads(r'''{files}'''); lit=','.join(\"'\"+f.replace(\"'\",\"''\")+\"'\" for f in ch); c=duckdb.connect(); rows=c.execute(\"SELECT file_a, file_b, co_change_count FROM read_parquet('{literal}') WHERE file_a IN (\"+lit+\") OR file_b IN (\"+lit+\") ORDER BY co_change_count DESC, file_a ASC, file_b ASC LIMIT {limit}\").fetchall(); print(json.dumps([[str(a), str(b), int(n)] for a, b, n in rows]))"
-    );
-    let rows = run_uv_json_array(&work_dir, &script);
-    rows.iter()
-        .filter_map(|row| {
-            let file = row.get(0)?.as_str()?;
-            let partner = row.get(1)?.as_str()?;
-            if file.is_empty() || partner.is_empty() {
-                return None;
+    };
+    let Some(rows) = doc.get("rows").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(file) = row.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(pairs) = row.get("top_pairs").and_then(Value::as_array) else {
+            continue;
+        };
+        for pair in pairs {
+            let Some(other) = pair.get("other").and_then(Value::as_str) else {
+                continue;
+            };
+            if file.is_empty() || other.is_empty() {
+                continue;
             }
-            Some(json!({
+            if !changed.contains(file) && !changed.contains(other) {
+                continue;
+            }
+            out.push(json!({
                 "file": file,
-                "partner": partner,
-                "count": row.get(2).and_then(Value::as_u64).unwrap_or(0),
-            }))
-        })
-        .collect()
+                "partner": other,
+                "count": pair.get("co_change_count").and_then(Value::as_u64).unwrap_or(0),
+            }));
+        }
+    }
+    out.sort_by(|a, b| {
+        let ca = a.get("count").and_then(Value::as_u64).unwrap_or(0);
+        let cb = b.get("count").and_then(Value::as_u64).unwrap_or(0);
+        cb.cmp(&ca)
+    });
+    out.truncate(limit);
+    out
 }
 
 fn is_test_path(rel_path: &str) -> bool {
@@ -90,9 +95,9 @@ fn path_related(candidate: &str, target: &str) -> bool {
     }
 }
 
-/// Select likely-affected tests for `changed` files. Reads Gold co-change pairs
-/// (LIMIT 10) and finds test files in the repo whose path relates to any changed
-/// file or co-change partner. Deterministic, offline, bounded, fail-soft.
+/// Select likely-affected tests for `changed` files. Reads the Gold co-change
+/// projection (capped at `CO_CHANGE_LIMIT`) and finds test files whose path
+/// relates to a changed file or co-change partner. Deterministic, offline, fail-soft.
 pub(crate) fn select_tests(repo: &Path, changed: &[String]) -> Value {
     let changed_set: BTreeSet<String> = changed.iter().cloned().collect();
     let pairs = load_co_change_parquet(repo, &changed_set, CO_CHANGE_LIMIT);
@@ -172,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn select_tests_falls_back_without_parquet_and_bounds_output() {
+    fn select_tests_falls_back_without_projection_and_bounds_output() {
         let dir = std::env::temp_dir().join(format!("hkit-tia-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(dir.join("src"));
@@ -194,6 +199,32 @@ mod tests {
         assert_eq!(value["selected"], true);
         let rendered = serde_json::to_string(&value).unwrap_or_default();
         assert!(rendered.len() <= hkit_core::MAX_FAIL_OUTPUT_BYTES);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn co_change_projection_filters_scope_and_bounds() {
+        let dir = std::env::temp_dir().join(format!("hkit-tia-gold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let gold = dir.join(".storage/medallion/gold");
+        let _ = fs::create_dir_all(&gold);
+        let _ = fs::write(
+            gold.join("co_change_top.json"),
+            r#"{"schema_version":"gold-projections/1","kind":"co_change_top","rows":[{"file":"src/lib.rs","top_pairs":[{"other":"tests/test_lib.rs","co_change_count":12},{"other":"src/other.rs","co_change_count":4}]},{"file":"src/unrelated.rs","top_pairs":[{"other":"tests/test_unrelated.rs","co_change_count":6}]}]}"#,
+        );
+        // Gold JSON only: no uv/python subprocess is spawned on this path.
+        let file_scope = BTreeSet::from(["src/lib.rs".to_string()]);
+        let pairs = load_co_change_parquet(&dir, &file_scope, 1);
+        assert_eq!(pairs.len(), 1);
+        assert!(pairs[0]["file"].as_str().is_some_and(|f| f == "src/lib.rs"));
+        assert_eq!(pairs[0]["count"].as_u64(), Some(12));
+        let partner_scope = BTreeSet::from(["src/other.rs".to_string()]);
+        let pairs = load_co_change_parquet(&dir, &partner_scope, CO_CHANGE_LIMIT);
+        assert_eq!(pairs.len(), 1);
+        assert!(pairs[0]["partner"]
+            .as_str()
+            .is_some_and(|p| p == "src/other.rs"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

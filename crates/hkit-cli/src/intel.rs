@@ -5,7 +5,7 @@ use crate::{
     canonical_repo,
     codeintel::{run_impact, run_refs, run_rename},
     collect_changed_paths, collect_repo_source_files, enhanced_path, run_cmd_in,
-    util::{gold_dir, pump_stdout, run_uv_json_array, uv_work_dir},
+    util::{pump_stdout, read_gold_json},
 };
 use hkit_core::{
     build_lsp_did_open_notification, build_lsp_document_symbol_request,
@@ -422,33 +422,50 @@ fn python_diagnostics(repo: &Path, py_files: &[PathBuf]) -> Vec<LspDiagnostic> {
         .collect()
 }
 
-/// Query the gold co-change pairs parquet (bounded `LIMIT 8`) when present.
+/// Read `co_change_top.json` and emit hotspots whose file or partner is in scope.
 fn load_co_change_hotspots(repo: &Path, changed_files: &[String]) -> Vec<CoChangeHotspot> {
-    let parquet = gold_dir(repo).join("co_change_pairs.parquet");
-    if changed_files.is_empty() || !parquet.exists() {
+    if changed_files.is_empty() {
         return Vec::new();
     }
-    let work_dir = uv_work_dir(repo);
-    let literal = parquet
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let files = serde_json::to_string(changed_files).unwrap_or_else(|_| "[]".to_string());
-    let script = format!(
-        "import json, duckdb; files=json.loads(r'''{files}'''); lit=','.join(\"'\"+f.replace(\"'\",\"''\")+\"'\" for f in files); c=duckdb.connect(); rows=c.execute(\"SELECT file_a, file_b, co_change_count FROM read_parquet('{literal}') WHERE file_a IN (\"+lit+\") OR file_b IN (\"+lit+\") ORDER BY co_change_count DESC, file_a ASC, file_b ASC LIMIT {MAX_CO_CHANGE}\").fetchall(); print(json.dumps([[str(a), str(b), int(n)] for a, b, n in rows]))"
-    );
-    let rows = run_uv_json_array(&work_dir, &script);
-    rows.iter()
-        .filter_map(|row| {
-            let file = row.get(0).and_then(Value::as_str)?;
-            let partner = row.get(1).and_then(Value::as_str)?;
-            Some(CoChangeHotspot {
+    let Some(doc) = read_gold_json(repo, "co_change_top.json") else {
+        return Vec::new();
+    };
+    let Some(rows) = doc.get("rows").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(file) = row.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(pairs) = row.get("top_pairs").and_then(Value::as_array) else {
+            continue;
+        };
+        for pair in pairs {
+            let Some(other) = pair.get("other").and_then(Value::as_str) else {
+                continue;
+            };
+            if !changed_files.iter().any(|c| c == file || c == other) {
+                continue;
+            }
+            out.push(CoChangeHotspot {
                 file: file.to_string(),
-                partner: partner.to_string(),
-                count: row.get(2).and_then(Value::as_u64).unwrap_or(0),
-            })
-        })
-        .collect()
+                partner: other.to_string(),
+                count: pair
+                    .get("co_change_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.partner.cmp(&b.partner))
+    });
+    out.truncate(MAX_CO_CHANGE);
+    out
 }
 
 /// Dispatch `hkit intel` sub-modes. The new code-intel modes take precedence
@@ -532,6 +549,31 @@ mod tests {
             active_improvement_line(&dir).as_deref(),
             Some("active_improvement: Use absolute workspace paths")
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn co_change_hotspots_read_gold_json_without_uv() {
+        let dir = std::env::temp_dir().join(format!("hkit-intel-gold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let gold = dir.join(".storage/medallion/gold");
+        let _ = fs::create_dir_all(&gold);
+        let _ = fs::write(
+            gold.join("co_change_top.json"),
+            r#"{"schema_version":"gold-projections/1","kind":"co_change_top","rows":[{"file":"src/a.rs","top_pairs":[{"other":"tests/test_a.rs","co_change_count":9},{"other":"src/b.rs","co_change_count":3}]},{"file":"src/c.rs","top_pairs":[{"other":"src/d.rs","co_change_count":7}]}]}"#,
+        );
+        // Gold JSON only: no uv/python subprocess is spawned on this path.
+        let hits = load_co_change_hotspots(&dir, &["src/a.rs".to_string()]);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].file, "src/a.rs");
+        assert_eq!(hits[0].partner, "tests/test_a.rs");
+        assert_eq!(hits[0].count, 9);
+        assert_eq!(hits[1].count, 3);
+        let partner_only = load_co_change_hotspots(&dir, &["src/d.rs".to_string()]);
+        assert_eq!(partner_only.len(), 1);
+        assert_eq!(partner_only[0].file, "src/c.rs");
+        assert!(load_co_change_hotspots(&dir, &[]).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

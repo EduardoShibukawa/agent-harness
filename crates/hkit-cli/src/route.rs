@@ -3,7 +3,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
     canonical_repo, collect_changed_paths, collect_repo_source_files, enhanced_path,
-    now_epoch_secs, run_cmd_in, run_cmd_unwrapped_in, util::gold_dir,
+    now_epoch_secs, run_cmd_unwrapped_in,
+    util::{gold_dir, read_gold_json},
 };
 use hkit_core::{
     classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
@@ -50,42 +51,22 @@ fn load_laya_weights(repo: &Path) -> LayaWeights {
         .unwrap_or_default()
 }
 
-/// Load per-model hit rates from the gold routing outcomes parquet, if present.
+/// Load per-model hit rates from the Gold `routing_hit_rates.json` projection, if present.
 fn load_hit_rate_bps(repo: &Path) -> std::collections::HashMap<String, u16> {
-    let repo_abs = canonical_repo(repo);
-    let repo = repo_abs.as_path();
     let mut out = std::collections::HashMap::new();
-    let parquet = gold_dir(repo).join("routing_outcomes.parquet");
-    if !parquet.exists() {
+    let Some(doc) = read_gold_json(repo, "routing_hit_rates.json") else {
         return out;
-    }
-    let py_dir = if repo.join("data-ml/pyproject.toml").exists() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
     };
-    let parquet_literal = parquet
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let script = format!("import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT model_slug, MAX(hit_rate_bps) FROM read_parquet('{parquet_literal}') WHERE hit_rate_bps IS NOT NULL GROUP BY 1\").fetchall(); print(json.dumps([[s, int(v)] for s, v in rows if v is not None]))");
-    let (ok, raw) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", &script]);
-    if !ok {
+    let Some(rows) = doc.get("rows").and_then(Value::as_array) else {
         return out;
-    }
-    if let Some(Value::Array(entries)) = raw
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-    {
-        for entry in entries {
-            if let (Some(slug), Some(rate)) = (
-                entry.get(0).and_then(Value::as_str),
-                entry.get(1).and_then(Value::as_u64),
-            ) {
-                if rate <= u64::from(u16::MAX) {
-                    out.insert(slug.to_string(), rate as u16);
-                }
+    };
+    for row in rows {
+        if let (Some(model), Some(rate)) = (
+            row.get("model").and_then(Value::as_str),
+            row.get("hit_rate_bps").and_then(Value::as_u64),
+        ) {
+            if rate <= u64::from(u16::MAX) {
+                out.insert(model.to_string(), rate as u16);
             }
         }
     }
@@ -294,42 +275,24 @@ fn path_touches_security_or_schema(paths: &[String]) -> bool {
     })
 }
 
-/// Load module-health hotspots from the gold parquet, if present.
+/// Load module-health hotspots from the Gold `module_health_top.json` projection, if present.
 pub(crate) fn load_module_health_hotspots(repo: &Path) -> Vec<Value> {
-    let repo_abs = canonical_repo(repo);
-    let repo = repo_abs.as_path();
+    let Some(doc) = read_gold_json(repo, "module_health_top.json") else {
+        return Vec::new();
+    };
+    let Some(rows) = doc.get("rows").and_then(Value::as_array) else {
+        return Vec::new();
+    };
     let mut hotspots = Vec::new();
-    let parquet = gold_dir(repo).join("module_health.parquet");
-    if !parquet.exists() {
-        return hotspots;
-    }
-    let py_dir = if repo.join("data-ml/pyproject.toml").exists() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
-    };
-    let parquet_literal = parquet
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let script = format!("import json, duckdb; c=duckdb.connect(); rows=c.execute(\"SELECT module_key, avg_pain_score, total_rework, token_tax_index FROM read_parquet('{parquet_literal}') ORDER BY token_tax_index DESC LIMIT 8\").fetchall(); print(json.dumps([[str(a), float(b or 0), int(c or 0), int(d or 0)] for a,b,c,d in rows]))");
-    let (ok, raw) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", &script]);
-    if !ok {
-        return hotspots;
-    }
-    let Some(Value::Array(rows)) = raw
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-    else {
-        return hotspots;
-    };
     for row in rows {
-        let Some(module) = row.get(0).and_then(Value::as_str) else {
+        let Some(module) = row.get("module").and_then(Value::as_str) else {
             continue;
         };
-        let pain_score = row.get(1).and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u64;
-        let rework_count = row.get(2).and_then(Value::as_u64).unwrap_or(0);
+        let pain_score = row
+            .get("token_tax_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let rework_count = row.get("rework").and_then(Value::as_u64).unwrap_or(0);
         let file_lines = if module.ends_with(".rs")
             || module.ends_with(".py")
             || module.ends_with(".ts")
@@ -347,7 +310,17 @@ pub(crate) fn load_module_health_hotspots(repo: &Path) -> Vec<Value> {
             0
         };
         let decision = evaluate_curation_hotspot(pain_score, rework_count, file_lines);
-        hotspots.push(serde_json::json!({"module": module, "pain_score": pain_score, "rework_count": rework_count, "file_lines": file_lines, "decision": decision.decision, "rule_id": decision.rule_id, "reason": decision.reason}));
+        hotspots.push(serde_json::json!({
+            "module": module,
+            "pain_score": pain_score,
+            "rework_count": rework_count,
+            "churn": row.get("churn").and_then(Value::as_u64).unwrap_or(0),
+            "gold_decision": row.get("decision").and_then(Value::as_str).unwrap_or(""),
+            "file_lines": file_lines,
+            "decision": decision.decision,
+            "rule_id": decision.rule_id,
+            "reason": decision.reason,
+        }));
     }
     hotspots
 }
@@ -721,4 +694,45 @@ fn parse_context_window(token: &str) -> u32 {
         }
     }
     128_000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gold_projections_parse_without_uv_on_path() {
+        let dir = std::env::temp_dir().join(format!("hkit-route-gold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let gold = dir.join(".storage/medallion/gold");
+        let _ = fs::create_dir_all(&gold);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn alpha() {}\npub fn beta() {}\n",
+        );
+        let _ = fs::write(
+            gold.join("routing_hit_rates.json"),
+            r#"{"schema_version":"gold-projections/1","kind":"routing_hit_rates","rows":[{"model":"m1","agent":"a","pool":"bulk_coder","hit_rate_bps":7500,"total_sessions":4,"success_sessions":3,"failed_sessions":1},{"model":"m2","agent":"a","pool":"frontier_reasoner","hit_rate_bps":1234,"total_sessions":2,"success_sessions":2,"failed_sessions":0}]}"#,
+        );
+        let _ = fs::write(
+            gold.join("module_health_top.json"),
+            r#"{"schema_version":"gold-projections/1","kind":"module_health_top","rows":[{"module":"src/lib.rs","token_tax_index":120,"rework":12,"churn":7,"decision":"escalate"}]}"#,
+        );
+        // Pure Gold reads: no uv/python/git spawn, so this needs no uv on PATH.
+        let rates = load_hit_rate_bps(&dir);
+        assert_eq!(rates.get("m1").copied(), Some(7500));
+        assert_eq!(rates.get("m2").copied(), Some(1234));
+        let hotspots = load_module_health_hotspots(&dir);
+        assert_eq!(hotspots.len(), 1);
+        assert_eq!(hotspots[0]["module"].as_str(), Some("src/lib.rs"));
+        assert_eq!(hotspots[0]["pain_score"].as_u64(), Some(120));
+        assert_eq!(hotspots[0]["rework_count"].as_u64(), Some(12));
+        assert_eq!(hotspots[0]["churn"].as_u64(), Some(7));
+        assert_eq!(hotspots[0]["gold_decision"].as_str(), Some("escalate"));
+        assert_eq!(hotspots[0]["file_lines"].as_u64(), Some(2));
+        assert_eq!(hotspots[0]["decision"].as_str(), Some("deny"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

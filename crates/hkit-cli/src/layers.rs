@@ -165,43 +165,55 @@ fn check_etl_conservation(repo: &Path, layer: LayerArg) -> (bool, String) {
         return (false, HG_ETL_MISSING.to_string());
     };
     let py_dir = find_manifest_dir(repo, "pyproject.toml").unwrap_or_else(|| repo.to_path_buf());
-    let silver_lit = silver_p
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let quar_lit = quar_p
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'");
-    let script = format!(
-        "import json, duckdb; from hkit_data.medallion import _contains_unredacted_secret; c=duckdb.connect(); s=c.execute(\"SELECT COUNT(*) FROM read_parquet('{silver_lit}')\").fetchone()[0]; q=c.execute(\"SELECT COUNT(*) FROM read_parquet('{quar_lit}')\").fetchone()[0]; l1=sum(1 for (r,) in c.execute(\"SELECT content_redacted FROM read_parquet('{silver_lit}')\").fetchall() if _contains_unredacted_secret(r)); l2=sum(1 for (r,) in c.execute(\"SELECT raw_excerpt_redacted FROM read_parquet('{quar_lit}')\").fetchall() if _contains_unredacted_secret(r)); print(json.dumps({{'s':s,'q':q,'leaks':l1+l2}}))"
-    );
-    let (py_ok, py_out) = run_cmd_in(&py_dir, "uv", &["run", "python", "-c", &script]);
-    if py_ok {
-        if let Some(val) = py_out
-            .lines()
-            .rev()
-            .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
-        {
-            let metrics = EtlLayerMetrics {
-                bronze_rows: bronze_ingested,
-                silver_rows: val.get("s").and_then(Value::as_u64).unwrap_or(0),
-                quarantine_rows: val.get("q").and_then(Value::as_u64).unwrap_or(0),
-                unredacted_leaks: val.get("leaks").and_then(Value::as_u64).unwrap_or(0),
-                max_quarantine_bps: 100,
-            };
-            let dec = evaluate_etl_layer(&metrics);
-            if dec.decision == Decision::Deny {
-                return (false, format!("\n[{}] {}\n", dec.rule_id, dec.reason));
-            }
-            return (true, String::new());
-        }
+    let silver_arg = silver_p.to_string_lossy().into_owned();
+    let quar_arg = quar_p.to_string_lossy().into_owned();
+    let argv = [
+        "run",
+        "hkit-verify-etl",
+        "conservation",
+        "--silver",
+        silver_arg.as_str(),
+        "--quarantine",
+        quar_arg.as_str(),
+        "--json",
+    ];
+    let (py_ok, py_out) = run_cmd_in(&py_dir, "uv", &argv);
+    evaluate_conservation_output(bronze_ingested, py_ok, &py_out)
+}
+
+/// Pure fail-closed evaluation of `hkit-verify-etl conservation --json` output.
+fn evaluate_conservation_output(bronze_ingested: u64, py_ok: bool, py_out: &str) -> (bool, String) {
+    let Some(val) = py_out
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+    else {
         return (
             false,
             "\n[HG-LAYER-ETL-PARSE] failed to parse ETL metrics JSON\n".to_string(),
         );
+    };
+    let metrics = EtlLayerMetrics {
+        bronze_rows: bronze_ingested,
+        silver_rows: val.get("silver_rows").and_then(Value::as_u64).unwrap_or(0),
+        quarantine_rows: val
+            .get("quarantine_rows")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        unredacted_leaks: val.get("leaks").and_then(Value::as_u64).unwrap_or(0),
+        max_quarantine_bps: 100,
+    };
+    let dec = evaluate_etl_layer(&metrics);
+    if dec.decision == Decision::Deny {
+        return (false, format!("\n[{}] {}\n", dec.rule_id, dec.reason));
     }
-    (false, py_out)
+    if !py_ok {
+        return (
+            false,
+            "\n[HG-LAYER-ETL-EXIT] hkit-verify-etl conservation exited non-zero\n".to_string(),
+        );
+    }
+    (true, String::new())
 }
 
 /// Cheap prefilter so only secret-bearing source literals reach surface checks.
@@ -330,4 +342,56 @@ fn run_api_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool
         "cli-api.json",
         args,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conservation_output_fail_closes_on_leak_mismatch_exit_and_bad_json() {
+        let clean = r#"{"silver_rows":498,"quarantine_rows":2,"leaks":0}"#;
+        assert_eq!(
+            evaluate_conservation_output(500, true, clean),
+            (true, String::new())
+        );
+        let (ok, log) = evaluate_conservation_output(
+            500,
+            true,
+            r#"{"silver_rows":498,"quarantine_rows":2,"leaks":1}"#,
+        );
+        assert!(!ok);
+        assert!(log.contains("HG-LAYER-ETL-LEAK"));
+        let (ok, log) = evaluate_conservation_output(
+            500,
+            true,
+            r#"{"silver_rows":497,"quarantine_rows":2,"leaks":0}"#,
+        );
+        assert!(!ok);
+        assert!(log.contains("HG-LAYER-ETL-CONSERVATION"));
+        let (ok, log) = evaluate_conservation_output(500, true, "not json");
+        assert!(!ok);
+        assert!(log.contains("HG-LAYER-ETL-PARSE"));
+        let (ok, log) = evaluate_conservation_output(500, false, clean);
+        assert!(!ok);
+        assert!(log.contains("HG-LAYER-ETL-EXIT"));
+    }
+
+    #[test]
+    fn check_etl_conservation_fails_closed_on_invalid_artifacts() {
+        let dir = std::env::temp_dir().join(format!("hkit-layers-etl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let silver = dir.join(".storage/medallion/silver");
+        let _ = fs::create_dir_all(&silver);
+        let _ = fs::write(
+            dir.join(".storage/medallion/manifest.json"),
+            r#"{"bronze_ingested":500}"#,
+        );
+        let _ = fs::write(silver.join("records.parquet"), "not a parquet");
+        let _ = fs::write(silver.join("quarantine.parquet"), "not a parquet");
+        let (ok, log) = check_etl_conservation(&dir, LayerArg::Etl);
+        assert!(!ok);
+        assert!(log.contains("HG-LAYER-ETL-"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
