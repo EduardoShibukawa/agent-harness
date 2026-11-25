@@ -148,10 +148,6 @@ pub(crate) enum Commands {
         #[arg(long)]
         force: bool,
     },
-    Lsp {
-        #[command(subcommand)]
-        action: LspAction,
-    },
     Run {
         #[command(subcommand)]
         action: RunAction,
@@ -233,28 +229,6 @@ pub(crate) enum RunAction {
         output: Option<PathBuf>,
         #[arg(long, default_value = "")]
         dispatch_id: String,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum LspAction {
-    Serve {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-    Status {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-    Stop {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-    Query {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long)]
-        file: String,
     },
 }
 

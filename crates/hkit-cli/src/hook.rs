@@ -287,12 +287,7 @@ pub(crate) fn dispatch_post(
     }
     let decision = crate::hook_state::run_hook_post(&root, failure_sig, ok, payload);
     // For post, we don't have tool/path from flags, extract from payload
-    let tool_name = payload
-        .and_then(|v| v.get("toolCall"))
-        .and_then(|c| c.get("name"))
-        .or_else(|| payload.and_then(|v| v.get("tool_name")))
-        .and_then(|n| n.as_str())
-        .map(|s| s.to_string());
+    let tool_name = crate::hook_state::extract_tool_name(payload);
     let target_path = crate::hook_state::extract_touched_path(payload);
     let event = HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),

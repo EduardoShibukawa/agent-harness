@@ -104,8 +104,14 @@ fn persist_bundle(repo: &Path, bundle: &JitContextBundle) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(json) = serde_json::to_string_pretty(bundle) {
-        let _ = fs::write(&path, json);
+    let Ok(json) = serde_json::to_string_pretty(bundle) else {
+        return;
+    };
+    // Atomic sibling rename: a concurrent reader never observes a half-written
+    // JIT bundle, even when a post hook is killed mid-write.
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if fs::write(&tmp, json).is_ok() {
+        let _ = fs::rename(&tmp, &path);
     }
 }
 
@@ -238,15 +244,16 @@ fn normalize_touched_path(repo_abs: &Path, touched: &str) -> Option<String> {
 
 const MAX_JIT_FILES: usize = 12;
 
-/// Refresh `.storage/jit_context.json` quickly from static extraction plus
-/// git-changed files and co-change hotspots (no heavy subprocess spawn).
+/// Refresh `.storage/jit_context.json` from normalized changed paths, static
+/// symbols, fast ruff diagnostics for changed Python files, and co-change
+/// hotspots. No persistent daemon is spawned.
 pub(crate) fn refresh_jit_delta(repo: &Path, touched_path: Option<&str>) {
     let repo_abs = canonical_repo(repo);
     let previous = load_previous_bundle(&repo_abs);
     let normalized_touch = touched_path.and_then(|p| normalize_touched_path(&repo_abs, p));
     let mut seen = std::collections::BTreeSet::new();
     let mut changed_files = Vec::new();
-    // Put the most recently touched file first (LSP delta target), then preserve
+    // Put the most recently touched file first (fast JIT target), then preserve
     // uncommitted git diff files and prior JIT files so a read never erases edits.
     if let Some(ref rel) = normalized_touch {
         if seen.insert(rel.clone()) {
@@ -283,16 +290,19 @@ pub(crate) fn refresh_jit_delta(repo: &Path, touched_path: Option<&str>) {
         })
         .filter(|p| p.is_file())
         .collect();
-    // Best-effort warm LSP delta for a touched Rust file only. Non-Rust repos
-    // stay on static-only JIT without spawning an idle rust-analyzer daemon.
-    let (diagnostics, lsp_backend) = normalized_touch
-        .as_deref()
-        .or_else(|| changed_files.first().map(String::as_str))
-        .filter(|file| has_ext(Path::new(file), "rs"))
-        .and_then(|file| crate::lsp::query_delta(&repo_abs, file, !cfg!(test)))
-        .filter(|diags| !diags.is_empty())
-        .map(|diags| (diags, "warm:lsp".to_string()))
-        .unwrap_or_else(|| (Vec::new(), "fallback:static".to_string()));
+    let py_files: Vec<PathBuf> = targets
+        .iter()
+        .filter(|p| has_ext(p, "py"))
+        .cloned()
+        .collect();
+    let (diagnostics, lsp_backend) = if py_files.is_empty() {
+        (Vec::new(), "fallback:static".to_string())
+    } else {
+        (
+            python_diagnostics(&repo_abs, &py_files),
+            "fallback:ruff".to_string(),
+        )
+    };
     let co_change_hotspots = {
         let hits = load_co_change_hotspots(&repo_abs, &changed_files);
         if hits.is_empty() {
@@ -415,22 +425,16 @@ fn collect_frames(
     }
 }
 
-/// Best-effort `ruff check --output-format json` diagnostics; never fails intel.
+/// Best-effort fast `ruff check --output-format json` diagnostics; never fails
+/// intel. Resolves the subproject's own virtualenv, then `uv run --no-sync`,
+/// then bare `ruff` on PATH. No persistent language server is involved.
 fn python_diagnostics(repo: &Path, py_files: &[PathBuf]) -> Vec<LspDiagnostic> {
-    let work_dir = if repo.join("data-ml/pyproject.toml").exists() {
-        repo.join("data-ml")
-    } else {
-        repo.to_path_buf()
-    };
-    let base = [
-        "run",
-        "ruff",
-        "check",
-        "--output-format",
-        "json",
-        "--no-cache",
-    ];
-    let mut args: Vec<String> = base.iter().map(|s| s.to_string()).collect();
+    let work_dir = crate::layers::find_manifest_dir(repo, "pyproject.toml")
+        .unwrap_or_else(|| repo.to_path_buf());
+    let mut args: Vec<String> = ["check", "--output-format", "json", "--no-cache"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     args.extend(
         py_files
             .iter()
@@ -438,38 +442,53 @@ fn python_diagnostics(repo: &Path, py_files: &[PathBuf]) -> Vec<LspDiagnostic> {
             .map(|p| rel_path(&work_dir, p)),
     );
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (_, out) = run_cmd_in(&work_dir, "uv", &refs);
-    let Some(Value::Array(entries)) = out
+    let venv_ruff = work_dir.join(".venv/bin/ruff");
+    let parsed = if venv_ruff.is_file() {
+        let bin = venv_ruff.to_string_lossy().to_string();
+        parse_ruff_json(repo, &run_cmd_in(&work_dir, &bin, &refs).1)
+    } else {
+        let mut uv_args: Vec<&str> = vec!["run", "--no-sync", "ruff"];
+        uv_args.extend(refs.iter().copied());
+        parse_ruff_json(repo, &run_cmd_in(&work_dir, "uv", &uv_args).1)
+            .or_else(|| parse_ruff_json(repo, &run_cmd_in(&work_dir, "ruff", &refs).1))
+    };
+    parsed.unwrap_or_default()
+}
+
+/// Parse ruff's JSON array output. `None` means no usable JSON (missing binary,
+/// config error, empty stdout), which lets the caller try the next fallback.
+fn parse_ruff_json(repo: &Path, out: &str) -> Option<Vec<LspDiagnostic>> {
+    let doc = out
         .lines()
         .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-    else {
-        return Vec::new();
-    };
-    entries
-        .iter()
-        .take(MAX_DIAGNOSTICS)
-        .filter_map(|entry| {
-            let filename = entry.get("filename").and_then(Value::as_str)?;
-            let line = entry
-                .get("location")
-                .and_then(|l| l.get("row"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let code = entry.get("code").and_then(Value::as_str).unwrap_or("ruff");
-            let message = entry
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("ruff finding");
-            Some(LspDiagnostic {
-                path: rel_path(repo, Path::new(filename)),
-                line: u32::try_from(line).unwrap_or(u32::MAX).max(1),
-                severity: "warning".to_string(),
-                message: format!("{code}: {message}"),
-                source: "ruff".to_string(),
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())?;
+    let entries = doc.as_array()?;
+    Some(
+        entries
+            .iter()
+            .take(MAX_DIAGNOSTICS)
+            .filter_map(|entry| {
+                let filename = entry.get("filename").and_then(Value::as_str)?;
+                let line = entry
+                    .get("location")
+                    .and_then(|l| l.get("row"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let code = entry.get("code").and_then(Value::as_str).unwrap_or("ruff");
+                let message = entry
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ruff finding");
+                Some(LspDiagnostic {
+                    path: rel_path(repo, Path::new(filename)),
+                    line: u32::try_from(line).unwrap_or(u32::MAX).max(1),
+                    severity: "warning".to_string(),
+                    message: format!("{code}: {message}"),
+                    source: "ruff".to_string(),
+                })
             })
-        })
-        .collect()
+            .collect(),
+    )
 }
 
 /// Read `co_change_top.json` and emit hotspots whose file or partner is in scope.
@@ -664,7 +683,33 @@ mod tests {
             .any(|s| s.signature.contains("def get_summary")));
         assert_eq!(bundle.co_change_hotspots.len(), 1);
         assert_eq!(bundle.co_change_hotspots[0].partner, "web/view.tsx");
-        assert_eq!(bundle.lsp_backend, "fallback:static");
+        assert_eq!(bundle.lsp_backend, "fallback:ruff");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn python_diagnostics_prefers_subproject_venv_ruff_and_parses_json() {
+        let dir = std::env::temp_dir().join(format!("hkit-intel-ruff-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::create_dir_all(dir.join(".venv/bin"));
+        let _ = fs::write(dir.join("pyproject.toml"), "[project]\nname='sub'\n");
+        let _ = fs::write(dir.join("src/api.py"), "def broken(:\n");
+        let fake = dir.join(".venv/bin/ruff");
+        let payload = r#"[{"filename":"src/api.py","location":{"row":7},"code":"E999","message":"bad syntax"}]"#;
+        let _ = fs::write(&fake, format!("#!/bin/sh\nprintf '%s\\n' '{payload}'\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&fake, fs::Permissions::from_mode(0o755));
+        }
+
+        let diags = python_diagnostics(&dir, &[dir.join("src/api.py")]);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].path, "src/api.py");
+        assert_eq!(diags[0].line, 7);
+        assert_eq!(diags[0].message, "E999: bad syntax");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -6,7 +6,7 @@
 2. **Functional Core, Imperative Shell (Sans-IO):** Deterministic policy, scoring, routing, LSP framing, ratchet, layer checks, and code-intel live in pure functions; I/O, CLI invocation, and DuckDB/Parquet stores live at thin boundaries.
 3. **Evidence-Driven Evolution:** Features enter only after real pain is measured in our own dogfooding (`agent-harness`) and benchmark corpus (`alti`).
 
-## 2. Current Physical Map (`Wave 8 — Closing Vision: Warm LSP, Roles/Skills, Live L3, Bot Governance`)
+## 2. Current Physical Map (`Wave 8 — Closing Vision: Roles/Skills, Live L3, Bot Governance`)
 
 ```text
 ~/orca/agent-harness/
@@ -27,7 +27,7 @@
 │   │   ├── verify.rs         # Output cap, budget-aware anti-slop ratchet, ETL/UI-API layers, symbols, packs
 │   │   └── output.rs         # Output modes, compact failure signals, hints, `DREAM_CONTRACT_MAJOR`
 │   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 750L per file formatted)
-│       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `lsp`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
+│       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
 │       ├── config.rs         # `harness.yaml` loader, `init`, `attach`/`detach`, global `install-user`/`uninstall-user`, `doctor`
 │       ├── hook.rs           # Standard + AGY `--host` hook runner, `--require-harness-yaml`, deny tracking, `blake3` tree hash
 │       ├── intel.rs          # On-demand bounded `rust-analyzer` probe + static fallback, `ruff` diagnostics, JIT delta
@@ -37,7 +37,6 @@
 │       ├── curate.rs         # `curate --digest` curator digest (+ <= 1 KB Bots section)
 │       ├── codeintel.rs      # `intel --refs/--impact/--rename`, Gold `co_change_pairs.parquet` blast radius
 │       ├── tia.rs            # Test Impact Analysis (`pytest --testmon` / `vitest related` / deterministic fallback)
-│       ├── lsp.rs            # Warm LSP daemon on `.storage/harness/lsp.sock` (15 min idle), delta-only diagnostics
 │       ├── bots.rs           # `curate --bots` / `--approve-bots`: SOUL.md anti-bloat, blake3 drift, Gold pi telemetry
 │       ├── skills.rs         # Embedded `skills/*/SKILL.md` install/uninstall for `install-user`
 │       ├── mutation.rs       # `verify --tier3`: diff-scoped `cargo-mutants`/`mutmut`, >= 80% on critical paths
@@ -97,7 +96,6 @@ flowchart TD
     HarnessYAML["harness.yaml + packs/*.json"] --> CLI["crates/hkit-cli (`hkit` on PATH)"]
     Core --> CLI
     Orca["orca account list --json"] --> CLI
-    LSP["Warm LSP daemon (lsp.sock): rust-analyzer / ruff / biome, delta-only"] --> CLI
     Bots["~/.orca/bots/*/SOUL.md (READ-ONLY)"] --> CLI
     Adapters["adapters/ (antigravity, claude, opencode, pi <= 50 LOC)"] --> CLI
     CLI --> UserShims["Global User Shims (gated by harness.yaml): ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/, ~/.pi/agent/extensions/"]

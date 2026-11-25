@@ -398,4 +398,28 @@ describe("hkit OpenCode plugin", () => {
     expect(postCall).toBeDefined();
     expect(postCall).toContain("src/app.ts");
   });
+
+  it("post hook timeout fails open and never stalls the OpenCode tool call", async () => {
+    const prevFake = readFileSync(fakeHkit, "utf8");
+    writeFileSync(
+      fakeHkit,
+      '#!/bin/sh\ncase "$1 $2" in "hook post") sleep 10;; esac\nexit 0\n',
+    );
+    chmodSync(fakeHkit, 0o755);
+    try {
+      const factory = await loadPlugin();
+      const plugin = await factory({ directory: REPO_ROOT });
+      const started = Date.now();
+      const res = await plugin["tool.execute.after"](
+        { tool: "edit", callID: "slow" } as never,
+        undefined as never,
+      );
+      expect(res).toBeUndefined();
+      // Bounded at 3s; never inherit the fake hook's 10s sleep.
+      expect(Date.now() - started).toBeLessThan(6_000);
+    } finally {
+      writeFileSync(fakeHkit, prevFake);
+      chmodSync(fakeHkit, 0o755);
+    }
+  });
 });

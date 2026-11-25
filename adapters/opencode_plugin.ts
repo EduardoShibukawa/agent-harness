@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -55,10 +55,20 @@ function seedTraceEnv(): void {
 }
 
 function runHkit(args: string[], payload: unknown): { block: boolean; reason?: string } {
+  const isPost = args[0] === "hook" && args[1] === "post";
+  const options: ExecFileSyncOptions = {
+    input: JSON.stringify(payload),
+    stdio: ["pipe", "pipe", "pipe"],
+  };
+  // Post hooks are advisory: a slow JIT refresh must never stall the tool call.
+  if (isPost) options.timeout = 3_000;
   try {
-    execFileSync(HKIT_BIN, args, { input: JSON.stringify(payload), stdio: ["pipe", "pipe", "pipe"] });
+    execFileSync(HKIT_BIN, args, options);
     return { block: false };
   } catch (err: unknown) {
+    // The tool already ran, so a post timeout/error always fails open. Pre and
+    // stop keep their existing fail-closed semantics.
+    if (isPost) return { block: false };
     const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
     return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit ${(err as { status?: number })?.status ?? 2})` };
   }

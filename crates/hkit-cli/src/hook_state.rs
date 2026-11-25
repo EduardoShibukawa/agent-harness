@@ -61,10 +61,58 @@ pub(crate) fn run_hook_post(
     };
     let decision = update_circuit_breaker(&mut state, resolved_sig.as_deref());
     write_hook_state(&state_path, &state);
-    if resolved_sig.is_none() {
+    if resolved_sig.is_none() && should_refresh_jit(extract_tool_name(payload).as_deref()) {
         crate::intel::refresh_jit_delta(repo, extract_touched_path(payload).as_deref());
     }
     decision
+}
+
+/// Read-only tools must never spawn git status/diff or overwrite JIT state.
+/// Matching is case-insensitive on the exact tool name.
+const READ_ONLY_TOOLS: &[&str] = &[
+    "read",
+    "grep",
+    "glob",
+    "find_by_name",
+    "list_dir",
+    "view_file",
+    "grep_search",
+];
+
+/// Write tools that legitimately change files and therefore refresh JIT state.
+const MUTATING_TOOLS: &[&str] = &[
+    "edit",
+    "write",
+    "patch",
+    "multiedit",
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+];
+
+/// Extract a PostToolUse tool name from either the Antigravity `toolCall.name`
+/// shape or an OpenCode `tool_name` payload.
+pub(crate) fn extract_tool_name(payload: Option<&Value>) -> Option<String> {
+    let val = payload?;
+    val.get("toolCall")
+        .and_then(|c| c.get("name"))
+        .or_else(|| val.get("tool_name"))
+        .or_else(|| val.get("tool"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// Only recognized mutating tools (or legacy payloads with no tool name)
+/// refresh JIT state; read-only and unrecognized tools are skipped.
+fn should_refresh_jit(tool: Option<&str>) -> bool {
+    let Some(name) = tool else {
+        return true;
+    };
+    let lower = name.to_ascii_lowercase();
+    !READ_ONLY_TOOLS.iter().any(|known| lower == *known)
+        && MUTATING_TOOLS.iter().any(|known| lower == *known)
 }
 
 pub(crate) const TOUCHED_PATH_KEYS: &[&str] = &[
@@ -186,4 +234,60 @@ pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
         max_age_secs,
         crate::now_epoch_secs(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_repo(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("hkit-post-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join(".storage"));
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
+        let _ = fs::write(dir.join(".storage/jit_context.json"), "seed");
+        dir
+    }
+
+    #[test]
+    fn post_hook_skips_jit_refresh_for_read_tools() {
+        let dir = temp_repo("read");
+        let payload = json!({"tool_name": "READ", "tool_input": {"filePath": "src/a.rs"}});
+        let decision = run_hook_post(&dir, None, true, Some(&payload));
+        assert_eq!(decision.decision, hkit_core::Decision::Allow);
+        let raw = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+        assert_eq!(raw, "seed", "read tool must not overwrite JIT state");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_hook_refreshes_jit_for_mutating_tools() {
+        let dir = temp_repo("edit");
+        let payload = json!({"tool_name": "edit", "tool_input": {"filePath": "src/a.rs"}});
+        let decision = run_hook_post(&dir, None, true, Some(&payload));
+        assert_eq!(decision.decision, hkit_core::Decision::Allow);
+        let raw = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+        let bundle: hkit_core::JitContextBundle = serde_json::from_str(&raw).unwrap_or_default();
+        assert!(
+            bundle.changed_files.iter().any(|f| f == "src/a.rs"),
+            "edit tool must refresh JIT state: {raw}"
+        );
+        assert!(bundle
+            .symbols
+            .iter()
+            .any(|s| s.signature.contains("pub fn alpha")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn jit_gate_covers_omitted_mutating_read_only_and_unknown_tools() {
+        assert!(should_refresh_jit(None), "legacy payloads keep refreshing");
+        assert!(should_refresh_jit(Some("PATCH")));
+        assert!(should_refresh_jit(Some("multi_replace_file_content")));
+        assert!(!should_refresh_jit(Some("Read")));
+        assert!(!should_refresh_jit(Some("grep_search")));
+        assert!(!should_refresh_jit(Some("bash")), "unknown tools skip");
+    }
 }
