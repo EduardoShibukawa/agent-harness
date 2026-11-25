@@ -605,18 +605,13 @@ describe("hkit OpenCode plugin", () => {
     writeFileSync(join(dir, "harness.yaml"), "version: 1\n");
     const logFile = join(dir, "calls.jsonl");
     const stubBin = join(dir, "hkit");
-    writeFileSync(
-      stubBin,
-      [
-        "#!/usr/bin/env bun",
-        `import { appendFileSync, readFileSync } from "node:fs";`,
-        "const args = process.argv.slice(2);",
-        "const input = readFileSync(0, 'utf8');",
-        `appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args, body: JSON.parse(input || "{}") }) + "\\n");`,
-        "if (args[0] === 'hook' && args[1] === 'pre' && input.includes('block_me')) { console.error('[hkit HG-LOOP-READ-3X] blocked'); process.exit(2); }",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
+    writeFileSync(stubBin, [
+      "#!/usr/bin/env bun",
+      `import { appendFileSync, readFileSync } from "node:fs";`,
+      "const args = process.argv.slice(2), input = readFileSync(0, 'utf8');",
+      `appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args, body: JSON.parse(input || "{}") }) + "\\n");`,
+      "if (args[0] === 'hook' && args[1] === 'pre' && input.includes('block_me')) { console.error('[hkit HG-LOOP-READ-3X] blocked'); process.exit(2); }",
+    ].join("\n"), { mode: 0o755 });
     const prevBin = process.env.HKIT_BIN;
     process.env.HKIT_BIN = stubBin;
     try {
@@ -624,35 +619,18 @@ describe("hkit OpenCode plugin", () => {
       const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
       const dispose = await mod.default.setup({
         directory: dir,
-        tool: {
-          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
-            toolHooks.set(name, fn);
-            return {};
-          },
-        },
-        event: {
-          subscribe: async function* () {
-            yield { type: "session.compacted", data: { sessionID: "ses_loop" } };
-          },
-        },
+        tool: { hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => { toolHooks.set(name, fn); return {}; } },
+        event: { subscribe: async function* () { yield { type: "session.compacted", data: { sessionID: "ses_loop" } }; } },
       });
       await new Promise((r) => setTimeout(r, 20));
       const before = toolHooks.get("execute.before")!;
       await before({ id: "c1", tool: "read", sessionID: "ses_loop", input: { filePath: "a.ts" } });
-      await expect(
-        before({ id: "c2", tool: "read", sessionID: "ses_loop", input: { filePath: "block_me.ts" } }),
-      ).rejects.toThrow("HG-LOOP-READ-3X");
+      await expect(before({ id: "c2", tool: "read", sessionID: "ses_loop", input: { filePath: "block_me.ts" } })).rejects.toThrow("HG-LOOP-READ-3X");
       await dispose();
-
-      const logged = readFileSync(logFile, "utf8")
-        .trim()
-        .split("\n")
-        .map((l) => JSON.parse(l) as { args: string[]; body: Record<string, unknown> });
+      const logged = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args: string[]; body: Record<string, unknown> });
       expect(logged.some((c) => c.args[1] === "post" && c.body.compaction === true && c.body.session_id === "ses_loop")).toBe(true);
       expect(logged.some((c) => c.args[1] === "pre" && c.body.session_id === "ses_loop")).toBe(true);
-    } finally {
-      process.env.HKIT_BIN = prevBin;
-    }
+    } finally { process.env.HKIT_BIN = prevBin; }
   });
 
   it("records hkit.loop_warned without inflating hint_claimed when post emits only loop-guard warning", async () => {
@@ -660,21 +638,12 @@ describe("hkit OpenCode plugin", () => {
     writeFileSync(join(dir, "harness.yaml"), "version: 1\n");
     const jsonl = join(dir, ".storage", "harness", "runs", "wrap_loop", "trace.otlp.json");
     const stubBin = join(dir, "hkit");
-    writeFileSync(
-      stubBin,
-      [
-        "#!/bin/sh",
-        "cat >/dev/null",
-        'if [ "$1" = "hook" ] && [ "$2" = "post" ]; then',
-        '  echo \'{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hkit loop-guard] Already ran identical read"}}\'',
-        "fi",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
-    const prevBin = process.env.HKIT_BIN;
-    const prevJsonl = process.env.HKIT_OTEL_JSONL;
-    process.env.HKIT_BIN = stubBin;
-    process.env.HKIT_OTEL_JSONL = jsonl;
+    writeFileSync(stubBin, [
+      "#!/bin/sh", "cat >/dev/null",
+      'if [ "$1" = "hook" ] && [ "$2" = "post" ]; then echo \'{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hkit loop-guard] Already ran identical read"}}\'; fi',
+    ].join("\n"), { mode: 0o755 });
+    const prevBin = process.env.HKIT_BIN, prevJsonl = process.env.HKIT_OTEL_JSONL;
+    process.env.HKIT_BIN = stubBin; process.env.HKIT_OTEL_JSONL = jsonl;
     try {
       const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
       const hooks = await mod.HkitOpenCodePlugin({ directory: dir });
@@ -683,17 +652,55 @@ describe("hkit OpenCode plugin", () => {
       await hooks["tool.execute.after"]({ tool: "read", callID: "l1" }, out);
       expect(out.output).toContain("[hkit loop-guard]");
       await hooks["session.idle"]();
-      const span = JSON.parse(readFileSync(jsonl, "utf8").trim().split("\n").pop()!).resourceSpans[0].scopeSpans[0].spans.find(
-        (s: { name: string }) => s.name === "tool.call",
-      );
+      const span = JSON.parse(readFileSync(jsonl, "utf8").trim().split("\n").pop()!).resourceSpans[0].scopeSpans[0].spans.find((s: { name: string }) => s.name === "tool.call");
       const attr = (k: string) => span.attributes.find((a: { key: string; value: { stringValue?: string } }) => a.key === k)?.value.stringValue;
       expect(attr("hkit.hint_claimed")).toBe("false");
       expect(attr("hkit.hint_delivered")).toBe("false");
       expect(attr("hkit.loop_warned")).toBe("true");
     } finally {
       process.env.HKIT_BIN = prevBin;
-      if (prevJsonl === undefined) delete process.env.HKIT_OTEL_JSONL;
-      else process.env.HKIT_OTEL_JSONL = prevJsonl;
+      if (prevJsonl === undefined) delete process.env.HKIT_OTEL_JSONL; else process.env.HKIT_OTEL_JSONL = prevJsonl;
+    }
+  });
+
+  it("ignores child subagent session.idle and detects compaction from summary or token drop", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hkit-oc-subagent-compact-"));
+    writeFileSync(join(dir, "harness.yaml"), "version: 1\n");
+    const jsonl = join(dir, ".storage", "harness", "runs", "wrap_sub", "trace.otlp.json");
+    const postLog = join(dir, "posts.jsonl");
+    const stubBin = join(dir, "hkit");
+    writeFileSync(stubBin, [
+      "#!/usr/bin/env bun",
+      `import { appendFileSync, readFileSync } from "node:fs";`,
+      `if (process.argv[3] === 'post') appendFileSync(${JSON.stringify(postLog)}, readFileSync(0, 'utf8') + "\\n");`,
+    ].join("\n"), { mode: 0o755 });
+    const prevBin = process.env.HKIT_BIN, prevJsonl = process.env.HKIT_OTEL_JSONL;
+    process.env.HKIT_BIN = stubBin; process.env.HKIT_OTEL_JSONL = jsonl;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      let emitDone: (() => void) | null = null;
+      const done = new Promise<void>((r) => { emitDone = r; });
+      const dispose = await mod.default.setup({
+        directory: dir,
+        tool: { hook: () => ({}) },
+        event: { subscribe: async function* () {
+          yield { type: "message.updated", data: { info: { id: "m1", role: "assistant", sessionID: "ses_root", modelID: "m", tokens: { input: 20000, output: 100 } } } };
+          yield { type: "session.idle", data: { sessionID: "ses_child" } };
+          yield { type: "message.updated", data: { info: { id: "m2", role: "assistant", sessionID: "ses_root", modelID: "m", tokens: { input: 4000, output: 50 } } } };
+          yield { type: "session.idle", data: { sessionID: "ses_root" } };
+          emitDone?.();
+        } },
+      });
+      await done;
+      await new Promise((r) => setTimeout(r, 20));
+      await dispose();
+      const llms = readFileSync(jsonl, "utf8").trim().split("\n").flatMap((l) => JSON.parse(l).resourceSpans[0].scopeSpans[0].spans).filter((s: { name: string }) => s.name === "llm.call");
+      expect(llms.length).toBe(2);
+      const posts = readFileSync(postLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(posts.some((p) => p.compaction === true && p.session_id === "ses_root")).toBe(true);
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+      if (prevJsonl === undefined) delete process.env.HKIT_OTEL_JSONL; else process.env.HKIT_OTEL_JSONL = prevJsonl;
     }
   });
 });

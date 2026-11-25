@@ -247,12 +247,31 @@ fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String
     None
 }
 
+pub(crate) fn is_noise_partner(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if lower.starts_with("docs/")
+        || lower.starts_with("deploy/")
+        || lower.starts_with(".github/")
+        || lower.ends_with(".md")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".rst")
+        || lower.ends_with(".example")
+    {
+        return true;
+    }
+    let base = lower.rsplit('/').next().unwrap_or("");
+    matches!(
+        base,
+        "makefile" | "dockerfile" | ".gitignore" | "cargo.lock" | "uv.lock" | "pnpm-lock.yaml"
+    )
+}
+
 fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, Vec<String>) {
     let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
     let is_test = |s: &str| s.contains("test") || s.contains("spec");
     let mut co: Vec<_> = codeintel::git_co_change_partners(repo, changed)
         .into_iter()
-        .filter(|h| !changed_set.contains(h.partner.as_str()))
+        .filter(|h| !changed_set.contains(h.partner.as_str()) && !is_noise_partner(&h.partner))
         .collect();
     co.sort_by(|a, b| {
         is_test(&a.partner)

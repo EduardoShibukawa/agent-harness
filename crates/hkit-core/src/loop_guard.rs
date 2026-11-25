@@ -39,6 +39,10 @@ pub fn is_read_only_tool(tool_name: &str) -> bool {
 /// Maximum number of coarse read keys retained for cycle detection.
 const MAX_RECENT: usize = 12;
 
+/// Sliding window for exact-read repetition so long sessions age out old reads
+/// instead of deadlocking after unrelated work.
+const MAX_EXACT_RECENT: usize = 10;
+
 /// Unit separator used as an unambiguous field delimiter in compact keys.
 const SEP: char = '\u{1f}';
 
@@ -128,6 +132,8 @@ pub struct LoopGuardState {
     #[serde(default)]
     pub recent: Vec<String>,
     #[serde(default)]
+    pub recent_exact: Vec<String>,
+    #[serde(default)]
     pub exact_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub file_read_counts: BTreeMap<String, u32>,
@@ -138,6 +144,7 @@ pub struct LoopGuardState {
 pub fn ensure_day(state: &mut LoopGuardState, today: &str) {
     if state.day != today {
         state.exact_counts.clear();
+        state.recent_exact.clear();
         state.recent.clear();
         state.day = today.to_string();
     }
@@ -171,6 +178,16 @@ pub fn should_deny(state: &LoopGuardState, sig: &ReadSignature) -> bool {
 /// read, so denied reads never inflate counters.
 pub fn record_read(state: &mut LoopGuardState, sig: &ReadSignature) -> Vec<String> {
     let exact = signature_key(sig);
+    state.recent_exact.push(exact.clone());
+    if state.recent_exact.len() > MAX_EXACT_RECENT {
+        let dropped = state.recent_exact.remove(0);
+        if let Some(cnt) = state.exact_counts.get_mut(&dropped) {
+            *cnt = cnt.saturating_sub(1);
+            if *cnt == 0 {
+                state.exact_counts.remove(&dropped);
+            }
+        }
+    }
     let exact_count = state.exact_counts.entry(exact).or_insert(0);
     *exact_count = exact_count.saturating_add(1);
     let exact_count = *exact_count;
@@ -206,12 +223,14 @@ pub fn record_read(state: &mut LoopGuardState, sig: &ReadSignature) -> Vec<Strin
 /// `file_read_counts` are preserved so long-session warnings still fire.
 pub fn reset_path(state: &mut LoopGuardState, path: &str) {
     state.exact_counts.retain(|key, _| key_path(key) != path);
+    state.recent_exact.retain(|key| key_path(key) != path);
     state.recent.retain(|key| key_path(key) != path);
 }
 
 /// Clear all session-scoped loop state after a context compaction.
 pub fn reset_session(state: &mut LoopGuardState) {
     state.exact_counts.clear();
+    state.recent_exact.clear();
     state.recent.clear();
 }
 
@@ -342,5 +361,19 @@ mod tests {
         record_read(store.session_mut("ses_1"), &s);
         assert!(should_deny(store.session_mut("ses_1"), &s));
         assert!(!should_deny(store.session_mut("ses_2"), &s));
+    }
+
+    #[test]
+    fn window_aging_allows_reread_after_ten_other_reads() {
+        let mut state = LoopGuardState::default();
+        let a = sig("src/a.rs", None);
+        record_read(&mut state, &a);
+        record_read(&mut state, &a);
+        assert!(should_deny(&state, &a));
+        for i in 0..10 {
+            record_read(&mut state, &sig(&format!("src/other_{i}.rs"), None));
+        }
+        assert!(!should_deny(&state, &a));
+        assert_eq!(state.file_read_counts["src/a.rs"], 2);
     }
 }

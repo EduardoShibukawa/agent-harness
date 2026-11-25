@@ -421,10 +421,11 @@ function createPluginRuntime(directory: string) {
   }
   const toolSpans = new Map<string, string>();
   const toolArgs = new Map<string, Record<string, unknown>>();
-  /**
-   * Extract usage from an assistant `message.updated` info payload. Returns
-   * null unless the shape matches — defensive against host schema drift.
-   */
+  let rootSessionID: string | undefined;
+  const lastInBySess = new Map<string, number>();
+  const compactedMsgs = new Set<string>();
+  const noteSession = (sid?: string) => { if (!rootSessionID && sid) rootSessionID = sid; };
+  /** Extract usage from an assistant `message.updated` info payload. */
   const llmUsageFromEvent = (info: Record<string, unknown> | undefined) => {
     if (!info || info.role !== "assistant") return null;
     const tokens = asRecord(info.tokens);
@@ -432,19 +433,29 @@ function createPluginRuntime(directory: string) {
     const id = String(info.id ?? "");
     if (!id) return null;
     return {
-      id,
-      model: String(info.modelID ?? "unknown"),
-      input: tokens.input,
-      output: tokens.output,
-      extra: extractExtraTokens(tokens),
+      id, model: String(info.modelID ?? "unknown"),
+      input: tokens.input, output: tokens.output, extra: extractExtraTokens(tokens),
     };
   };
   const hook = (phase: string, payload: unknown): HookResult => {
     if (!root) return { block: false };
     return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
   };
+  const maybeCompact = (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) => {
+    noteSession(sid);
+    const key = sid || "__root";
+    const prev = lastInBySess.get(key) ?? 0;
+    const explicit = info?.summary === true || info?.mode === "compaction" || info?.type === "compaction";
+    const dropped = inputTokens >= 1000 && prev >= 15_000 && inputTokens <= prev * 0.55;
+    if ((explicit || dropped) && (!msgId || !compactedMsgs.has(msgId))) {
+      if (msgId) compactedMsgs.add(msgId);
+      hook("post", { event: "session.compacted", compaction: true, session_id: sid });
+    }
+    if (inputTokens >= 1000) lastInBySess.set(key, inputTokens);
+  };
   const handlers = {
     "tool.execute.before": async (input: ToolBeforeInput, output: { args?: Record<string, unknown> }) => {
+      noteSession(input.sessionID);
       const key = String(input.callID || input.tool);
       const args = output.args ?? {};
       toolArgs.set(key, args);
@@ -465,6 +476,7 @@ function createPluginRuntime(directory: string) {
       output?: ToolOutput,
       deliver?: (ctx: string) => boolean,
     ) => {
+      noteSession(input.sessionID);
       const key = String(input.callID || input.tool);
       const args = popCall(toolArgs, key, String(input.tool)) ?? {};
       // Blocking after the fact cannot un-run the tool; only append context.
@@ -495,30 +507,29 @@ function createPluginRuntime(directory: string) {
       }
       return res.context ? res : undefined;
     },
-    "session.idle": async () => {
-      try {
-        tracer?.finish();
-      } catch {
-        // Never let telemetry fail the session.
-      }
-      // Same as before WS3a: the stop hook is advisory here; it must not throw
-      // inside the host's session.idle handler.
+    "session.idle": async (input?: { sessionID?: string }) => {
+      // Child subagent idle events must never finalize the shared root tracer.
+      if (rootSessionID && input?.sessionID && input.sessionID !== rootSessionID) return;
+      try { tracer?.finish(); } catch { /* Never let telemetry fail the session. */ }
       hook("stop", {});
     },
     "session.compacted": async (input?: { sessionID?: string }) => {
       hook("post", { event: "session.compacted", compaction: true, session_id: input?.sessionID });
     },
-    event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown> } } }) => {
+    event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown>; sessionID?: string } } }) => {
       try {
         if (event.type !== "message.updated" || !tracer) return;
-        const usage = llmUsageFromEvent(event.properties?.info);
-        // llmUsage() creates the span on first sight and refreshes the token
-        // counters on every subsequent update of the same message.
+        const info = event.properties?.info;
+        const sid = typeof info?.sessionID === "string" ? info.sessionID : event.properties?.sessionID;
+        const usage = llmUsageFromEvent(info);
+        const rawTokens = asRecord(info?.tokens);
+        const inTok = typeof rawTokens?.input === "number" ? rawTokens.input : 0;
+        maybeCompact(sid, String(info?.id ?? ""), inTok, info);
         if (usage) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output, usage.extra);
-      } catch {
-        // Never let telemetry fail the event stream.
-      }
+      } catch { /* Never let telemetry fail the event stream. */ }
     },
+    checkCompaction: (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) =>
+      maybeCompact(sid, msgId, inputTokens, info),
   };
   return { tracer, handlers };
 }
@@ -630,12 +641,14 @@ async function handleV2Event(
   const type = raw.type;
   if (!type) return;
   const data = raw.data ?? raw.properties ?? {};
-  if (type === "session.compacted") {
-    await handlers["session.compacted"]({ sessionID: typeof data.sessionID === "string" ? data.sessionID : undefined });
+  const info = asRecord(data.info);
+  const sid = typeof data.sessionID === "string" ? data.sessionID : typeof info?.sessionID === "string" ? info.sessionID : undefined;
+  if (type === "session.compacted" || type === "compaction") {
+    await handlers["session.compacted"]({ sessionID: sid });
     return;
   }
   if (type === "message.updated") {
-    await handlers.event({ event: { type, properties: data as { info?: Record<string, unknown> } } });
+    await handlers.event({ event: { type, properties: { ...data, info } as { info?: Record<string, unknown>; sessionID?: string } } });
     return;
   }
   if (type === "session.step.started") {
@@ -643,7 +656,6 @@ async function handleV2Event(
     const model = extractModelId(data.model);
     if (id) {
       if (data.model !== undefined) stepModels.set(id, model);
-      // Seed the span at step start so endTimeUnixNano reflects actual LLM step latency.
       tracer?.llmUsage(id, model, 0, 0);
     }
     return;
@@ -653,11 +665,10 @@ async function handleV2Event(
     const tokens = asRecord(data.tokens);
     if (!tracer || !id) return;
     if (tokens && typeof tokens.input === "number" && typeof tokens.output === "number") {
+      handlers.checkCompaction(sid, id, tokens.input);
       const model = stepModels.get(id) ?? extractModelId(data.model);
       tracer.llmUsage(id, model, tokens.input, tokens.output, extractExtraTokens(tokens));
     } else {
-      // Tokens absent / non-numeric: still close the span so latency is real,
-      // but never overwrite a token count recorded via `message.updated`.
       tracer.finishLlmSpan(id);
     }
     return;
@@ -665,22 +676,18 @@ async function handleV2Event(
   if (!hasToolHook && type === "session.tool.called") {
     const tool = String(data.name || data.tool || "");
     const callID = typeof data.id === "string" ? data.id : undefined;
-    const sessionID = typeof data.sessionID === "string" ? data.sessionID : undefined;
-    if (tool) await handlers["tool.execute.before"]({ tool, callID, sessionID }, { args: asRecord(data.input) ?? {} });
+    if (tool) await handlers["tool.execute.before"]({ tool, callID, sessionID: sid }, { args: asRecord(data.input) ?? {} });
     return;
   }
   if (!hasToolHook && (type === "session.tool.success" || type === "session.tool.failed")) {
     const tool = String(data.name || data.tool || "");
     const callID = typeof data.id === "string" ? data.id : undefined;
     const err = type === "session.tool.failed" ? extractErrorMessage(data.error) ?? "tool execution failed" : undefined;
-    if (tool || callID) await handlers["tool.execute.after"]({ tool: tool || "tool", callID, error: err });
+    if (tool || callID) await handlers["tool.execute.after"]({ tool: tool || "tool", callID, error: err, sessionID: sid });
     return;
   }
-  if (
-    type === "session.idle" || type === "session.execution.succeeded" ||
-    type === "session.execution.failed" || type === "session.execution.interrupted"
-  ) {
-    await handlers["session.idle"]();
+  if (type === "session.idle" || type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted") {
+    await handlers["session.idle"]({ sessionID: sid });
   }
 }
 

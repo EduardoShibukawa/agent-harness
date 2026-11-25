@@ -202,6 +202,12 @@ fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
         "edited file itself must not shadow partner paths: {:?}",
         edit_hint.paths
     );
+    assert!(crate::hints::is_noise_partner("docs/INDEX.md"));
+    assert!(crate::hints::is_noise_partner("Makefile"));
+    assert!(!crate::hints::is_noise_partner("src/copilot/charts.py"));
+    assert!(!crate::hints::is_noise_partner(
+        "tests/integration/test_ui_plain_language.py"
+    ));
     assert!(
         edit_hint.text.contains("src/ui.ts"),
         "got: {}",
