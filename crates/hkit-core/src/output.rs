@@ -136,7 +136,12 @@ pub fn infer_failure_hint(code: &str, text: &str) -> Option<&'static str> {
     if code_upper.contains("NO-STACK") {
         return Some("pass --repo pointing to a project with Cargo.toml/pyproject.toml/tsconfig.json or omit --diff");
     }
-    if lower.contains("diff in ") || lower.contains("would reformat") || lower.contains("format") {
+    if lower.contains("diff in ")
+        || lower.contains("would reformat")
+        || lower.contains("cargo fmt")
+        || lower.contains("ruff format")
+        || lower.contains("formatting")
+    {
         return Some("run formatter (`cargo fmt` / `uv run ruff format .`) and re-verify");
     }
     if lower.contains("clippy") || lower.contains("ruff") || lower.contains("error[e") {
@@ -280,6 +285,18 @@ assertion `left == right` failed
         assert_eq!(
             format_compact_status(false, "doctor", "invalid harness.yaml", Some("run init")),
             "FAIL [doctor] invalid harness.yaml\nHint: run init"
+        );
+    }
+
+    #[test]
+    fn infer_failure_hint_ignores_information_substring_for_format() {
+        assert_ne!(
+            infer_failure_hint("verify", "See docs for more information\n"),
+            Some("run formatter (`cargo fmt` / `uv run ruff format .`) and re-verify")
+        );
+        assert_eq!(
+            infer_failure_hint("verify", "1 file would be reformatted; run ruff format\n"),
+            Some("run formatter (`cargo fmt` / `uv run ruff format .`) and re-verify")
         );
     }
 }

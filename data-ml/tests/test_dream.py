@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hkit_data.dream import main
+from hkit_data.dream import main, run_orchestrate
 from hkit_data.dream_loop import (
     DEFAULT_MODEL,
     emit_iteration,
@@ -281,3 +281,12 @@ def test_multi_iteration_refines_and_promotes_dreamer_prompt(
     assert (bot_dir / "d.md").read_text(encoding="utf-8").strip() == "# REFINED-V2"
     telemetry = telemetry_path(tmp_path, "test-bot").read_text(encoding="utf-8")
     assert len(telemetry.splitlines()) == 2
+
+
+def test_orchestrate_accepts_bot_directory_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clean_llm_env(monkeypatch)
+    monkeypatch.setenv("HKIT_DREAM_OFFLINE", "1")
+    bot_dir = _setup(tmp_path, _bot_yaml(1, 1), "expected: offline\n")
+    assert run_orchestrate(bot_dir, tmp_path) == 0

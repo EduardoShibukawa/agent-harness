@@ -308,6 +308,8 @@ def _record_iteration(record: dict[str, Any], repo: Path, bot_name: str) -> None
 
 def run_orchestrate(bot_path: Path, repo: Path) -> int:
     """Run the self-improving dreamer -> lucid -> architect loop."""
+    if bot_path.is_dir():
+        bot_path = bot_path / "bot.yaml"
     try:
         config = load_bot_config(bot_path)
         loop_cfg = load_bot_loop(config)
