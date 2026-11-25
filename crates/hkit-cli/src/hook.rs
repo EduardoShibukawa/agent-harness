@@ -250,16 +250,19 @@ fn loop_guard_pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookD
     let mut store = crate::loop_guard_state::load(root);
     let state = store.session_mut(&session);
     hkit_core::loop_guard::ensure_day(state, &Utc::now().format("%Y-%m-%d").to_string());
-    hkit_core::loop_guard::should_deny(state, &sig).then(|| {
-        HookDecision::deny(
-            hkit_core::loop_guard::LOOP_GUARD_RULE_ID,
-            format!(
-                "repeated read/search of '{}' with no intervening edit",
-                sig.path
-            ),
-            "Reuse existing context, change offset/limit, or proceed to editing.",
-        )
-    })
+    if !hkit_core::loop_guard::should_deny(state, &sig) {
+        return None;
+    }
+    hkit_core::loop_guard::record_deny(state, &sig);
+    crate::loop_guard_state::save(root, &store);
+    Some(HookDecision::deny(
+        hkit_core::loop_guard::LOOP_GUARD_RULE_ID,
+        format!(
+            "repeated read/search of '{}' with no intervening edit",
+            sig.path
+        ),
+        "Reuse existing context, change offset/limit, or proceed to editing.",
+    ))
 }
 
 pub(crate) fn dispatch_pre(
