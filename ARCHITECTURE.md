@@ -17,16 +17,17 @@
 ├── harness.yaml              # Canonical dogfooding portability contract (`schemas/harness_config.schema.json`)
 ├── Cargo.toml                # Rust workspace (strictly 2 crates)
 ├── crates/
-│   ├── hkit-core/src/        # 100% Sans-IO pure decision core (<= 650L per file formatted)
+│   ├── hkit-core/src/        # 100% Sans-IO pure decision core (<= 750L per file formatted)
 │   │   ├── lib.rs            # Shared types, DiscoveredModel (+runtime), DEFAULT_PROTECTED_PATHS, core tests
 │   │   ├── config.rs         # Pure YAML-subset/JSON parser + fail-closed `HarnessConfig` validator
 │   │   ├── hooks.rs          # PreToolUse boundary guards, Stop gate, AGY `should_agy_stop_continue`, 3x breaker
 │   │   ├── intel.rs          # Pure LSP Content-Length codec, JSON-RPC builders/parsers, bounded JIT formatter
 │   │   ├── quota.rs          # Live Orca `rateLimits` snapshot, `--exclude-family`, `--free-only`/`--runtime` filters
 │   │   ├── route.rs          # Pool routing, unverified PAYG guard, escalate_only Laya, curation hotspots
-│   │   └── verify.rs         # Output cap, budget-aware anti-slop ratchet, ETL/UI-API layers, symbols, packs
-│   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 650L per file formatted)
-│       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `attach`/`detach`, `install-user`/`uninstall-user`, `init`, `doctor`, `curate`)
+│   │   ├── verify.rs         # Output cap, budget-aware anti-slop ratchet, ETL/UI-API layers, symbols, packs
+│   │   └── output.rs         # Output modes, compact failure signals, hints, `DREAM_CONTRACT_MAJOR`
+│   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 750L per file formatted)
+│       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `lsp`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
 │       ├── config.rs         # `harness.yaml` loader, `init`, `attach`/`detach`, global `install-user`/`uninstall-user`, `doctor`
 │       ├── hook.rs           # Standard + AGY `--host` hook runner, `--require-harness-yaml`, deny tracking, `blake3` tree hash
 │       ├── intel.rs          # On-demand bounded `rust-analyzer` probe + static fallback, `ruff` diagnostics, JIT delta
@@ -39,9 +40,15 @@
 │       ├── lsp.rs            # Warm LSP daemon on `.storage/harness/lsp.sock` (15 min idle), delta-only diagnostics
 │       ├── bots.rs           # `curate --bots` / `--approve-bots`: SOUL.md anti-bloat, blake3 drift, Gold pi telemetry
 │       ├── skills.rs         # Embedded `skills/*/SKILL.md` install/uninstall for `install-user`
-│       └── mutation.rs       # `verify --tier3`: diff-scoped `cargo-mutants`/`mutmut`, >= 80% on critical paths
+│       ├── mutation.rs       # `verify --tier3`: diff-scoped `cargo-mutants`/`mutmut`, >= 80% on critical paths
+│       ├── run.rs            # `hkit run start|end|worker-env`: runs, traces, verdicts
+│       ├── run_llm.rs        # LLM call helper for `hkit run`
+│       ├── run_wrap.rs       # `hkit run wrap` entry point
+│       ├── ptop.rs           # Absorbed `ptop` binary parser (no `harness/ptop.py` wrapper)
+│       ├── agent_shim.rs     # Agent runtime shim used by `hkit run wrap`
+│       └── output.rs         # CLI output modes + `doctor`/`verify` result emitters
 ├── roles.json                # Role -> pool catalog (`orchestrator`, `implementer`, `reviewer`, `vision_judge`, `curator`)
-├── skills/                   # 5 universal skills (`orchestrate`, `reflect`, `review`, `verify`, `release`)
+├── skills/                   # 7 skills: 5 universal (`orchestrate`, `reflect`, `review`, `verify`, `release`) + `dream_loop`, `bootstrap_dream_loop`
 ├── packs/                    # Declarative Language Packs (<= 25 lines: `rust.json`, `python.json`, `typescript.json`)
 ├── adapters/                 # Thin host shims (<= 50 LOC each; installed via `hkit attach` or `hkit install-user`)
 │   ├── antigravity_hooks.json
@@ -72,7 +79,8 @@
 │   │   ├── verify_etl.py     # DuckDB schema/checksum/PK/anti-join/NULL diff, APFS sandbox, conservation, idempotency
 │   │   ├── verify_ui.py      # Playwright trace.zip extractor, L0/L1 invariants, stdlib PNG L2 diff
 │   │   ├── vision_judge.py   # L3 judge: `hkit route --pool vision_judge` + live `opencode run` (opt-in), fail-closed, SKIPPED_OFFLINE
-│   │   └── verify_api.py     # OpenAPI breaking diff + OTel span secret/N+1/p95 budgets
+│   │   ├── verify_api.py     # OpenAPI breaking diff + OTel span secret/N+1/p95 budgets
+│   │   └── dream.py          # `hkit-dream` plugin: dream-loop/orchestrate/bootstrap/mine/eval + `--contract-version`
 │   └── tests/
 │       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
@@ -98,11 +106,13 @@ flowchart TD
     Gold --> CLI
     VerifyCLI["hkit-verify-etl / -ui / -api (`verify/2`)"] --> Runs[".storage/verify/runs/<run_id>.json"]
     CLI --> VerifyCLI
+    DreamPlugin["hkit-dream (Python/uv): dream-loop / orchestrate / bootstrap / mine / eval + --contract-version"] --> CLI
+    CLI --> DreamPlugin
 ```
 
 ## 4. Boundary Rules
 - **External Bronze Immutability:** `data-ml/` opens SQLite with `?mode=ro` and reads `~/.claude`, `~/.gemini`, `~/.pi`, and `.storage` strictly read-only; `hkit-core` denies mutating Bronze paths and inline-interpreter commands (`exit 2` standard / exit `0` JSON `deny` for AGY); smoke tests run only on disposable detached worktrees outside `alti/grouper`.
 - **Sans-IO Purity:** `crates/hkit-core` forbids `unsafe`, `.unwrap()`, `.expect()`, `panic!`, and performs zero filesystem, network, or subprocess I/O.
-- **Zero Crate Bloat & Mandatory Formatting:** Strictly 2 Rust crates (`hkit-core`, `hkit-cli`, each `.rs <= 650L` formatted under `cargo fmt`) and cohesive Python modules (`150..=750L` formatted under `ruff format`).
+- **Zero Crate Bloat & Mandatory Formatting:** Strictly 2 Rust crates (`hkit-core`, `hkit-cli`, each `.rs <= 750L` formatted under `cargo fmt`) and cohesive Python modules (`150..=750L` formatted under `ruff format`).
 - **Bot Governance:** `hkit` never writes `~/.orca/bots/*`; drift is detected against `.storage/bots_baseline.json`, which only the owner refreshes with `hkit curate --approve-bots`.
 - **Storage & User-Shim Isolation:** Attached host configs, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `latest.json`/`history.jsonl` receipts, `manifest.json`, Parquet datasets, and machine-generated `.storage/reports/` remain untracked in `.storage/`. User-global shims (`hkit install-user`) preserve non-`hkit` keys (e.g., `"orca-status"`) and no-op in `< 6ms` when `harness.yaml` is absent.

@@ -7,14 +7,14 @@
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
 - `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `intel`, `quota`, `route`, `verify`, `<= 750L` formatted)
-- `crates/hkit-cli/` — Thin synchronous Rust CLI (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `bots`, `lsp`, `tia`, `skills`, `mutation`, `~/.local/bin/hkit`)
+- `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `bots`, `lsp`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `output`, `~/.local/bin/hkit`)
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`)
 - `docs/adr/ADR-H01..H04` & `docs/reports/` — Architectural decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
-- `roles.json` & `skills/` — Role→pool catalog + 5 universal skills (`orchestrate`, `reflect`, `review`, `verify`, `release`) installed by `hkit install-user`
-- `data-ml/` — Medallion ETL & verifiers (`connectors`, `medallion`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `vision_judge`, `verify_api`, `<= 750L` formatted)
+- `roles.json` & `skills/` — Role→pool catalog + 7 skills (`orchestrate`, `reflect`, `review`, `verify`, `release` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
+- `data-ml/` — Medallion ETL, verifiers & `hkit-dream` (`connectors`, `medallion`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `vision_judge`, `verify_api`, `dream`, `<= 750L` formatted)
 
 ## Non-Negotiable Invariants
 1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`.

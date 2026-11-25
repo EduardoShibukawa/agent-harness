@@ -9,6 +9,10 @@
 > registro no Orca pendente de decisão (sem CLI para registrar catalogs). Verificação local: `mise run test-all` + `mise run ci-gate`.
 > Repo canônico: `/Users/shibuka/orca/workspaces/agent-harness/squid` (os paths
 > `/Users/shibuka/orca/agent-harness` abaixo são históricos).
+> **Composição CLI (2026-11):** os comandos de lab Dream
+> (`bootstrap`/`orchestrate`/`mine`/`eval`/`dream-loop`) não são Rust nativo —
+> roteiam via `hkit dream <cmd>` para o plugin Python `hkit-dream` em `data-ml/`
+> (contrato versionado; `hkit doctor` reporta presença/origem/versão).
 
 ---
 

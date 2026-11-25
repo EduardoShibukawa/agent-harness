@@ -9,11 +9,11 @@ description: Use when building a self-improving agent with the Dream Trilogy: dr
 Target: Self-improving agent with dreamer/lucid/architect trilogy
 Files: ≤5 new (bot.yaml, dreamer.md, lucid.md, architect.md, answer-key.md)
 Non-Goals: Auto-merge to main, write ~/.orca/bots/*, new Rust crate
-Deepest module: .hkit/bots/<slug>/bot.yaml (config) + orchestrate_bot.rs (runner)
+Deepest module: .hkit/bots/<slug>/bot.yaml (config) + hkit-dream (Python runner in data-ml/src/hkit_data/dream.py)
 Level default: level2 (human approve) with max_iters=10, token_budget=500k
 Permissions: declarative fs_globs/write_globs in bot.yaml (architect only writes versions/)
 Storage: .hkit/bots/<slug>/versions/ (blake3 history) + Gold telemetry agent=bot:<slug>
-Bootstrap: hkit bootstrap dream-loop --name <slug> --level 2 --fs-globs "src/**"
+Bootstrap: hkit dream bootstrap --name <slug> --level 2 --fs-globs "src/**" --repo .
 
 ## 2. Declare ownership and non-goals
 - **dreamer** owns: generates output.md, reads src/**, dreamer.md
@@ -38,27 +38,27 @@ hkit route --pool architect --repo .
 
 ## 4. Bootstrap the bot instance
 ```
-hkit bootstrap dream-loop --name austin-gpt --level 2 --fs-globs "src/**"
+hkit dream bootstrap --name austin-gpt --level 2 --fs-globs "src/**" --repo .
 # Creates .hkit/bots/austin-gpt/{bot.yaml,dreamer.md,lucid.md,architect.md,answer-key.md}
 ```
 
 ## 5. Run the self-improvement loop
 ```
-hkit orchestrate --bot .hkit/bots/austin-gpt --repo .
+hkit dream orchestrate --bot .hkit/bots/austin-gpt --repo .
 # Spawns 3 worktrees: ws-dreamer-vN → ws-lucid-vN → ws-architect-vN
 # Level 2: pauses "Aprovar sonho v{N+1}? (y/n)"
 ```
 
 ## 6. Mine real traces into answer key (living document)
 ```
-hkit mine eval-cases --bot austin-gpt --repo .
+hkit dream mine --bot austin-gpt --repo .
 # Reads Gold session_signals → extracts (input,output) pairs → labels by pain_score
 # TUI review → appends to answer-key.md with version
 ```
 
 ## 7. Verify against answer key
 ```
-hkit verify --eval .hkit/bots/austin-gpt/answer-key.md --bot austin-gpt --repo .
+hkit dream eval --eval .hkit/bots/austin-gpt/answer-key.md --bot austin-gpt --repo .
 # Runs dreamer on all inputs → compares with expected → emits verdict.json
 ```
 

@@ -54,6 +54,24 @@ hkit hook stop --repo .                      # stop hook (continuation / telemet
 `hkit:doctor`, `hkit:verify`, `hkit:intel`, and `hkit:stop`; re-running sync is a
 no-op once they are current.
 
+## Dream lab (`hkit-dream` plugin)
+
+The Dream Loop lab commands are **not** built into the Rust `hkit` binary; they
+are dispatched to the `hkit-dream` Python plugin (installed from `data-ml/`):
+
+```bash
+hkit dream bootstrap --name <slug> --level 2 --fs-globs "src/**" --repo .
+hkit dream orchestrate --bot .hkit/bots/<slug> --repo .
+hkit dream mine --bot <slug> --repo .
+hkit dream eval --eval .hkit/bots/<slug>/answer-key.md --bot <slug> --repo .
+hkit dream dream-loop status|quality|architect-report|cost|trace --bot <slug> --repo .
+```
+
+`hkit doctor` probes `hkit-dream --contract-version` and reports the resolved
+source (`sibling` / `path` / `data_ml_dir`) plus compatibility with the Rust
+core contract. A missing `hkit-dream` is reported as absent and never fails
+`doctor`; only a present plugin with a mismatched major version emits a warning.
+
 ## Runs
 
 ```bash

@@ -220,6 +220,8 @@ pub(crate) fn run_doctor_with_mode(
     };
     let home = resolve_home(home_override);
     let adapters = doctor_adapters(&repo_abs, home.as_deref());
+    let dream_plugin = crate::probe_dream_plugin(&repo_abs);
+    let dream_warning = crate::dream_plugin_warning(&dream_plugin);
     let (orca_ok, orca_out) = run_cmd_in(&repo_abs, "orca", &["account", "list", "--json"]);
     let quota_probe = if orca_ok {
         match parse_orca_account_list_json(&orca_out, crate::now_epoch_secs(), "orca") {
@@ -236,6 +238,7 @@ pub(crate) fn run_doctor_with_mode(
         "harness_yaml": cfg_report,
         "packs": {"valid": packs_ok, "items": pack_names},
         "adapters": adapters,
+        "dream_plugin": dream_plugin,
         "orca_quotas": quota_probe,
         "decision": if overall_ok { Decision::Allow } else { Decision::Deny },
     });
@@ -247,6 +250,9 @@ pub(crate) fn run_doctor_with_mode(
         packs_ok,
         &pack_names,
     );
+    if let Some(warning) = dream_warning {
+        eprintln!("WARN [doctor] {warning}; upgrade hkit-dream to match hkit");
+    }
     if overall_ok {
         0
     } else {
@@ -477,6 +483,44 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn test_doctor_dream_plugin_compatibility_and_absent_safe() {
+        let report = crate::dream_plugin_report;
+        let mismatch = crate::dream_plugin_mismatch;
+        let major = hkit_core::DREAM_CONTRACT_MAJOR;
+        let ok = report(Some("path"), Some(major));
+        assert_eq!(ok["present"], true);
+        assert_eq!(ok["compatible"], true);
+        assert_eq!(ok["contract_version"], major);
+        assert!(!mismatch(&ok));
+        assert!(mismatch(&report(Some("sibling"), Some(major + 1))));
+        // A present plugin without a parseable version is incompatible, not absent.
+        assert!(mismatch(&report(Some("data_ml_dir"), None)));
+        let absent = report(None, None);
+        assert_eq!(absent["present"], false);
+        assert!(!mismatch(&absent), "absent plugin must not warn");
+
+        // With no resolvable `data-ml`, `doctor` still succeeds (spec §6.5).
+        let repo = temp_dir("dream-absent-repo");
+        let home = temp_dir("dream-absent-home");
+        let empty = repo.join("empty-data-ml");
+        let _ = fs::create_dir_all(&empty);
+        let old = std::env::var_os("HKIT_DATA_ML_DIR");
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("HKIT_DATA_ML_DIR", &empty);
+        let code = run_doctor_with(&repo, Some(&home));
+        match old {
+            Some(value) => std::env::set_var("HKIT_DATA_ML_DIR", value),
+            None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+        }
+        drop(_guard);
+        assert_eq!(code, 0, "absent hkit-dream must not fail doctor");
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
