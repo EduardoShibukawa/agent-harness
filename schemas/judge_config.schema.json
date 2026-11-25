@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/judge_config.schema.json",
+  "title": "JudgeConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "enabled": { "type": "boolean", "default": false },
+    "scorecard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "pass_threshold": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "jev": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "endpoint": { "type": "string", "minLength": 1 },
+        "api_key_env": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "timeout_ms": { "type": "integer", "minimum": 0 },
+        "confidence_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "on_offline": { "type": "string", "enum": ["skip", "escalate"] },
+        "questions": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "system2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "pool": {
+          "type": "string",
+          "enum": [
+            "frontier_reasoner",
+            "arch_reviewer",
+            "bulk_coder",
+            "fast_scout",
+            "vision_judge",
+            "orchestrator",
+            "dreamer",
+            "lucid",
+            "architect"
+          ]
+        },
+        "trigger": {
+          "type": "string",
+          "enum": ["manual", "escalated_only", "risk_paths", "always"]
+        },
+        "risk_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "diff_files_escalate_gt": { "type": "integer", "minimum": 0 },
+        "require_distinct_family": { "type": "boolean" },
+        "enforcement": { "type": "string", "enum": ["advisory", "blocking"] }
+      }
+    }
+  }
+}

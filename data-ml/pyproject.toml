@@ -7,10 +7,12 @@ dependencies = [
     "duckdb>=1.1.0",
     "jsonschema>=4.22.0",
     "pydantic>=2.7.0",
+    "pyyaml>=6.0",
 ]
 
 [project.scripts]
 hkit-dream = "hkit_data.dream:main"
+hkit-judge = "hkit_data.judge:main"
 hkit-medallion = "hkit_data.medallion:main"
 hkit-verify-etl = "hkit_data.verify_etl:main"
 hkit-verify-ui = "hkit_data.verify_ui:main"
