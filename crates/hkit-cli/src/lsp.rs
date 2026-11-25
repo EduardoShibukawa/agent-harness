@@ -107,6 +107,10 @@ pub(crate) fn spawn_daemon(repo: &Path) {
 /// when no daemon is reachable (then spawns one, fail-open). `spawn` is false
 /// under tests to avoid detached processes.
 pub(crate) fn query_delta(repo: &Path, file: &str, spawn: bool) -> Option<Vec<LspDiagnostic>> {
+    let is_rust = Path::new(file).extension().and_then(|e| e.to_str()) == Some("rs");
+    if !is_rust || !repo.join("Cargo.toml").exists() {
+        return None;
+    }
     let sock = socket_path(repo);
     if !sock.exists() && spawn {
         spawn_daemon(repo);
@@ -540,6 +544,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(dir.join(".storage/harness"));
         assert!(query_delta(&dir, "src/a.rs", false).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn query_delta_skips_non_rust_files_without_spawning() {
+        let dir = std::env::temp_dir().join(format!("hkit-lsp-nonrust-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        assert!(query_delta(&dir, "src/app.py", true).is_none());
+        assert!(query_delta(&dir, "web/OverviewView.tsx", true).is_none());
+        assert!(!pid_path(&dir).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

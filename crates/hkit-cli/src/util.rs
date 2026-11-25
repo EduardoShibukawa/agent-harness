@@ -130,17 +130,21 @@ pub(crate) fn pump_stdout(mut stdout: impl Read, tx: mpsc::Sender<Vec<u8>>) {
 
 pub(crate) fn collect_changed_paths(repo: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
-    for line in status.lines() {
-        if line.len() > 3 {
-            out.push(line[3..].trim().to_string());
+    let (ok_status, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
+    if ok_status {
+        for line in status.lines() {
+            if line.len() > 3 {
+                out.push(line[3..].trim().to_string());
+            }
         }
     }
-    let (_, diff_names) = run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD"]);
-    for line in diff_names.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            out.push(trimmed.to_string());
+    let (ok_diff, diff_names) = run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD"]);
+    if ok_diff {
+        for line in diff_names.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
         }
     }
     out.sort();

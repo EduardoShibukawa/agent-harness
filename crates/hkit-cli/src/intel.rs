@@ -219,18 +219,58 @@ pub(crate) fn run_intel(
     0
 }
 
-/// Refresh `.storage/jit_context.json` quickly from static extraction plus the
-/// previously cached co-change hotspots (no heavy subprocess spawn, no LSP).
+fn normalize_touched_path(repo_abs: &Path, touched: &str) -> Option<String> {
+    let raw = Path::new(touched.trim());
+    if touched.trim().is_empty() {
+        return None;
+    }
+    let resolved = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        repo_abs.join(raw)
+    };
+    if !resolved.is_file() {
+        return None;
+    }
+    let canon = fs::canonicalize(&resolved).unwrap_or(resolved);
+    Some(rel_path(repo_abs, &canon))
+}
+
+const MAX_JIT_FILES: usize = 12;
+
+/// Refresh `.storage/jit_context.json` quickly from static extraction plus
+/// git-changed files and co-change hotspots (no heavy subprocess spawn).
 pub(crate) fn refresh_jit_delta(repo: &Path, touched_path: Option<&str>) {
     let repo_abs = canonical_repo(repo);
     let previous = load_previous_bundle(&repo_abs);
-    let changed_files = match touched_path {
-        Some(path) => vec![path.to_string()],
-        None => previous
-            .as_ref()
-            .map(|b| b.changed_files.clone())
-            .unwrap_or_default(),
-    };
+    let normalized_touch = touched_path.and_then(|p| normalize_touched_path(&repo_abs, p));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut changed_files = Vec::new();
+    // Put the most recently touched file first (LSP delta target), then preserve
+    // uncommitted git diff files and prior JIT files so a read never erases edits.
+    if let Some(ref rel) = normalized_touch {
+        if seen.insert(rel.clone()) {
+            changed_files.push(rel.clone());
+        }
+    }
+    for rel in collect_changed_paths(&repo_abs) {
+        if changed_files.len() >= MAX_JIT_FILES {
+            break;
+        }
+        if seen.insert(rel.clone()) {
+            changed_files.push(rel);
+        }
+    }
+    if let Some(prev) = previous.as_ref() {
+        for rel in &prev.changed_files {
+            if changed_files.len() >= MAX_JIT_FILES {
+                break;
+            }
+            if seen.insert(rel.clone()) {
+                changed_files.push(rel.clone());
+            }
+        }
+    }
     let targets: Vec<PathBuf> = changed_files
         .iter()
         .map(|rel| {
@@ -243,19 +283,29 @@ pub(crate) fn refresh_jit_delta(repo: &Path, touched_path: Option<&str>) {
         })
         .filter(|p| p.is_file())
         .collect();
-    // Best-effort warm LSP delta for the first changed file. The daemon is
-    // detached and fail-open; if it is not reachable we keep static-only JIT.
-    let (diagnostics, lsp_backend) = changed_files
-        .first()
+    // Best-effort warm LSP delta for a touched Rust file only. Non-Rust repos
+    // stay on static-only JIT without spawning an idle rust-analyzer daemon.
+    let (diagnostics, lsp_backend) = normalized_touch
+        .as_deref()
+        .or_else(|| changed_files.first().map(String::as_str))
+        .filter(|file| has_ext(Path::new(file), "rs"))
         .and_then(|file| crate::lsp::query_delta(&repo_abs, file, !cfg!(test)))
         .filter(|diags| !diags.is_empty())
         .map(|diags| (diags, "warm:lsp".to_string()))
         .unwrap_or_else(|| (Vec::new(), "fallback:static".to_string()));
+    let co_change_hotspots = {
+        let hits = load_co_change_hotspots(&repo_abs, &changed_files);
+        if hits.is_empty() {
+            previous.map(|b| b.co_change_hotspots).unwrap_or_default()
+        } else {
+            hits
+        }
+    };
     let bundle = JitContextBundle {
         changed_files,
         symbols: static_symbols(&repo_abs, &targets),
         diagnostics,
-        co_change_hotspots: previous.map(|b| b.co_change_hotspots).unwrap_or_default(),
+        co_change_hotspots,
         lsp_backend,
     };
     persist_bundle(&repo_abs, &bundle);
@@ -574,6 +624,47 @@ mod tests {
         assert_eq!(partner_only.len(), 1);
         assert_eq!(partner_only[0].file, "src/c.rs");
         assert!(load_co_change_hotspots(&dir, &[]).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refresh_jit_delta_accumulates_files_normalizes_paths_and_loads_hotspots() {
+        let dir = std::env::temp_dir().join(format!("hkit-intel-accum-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("src"));
+        let _ = fs::create_dir_all(dir.join("web"));
+        let _ = fs::create_dir_all(dir.join(".storage/medallion/gold"));
+        let _ = fs::write(
+            dir.join("src/api.py"),
+            "def get_summary(cid: str) -> dict:\n    return {}\n",
+        );
+        let _ = fs::write(
+            dir.join("web/view.test.tsx"),
+            "describe('overview', () => {});\n",
+        );
+        let _ = fs::write(
+            dir.join(".storage/medallion/gold/co_change_top.json"),
+            r#"{"schema_version":"gold-projections/1","kind":"co_change_top","rows":[{"file":"src/api.py","top_pairs":[{"other":"web/view.tsx","co_change_count":5}]}]}"#,
+        );
+
+        let abs_py = dir.join("src/api.py").to_string_lossy().to_string();
+        refresh_jit_delta(&dir, Some(&abs_py));
+        refresh_jit_delta(&dir, Some("web/view.test.tsx"));
+
+        let raw = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+        let bundle: JitContextBundle = serde_json::from_str(&raw).unwrap_or_default();
+        assert_eq!(
+            bundle.changed_files,
+            vec!["web/view.test.tsx".to_string(), "src/api.py".to_string()]
+        );
+        assert!(bundle
+            .symbols
+            .iter()
+            .any(|s| s.signature.contains("def get_summary")));
+        assert_eq!(bundle.co_change_hotspots.len(), 1);
+        assert_eq!(bundle.co_change_hotspots[0].partner, "web/view.tsx");
+        assert_eq!(bundle.lsp_backend, "fallback:static");
 
         let _ = fs::remove_dir_all(&dir);
     }

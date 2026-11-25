@@ -290,6 +290,7 @@ pub(crate) fn dispatch_post(
     let tool_name = payload
         .and_then(|v| v.get("toolCall"))
         .and_then(|c| c.get("name"))
+        .or_else(|| payload.and_then(|v| v.get("tool_name")))
         .and_then(|n| n.as_str())
         .map(|s| s.to_string());
     let target_path = crate::hook_state::extract_touched_path(payload);
@@ -688,6 +689,12 @@ mod tests {
         assert!(
             jit.contains("pub fn alpha"),
             "jit_context must extract symbols"
+        );
+        let events =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert!(
+            events.contains(r#""tool_name":"edit""#),
+            "hook_events must capture OpenCode tool_name: {events}"
         );
         let _ = fs::remove_dir_all(&dir);
     }
