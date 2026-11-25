@@ -273,10 +273,12 @@ pub(crate) fn build_post_hint(
             files.into_iter().take(5).collect(),
         )
     } else {
-        let mut files: Vec<String> = changed
+        let touched = crate::hook_state::extract_touched_path(Some(payload)).map(|p| [p]);
+        let source = touched.as_ref().map(|a| a.as_slice()).unwrap_or(changed);
+        let mut files: Vec<String> = source
             .iter()
             .filter(|p| renameable(Path::new(p)))
-            .cloned()
+            .map(|p| crate::rel(repo, Path::new(p)))
             .collect();
         files.sort();
         files.dedup();

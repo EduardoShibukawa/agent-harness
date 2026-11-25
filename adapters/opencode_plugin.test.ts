@@ -427,11 +427,12 @@ describe("hkit OpenCode plugin", () => {
     }
   });
 
-  it("OpenCode v2 execute.after forwards raw.output and appends additionalContext", async () => {
+  it("OpenCode v2 execute.after forwards raw.result.content and raw.output and appends additionalContext", async () => {
     const spyHkit = join(tmp, "hkit-v2-context");
+    const logPath = join(tmp, "v2_context_calls.jsonl");
     writeFileSync(
       spyHkit,
-      `#!/bin/sh\ncat >/dev/null\necho '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"V2 HINT"}}'\nexit 0\n`,
+      `#!/bin/sh\nprintf '%s\\n' "$(cat)" >> "${logPath}"\necho '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"V2 HINT"}}'\nexit 0\n`,
     );
     chmodSync(spyHkit, 0o755);
     const prevBin = process.env.HKIT_BIN;
@@ -452,6 +453,24 @@ describe("hkit OpenCode plugin", () => {
       const raw = { id: "v2ctx", tool: "grep", status: "completed", output: "src/a.ts:9:hit" };
       await after?.(raw);
       expect(raw.output).toBe("src/a.ts:9:hit\n\nV2 HINT");
+      const rawV2 = {
+        id: "v2real",
+        tool: "grep",
+        sessionID: "ses_real",
+        status: "completed",
+        result: {
+          content: [{ type: "text", text: "Found 1 matches\n/repo/src/a.py:\n  Line 12: def f():" }],
+        },
+      };
+      await after?.(rawV2);
+      expect(rawV2.result.content).toEqual([
+        { type: "text", text: "Found 1 matches\n/repo/src/a.py:\n  Line 12: def f():" },
+        { type: "text", text: "V2 HINT" },
+      ]);
+      const lines = readFileSync(logPath, "utf8").trim().split("\n");
+      const second = JSON.parse(lines[1]);
+      expect(second.tool_response).toContain("/repo/src/a.py:");
+      expect(second.session_id).toBe("ses_real");
       await dispose();
     } finally {
       process.env.HKIT_BIN = prevBin;

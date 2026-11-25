@@ -11,6 +11,9 @@ use std::path::Path;
 pub(crate) fn match_locations(repo: &Path, payload: &Value) -> Vec<(String, Option<u32>)> {
     let mut out = Vec::new();
     if let Some(response) = payload.get("tool_response") {
+        if let Some(text) = response.as_str() {
+            parse_output(repo, &mut out, text);
+        }
         for name in response
             .get("filenames")
             .and_then(Value::as_array)
@@ -35,19 +38,26 @@ pub(crate) fn match_locations(repo: &Path, payload: &Value) -> Vec<(String, Opti
     out
 }
 
-fn push_location(repo: &Path, out: &mut Vec<(String, Option<u32>)>, raw: &str, line: Option<u32>) {
+fn push_location(
+    repo: &Path,
+    out: &mut Vec<(String, Option<u32>)>,
+    raw: &str,
+    line: Option<u32>,
+) -> Option<usize> {
     let raw = raw.trim().trim_matches(['"', '\'', '`']).replace('\\', "/");
     let path = Path::new(raw.trim_start_matches("./"));
     if !renameable(path) || (path.is_absolute() && path.strip_prefix(repo).is_err()) {
-        return;
+        return None;
     }
     let normalized = rel(repo, path);
-    if let Some(slot) = out.iter_mut().find(|(p, _)| p == &normalized) {
-        if slot.1.is_none() {
-            slot.1 = line;
+    if let Some(pos) = out.iter().position(|(p, _)| p == &normalized) {
+        if out[pos].1.is_none() {
+            out[pos].1 = line;
         }
+        Some(pos)
     } else {
         out.push((normalized, line));
+        Some(out.len() - 1)
     }
 }
 
@@ -56,8 +66,7 @@ fn parse_output(repo: &Path, out: &mut Vec<(String, Option<u32>)>, text: &str) {
     for line in text.lines() {
         let t = line.trim();
         if let Some(rest) = t.strip_prefix("file:").or_else(|| t.strip_prefix("File:")) {
-            push_location(repo, out, rest.trim_end_matches(':'), None);
-            last = out.len().checked_sub(1);
+            last = push_location(repo, out, rest.trim_end_matches(':'), None);
         } else if let Some(rest) = t.strip_prefix("Line ").or_else(|| t.strip_prefix("line ")) {
             let digits: String = rest
                 .trim()
@@ -65,14 +74,21 @@ fn parse_output(repo: &Path, out: &mut Vec<(String, Option<u32>)>, text: &str) {
                 .take_while(|c| c.is_ascii_digit())
                 .collect();
             if let (Some(idx), Ok(n)) = (last, digits.parse::<u32>()) {
-                out[idx].1 = Some(n);
+                if out[idx].1.is_none() {
+                    out[idx].1 = Some(n);
+                }
+            }
+        } else if t.ends_with(':') && !t.contains(char::is_whitespace) {
+            if let Some(idx) = push_location(repo, out, t.trim_end_matches(':'), None) {
+                last = Some(idx);
             }
         } else {
             for token in t.split_whitespace() {
                 let (path, num) = split_path_line(token);
-                push_location(repo, out, path, num);
-                if num.is_some() {
-                    last = out.len().checked_sub(1);
+                if let Some(idx) = push_location(repo, out, path, num) {
+                    if num.is_some() {
+                        last = Some(idx);
+                    }
                 }
             }
         }

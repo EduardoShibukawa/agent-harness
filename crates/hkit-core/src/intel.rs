@@ -146,6 +146,10 @@ pub fn compute_co_change(
         changed.iter().map(String::as_str).collect();
     let mut counts: BTreeMap<(String, String), u64> = BTreeMap::new();
     for commit in commits {
+        // Ignore bulk sweeps (e.g., repo-wide formatting/migrations) that add co-change noise.
+        if commit.len() > 20 {
+            continue;
+        }
         for file in commit {
             if !changed_set.contains(file.as_str()) {
                 continue;
@@ -377,6 +381,10 @@ mod tests {
                 "src/b.rs".to_string(),
                 "src/c.rs".to_string(),
             ],
+            (0..25)
+                .map(|i| format!("bulk/f{i}.rs"))
+                .chain(["src/a.rs".to_string()])
+                .collect(),
         ];
         let hot = compute_co_change(&commits, &["src/a.rs".to_string()], 3);
         assert_eq!(hot.len(), 2);

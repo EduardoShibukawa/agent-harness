@@ -255,6 +255,12 @@ pub(crate) fn route_partners(repo: &Path, changed: &[String]) -> Vec<String> {
             continue;
         }
         for token in tokens {
+            if matches!(
+                token.key.as_str(),
+                "/health" | "/healthz" | "/ready" | "/readyz" | "/metrics"
+            ) {
+                continue;
+            }
             let mut partners: Vec<(&String, &hkit_core::RouteToken)> = routes
                 .iter()
                 .filter(|(other, _)| {

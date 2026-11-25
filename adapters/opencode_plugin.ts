@@ -520,6 +520,46 @@ const extractErrorMessage = (err: unknown): string | undefined => {
   return "tool execution failed";
 };
 
+const extractRawResultText = (raw: Record<string, unknown>): string | undefined => {
+  const result = asRecord(raw.result);
+  if (result) {
+    if (typeof result.content === "string" && result.content.length > 0) return result.content;
+    if (Array.isArray(result.content)) {
+      const joined = result.content
+        .map((c) => {
+          const item = asRecord(c);
+          return typeof item?.text === "string" ? item.text : "";
+        })
+        .filter(Boolean)
+        .join("\n");
+      if (joined) return joined;
+    }
+    if (typeof result.output === "string") return result.output;
+  }
+  return typeof raw.output === "string" ? raw.output : undefined;
+};
+
+const appendRawResultContext = (raw: Record<string, unknown>, context: string): void => {
+  const result = asRecord(raw.result);
+  if (result) {
+    if (Array.isArray(result.content)) {
+      result.content.push({ type: "text", text: context });
+      return;
+    }
+    if (typeof result.content === "string") {
+      result.content = `${result.content}\n\n${context}`;
+      return;
+    }
+    if (typeof result.output === "string") {
+      result.output = `${result.output}\n\n${context}`;
+      return;
+    }
+  }
+  if (typeof raw.output === "string") {
+    raw.output = `${raw.output}\n\n${context}`;
+  }
+};
+
 async function registerV2ToolHooks(
   ctx: OpenCode2Context,
   handlers: ReturnType<typeof createPluginRuntime>["handlers"],
@@ -545,10 +585,10 @@ async function registerV2ToolHooks(
       const sessionID = typeof raw.sessionID === "string" ? raw.sessionID : undefined;
       const res = await handlers["tool.execute.after"](
         { tool, callID, error: err, sessionID },
-        { output: typeof raw.output === "string" ? raw.output : undefined },
+        { output: extractRawResultText(raw) },
       ) as HookResult | undefined;
-      if (res?.context && typeof raw.output === "string") {
-        raw.output = `${raw.output}\n\n${res.context}`;
+      if (res?.context) {
+        appendRawResultContext(raw, res.context);
       }
     }),
   );

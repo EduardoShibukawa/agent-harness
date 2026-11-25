@@ -34,6 +34,15 @@ fn match_locations_normalizes_claude_opencode_and_pi_payloads() {
             json!({"tool_name": "grep", "text": "src/api.py:7: @router.get(\"/health\")\nREADME.md:3:not source"}),
             vec![("src/api.py".into(), Some(7))],
         ),
+        (
+            json!({"tool_name": "grep", "tool_response": concat!(
+                "Found 46 matches\n",
+                "/tmp/hkit-hints-repo/src/retriever.py:\n",
+                "  Line 26: effective_overdue_cents: int\n",
+                "  Line 122: effective_is_overdue\n",
+            )}),
+            vec![("src/retriever.py".into(), Some(26))],
+        ),
     ];
     for (payload, expected) in cases {
         let got = match_locations(repo, &payload);
