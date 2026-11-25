@@ -53,6 +53,7 @@ fn match_locations_normalizes_claude_opencode_and_pi_payloads() {
 #[test]
 fn read_and_shell_tools_never_consume_edit_hint_slots() {
     let dir = std::env::temp_dir().join(format!("hkit-hints-skip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(dir.join("src"));
     let _ = std::fs::write(dir.join("src/a.rs"), "pub fn f() {}\n");
     for tool in ["read", "view_file", "shell", "bash"] {
@@ -65,6 +66,197 @@ fn read_and_shell_tools_never_consume_edit_hint_slots() {
             crate::hints::build_post_hint(&dir, Some(&payload), &["src/a.rs".into()]).is_none(),
             "tool {tool} must not emit hints"
         );
+        assert!(
+            !dir.join(".storage/hint_warnings.json").exists(),
+            "tool {tool} must not claim a slot in hint_warnings.json"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn git_run(repo: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(repo)
+        .output();
+    assert!(
+        out.as_ref().is_ok_and(|o| o.status.success()),
+        "git {args:?} failed: {out:?}"
+    );
+}
+
+#[test]
+fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
+    if std::env::var_os("HKIT_HINTS").is_some() {
+        std::env::remove_var("HKIT_HINTS");
+    }
+    let dir = std::env::temp_dir().join(format!("hkit-hints-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(dir.join("src"));
+    let _ = std::fs::create_dir_all(dir.join("tests"));
+    let _ = std::fs::create_dir_all(dir.join("docs"));
+
+    let mut py = String::from(
+        "from fastapi import APIRouter\nrouter = APIRouter(prefix=\"/v1\")\n@router.get(\"/health\")\ndef health():\n    return {\"ok\": True}\n\n@router.get(\"/overdue\")\ndef overdue_summary():\n    return {\"buckets\": []}\n",
+    );
+    for idx in 0..205 {
+        py.push_str(&format!("# filler line {idx}\n"));
+    }
+    let _ = std::fs::write(dir.join("src/api.py"), &py);
+    let _ = std::fs::write(
+        dir.join("src/ui.ts"),
+        "export async function loadOverdue() { return fetch(\"/v1/overdue\"); }\n",
+    );
+    let _ = std::fs::write(dir.join("tests/test_api.py"), "def test_overdue(): pass\n");
+
+    git_run(&dir, &["init", "-q"]);
+    git_run(&dir, &["add", "src/api.py", "tests/test_api.py"]);
+    git_run(&dir, &["commit", "-q", "-m", "normal co-change"]);
+
+    // Mass commit (> 20 files) touching src/api.py + docs/noise.md must be ignored.
+    let _ = std::fs::write(dir.join("docs/noise.md"), "noise\n");
+    for idx in 0..20 {
+        let _ = std::fs::write(dir.join(format!("docs/extra_{idx:02}.md")), "extra\n");
+    }
+    let _ = std::fs::write(dir.join("src/api.py"), format!("{py}# mass edit\n"));
+    git_run(&dir, &["add", "."]);
+    git_run(&dir, &["commit", "-q", "-m", "mass migration"]);
+
+    // 1. Read & shell via run_hook_post must leave hint_warnings.json uncreated (0 slots).
+    for tool in ["read", "view_file", "shell", "bash"] {
+        let p = json!({"tool_name": tool, "session_id": "sess_e2e", "tool_input": {"filePath": "src/api.py"}});
+        let (dec, hint) = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
+        assert_eq!(dec.decision, hkit_core::Decision::Allow);
+        assert!(hint.is_none());
+    }
+    assert!(!dir.join(".storage/hint_warnings.json").exists());
+
+    // 2. OpenCode v2 grep response emits H1 search hint with /v1/overdue and NO /v1/health.
+    let abs_api = dir.join("src/api.py").display().to_string();
+    let grep_payload = json!({
+        "tool_name": "grep",
+        "session_id": "sess_e2e",
+        "tool_input": {"pattern": "overdue_summary"},
+        "tool_response": format!("Found 1 matches\n{abs_api}:\n  Line 8: def overdue_summary():\n")
+    });
+    let (_, search_hint) = crate::hook_state::run_hook_post(&dir, None, true, Some(&grep_payload));
+    assert!(search_hint.is_some(), "grep must emit search hint");
+    let Some(search_hint) = search_hint else {
+        return;
+    };
+    assert_eq!(search_hint.kind, "search");
+    assert!(
+        search_hint.text.contains("/v1/overdue"),
+        "got: {}",
+        search_hint.text
+    );
+    assert!(
+        !search_hint.text.contains("/health"),
+        "infra route leaked: {}",
+        search_hint.text
+    );
+
+    // 3. Edit on src/api.py suggests normal co-change + /v1/overdue consumer, never docs/noise.md.
+    let edit_payload = json!({
+        "tool_name": "edit",
+        "session_id": "sess_e2e",
+        "tool_input": {"filePath": "src/api.py"}
+    });
+    let (_, edit_hint) = crate::hook_state::run_hook_post(&dir, None, true, Some(&edit_payload));
+    assert!(edit_hint.is_some(), "edit must emit edit hint");
+    let Some(edit_hint) = edit_hint else {
+        return;
+    };
+    assert_eq!(edit_hint.kind, "edit");
+    assert!(
+        edit_hint.text.contains("tests/test_api.py"),
+        "got: {}",
+        edit_hint.text
+    );
+    assert!(
+        edit_hint.text.contains("src/ui.ts"),
+        "got: {}",
+        edit_hint.text
+    );
+    assert!(
+        !edit_hint.text.contains("docs/noise.md"),
+        "mass commit leaked: {}",
+        edit_hint.text
+    );
+
+    // 4. Duplicate edit is deduplicated; session cap enforces <= 6 hints, <= 1536B total, <= 400B/hint.
+    let (_, dup) = crate::hook_state::run_hook_post(&dir, None, true, Some(&edit_payload));
+    assert!(dup.is_none(), "duplicate edit hint must be deduplicated");
+    for idx in 0..8 {
+        let rel = format!("src/extra_{idx}.ts");
+        let _ = std::fs::write(
+            dir.join(&rel),
+            "export async function call() { return fetch(\"/v1/overdue\"); }\n",
+        );
+        let p =
+            json!({"tool_name": "edit", "session_id": "sess_e2e", "tool_input": {"filePath": rel}});
+        if let (_, Some(h)) = crate::hook_state::run_hook_post(&dir, None, true, Some(&p)) {
+            assert!(h.text.len() <= 400, "hint exceeded 400B: {}", h.text.len());
+        }
+    }
+    let state: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join(".storage/hint_warnings.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    let sess = &state["sessions"]["sess_e2e"];
+    assert!(
+        sess["count"].as_u64().unwrap_or(99) <= 6,
+        "slot cap exceeded: {sess}"
+    );
+    assert!(
+        sess["bytes"].as_u64().unwrap_or(9999) <= 1536,
+        "byte cap exceeded: {sess}"
+    );
+
+    // 5. Observable warm-cache invariants: second pass leaves intel_cache.json bytes intact and reuses HEAD.
+    let intel_bytes_before =
+        std::fs::read(dir.join(".storage/intel_cache.json")).unwrap_or_default();
+    assert!(!intel_bytes_before.is_empty());
+    let _ = crate::codeintel::cached_facts_for_paths(&dir, &["src/api.py".into()]);
+    let intel_bytes_after =
+        std::fs::read(dir.join(".storage/intel_cache.json")).unwrap_or_default();
+    assert_eq!(
+        intel_bytes_before, intel_bytes_after,
+        "warm cache hit must not rewrite intel_cache.json"
+    );
+    let co_cache: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join(".storage/co_change_git.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    let head = crate::git_head_sha(&dir);
+    assert_eq!(co_cache["head"].as_str(), Some(head.as_str()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn claude_settings_post_tool_use_contract() {
+    let raw = include_str!("../../../adapters/claude_settings.json");
+    let parsed: Result<serde_json::Value, _> = serde_json::from_str(raw);
+    assert!(parsed.is_ok(), "claude_settings.json must be valid JSON");
+    let Ok(parsed) = parsed else {
+        return;
+    };
+    let entries = parsed["hooks"]["PostToolUse"].as_array();
+    assert!(entries.is_some(), "PostToolUse must be an array");
+    let Some(entries) = entries else {
+        return;
+    };
+    assert!(entries.iter().any(|entry| {
+        let matcher = entry["matcher"].as_str().unwrap_or("");
+        let has_tools = ["Bash", "Edit", "Write", "MultiEdit", "Grep", "Glob"]
+            .iter()
+            .all(|tool| matcher.split('|').any(|m| m == *tool));
+        let has_cmd = entry["hooks"].as_array().is_some_and(|hs| {
+            hs.iter()
+                .any(|h| h["command"].as_str() == Some("hkit hook post"))
+        });
+        has_tools && has_cmd
+    }));
 }

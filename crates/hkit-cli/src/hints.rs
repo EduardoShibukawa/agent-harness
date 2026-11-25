@@ -161,7 +161,11 @@ fn search_lines(
         } else if let Some(span) = line.and_then(|l| enclosing_span(&file_facts.spans, l)) {
             out.push(span_line(&file, span));
         }
-        if let Some(route) = file_facts.routes.first() {
+        if let Some(route) = file_facts
+            .routes
+            .iter()
+            .find(|r| !codeintel::is_infra_route(&r.key))
+        {
             let tag = if route.role == RouteRole::Declares {
                 format!(
                     "declares {} {}",

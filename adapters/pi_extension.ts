@@ -18,6 +18,7 @@ function findHarnessRoot(start: string): string | null {
 type HookResult = { block: boolean; reason?: string; context?: string };
 
 function runHkit(args: string[], payload: unknown): HookResult {
+  const hkitBin = (process.env.HKIT_BIN || "").trim() || "hkit";
   const isPost = args[0] === "hook" && args[1] === "post";
   const options: Parameters<typeof execFileSync>[2] = {
     input: JSON.stringify(payload),
@@ -27,7 +28,7 @@ function runHkit(args: string[], payload: unknown): HookResult {
   if (isPost) options.timeout = 3_000;
   let stdout = "";
   try {
-    stdout = String(execFileSync("hkit", args, options) ?? "");
+    stdout = String(execFileSync(hkitBin, args, options) ?? "");
   } catch (err: unknown) {
     if (isPost) return { block: false };
     const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
@@ -186,17 +187,21 @@ class PiTracer {
   /** Begin a `tool.call` span for one Pi tool invocation; its id is remembered for the result hook. */
   toolCall(ev: Record<string, unknown>): { spanId: string; decision: string } {
     const tool = String(ev.toolName ?? "unknown");
-    const spanId = this.start(
-      "tool.call",
-      1,
-      this.runRootSpanId,
-      {
-        "code.function": tool,
-        "code.namespace": "agent.tools",
-        "hkit.phase": "pre",
-        "tool.error": "",
-      },
-    );
+    const lower = tool.toLowerCase();
+    const args = (ev.input && typeof ev.input === "object" ? ev.input : {}) as Record<string, unknown>;
+    const attrs: Record<string, AttrValue> = {
+      "code.function": tool,
+      "code.namespace": "agent.tools",
+      "hkit.phase": "pre",
+      "tool.error": "",
+    };
+    if (lower === "read" || lower === "view_file") {
+      attrs["hkit.read_mode"] =
+        (args.limit !== undefined && args.limit !== null) || (typeof args.offset === "number" && args.offset > 0)
+          ? "range"
+          : "full";
+    }
+    const spanId = this.start("tool.call", 1, this.runRootSpanId, attrs);
     for (const key of ["customer.id", "approval.id", "conversation.id", "turn.id"] as const) {
       const value = anyAttr(ev, [key, key.replace(".", "_"), key.split(".")[1]]);
       if (value) this.set(spanId, { [key]: value });
@@ -204,11 +209,12 @@ class PiTracer {
     return { spanId, decision: "pending" };
   }
 
-  toolResult(spanId: string, ev: Record<string, unknown>): void {
+  toolResult(spanId: string, ev: Record<string, unknown>, hint?: { claimed: boolean; delivered: boolean }): void {
     const isError = Boolean(ev.isError);
     this.set(spanId, {
       "hkit.phase": "post",
       "tool.error": isError ? String(ev.content ?? "tool error").slice(0, 200) : "",
+      ...(hint ? { "hkit.hint_claimed": String(hint.claimed), "hkit.hint_delivered": String(hint.delivered) } : {}),
     });
     this.add(spanId, {
       name: "hook.post",
@@ -334,20 +340,24 @@ export default function hkitExtension(pi: {
     };
     if (typeof sessionId === "string" && sessionId) postPayload.session_id = sessionId;
     const res = hook("post", postPayload);
+    const claimed = Boolean(res.context);
+    const baseContent = Array.isArray(ev.content)
+      ? ev.content
+      : typeof ev.content === "string"
+        ? [{ type: "text", text: ev.content }]
+        : [];
+    const delivered = claimed;
     try {
       const tool = String(ev.toolName ?? "unknown");
       const spanId = toolSpans.get(tool);
-      if (tracer && spanId) tracer.toolResult(spanId, ev);
+      if (tracer && spanId) tracer.toolResult(spanId, ev, { claimed, delivered });
       toolSpans.delete(tool);
     } catch {
       // Never let telemetry change the hook outcome.
     }
     if (res.context) {
       return {
-        content: [
-          ...(Array.isArray(ev.content) ? ev.content : []),
-          { type: "text", text: res.context },
-        ],
+        content: [...baseContent, { type: "text", text: res.context }],
       };
     }
     return res.block ? { block: true, reason: res.reason } : undefined;

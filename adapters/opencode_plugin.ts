@@ -84,7 +84,30 @@ function runHkit(args: string[], payload: unknown): HookResult {
   }
 }
 
-// --- WS3a: OpenTelemetry instrumentation -------------------------------------------------------
+type LlmExtraTokens = { reasoning?: number; cacheRead?: number; cacheWrite?: number };
+const nonNegNum = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+const extractExtraTokens = (tokens: Record<string, unknown>): LlmExtraTokens => {
+  const cache = asRecord(tokens.cache);
+  return {
+    reasoning: nonNegNum(tokens.reasoning),
+    cacheRead: nonNegNum(cache?.read),
+    cacheWrite: nonNegNum(cache?.write),
+  };
+};
+const readModeForTool = (tool: string, args?: Record<string, unknown>): "range" | "full" | undefined => {
+  const lower = tool.toLowerCase();
+  if (lower !== "read" && lower !== "view_file") return undefined;
+  return (args?.limit !== undefined && args?.limit !== null) || (typeof args?.offset === "number" && args.offset > 0)
+    ? "range"
+    : "full";
+};
+const popCall = <T>(map: Map<string, T>, key: string, tool: string): T | undefined => {
+  const val = map.get(key) ?? map.get(tool);
+  map.delete(key);
+  if (key !== tool) map.delete(tool);
+  return val;
+};
 // The opencode plugin runtime does not ship @opentelemetry/* packages, so spans are emitted
 // directly as OTLP/HTTP JSON (same approach as adapters/pi_extension.ts). Export is strictly
 // best-effort: a broken collector or a malformed TRACEPARENT must never change the hook
@@ -214,16 +237,19 @@ export class OpencodeTracer {
     this.find(spanId)?.events.push({ name: "hook.pre", attributes: { "hkit.decision": decision } });
   }
 
-  toolCall(tool: string): string {
-    return this.start(
-      "tool.call",
-      1,
-      this.runRootSpanId,
-      { "code.function": tool, "code.namespace": "agent.tools", "hkit.phase": "pre", "tool.error": "" },
-    );
+  toolCall(tool: string, args?: Record<string, unknown>): string {
+    const attrs: Record<string, AttrValue> = {
+      "code.function": tool,
+      "code.namespace": "agent.tools",
+      "hkit.phase": "pre",
+      "tool.error": "",
+    };
+    const readMode = readModeForTool(tool, args);
+    if (readMode) attrs["hkit.read_mode"] = readMode;
+    return this.start("tool.call", 1, this.runRootSpanId, attrs);
   }
 
-  toolResult(spanId: string, error?: string): void {
+  toolResult(spanId: string, error?: string, hint?: { claimed: boolean; delivered: boolean }): void {
     const span = this.find(spanId);
     if (!span) return;
     const isError = Boolean(error);
@@ -231,6 +257,10 @@ export class OpencodeTracer {
       "hkit.phase": "post",
       "tool.error": isError ? String(error).slice(0, 200) : "",
     });
+    if (hint) {
+      span.attributes["hkit.hint_claimed"] = String(hint.claimed);
+      span.attributes["hkit.hint_delivered"] = String(hint.delivered);
+    }
     // `hkit.error` presence marks failure in metrics.rs — only set on error.
     if (isError) span.attributes["hkit.error"] = String(error).slice(0, 200);
     span.events.push({
@@ -246,21 +276,27 @@ export class OpencodeTracer {
    * refreshed on every subsequent update; the end time tracks the last update.
    * Only metadata is recorded — never prompt/completion content.
    */
-  llmUsage(messageId: string, model: string, inputTokens: number, outputTokens: number): void {
+  llmUsage(
+    messageId: string,
+    model: string,
+    inputTokens: number,
+    outputTokens: number,
+    extra?: LlmExtraTokens,
+  ): void {
+    const extraAttrs: Record<string, AttrValue> = {};
+    if (extra?.reasoning !== undefined) extraAttrs["gen_ai.usage.reasoning_tokens"] = extra.reasoning;
+    if (extra?.cacheRead !== undefined) extraAttrs["gen_ai.usage.cache_read.input_tokens"] = extra.cacheRead;
+    if (extra?.cacheWrite !== undefined) extraAttrs["gen_ai.usage.cache_creation.input_tokens"] = extra.cacheWrite;
     let spanId = this.llmSpans.get(messageId);
     if (!spanId) {
-      spanId = this.start(
-        "llm.call",
-        3, // OTLP SpanKind client
-        this.runRootSpanId,
-        {
-          "gen_ai.system": genAiSystem((process.env.ORCA_AGENT || "opencode").trim()),
-          "gen_ai.request.model": model,
-          "gen_ai.operation.name": "chat",
-          "gen_ai.usage.input_tokens": inputTokens,
-          "gen_ai.usage.output_tokens": outputTokens,
-        },
-      );
+      spanId = this.start("llm.call", 3, this.runRootSpanId, {
+        "gen_ai.system": genAiSystem((process.env.ORCA_AGENT || "opencode").trim()),
+        "gen_ai.request.model": model,
+        "gen_ai.operation.name": "chat",
+        "gen_ai.usage.input_tokens": inputTokens,
+        "gen_ai.usage.output_tokens": outputTokens,
+        ...extraAttrs,
+      });
       this.llmSpans.set(messageId, spanId);
       return;
     }
@@ -270,6 +306,7 @@ export class OpencodeTracer {
     Object.assign(span.attributes, {
       "gen_ai.usage.input_tokens": inputTokens,
       "gen_ai.usage.output_tokens": outputTokens,
+      ...extraAttrs,
     });
     span.endTimeUnixNano = nowNanos();
   }
@@ -398,11 +435,17 @@ function createPluginRuntime(directory: string) {
    */
   const llmUsageFromEvent = (info: Record<string, unknown> | undefined) => {
     if (!info || info.role !== "assistant") return null;
-    const tokens = info.tokens as { input?: unknown; output?: unknown } | undefined;
+    const tokens = asRecord(info.tokens);
     if (!tokens || typeof tokens.input !== "number" || typeof tokens.output !== "number") return null;
     const id = String(info.id ?? "");
     if (!id) return null;
-    return { id, model: String(info.modelID ?? "unknown"), input: tokens.input, output: tokens.output };
+    return {
+      id,
+      model: String(info.modelID ?? "unknown"),
+      input: tokens.input,
+      output: tokens.output,
+      extra: extractExtraTokens(tokens),
+    };
   };
   const hook = (phase: string, payload: unknown): HookResult => {
     if (!root) return { block: false };
@@ -416,7 +459,7 @@ function createPluginRuntime(directory: string) {
       const res = hook("pre", { tool_name: input.tool, tool_input: args });
       try {
         if (tracer) {
-          const spanId = tracer.toolCall(input.tool);
+          const spanId = tracer.toolCall(input.tool, args);
           toolSpans.set(key, spanId);
           tracer.addDecision(spanId, res.block ? "deny" : "allow");
         }
@@ -425,11 +468,13 @@ function createPluginRuntime(directory: string) {
       }
       return res.block ? { block: true, reason: res.reason } : undefined;
     },
-    "tool.execute.after": async (input: ToolAfterInput, output?: ToolOutput) => {
+    "tool.execute.after": async (
+      input: ToolAfterInput,
+      output?: ToolOutput,
+      deliver?: (ctx: string) => boolean,
+    ) => {
       const key = String(input.callID || input.tool);
-      const args = toolArgs.get(key) ?? toolArgs.get(String(input.tool)) ?? {};
-      toolArgs.delete(key);
-      if (key !== String(input.tool)) toolArgs.delete(String(input.tool));
+      const args = popCall(toolArgs, key, String(input.tool)) ?? {};
       // Blocking after the fact cannot un-run the tool; only append context.
       const res = hook("post", {
         tool_name: input.tool,
@@ -438,14 +483,19 @@ function createPluginRuntime(directory: string) {
         session_id: input.sessionID,
         error: input.error ?? null,
       });
-      if (res.context && output && typeof output.output === "string") {
-        output.output = `${output.output}\n\n${res.context}`;
+      const claimed = typeof res.context === "string" && res.context.length > 0;
+      let delivered = false;
+      if (claimed && res.context) {
+        if (deliver) {
+          delivered = deliver(res.context);
+        } else if (output && typeof output.output === "string") {
+          output.output = `${output.output}\n\n${res.context}`;
+          delivered = true;
+        }
       }
       try {
-        const spanId = toolSpans.get(key) ?? toolSpans.get(String(input.tool));
-        if (tracer && spanId) tracer.toolResult(spanId, input.error);
-        toolSpans.delete(key);
-        if (key !== String(input.tool)) toolSpans.delete(String(input.tool));
+        const spanId = popCall(toolSpans, key, String(input.tool));
+        if (tracer && spanId) tracer.toolResult(spanId, input.error, { claimed, delivered });
       } catch {
         // Never let telemetry change the hook outcome.
       }
@@ -467,7 +517,7 @@ function createPluginRuntime(directory: string) {
         const usage = llmUsageFromEvent(event.properties?.info);
         // llmUsage() creates the span on first sight and refreshes the token
         // counters on every subsequent update of the same message.
-        if (usage) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output);
+        if (usage) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output, usage.extra);
       } catch {
         // Never let telemetry fail the event stream.
       }
@@ -492,9 +542,7 @@ type OpenCode2Context = {
       handler: (event: Record<string, unknown>) => Promise<void> | void,
     ) => Promise<OpenCode2Registration> | OpenCode2Registration;
   };
-  event?: {
-    subscribe?: (opts?: { signal?: AbortSignal }) => AsyncIterable<OpenCode2Event>;
-  };
+  event?: { subscribe?: (opts?: { signal?: AbortSignal }) => AsyncIterable<OpenCode2Event> };
 };
 
 const isTuiContext = (ctx: OpenCode2Context | undefined): boolean =>
@@ -506,8 +554,7 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 const extractModelId = (model: unknown): string => {
   if (typeof model === "string" && model) return model;
   const rec = asRecord(model);
-  if (!rec) return "unknown";
-  return String(rec.modelID || rec.id || rec.name || "unknown");
+  return rec ? String(rec.modelID || rec.id || rec.name || "unknown") : "unknown";
 };
 
 const extractErrorMessage = (err: unknown): string | undefined => {
@@ -516,8 +563,7 @@ const extractErrorMessage = (err: unknown): string | undefined => {
   const rec = asRecord(err);
   if (!rec) return String(err);
   if (typeof rec.message === "string" && rec.message) return rec.message;
-  if (typeof rec.name === "string" && rec.name) return rec.name;
-  return "tool execution failed";
+  return typeof rec.name === "string" && rec.name ? rec.name : "tool execution failed";
 };
 
 const extractRawResultText = (raw: Record<string, unknown>): string | undefined => {
@@ -539,25 +585,15 @@ const extractRawResultText = (raw: Record<string, unknown>): string | undefined 
   return typeof raw.output === "string" ? raw.output : undefined;
 };
 
-const appendRawResultContext = (raw: Record<string, unknown>, context: string): void => {
+const appendRawResultContext = (raw: Record<string, unknown>, context: string): boolean => {
   const result = asRecord(raw.result);
   if (result) {
-    if (Array.isArray(result.content)) {
-      result.content.push({ type: "text", text: context });
-      return;
-    }
-    if (typeof result.content === "string") {
-      result.content = `${result.content}\n\n${context}`;
-      return;
-    }
-    if (typeof result.output === "string") {
-      result.output = `${result.output}\n\n${context}`;
-      return;
-    }
+    if (Array.isArray(result.content)) { result.content.push({ type: "text", text: context }); return true; }
+    if (typeof result.content === "string") { result.content = `${result.content}\n\n${context}`; return true; }
+    if (typeof result.output === "string") { result.output = `${result.output}\n\n${context}`; return true; }
   }
-  if (typeof raw.output === "string") {
-    raw.output = `${raw.output}\n\n${context}`;
-  }
+  if (typeof raw.output === "string") { raw.output = `${raw.output}\n\n${context}`; return true; }
+  return false;
 };
 
 async function registerV2ToolHooks(
@@ -565,8 +601,7 @@ async function registerV2ToolHooks(
   handlers: ReturnType<typeof createPluginRuntime>["handlers"],
 ): Promise<OpenCode2Registration[]> {
   if (typeof ctx.tool?.hook !== "function") return [];
-  const registrations: OpenCode2Registration[] = [];
-  registrations.push(
+  return [
     await ctx.tool.hook("execute.before", async (raw) => {
       const tool = String(raw.tool || "");
       if (!tool) return;
@@ -575,24 +610,19 @@ async function registerV2ToolHooks(
       const res = await handlers["tool.execute.before"]({ tool, callID }, { args });
       if (res?.block) throw new Error(res.reason || `Tool '${tool}' blocked by hkit`);
     }),
-  );
-  registrations.push(
     await ctx.tool.hook("execute.after", async (raw) => {
       const tool = String(raw.tool || "");
       if (!tool) return;
       const callID = typeof raw.id === "string" ? raw.id : undefined;
       const err = raw.status === "error" || raw.error ? extractErrorMessage(raw.error) ?? "tool execution failed" : undefined;
       const sessionID = typeof raw.sessionID === "string" ? raw.sessionID : undefined;
-      const res = await handlers["tool.execute.after"](
+      await handlers["tool.execute.after"](
         { tool, callID, error: err, sessionID },
         { output: extractRawResultText(raw) },
-      ) as HookResult | undefined;
-      if (res?.context) {
-        appendRawResultContext(raw, res.context);
-      }
+        (hintCtx) => appendRawResultContext(raw, hintCtx),
+      );
     }),
-  );
-  return registrations;
+  ];
 }
 
 async function handleV2Event(
@@ -625,7 +655,7 @@ async function handleV2Event(
     if (!tracer || !id) return;
     if (tokens && typeof tokens.input === "number" && typeof tokens.output === "number") {
       const model = stepModels.get(id) ?? extractModelId(data.model);
-      tracer.llmUsage(id, model, tokens.input, tokens.output);
+      tracer.llmUsage(id, model, tokens.input, tokens.output, extractExtraTokens(tokens));
     } else {
       // Tokens absent / non-numeric: still close the span so latency is real,
       // but never overwrite a token count recorded via `message.updated`.
@@ -647,10 +677,8 @@ async function handleV2Event(
     return;
   }
   if (
-    type === "session.idle" ||
-    type === "session.execution.succeeded" ||
-    type === "session.execution.failed" ||
-    type === "session.execution.interrupted"
+    type === "session.idle" || type === "session.execution.succeeded" ||
+    type === "session.execution.failed" || type === "session.execution.interrupted"
   ) {
     await handlers["session.idle"]();
   }
@@ -679,16 +707,6 @@ async function consumeV2Events(
   }
 }
 
-async function disposeRegistrations(registrations: OpenCode2Registration[]): Promise<void> {
-  for (const reg of registrations) {
-    try {
-      await reg?.dispose?.();
-    } catch {
-      // Best-effort disposer cleanup.
-    }
-  }
-}
-
 /**
  * OpenCode v2 plugin entrypoint: registers `ctx.tool.hook` guards/tracing and
  * consumes `ctx.event.subscribe` for LLM token usage and session completion.
@@ -697,10 +715,7 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
   const noop = async () => {};
   if (!ctx || isTuiContext(ctx)) return noop;
   if (typeof ctx.tool?.hook !== "function" && typeof ctx.event?.subscribe !== "function") return noop;
-  const directory =
-    (typeof ctx.directory === "string" && ctx.directory) ||
-    (typeof ctx.worktree === "string" && ctx.worktree) ||
-    process.cwd();
+  const directory = (typeof ctx.directory === "string" && ctx.directory) || (typeof ctx.worktree === "string" && ctx.worktree) || process.cwd();
   const { tracer, handlers } = createPluginRuntime(directory);
   const registrations = await registerV2ToolHooks(ctx, handlers);
   const hasToolHook = typeof ctx.tool?.hook === "function";
@@ -708,7 +723,9 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
   const consuming = consumeV2Events(ctx.event?.subscribe, controller, handlers, tracer, hasToolHook);
   return async () => {
     controller.abort();
-    await disposeRegistrations(registrations);
+    for (const reg of registrations) {
+      try { await reg?.dispose?.(); } catch { /* Best-effort disposer cleanup. */ }
+    }
     await consuming;
     await handlers["session.idle"]();
   };

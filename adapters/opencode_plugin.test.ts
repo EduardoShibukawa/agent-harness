@@ -500,4 +500,99 @@ describe("hkit OpenCode plugin", () => {
       chmodSync(fakeHkit, 0o755);
     }
   });
+
+  it("emits reasoning/cache tokens, hkit.read_mode, and claimed vs delivered hint attrs", async () => {
+    const spyHkit = join(tmp, "hkit-telemetry-attrs");
+    writeFileSync(
+      spyHkit,
+      '#!/bin/sh\ninput=$(cat)\ncase "$input" in *emit_hint*) echo \'{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"TELEM HINT"}}\';; esac\nexit 0\n',
+    );
+    chmodSync(spyHkit, 0o755);
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = spyHkit;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      let emitDone: (() => void) | null = null;
+      const donePromise = new Promise<void>((resolve) => {
+        emitDone = resolve;
+      });
+      const msgInfo = {
+        id: "msg_telem",
+        role: "assistant",
+        modelID: "hy4-flash-free",
+        tokens: { input: 100, output: 20, reasoning: 35, cache: { read: 800, write: 50 } },
+      };
+      const stepData = {
+        assistantMessageID: "msg_step_telem",
+        model: "hy4-flash-free",
+        tokens: { input: 120, output: 30, reasoning: 40, cache: { read: 900, write: 10 } },
+      };
+      const dispose = await mod.default.setup({
+        directory: REPO_ROOT,
+        tool: {
+          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
+            toolHooks.set(name, fn);
+            return {};
+          },
+        },
+        event: {
+          subscribe: async function* () {
+            yield { type: "message.updated", data: { info: msgInfo } };
+            yield { type: "session.step.ended", data: stepData };
+            emitDone?.();
+          },
+        },
+      });
+      await donePromise;
+      const before = toolHooks.get("execute.before")!;
+      const after = toolHooks.get("execute.after")!;
+
+      // read offset=0 -> full; read limit=20 -> range; edit with writable result -> claimed+delivered=true; edit without writable result -> claimed=true, delivered=false
+      await before({ id: "r1", tool: "read", input: { filePath: "a.ts", offset: 0 } });
+      await after({ id: "r1", tool: "read", status: "completed", output: "ok" });
+
+      await before({ id: "r2", tool: "read", input: { filePath: "a.ts", limit: 20 } });
+      await after({ id: "r2", tool: "read", status: "completed", output: "ok" });
+
+      await before({ id: "e1", tool: "edit", input: { filePath: "emit_hint.ts" } });
+      const deliveredRaw = { id: "e1", tool: "edit", status: "completed", result: { content: [{ type: "text", text: "done" }] } };
+      await after(deliveredRaw);
+      expect(deliveredRaw.result.content.length).toBe(2);
+
+      await before({ id: "e2", tool: "edit", input: { filePath: "emit_hint.ts" } });
+      await after({ id: "e2", tool: "edit", status: "completed" });
+
+      await dispose();
+
+      const lines = readFileSync(jsonl, "utf8").trim().split("\n");
+      const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans as {
+        name: string;
+        attributes: { key: string; value: { stringValue?: string; intValue?: string } }[];
+      }[];
+      const strAttr = (s: (typeof spans)[number], k: string) => s.attributes.find((a) => a.key === k)?.value.stringValue;
+      const intAttr = (s: (typeof spans)[number], k: string) => s.attributes.find((a) => a.key === k)?.value.intValue;
+
+      const llms = spans.filter((s) => s.name === "llm.call");
+      expect(llms.length).toBe(2);
+      expect(intAttr(llms[0], "gen_ai.usage.reasoning_tokens")).toBe("35");
+      expect(intAttr(llms[0], "gen_ai.usage.cache_read.input_tokens")).toBe("800");
+      expect(intAttr(llms[0], "gen_ai.usage.cache_creation.input_tokens")).toBe("50");
+      expect(intAttr(llms[1], "gen_ai.usage.reasoning_tokens")).toBe("40");
+      expect(intAttr(llms[1], "gen_ai.usage.cache_read.input_tokens")).toBe("900");
+
+      const tools = spans.filter((s) => s.name === "tool.call");
+      expect(tools.length).toBe(4);
+      expect(strAttr(tools[0], "hkit.read_mode")).toBe("full");
+      expect(strAttr(tools[0], "hkit.hint_claimed")).toBe("false");
+      expect(strAttr(tools[0], "hkit.hint_delivered")).toBe("false");
+      expect(strAttr(tools[1], "hkit.read_mode")).toBe("range");
+      expect(strAttr(tools[2], "hkit.hint_claimed")).toBe("true");
+      expect(strAttr(tools[2], "hkit.hint_delivered")).toBe("true");
+      expect(strAttr(tools[3], "hkit.hint_claimed")).toBe("true");
+      expect(strAttr(tools[3], "hkit.hint_delivered")).toBe("false");
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+  });
 });
