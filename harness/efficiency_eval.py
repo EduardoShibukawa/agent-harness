@@ -405,6 +405,7 @@ def evaluate_efficiency_gate(
     gate_mode: str | None = None,
     enforce_no_harness: bool = False,
     total_runs: int = 0,
+    telemetry_ok: bool | None = None,
 ) -> dict[str, Any]:
     """Avalia o gate trifásico e devolve um relatório serializável.
 
@@ -422,11 +423,12 @@ def evaluate_efficiency_gate(
     n = total_runs or 1
     warnings: list[str] = []
     regressions: list[str] = []
+    is_telemetry_ok = telemetry_complete(median) if telemetry_ok is None else telemetry_ok
 
     # Fase 1 — invariantes fail-closed do run mediano.
     if median.status not in PASS_VERDICTS:
         regressions.append("median.status")
-    if not telemetry_complete(median):
+    if not is_telemetry_ok:
         regressions.append("telemetry_complete")
     if not median.single_slot_valid:
         regressions.append("single_slot_valid")
@@ -514,7 +516,7 @@ def evaluate_efficiency_gate(
         "policy": policy,
         "invariants": {
             "status": median.status,
-            "telemetry_complete": telemetry_complete(median),
+            "telemetry_complete": is_telemetry_ok,
             "single_slot_valid": median.single_slot_valid,
             "hints_delivered_floor": median.hints_delivered >= 1,
             "hint_delivery_gaps_zero": hint_delivery_gaps == 0,
@@ -729,6 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         gate_mode=args.gate_mode,
         enforce_no_harness=args.enforce_no_harness,
         total_runs=len(runs),
+        telemetry_ok=all(telemetry_complete(r) for r in runs),
     )
     serialized = json.dumps(report, indent=2, sort_keys=True)
     if args.output is not None:

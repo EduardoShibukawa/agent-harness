@@ -599,4 +599,59 @@ describe("hkit OpenCode plugin", () => {
       process.env.HKIT_BIN = prevBin;
     }
   });
+
+  it("v2 runtime forwards session_id on pre/compaction and blocks when pre exits non-zero", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hkit-oc-v2-loop-"));
+    writeFileSync(join(dir, "harness.yaml"), "version: 1\n");
+    const logFile = join(dir, "calls.jsonl");
+    const stubBin = join(dir, "hkit");
+    writeFileSync(
+      stubBin,
+      [
+        "#!/usr/bin/env bun",
+        `import { appendFileSync, readFileSync } from "node:fs";`,
+        "const args = process.argv.slice(2);",
+        "const input = readFileSync(0, 'utf8');",
+        `appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args, body: JSON.parse(input || "{}") }) + "\\n");`,
+        "if (args[0] === 'hook' && args[1] === 'pre' && input.includes('block_me')) { console.error('[hkit HG-LOOP-READ-3X] blocked'); process.exit(2); }",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = stubBin;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      const dispose = await mod.default.setup({
+        directory: dir,
+        tool: {
+          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
+            toolHooks.set(name, fn);
+            return {};
+          },
+        },
+        event: {
+          subscribe: async function* () {
+            yield { type: "session.compacted", data: { sessionID: "ses_loop" } };
+          },
+        },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const before = toolHooks.get("execute.before")!;
+      await before({ id: "c1", tool: "read", sessionID: "ses_loop", input: { filePath: "a.ts" } });
+      await expect(
+        before({ id: "c2", tool: "read", sessionID: "ses_loop", input: { filePath: "block_me.ts" } }),
+      ).rejects.toThrow("HG-LOOP-READ-3X");
+      await dispose();
+
+      const logged = readFileSync(logFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { args: string[]; body: Record<string, unknown> });
+      expect(logged.some((c) => c.args[1] === "post" && c.body.compaction === true && c.body.session_id === "ses_loop")).toBe(true);
+      expect(logged.some((c) => c.args[1] === "pre" && c.body.session_id === "ses_loop")).toBe(true);
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+  });
 });

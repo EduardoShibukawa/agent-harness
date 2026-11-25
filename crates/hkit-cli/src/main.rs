@@ -12,6 +12,7 @@ mod hook;
 mod hook_state;
 mod intel;
 mod layers;
+mod loop_guard_state;
 mod mise;
 mod mutation;
 mod output;

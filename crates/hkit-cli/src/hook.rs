@@ -244,6 +244,24 @@ fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecis
     append_hook_event(root, &event);
 }
 
+fn loop_guard_pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookDecision> {
+    let sig = crate::loop_guard_state::from_payload(root, payload)?;
+    let session = crate::loop_guard_state::session_key(payload);
+    let mut store = crate::loop_guard_state::load(root);
+    let state = store.session_mut(&session);
+    hkit_core::loop_guard::ensure_day(state, &Utc::now().format("%Y-%m-%d").to_string());
+    hkit_core::loop_guard::should_deny(state, &sig).then(|| {
+        HookDecision::deny(
+            hkit_core::loop_guard::LOOP_GUARD_RULE_ID,
+            format!(
+                "repeated read/search of '{}' with no intervening edit",
+                sig.path
+            ),
+            "Reuse existing context, change offset/limit, or proceed to editing.",
+        )
+    })
+}
+
 pub(crate) fn dispatch_pre(
     flags: (Option<String>, Option<String>, Option<String>),
     repo: &Path,
@@ -257,7 +275,12 @@ pub(crate) fn dispatch_pre(
     if let Some(code) = no_harness(&root, require_harness_yaml, agy, "HG-PRE-NO-HARNESS", false) {
         return code;
     }
-    let decision = if agy {
+    let decision = if let Some(d) = loop_guard_pre_decision(&root, payload) {
+        if d.decision == Decision::Deny {
+            crate::hook_state::record_deny(&root);
+        }
+        d
+    } else if agy {
         let d = evaluate_pre(agy_pre_input(payload), &root);
         if d.decision == Decision::Deny {
             crate::hook_state::record_deny(&root);
@@ -328,6 +351,7 @@ pub(crate) fn dispatch_post(
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
         hint: hint
             .as_ref()
+            .filter(|h| h.kind != "loop_guard")
             .map(|h| json!({"id": h.id, "kind": h.kind, "paths": h.paths})),
     };
     append_hook_event(&root, &event);

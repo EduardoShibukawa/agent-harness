@@ -193,6 +193,16 @@ fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
         edit_hint.text
     );
     assert!(
+        edit_hint.paths.iter().any(|p| p == "tests/test_api.py"),
+        "partner paths must record suggested partner, got: {:?}",
+        edit_hint.paths
+    );
+    assert!(
+        !edit_hint.paths.iter().any(|p| p == "src/api.py"),
+        "edited file itself must not shadow partner paths: {:?}",
+        edit_hint.paths
+    );
+    assert!(
         edit_hint.text.contains("src/ui.ts"),
         "got: {}",
         edit_hint.text
@@ -277,4 +287,30 @@ fn claude_settings_post_tool_use_contract() {
         });
         has_tools && has_cmd
     }));
+}
+
+#[test]
+fn broad_root_grep_is_skipped_from_search_hints() {
+    let dir = std::env::temp_dir().join(format!("hkit-hints-rootgrep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(dir.join("src"));
+    let long_src = (0..220)
+        .map(|i| format!("pub fn f{i}() {{}}\n"))
+        .collect::<String>();
+    let filenames: Vec<String> = (0..26).map(|i| format!("src/f{i}.rs")).collect();
+    for f in &filenames {
+        let _ = std::fs::write(dir.join(f), &long_src);
+    }
+    let root_grep = serde_json::json!({
+        "session_id": "ses_rootgrep",
+        "tool_name": "grep",
+        "tool_input": {"path": ".", "pattern": "fn f"},
+        "tool_response": {"filenames": filenames}
+    });
+    let (_, grep_hint) = crate::hook_state::run_hook_post(&dir, None, true, Some(&root_grep));
+    assert!(
+        grep_hint.is_none(),
+        "broad root grep must not consume search slot"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

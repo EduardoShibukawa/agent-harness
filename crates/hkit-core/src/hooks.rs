@@ -53,7 +53,9 @@ const INLINE_INTERPRETERS: &[&str] = &[
 pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
     let protected = collect_protected_paths(&input.protected_paths);
     if let Some(target) = input.target_path.as_deref() {
-        if !is_read_only_tool(&input.tool_name) && path_hits_protected(target, &protected) {
+        if !crate::loop_guard::is_read_only_tool(&input.tool_name)
+            && path_hits_protected(target, &protected)
+        {
             return HookDecision::deny(
                 "HG-BRONZE-READONLY",
                 format!(
@@ -248,24 +250,6 @@ pub fn should_agy_stop_continue(
     tree_dirty: bool,
 ) -> bool {
     termination_reason == "NO_TOOL_CALL" && !continuation_active && tree_dirty
-}
-
-fn is_read_only_tool(tool_name: &str) -> bool {
-    matches!(
-        tool_name.to_ascii_lowercase().as_str(),
-        "read"
-            | "read_file"
-            | "view"
-            | "view_file"
-            | "view_file_outline"
-            | "view_code_item"
-            | "list_dir"
-            | "find_by_name"
-            | "grep_search"
-            | "grep"
-            | "glob"
-            | "search"
-    )
 }
 
 fn path_hits_protected(candidate: &str, protected: &[String]) -> bool {

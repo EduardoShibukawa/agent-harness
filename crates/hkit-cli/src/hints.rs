@@ -137,6 +137,14 @@ fn search_lines(
         return Vec::new();
     }
     let input = payload.get("tool_input");
+    let raw_target = input
+        .and_then(|i| i.get("path"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if tool == "grep" && (raw_target.is_empty() || raw_target == ".") && files.len() > 25 {
+        return Vec::new();
+    }
     let needle = input
         .and_then(|i| i.get("pattern"))
         .and_then(Value::as_str)
@@ -239,7 +247,7 @@ fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String
     None
 }
 
-fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> Vec<String> {
+fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, Vec<String>) {
     let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
     let is_test = |s: &str| s.contains("test") || s.contains("spec");
     let mut co: Vec<_> = codeintel::git_co_change_partners(repo, changed)
@@ -251,16 +259,27 @@ fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> Vec<String> {
             .cmp(&is_test(&b.partner))
             .then_with(|| b.count.cmp(&a.count))
     });
-    let mut out: Vec<String> = co
-        .into_iter()
-        .take(3)
-        .map(|h| format!("{} (cochange x{})", h.partner, h.count))
-        .collect();
-    out.extend(codeintel::route_partners(repo, changed));
+    let mut partner_paths: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    for h in co.into_iter().take(3) {
+        if !partner_paths.contains(&h.partner) && partner_paths.len() < 5 {
+            partner_paths.push(h.partner.clone());
+        }
+        out.push(format!("{} (cochange x{})", h.partner, h.count));
+    }
+    for line in codeintel::route_partners(repo, changed) {
+        if let Some(p) = line.split(" (").next() {
+            let p_str = p.to_string();
+            if !partner_paths.contains(&p_str) && partner_paths.len() < 5 {
+                partner_paths.push(p_str);
+            }
+        }
+        out.push(line);
+    }
     if let Some(note) = curator_note(repo, session, changed) {
         out.push(note);
     }
-    out
+    (out, partner_paths)
 }
 
 /// Build one bounded PostToolUse hint, or `None` when policy/throttle suppresses it.
@@ -305,10 +324,13 @@ pub(crate) fn build_post_hint(
             .collect();
         files.sort();
         files.dedup();
-        (
-            edit_lines(repo, &session, &files),
-            files.into_iter().take(5).collect(),
-        )
+        let (lines, partners) = edit_lines(repo, &session, &files);
+        let hint_paths = if partners.is_empty() {
+            files.into_iter().take(5).collect()
+        } else {
+            partners
+        };
+        (lines, hint_paths)
     };
     let text = render_post_hint(&lines, 1536)?;
     let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();

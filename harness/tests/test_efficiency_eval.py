@@ -338,3 +338,12 @@ def test_cli_config_error_exits_two(tmp_path: Path, capsys: pytest.CaptureFixtur
 def test_cli_no_input_exits_two(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 2
     assert "use --evaluate-runs-dir" in capsys.readouterr().err
+
+
+def test_gate_accepts_per_run_telemetry_ok_when_median_sum_differs() -> None:
+    baseline = load_efficiency_baseline()
+    # Independent medians across runs can leave full_reads + range_reads != read_calls.
+    med = _good_metrics(read_calls=24, full_reads=10, range_reads=12)
+    report = evaluate_efficiency_gate(med, baseline, total_runs=3, telemetry_ok=True)
+    assert report["verdict"] == "PASS"
+    assert report["invariants"]["telemetry_complete"] is True

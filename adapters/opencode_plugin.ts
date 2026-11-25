@@ -409,7 +409,7 @@ export class OpencodeTracer {
   }
 }
 
-type ToolBeforeInput = { tool: string; callID?: string };
+type ToolBeforeInput = { tool: string; callID?: string; sessionID?: string };
 type ToolAfterInput = { tool: string; callID?: string; error?: string; sessionID?: string };
 type ToolOutput = { title?: string; output?: string; metadata?: unknown };
 
@@ -458,7 +458,7 @@ function createPluginRuntime(directory: string) {
       const key = String(input.callID || input.tool);
       const args = output.args ?? {};
       toolArgs.set(key, args);
-      const res = hook("pre", { tool_name: input.tool, tool_input: args });
+      const res = hook("pre", { tool_name: input.tool, tool_input: args, session_id: input.sessionID });
       try {
         if (tracer) {
           const spanId = tracer.toolCall(input.tool, args);
@@ -512,6 +512,9 @@ function createPluginRuntime(directory: string) {
       // Same as before WS3a: the stop hook is advisory here; it must not throw
       // inside the host's session.idle handler.
       hook("stop", {});
+    },
+    "session.compacted": async (input?: { sessionID?: string }) => {
+      hook("post", { event: "session.compacted", compaction: true, session_id: input?.sessionID });
     },
     event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown> } } }) => {
       try {
@@ -574,10 +577,7 @@ const extractRawResultText = (raw: Record<string, unknown>): string | undefined 
     if (typeof result.content === "string" && result.content.length > 0) return result.content;
     if (Array.isArray(result.content)) {
       const joined = result.content
-        .map((c) => {
-          const item = asRecord(c);
-          return typeof item?.text === "string" ? item.text : "";
-        })
+        .map((c) => { const item = asRecord(c); return typeof item?.text === "string" ? item.text : ""; })
         .filter(Boolean)
         .join("\n");
       if (joined) return joined;
@@ -608,8 +608,9 @@ async function registerV2ToolHooks(
       const tool = String(raw.tool || "");
       if (!tool) return;
       const callID = typeof raw.id === "string" ? raw.id : undefined;
+      const sessionID = typeof raw.sessionID === "string" ? raw.sessionID : undefined;
       const args = asRecord(raw.input) ?? asRecord(raw.args) ?? {};
-      const res = await handlers["tool.execute.before"]({ tool, callID }, { args });
+      const res = await handlers["tool.execute.before"]({ tool, callID, sessionID }, { args });
       if (res?.block) throw new Error(res.reason || `Tool '${tool}' blocked by hkit`);
     }),
     await ctx.tool.hook("execute.after", async (raw) => {
@@ -637,6 +638,10 @@ async function handleV2Event(
   const type = raw.type;
   if (!type) return;
   const data = raw.data ?? raw.properties ?? {};
+  if (type === "session.compacted") {
+    await handlers["session.compacted"]({ sessionID: typeof data.sessionID === "string" ? data.sessionID : undefined });
+    return;
+  }
   if (type === "message.updated") {
     await handlers.event({ event: { type, properties: data as { info?: Record<string, unknown> } } });
     return;
@@ -668,7 +673,8 @@ async function handleV2Event(
   if (!hasToolHook && type === "session.tool.called") {
     const tool = String(data.name || data.tool || "");
     const callID = typeof data.id === "string" ? data.id : undefined;
-    if (tool) await handlers["tool.execute.before"]({ tool, callID }, { args: asRecord(data.input) ?? {} });
+    const sessionID = typeof data.sessionID === "string" ? data.sessionID : undefined;
+    if (tool) await handlers["tool.execute.before"]({ tool, callID, sessionID }, { args: asRecord(data.input) ?? {} });
     return;
   }
   if (!hasToolHook && (type === "session.tool.success" || type === "session.tool.failed")) {
