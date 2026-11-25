@@ -112,6 +112,11 @@ def _emit(payload: dict[str, Any]) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] in ("daily-mine", "weekly-calibrate"):
+        from hkit_data import calibrate
+
+        return calibrate.main(args_list)
     args = _parse_args(argv)
     try:
         config = worktree_probe.validate_harness2_config(args.repo)

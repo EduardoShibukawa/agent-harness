@@ -43,7 +43,12 @@
       "properties": {
         "enabled": { "type": "boolean", "default": false },
         "root": { "type": "string", "minLength": 1 },
-        "scope": { "type": "array", "items": { "type": "string", "enum": ["by_project"] } },
+        "scope": {
+          "anyOf": [
+            { "type": "string", "enum": ["by_project"] },
+            { "type": "array", "items": { "type": "string", "enum": ["by_project"] } }
+          ]
+        },
         "inject_in_propose": { "type": "boolean", "default": false }
       }
     },
@@ -51,8 +56,32 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "daily_mine": { "type": "boolean", "default": false },
-        "weekly_calibrate": { "type": "boolean", "default": false }
+        "daily_mine": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "top_n_pain": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        },
+        "weekly_calibrate": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "cadence_days": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        }
       }
     },
     "landing": {
