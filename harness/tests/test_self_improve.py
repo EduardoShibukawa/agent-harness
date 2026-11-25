@@ -200,17 +200,19 @@ def test_run_single_task_fails_closed_on_verify(
     assert ab_test.run_single_task("do the task", "opencode", "cent-ai/hy4-flash-free", "wt", tmp_path / "runs") is None
 
 
-def test_apply_candidate_writes_only_active_pointer(tmp_path: Path) -> None:
+def test_apply_candidate_does_not_write_active_pointer(tmp_path: Path) -> None:
     out = tmp_path / "improvements"
     decision = PromotionDecision(promoted=True, reason="better", metrics_comparison={"success_rate_pct": 10.0})
     payload = apply_candidate(_candidate(), decision, out)
 
     assert payload["candidate_id"] == "cand_1"
     assert payload["changes"] == {"prompt": "v2"}
-    active = out / "active_candidate.json"
-    assert active.is_file()
-    assert json.loads(active.read_text()) == payload
-    assert sorted(p.name for p in out.iterdir()) == ["active_candidate.json"]
+    assert not (out / "active_candidate.json").exists()
+
+    unsafe = SimpleNamespace(id="bad", type="config", description="bad", changes={"disable_hooks": True})
+    with pytest.raises(ValueError, match="unsafe"):
+        apply_candidate(unsafe, decision, out)
+    assert not (out / "active_candidate.json").exists()
 
 
 def test_no_suppressions_added_in_edited_modules() -> None:
@@ -220,8 +222,7 @@ def test_no_suppressions_added_in_edited_modules() -> None:
         assert "# type: ignore" not in text
 
 
-def test_self_improve_empty_runs_does_not_crash_and_diagnose_skips_zero_tokens(tmp_path: Path) -> None:
-    from harness.diagnose import diagnose_failure_patterns
+def test_self_improve_empty_runs_does_not_crash(tmp_path: Path) -> None:
     from harness.self_improve import LoopConfig, execute_cycle
 
     cfg = LoopConfig(
@@ -233,23 +234,6 @@ def test_self_improve_empty_runs_does_not_crash_and_diagnose_skips_zero_tokens(t
     res = execute_cycle(cfg, 1)
     assert res.error is None
     assert res.failure_patterns == []
-
-    report = {
-        "runs": [
-            {
-                "run_id": "incomplete",
-                "tokens_total": 0,
-                "token_efficiency": 0.0,
-                "deny_rate": 0.0,
-                "latency_p95_ms": 0.0,
-                "tool_call_success_rate": 1.0,
-                "cost_cents": 0,
-                "single_slot_valid": True,
-            }
-        ]
-    }
-    patterns = diagnose_failure_patterns(report)
-    assert all(p.pattern_type != "high_tokens" for p in patterns)
 
 
 def test_propose_filters_unsafe_hook_relaxation_and_ab_tasks_resolve(tmp_path: Path) -> None:
@@ -287,7 +271,6 @@ def test_propose_filters_unsafe_hook_relaxation_and_ab_tasks_resolve(tmp_path: P
 
 def test_evaluate_promotion_handles_pass_baseline_and_writes_pr_brief(tmp_path: Path) -> None:
     from harness.ab_test import ABTestResult
-    from harness.diagnose import FailurePattern
     from harness.eval import RunMetrics
     from harness.promote import PromotionCriteria, evaluate_promotion
     from harness.self_improve import log_improvement
@@ -338,7 +321,15 @@ def test_evaluate_promotion_handles_pass_baseline_and_writes_pr_brief(tmp_path: 
         cand,
         ABTestResult(candidate_id="cand_001", baseline_metrics=base, candidate_metrics=better, tasks_tested=["t1"], promotion_decision=dec),
         dec,
-        failure_patterns=[FailurePattern("high_deny_rate", 1.0, ["base"], "Use absolute paths", {})],
+        failure_patterns=[
+            {
+                "pattern_type": "high_deny_rate",
+                "severity": 1.0,
+                "affected_run_ids": ["base"],
+                "suggested_focus": "Use absolute paths",
+                "metric_values": {},
+            }
+        ],
     )
     pr_md = (tmp_path / "latest_pr.md").read_text()
     assert out.with_suffix(".pr.md").is_file()

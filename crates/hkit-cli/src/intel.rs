@@ -108,29 +108,6 @@ fn load_previous_bundle(repo: &Path) -> Option<JitContextBundle> {
     serde_json::from_str(&raw).ok()
 }
 
-fn active_improvement_line(repo: &Path) -> Option<String> {
-    let raw = fs::read_to_string(repo.join(".storage/harness/improvements/active_candidate.json"))
-        .ok()?;
-    let val: Value = serde_json::from_str(&raw).ok()?;
-    let changes = val.get("changes")?.as_object()?;
-    let guidance = changes
-        .get("system_prompt_additions")
-        .or_else(|| changes.get("tool_instructions"))
-        .and_then(Value::as_str)?
-        .trim();
-    if guidance.is_empty() {
-        return None;
-    }
-    let clipped: String = guidance
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(200)
-        .collect();
-    Some(format!("active_improvement: {clipped}"))
-}
-
 /// Run `hkit intel`. Returns the process exit code (1 on missing `--file` target).
 pub(crate) fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>, jit: bool) -> u8 {
     let repo_abs = canonical_repo(repo);
@@ -163,9 +140,6 @@ pub(crate) fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>
     if jit {
         persist_bundle(&repo_abs, &bundle);
         println!("{}", format_jit_context(&bundle, MAX_FAIL_OUTPUT_BYTES));
-        if let Some(tip) = active_improvement_line(&repo_abs) {
-            println!("{tip}");
-        }
         return 0;
     }
     let mut output = String::new();
@@ -454,17 +428,6 @@ mod tests {
         let refreshed =
             fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
         assert!(refreshed.contains("pub fn run"));
-
-        let imp_dir = dir.join(".storage/harness/improvements");
-        let _ = fs::create_dir_all(&imp_dir);
-        let _ = fs::write(
-            imp_dir.join("active_candidate.json"),
-            r#"{"changes":{"system_prompt_additions":"Use absolute workspace paths"}}"#,
-        );
-        assert_eq!(
-            active_improvement_line(&dir).as_deref(),
-            Some("active_improvement: Use absolute workspace paths")
-        );
 
         let _ = fs::remove_dir_all(&dir);
     }
