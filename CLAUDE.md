@@ -7,7 +7,7 @@
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
 - `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `intel`, `quota`, `route`, `verify`, `<= 750L` formatted)
-- `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `output`, `~/.local/bin/hkit`)
+- `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`)

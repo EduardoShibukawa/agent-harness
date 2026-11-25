@@ -54,7 +54,9 @@ function seedTraceEnv(): void {
   }
 }
 
-function runHkit(args: string[], payload: unknown): { block: boolean; reason?: string } {
+type HookResult = { block: boolean; reason?: string; context?: string };
+
+function runHkit(args: string[], payload: unknown): HookResult {
   const isPost = args[0] === "hook" && args[1] === "post";
   const options: ExecFileSyncOptions = {
     input: JSON.stringify(payload),
@@ -62,15 +64,23 @@ function runHkit(args: string[], payload: unknown): { block: boolean; reason?: s
   };
   // Post hooks are advisory: a slow JIT refresh must never stall the tool call.
   if (isPost) options.timeout = 3_000;
+  let stdout = "";
   try {
-    execFileSync(HKIT_BIN, args, options);
-    return { block: false };
+    stdout = String(execFileSync(HKIT_BIN, args, options) ?? "");
   } catch (err: unknown) {
     // The tool already ran, so a post timeout/error always fails open. Pre and
     // stop keep their existing fail-closed semantics.
     if (isPost) return { block: false };
     const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
     return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit ${(err as { status?: number })?.status ?? 2})` };
+  }
+  if (!isPost || !stdout.trim()) return { block: false };
+  try {
+    const parsed = JSON.parse(stdout) as { hookSpecificOutput?: { additionalContext?: unknown } } | null;
+    const context = parsed?.hookSpecificOutput?.additionalContext;
+    return typeof context === "string" ? { block: false, context } : { block: false };
+  } catch {
+    return { block: false };
   }
 }
 
@@ -361,7 +371,8 @@ export class OpencodeTracer {
 }
 
 type ToolBeforeInput = { tool: string; callID?: string };
-type ToolAfterInput = { tool: string; callID?: string; error?: string };
+type ToolAfterInput = { tool: string; callID?: string; error?: string; sessionID?: string };
+type ToolOutput = { title?: string; output?: string; metadata?: unknown };
 
 /** Create the shared tracer, hook runner, and v1 handler map for a workspace directory. */
 function createPluginRuntime(directory: string) {
@@ -393,7 +404,7 @@ function createPluginRuntime(directory: string) {
     if (!id) return null;
     return { id, model: String(info.modelID ?? "unknown"), input: tokens.input, output: tokens.output };
   };
-  const hook = (phase: string, payload: unknown): { block: boolean; reason?: string } => {
+  const hook = (phase: string, payload: unknown): HookResult => {
     if (!root) return { block: false };
     return runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload);
   };
@@ -414,14 +425,22 @@ function createPluginRuntime(directory: string) {
       }
       return res.block ? { block: true, reason: res.reason } : undefined;
     },
-    "tool.execute.after": async (input: ToolAfterInput) => {
+    "tool.execute.after": async (input: ToolAfterInput, output?: ToolOutput) => {
       const key = String(input.callID || input.tool);
       const args = toolArgs.get(key) ?? toolArgs.get(String(input.tool)) ?? {};
       toolArgs.delete(key);
       if (key !== String(input.tool)) toolArgs.delete(String(input.tool));
-      // NOTE: the post-hook result is intentionally not propagated (same as the
-      // pre-WS3a plugin): blocking after the fact cannot un-run the tool.
-      hook("post", { tool_name: input.tool, tool_input: args, error: input.error ?? null });
+      // Blocking after the fact cannot un-run the tool; only append context.
+      const res = hook("post", {
+        tool_name: input.tool,
+        tool_input: args,
+        tool_response: typeof output?.output === "string" ? output.output.slice(0, 8192) : undefined,
+        session_id: input.sessionID,
+        error: input.error ?? null,
+      });
+      if (res.context && output && typeof output.output === "string") {
+        output.output = `${output.output}\n\n${res.context}`;
+      }
       try {
         const spanId = toolSpans.get(key) ?? toolSpans.get(String(input.tool));
         if (tracer && spanId) tracer.toolResult(spanId, input.error);
@@ -430,7 +449,7 @@ function createPluginRuntime(directory: string) {
       } catch {
         // Never let telemetry change the hook outcome.
       }
-      return undefined;
+      return res.context ? res : undefined;
     },
     "session.idle": async () => {
       try {
@@ -523,7 +542,14 @@ async function registerV2ToolHooks(
       if (!tool) return;
       const callID = typeof raw.id === "string" ? raw.id : undefined;
       const err = raw.status === "error" || raw.error ? extractErrorMessage(raw.error) ?? "tool execution failed" : undefined;
-      await handlers["tool.execute.after"]({ tool, callID, error: err });
+      const sessionID = typeof raw.sessionID === "string" ? raw.sessionID : undefined;
+      const res = await handlers["tool.execute.after"](
+        { tool, callID, error: err, sessionID },
+        { output: typeof raw.output === "string" ? raw.output : undefined },
+      ) as HookResult | undefined;
+      if (res?.context && typeof raw.output === "string") {
+        raw.output = `${raw.output}\n\n${res.context}`;
+      }
     }),
   );
   return registrations;

@@ -399,6 +399,65 @@ describe("hkit OpenCode plugin", () => {
     expect(postCall).toContain("src/app.ts");
   });
 
+  it("forwards tool_response/session_id and appends additionalContext to output.output", async () => {
+    const logPath = join(tmp, "post_context_calls.jsonl");
+    const spyHkit = join(tmp, "hkit-context");
+    writeFileSync(
+      spyHkit,
+      `#!/bin/sh\ncat >> "${logPath}"\necho '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"HINT ctx"}}'\nexit 0\n`,
+    );
+    chmodSync(spyHkit, 0o755);
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = spyHkit;
+    try {
+      const factory = await loadPlugin();
+      const plugin = await factory({ directory: REPO_ROOT });
+      const output = { title: "grep", output: "src/app.ts:1:match" };
+      const res = (await plugin["tool.execute.after"](
+        { tool: "grep", callID: "c1", sessionID: "sess_ctx" } as never,
+        output as never,
+      )) as { context?: string } | undefined;
+      expect(res?.context).toBe("HINT ctx");
+      expect(output.output).toBe("src/app.ts:1:match\n\nHINT ctx");
+      const posted = JSON.parse(readFileSync(logPath, "utf8").trim());
+      expect(posted.session_id).toBe("sess_ctx");
+      expect(posted.tool_response).toBe("src/app.ts:1:match");
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+  });
+
+  it("OpenCode v2 execute.after forwards raw.output and appends additionalContext", async () => {
+    const spyHkit = join(tmp, "hkit-v2-context");
+    writeFileSync(
+      spyHkit,
+      `#!/bin/sh\ncat >/dev/null\necho '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"V2 HINT"}}'\nexit 0\n`,
+    );
+    chmodSync(spyHkit, 0o755);
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = spyHkit;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      const dispose = await mod.default.setup({
+        directory: REPO_ROOT,
+        tool: {
+          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
+            toolHooks.set(name, fn);
+            return {};
+          },
+        },
+      });
+      const after = toolHooks.get("execute.after");
+      const raw = { id: "v2ctx", tool: "grep", status: "completed", output: "src/a.ts:9:hit" };
+      await after?.(raw);
+      expect(raw.output).toBe("src/a.ts:9:hit\n\nV2 HINT");
+      await dispose();
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+  });
+
   it("post hook timeout fails open and never stalls the OpenCode tool call", async () => {
     const prevFake = readFileSync(fakeHkit, "utf8");
     writeFileSync(

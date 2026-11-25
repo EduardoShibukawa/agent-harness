@@ -4,9 +4,47 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{derive_span_id, now_epoch_secs};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
+use std::path::Path;
+
+/// Append one best-effort single-span OTLP/JSON envelope line into `trace_path`.
+pub(crate) fn append_otlp_span(
+    trace_path: &Path,
+    scope_name: &str,
+    span_name: &str,
+    trace_id: &str,
+    parent_span_id: &str,
+    attrs: Value,
+) -> Result<(), String> {
+    let now = now_epoch_secs() as u128 * 1_000_000_000;
+    let span = json!({
+        "name": span_name,
+        "traceId": trace_id,
+        "spanId": derive_span_id(parent_span_id, span_name),
+        "parentSpanId": parent_span_id,
+        "flags": 1,
+        "startTimeUnixNano": now.to_string(),
+        "endTimeUnixNano": (now + 1_000_000).to_string(),
+        "attributes": attrs,
+        "events": [],
+        "status": {"code": 1},
+    });
+    let payload = json!({
+        "resourceSpans": [{
+            "scopeSpans": [{"scope": {"name": scope_name}, "spans": [span]}],
+            "resource": {"attributes": []},
+        }]
+    });
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(trace_path)
+        .map_err(|e| format!("open trace: {e}"))?;
+    let line = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    writeln!(file, "{line}").map_err(|e| format!("write trace: {e}"))
+}
 
 /// Emit an `hkit.verify` span into the active run's trace file. No-op unless a
 /// hosted run has exported both the JSONL path (`HKIT_OTEL_JSONL`) and its W3C
@@ -37,31 +75,14 @@ pub(crate) fn emit_verify_span(
         failed,
         receipt_hash,
     ));
-    let now = now_epoch_secs() as u128 * 1_000_000_000;
-    let span = json!({
-        "name": "hkit.verify",
-        "traceId": trace_id,
-        "spanId": derive_span_id(parent_span_id, "hkit.verify"),
-        "parentSpanId": parent_span_id,
-        "flags": 1,
-        "startTimeUnixNano": now.to_string(),
-        "endTimeUnixNano": (now + 1_000_000).to_string(),
-        "attributes": attrs,
-        "events": [],
-        "status": {"code": 1},
-    });
-    let payload = json!({
-        "resourceSpans": [{
-            "scopeSpans": [{"scope": {"name": "hkit.verify"}, "spans": [span]}],
-            "resource": {"attributes": []},
-        }]
-    });
-    let Ok(line) = serde_json::to_string(&payload) else {
-        return;
-    };
-    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{line}");
-    }
+    let _ = append_otlp_span(
+        Path::new(&path),
+        "hkit.verify",
+        "hkit.verify",
+        &trace_id,
+        parent_span_id,
+        Value::Array(attrs),
+    );
 }
 
 #[cfg(test)]

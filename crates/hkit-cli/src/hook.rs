@@ -1,7 +1,7 @@
 //! Hook subcommands, working-tree hashing, and receipt integrity checks.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{agy_allow_json, augment_pre_decision, canonical_repo, run_cmd_in, HookHost};
+use crate::{agy_allow_json, canonical_repo, run_cmd_in, HookHost};
 use chrono::Utc;
 use hkit_core::{
     append_hook_event, evaluate_pre_tool_use, should_agy_stop_continue, validate_struct_decision,
@@ -160,6 +160,28 @@ fn no_harness(root: &Path, require: bool, agy: bool, rule_id: &str, empty: bool)
     Some(0)
 }
 
+/// Tool output can contain secrets or matched source text; never persist it in
+/// the append-only event log. Strip those keys before serialization (PR-2).
+fn payload_preview(payload: Option<&Value>) -> Option<String> {
+    let mut safe = payload?.clone();
+    strip_sensitive(&mut safe);
+    serde_json::to_string(&safe).ok().filter(|s| s.len() < 500)
+}
+
+fn strip_sensitive(v: &mut Value) {
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("tool_response");
+        obj.remove("content");
+        for child in obj.values_mut() {
+            strip_sensitive(child);
+        }
+    } else if let Some(arr) = v.as_array_mut() {
+        for child in arr {
+            strip_sensitive(child);
+        }
+    }
+}
+
 struct HookEventInputs<'a> {
     phase: &'a str,
     host: HookHost,
@@ -213,12 +235,11 @@ fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecis
         remediation: decision.remediation.clone(),
         host: host_str.to_string(),
         repo_root: root.display().to_string(),
-        payload_preview: payload
-            .map(|p| serde_json::to_string(p).unwrap_or_default())
-            .filter(|s| s.len() < 500),
+        payload_preview: payload_preview(payload),
         trace_id: std::env::var("TRACEPARENT")
             .ok()
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
+        hint: None,
     };
     append_hook_event(root, &event);
 }
@@ -236,7 +257,7 @@ pub(crate) fn dispatch_pre(
     if let Some(code) = no_harness(&root, require_harness_yaml, agy, "HG-PRE-NO-HARNESS", false) {
         return code;
     }
-    let mut decision = if agy {
+    let decision = if agy {
         let d = evaluate_pre(agy_pre_input(payload), &root);
         if d.decision == Decision::Deny {
             crate::hook_state::record_deny(&root);
@@ -248,10 +269,6 @@ pub(crate) fn dispatch_pre(
             Err(err) => bad_input(err),
         }
     };
-    let touched = path
-        .clone()
-        .or_else(|| crate::hook_state::extract_touched_path(payload));
-    augment_pre_decision(&root, payload, touched.as_deref(), &mut decision);
     log_hook_event(
         &root,
         HookEventInputs {
@@ -285,7 +302,7 @@ pub(crate) fn dispatch_post(
     if let Some(code) = no_harness(&root, require_harness_yaml, agy, "HG-POST-NO-HARNESS", true) {
         return code;
     }
-    let decision = crate::hook_state::run_hook_post(&root, failure_sig, ok, payload);
+    let (decision, hint) = crate::hook_state::run_hook_post(&root, failure_sig, ok, payload);
     // For post, we don't have tool/path from flags, extract from payload
     let tool_name = crate::hook_state::extract_tool_name(payload);
     let target_path = crate::hook_state::extract_touched_path(payload);
@@ -305,19 +322,28 @@ pub(crate) fn dispatch_post(
         }
         .to_string(),
         repo_root: root.display().to_string(),
-        payload_preview: payload
-            .map(|p| serde_json::to_string(p).unwrap_or_default())
-            .filter(|s| s.len() < 500),
+        payload_preview: payload_preview(payload),
         trace_id: std::env::var("TRACEPARENT")
             .ok()
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
+        hint: hint
+            .as_ref()
+            .map(|h| json!({"id": h.id, "kind": h.kind, "paths": h.paths})),
     };
     append_hook_event(&root, &event);
     if agy {
         println!("{}", json!({}));
         0
-    } else {
+    } else if decision.decision == Decision::Deny {
         emit_standard(&decision)
+    } else if let Some(hint) = hint {
+        println!(
+            "{}",
+            json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": hint.text}})
+        );
+        0
+    } else {
+        0
     }
 }
 
@@ -369,12 +395,11 @@ pub(crate) fn dispatch_stop(
                 }
                 .to_string(),
                 repo_root: root.display().to_string(),
-                payload_preview: payload
-                    .map(|p| serde_json::to_string(p).unwrap_or_default())
-                    .filter(|s| s.len() < 500),
+                payload_preview: payload_preview(payload),
                 trace_id: std::env::var("TRACEPARENT")
                     .ok()
                     .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
+                hint: None,
             };
             append_hook_event(&root, &event);
             return emit_standard(&decision);
@@ -398,12 +423,11 @@ pub(crate) fn dispatch_stop(
             }
             .to_string(),
             repo_root: root.display().to_string(),
-            payload_preview: payload
-                .map(|p| serde_json::to_string(p).unwrap_or_default())
-                .filter(|s| s.len() < 500),
+            payload_preview: payload_preview(payload),
             trace_id: std::env::var("TRACEPARENT")
                 .ok()
                 .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
+            hint: None,
         };
         append_hook_event(&root, &event);
         println!("{}", agy_json(&decision, "continue"));
@@ -426,12 +450,11 @@ pub(crate) fn dispatch_stop(
         }
         .to_string(),
         repo_root: root.display().to_string(),
-        payload_preview: payload
-            .map(|p| serde_json::to_string(p).unwrap_or_default())
-            .filter(|s| s.len() < 500),
+        payload_preview: payload_preview(payload),
         trace_id: std::env::var("TRACEPARENT")
             .ok()
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
+        hint: None,
     };
     append_hook_event(&root, &event);
     emit_standard(&decision)

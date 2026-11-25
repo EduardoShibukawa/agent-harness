@@ -1,7 +1,193 @@
-//! Compact JIT context model and bounded UTF-8 safe formatter.
+//! Compact JIT context model, pure repo-graph types, and bounded UTF-8 formatters.
 
 use crate::SymbolSignature;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// A definition range extracted by the CLI-side AST extractor (pure data only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolSpan {
+    pub path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub kind: String,
+    pub name: String,
+}
+
+/// Whether a route string is declared by a handler or merely referenced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RouteRole {
+    Declares,
+    Uses,
+}
+
+/// A normalized route occurrence with an optional HTTP method (`Declares` only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteToken {
+    pub role: RouteRole,
+    pub key: String,
+    pub method: Option<String>,
+}
+
+/// How PostToolUse hints are delivered, resolved once from `HKIT_HINTS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HintMode {
+    Both,
+    Search,
+    Edit,
+    Off,
+}
+
+/// Resolve `HKIT_HINTS`: unset/`both` -> Both, `search` -> Search, `edit` -> Edit,
+/// `off` (or any unknown value) -> Off (fail closed).
+pub fn hint_mode(raw: Option<&str>) -> HintMode {
+    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        None | Some("both") => HintMode::Both,
+        Some("search") => HintMode::Search,
+        Some("edit") => HintMode::Edit,
+        _ => HintMode::Off,
+    }
+}
+
+const STATIC_EXTS: &[&str] = &[
+    ".js", ".ts", ".css", ".json", ".png", ".svg", ".map", ".ico",
+];
+
+/// Normalize a raw route literal into a stable, comparable route key.
+///
+/// Requires one leading `/`, no whitespace, no query string, and either two or
+/// more concrete segments or a single parameter-free segment. Parameter-shaped
+/// segments (`{id}`, `${id}`, `:id`) collapse to `:`.
+pub fn normalize_route_key(raw: &str) -> Option<String> {
+    if !raw.starts_with('/') || raw.starts_with("//") || raw.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let path = raw.split(['?', '#']).next().unwrap_or(raw);
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut segments: Vec<String> = Vec::new();
+    for seg in trimmed.split('/').filter(|s| !s.is_empty()) {
+        let param = (seg.starts_with(':') && seg.len() > 1)
+            || (seg.starts_with('{') && seg.ends_with('}'))
+            || (seg.starts_with("${") && seg.ends_with('}'));
+        if param {
+            segments.push(":".to_string());
+        } else {
+            if STATIC_EXTS
+                .iter()
+                .any(|ext| seg.to_ascii_lowercase().ends_with(ext))
+            {
+                return None;
+            }
+            segments.push(seg.to_string());
+        }
+    }
+    let concrete = segments.iter().filter(|s| s.as_str() != ":").count();
+    if concrete >= 2 || (concrete == 1 && segments.iter().all(|s| s.as_str() != ":")) {
+        Some(format!("/{}", segments.join("/")))
+    } else {
+        None
+    }
+}
+
+/// Compose a same-file router prefix with a handler route, then normalize.
+pub fn compose_router_prefix(prefix: Option<&str>, route: &str) -> Option<String> {
+    let prefix = prefix.map(str::trim).filter(|s| !s.is_empty());
+    let route = route.trim();
+    let combined = match (prefix, route.is_empty()) {
+        (None, _) => route.to_string(),
+        (Some(p), true) => p.to_string(),
+        (Some(p), false) => format!(
+            "{}/{}",
+            p.trim_end_matches('/'),
+            route.trim_start_matches('/')
+        ),
+    };
+    normalize_route_key(&combined)
+}
+
+/// Tightest definition span covering `line` (ties resolve to the first match).
+pub fn enclosing_span(spans: &[SymbolSpan], line: u32) -> Option<&SymbolSpan> {
+    spans
+        .iter()
+        .filter(|s| s.start_line <= line && line <= s.end_line && s.end_line >= s.start_line)
+        .min_by_key(|s| s.end_line - s.start_line)
+}
+
+/// Resolve a relative JS/TS import spec against the importer's directory.
+pub fn normalize_import_path(importer_rel: &str, spec: &str) -> String {
+    if !spec.starts_with("./") && !spec.starts_with("../") {
+        return spec.to_string();
+    }
+    let dir = importer_rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in dir.split('/').chain(spec.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+/// Count commit co-changes: for each changed file, how often it appears in a
+/// commit together with each untouched partner. Deterministic, bounded, pure.
+pub fn compute_co_change(
+    commits: &[Vec<String>],
+    changed: &[String],
+    limit: usize,
+) -> Vec<CoChangeHotspot> {
+    let changed_set: std::collections::BTreeSet<&str> =
+        changed.iter().map(String::as_str).collect();
+    let mut counts: BTreeMap<(String, String), u64> = BTreeMap::new();
+    for commit in commits {
+        for file in commit {
+            if !changed_set.contains(file.as_str()) {
+                continue;
+            }
+            for partner in commit {
+                if partner == file || changed_set.contains(partner.as_str()) {
+                    continue;
+                }
+                *counts.entry((file.clone(), partner.clone())).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut out: Vec<CoChangeHotspot> = counts
+        .into_iter()
+        .map(|((file, partner), count)| CoChangeHotspot {
+            file,
+            partner,
+            count,
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.partner.cmp(&b.partner))
+    });
+    out.truncate(limit);
+    out
+}
+
+/// Render a deterministic, deduplicated hint block bounded to `min(max_bytes, 400)`.
+/// Callers must pass only pre-sanitized lines (no timestamps, hashes, or source text).
+pub fn render_post_hint(lines: &[String], max_bytes: usize) -> Option<String> {
+    let mut unique = lines.to_vec();
+    unique.sort();
+    unique.dedup();
+    if unique.is_empty() {
+        return None;
+    }
+    let text = truncate_utf8(&unique.join("\n"), max_bytes.min(400));
+    (!text.is_empty()).then_some(text)
+}
 
 /// One diagnostic normalized for compact prompt rendering.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,5 +303,94 @@ mod tests {
         let tiny = format_jit_context(&bundle, 32);
         assert!(tiny.len() <= 32);
         assert_eq!(format_jit_context(&bundle, 0), "");
+    }
+
+    #[test]
+    fn route_normalization_keeps_real_routes_and_drops_params_and_assets() {
+        assert_eq!(normalize_route_key("/health"), Some("/health".to_string()));
+        assert_eq!(
+            normalize_route_key("/api/customers/{id}?full=1"),
+            Some("/api/customers/:".to_string())
+        );
+        assert_eq!(normalize_route_key("/altpay/:id/"), None);
+        assert_eq!(normalize_route_key("/static/app.js"), None);
+        assert_eq!(normalize_route_key("api/no-leading-slash"), None);
+        assert_eq!(normalize_route_key("/has space/x"), None);
+        assert_eq!(normalize_route_key("/"), None);
+        assert_eq!(
+            compose_router_prefix(Some("/altpay"), "/budget"),
+            Some("/altpay/budget".to_string())
+        );
+        assert_eq!(
+            compose_router_prefix(Some("/altpay"), ""),
+            Some("/altpay".to_string())
+        );
+    }
+
+    #[test]
+    fn hint_pure_helpers_cover_mode_spans_imports_cochange_and_renderer() {
+        assert_eq!(hint_mode(None), HintMode::Both);
+        assert_eq!(hint_mode(Some("SEARCH")), HintMode::Search);
+        assert_eq!(hint_mode(Some("edit")), HintMode::Edit);
+        assert_eq!(hint_mode(Some("garbage")), HintMode::Off);
+        let spans = vec![
+            SymbolSpan {
+                path: "a.rs".into(),
+                start_line: 1,
+                end_line: 100,
+                kind: "fn".into(),
+                name: "outer".into(),
+            },
+            SymbolSpan {
+                path: "a.rs".into(),
+                start_line: 10,
+                end_line: 20,
+                kind: "fn".into(),
+                name: "inner".into(),
+            },
+        ];
+        assert_eq!(
+            enclosing_span(&spans, 15).map(|s| s.name.as_str()),
+            Some("inner")
+        );
+        assert_eq!(
+            enclosing_span(&spans, 50).map(|s| s.name.as_str()),
+            Some("outer")
+        );
+        assert!(enclosing_span(&spans, 150).is_none());
+        assert_eq!(
+            normalize_import_path("crates/hkit-cli/src/ast.rs", "../core/lib.rs"),
+            "crates/hkit-cli/core/lib.rs".to_string()
+        );
+        assert_eq!(
+            normalize_import_path("src/a.ts", "./b"),
+            "src/b".to_string()
+        );
+        assert_eq!(
+            normalize_import_path("src/a.ts", "lodash"),
+            "lodash".to_string()
+        );
+        let commits = vec![
+            vec!["src/a.rs".to_string(), "src/b.rs".to_string()],
+            vec![
+                "src/a.rs".to_string(),
+                "src/b.rs".to_string(),
+                "src/c.rs".to_string(),
+            ],
+        ];
+        let hot = compute_co_change(&commits, &["src/a.rs".to_string()], 3);
+        assert_eq!(hot.len(), 2);
+        assert_eq!(hot[0].partner, "src/b.rs");
+        assert_eq!(hot[0].count, 2);
+        assert_eq!(hot[1].count, 1);
+        let rendered = render_post_hint(&["z".into(), "a".into(), "a".into()], 400);
+        assert_eq!(rendered.as_deref(), Some("a\nz"));
+        assert_eq!(render_post_hint(&[], 400), None);
+        assert!(
+            render_post_hint(&["x".repeat(300)], 10)
+                .unwrap_or_default()
+                .len()
+                <= 10
+        );
     }
 }

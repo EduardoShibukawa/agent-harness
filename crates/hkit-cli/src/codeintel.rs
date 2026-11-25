@@ -2,28 +2,38 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, collect_changed_paths, collect_repo_source_files, in_comment_or_string, rel,
-    renameable, source_ext,
+    ast::{extract_file_facts, FileFacts},
+    canonical_repo, collect_changed_paths, collect_repo_source_files, git_head_sha,
+    in_comment_or_string, rel, renameable, run_cmd_in, source_ext,
     tia::{load_co_change_parquet, select_tests},
     word_match_ranges,
 };
-use hkit_core::MAX_FAIL_OUTPUT_BYTES;
+use hkit_core::{
+    compute_co_change, normalize_import_path, CoChangeHotspot, RouteRole, MAX_FAIL_OUTPUT_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const IMPACT_CACHE_VERSION: u32 = 1;
+const IMPACT_CACHE_VERSION: u32 = 2;
 const IMPACT_MAX_DEPTH: usize = 2;
 const IMPACT_MAX_CO_CHANGE: usize = 8;
+const MAX_ROUTE_PARTNERS: usize = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct FileImports {
     #[serde(default)]
     hash: String,
     #[serde(default)]
+    parsed: bool,
+    #[serde(default)]
+    spans: Vec<hkit_core::SymbolSpan>,
+    #[serde(default)]
     imports: Vec<String>,
+    #[serde(default)]
+    routes: Vec<hkit_core::RouteToken>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -32,6 +42,14 @@ struct ImpactCache {
     version: u32,
     #[serde(default)]
     files: BTreeMap<String, FileImports>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct GitCoChangeCache {
+    #[serde(default)]
+    head: String,
+    #[serde(default)]
+    commits: Vec<Vec<String>>,
 }
 
 /// `hkit intel --refs <symbol>`: sorted `path:line: snippet`, bounded output.
@@ -80,66 +98,72 @@ pub(crate) fn run_refs(repo: &Path, symbol: &str) -> u8 {
     0
 }
 
-/// Extract import module names from one source file.
-fn extract_imports(src: &str, ext: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in src.lines() {
-        let trimmed = line.trim();
-        match ext {
-            "rs" => {
-                if let Some(rest) = trimmed.strip_prefix("use ") {
-                    if let Some(path) = rest.split(';').next() {
-                        push_module(&mut out, path.trim());
-                    }
-                } else if let Some(rest) = trimmed.strip_prefix("mod ") {
-                    if let Some(name) = rest.split(';').next() {
-                        let name = name.trim().trim_start_matches("pub ").trim();
-                        if !name.is_empty() {
-                            push_module(&mut out, name);
-                        }
-                    }
-                }
-            }
-            "py" => {
-                if let Some(rest) = trimmed.strip_prefix("from ") {
-                    if let Some(module) = rest.split(" import ").next() {
-                        push_module(&mut out, module.trim());
-                    }
-                } else if let Some(rest) = trimmed.strip_prefix("import ") {
-                    for part in rest.split(',') {
-                        push_module(&mut out, part.trim());
-                    }
-                }
-            }
-            "ts" | "tsx" | "js" | "jsx"
-                if let Some(after) = trimmed.find(" from ")
-                    && trimmed.starts_with("import ") =>
-            {
-                let spec = &trimmed[after + 6..];
-                let spec = spec.trim().trim_matches(['"', '\'', ';', ' ']);
-                push_module(&mut out, spec);
-            }
-            _ => {}
+/// Load one file's AST facts through the v2 `blake3` cache. Only renameable
+/// sources are parsed (never `.env` or `.json`); a `parsed` flag makes empty
+/// import files genuine cache hits. Sets `dirty` when a new entry is written.
+fn cached_facts(
+    repo: &Path,
+    path: &Path,
+    cache: &mut ImpactCache,
+    dirty: &mut bool,
+) -> Option<FileFacts> {
+    if !renameable(path) {
+        return None;
+    }
+    let r = rel(repo, path);
+    let hash = fs::read(path)
+        .map(|bytes| blake3::hash(&bytes).to_hex().to_string())
+        .unwrap_or_default();
+    if let Some(c) = cache.files.get(&r) {
+        if c.hash == hash && c.parsed {
+            return Some(FileFacts {
+                spans: c.spans.clone(),
+                imports: c.imports.clone(),
+                routes: c.routes.clone(),
+            });
         }
     }
-    out.sort();
-    out.dedup();
+    let src = fs::read_to_string(path).ok()?;
+    let facts = extract_file_facts(&r, &src);
+    cache.files.insert(
+        r,
+        FileImports {
+            hash,
+            parsed: true,
+            spans: facts.spans.clone(),
+            imports: facts.imports.clone(),
+            routes: facts.routes.clone(),
+        },
+    );
+    *dirty = true;
+    Some(facts)
+}
+
+/// Parse exactly the requested paths through the shared cache (H1 fast path).
+pub(crate) fn cached_facts_for_paths(repo: &Path, paths: &[String]) -> BTreeMap<String, FileFacts> {
+    let mut cache = load_impact_cache(repo);
+    let mut dirty = false;
+    let mut out = BTreeMap::new();
+    for p in paths {
+        let abs = repo.join(p);
+        if let Some(f) = cached_facts(repo, &abs, &mut cache, &mut dirty) {
+            out.insert(p.clone(), f);
+        }
+    }
+    save_impact_cache(repo, &cache, dirty);
     out
 }
 
-fn push_module(out: &mut Vec<String>, raw: &str) {
-    let cleaned = raw
-        .trim_start_matches("crate::")
-        .trim_start_matches("self::")
-        .trim_start_matches("super::")
-        .trim_start_matches("::")
-        .trim_start_matches("./")
-        .trim()
-        .trim_matches([';', '"', '\'']);
-    if cleaned.is_empty() || cleaned == "*" {
-        return;
-    }
-    out.push(cleaned.to_string());
+/// All renameable source files' route tokens (H2/`--impact` lazy path).
+fn all_routes(repo: &Path) -> BTreeMap<String, Vec<hkit_core::RouteToken>> {
+    let paths: Vec<String> = collect_repo_source_files(repo)
+        .iter()
+        .map(|p| rel(repo, p))
+        .collect();
+    cached_facts_for_paths(repo, &paths)
+        .into_iter()
+        .map(|(path, facts)| (path, facts.routes))
+        .collect()
 }
 
 fn normalize_module(raw: &str) -> String {
@@ -150,21 +174,122 @@ fn normalize_module(raw: &str) -> String {
 }
 
 fn load_impact_cache(repo: &Path) -> ImpactCache {
-    let path = repo.join(".storage/intel_cache.json");
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<ImpactCache>(&raw).ok())
-        .unwrap_or_default()
+    let raw = fs::read_to_string(repo.join(".storage/intel_cache.json")).unwrap_or_default();
+    let mut cache: ImpactCache = serde_json::from_str(&raw).unwrap_or_default();
+    if cache.version != IMPACT_CACHE_VERSION {
+        cache.files.clear();
+        cache.version = IMPACT_CACHE_VERSION;
+    }
+    cache
 }
 
-fn save_impact_cache(repo: &Path, cache: &ImpactCache) {
-    if let Ok(json) = serde_json::to_string_pretty(cache) {
-        let path = repo.join(".storage/intel_cache.json");
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::write(path, json);
+fn write_compact_json_atomic<T: Serialize>(path: &Path, value: &T) {
+    let Ok(json) = serde_json::to_string(value) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
     }
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if fs::write(&tmp, json).is_ok() {
+        let _ = fs::rename(&tmp, path);
+    }
+}
+
+fn save_impact_cache(repo: &Path, cache: &ImpactCache, dirty: bool) {
+    if !dirty {
+        return;
+    }
+    write_compact_json_atomic(&repo.join(".storage/intel_cache.json"), cache);
+}
+
+/// Commit names from git, cached by HEAD so fresh worktrees need no Gold table.
+fn git_commits(repo: &Path) -> Vec<Vec<String>> {
+    let head = git_head_sha(repo);
+    let path = repo.join(".storage/co_change_git.json");
+    let cached: GitCoChangeCache = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    if cached.head == head && !cached.commits.is_empty() {
+        return cached.commits;
+    }
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &["log", "-n", "300", "--name-only", "--format=%x00"],
+    );
+    if !ok {
+        return cached.commits;
+    }
+    let commits: Vec<Vec<String>> = out
+        .split('\0')
+        .map(|chunk| {
+            chunk
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .filter(|c: &Vec<String>| !c.is_empty())
+        .collect();
+    write_compact_json_atomic(
+        &path,
+        &GitCoChangeCache {
+            head,
+            commits: commits.clone(),
+        },
+    );
+    commits
+}
+
+/// `Declares <-> Uses` partners, non-test files first, capped at 3.
+pub(crate) fn route_partners(repo: &Path, changed: &[String]) -> Vec<String> {
+    let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
+    let routes = all_routes(repo);
+    let test = |s: &str| s.contains("test") || s.contains("spec");
+    let mut out = Vec::new();
+    for (file, tokens) in &routes {
+        if !changed_set.contains(file.as_str()) {
+            continue;
+        }
+        for token in tokens {
+            let mut partners: Vec<(&String, &hkit_core::RouteToken)> = routes
+                .iter()
+                .filter(|(other, _)| {
+                    other.as_str() != file.as_str() && !changed_set.contains(other.as_str())
+                })
+                .flat_map(|(other, toks)| {
+                    toks.iter()
+                        .filter(|t| t.key == token.key && t.role != token.role)
+                        .map(move |t| (other, t))
+                })
+                .collect();
+            partners.sort_by(|a, b| test(a.0).cmp(&test(b.0)).then_with(|| a.0.cmp(b.0)));
+            for (other, partner) in partners.into_iter().take(MAX_ROUTE_PARTNERS) {
+                let label = if partner.role == RouteRole::Declares {
+                    format!(
+                        "declares {} {}",
+                        partner.method.as_deref().unwrap_or("?"),
+                        partner.key
+                    )
+                } else {
+                    format!("uses {}", partner.key)
+                };
+                out.push(format!("{other} ({label})"));
+            }
+        }
+    }
+    out.sort_by(|a, b| test(a).cmp(&test(b)).then_with(|| a.cmp(b)));
+    out.dedup();
+    out.truncate(MAX_ROUTE_PARTNERS);
+    out
+}
+
+/// Git-backed co-change partners (fallback to Gold when git history is absent).
+pub(crate) fn git_co_change_partners(repo: &Path, changed: &[String]) -> Vec<CoChangeHotspot> {
+    compute_co_change(&git_commits(repo), changed, IMPACT_MAX_CO_CHANGE)
 }
 
 /// Recursively find `co_change_pairs.json` under `.storage/medallion/**`.
@@ -312,52 +437,23 @@ pub(crate) fn run_impact(repo: &Path) -> u8 {
         .collect();
 
     let source_files = collect_repo_source_files(&repo_abs);
-    let mut cache = load_impact_cache(&repo_abs);
-    let mut imports_by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let paths: Vec<String> = source_files.iter().map(|p| rel(&repo_abs, p)).collect();
+    let facts = cached_facts_for_paths(&repo_abs, &paths);
     let mut keys_by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
-
     for path in &source_files {
-        let r = rel(&repo_abs, path);
-        keys_by_file.insert(r.clone(), module_key(path, &repo_abs));
-        let hash_value = fs::read(path)
-            .map(|bytes| blake3::hash(&bytes).to_hex().to_string())
-            .unwrap_or_default();
-        let cached = cache.files.get(&r);
-        if cached.is_some_and(|c| c.version_hash() == hash_value && !c.imports.is_empty()) {
-            imports_by_file.insert(r, cached.map(|c| c.imports.clone()).unwrap_or_default());
-            continue;
-        }
-        let Ok(src) = fs::read_to_string(path) else {
-            imports_by_file.insert(r.clone(), Vec::new());
-            cache.files.insert(
-                r,
-                FileImports {
-                    hash: hash_value,
-                    imports: Vec::new(),
-                },
-            );
-            continue;
-        };
-        let imports = extract_imports(&src, source_ext(path));
-        imports_by_file.insert(r.clone(), imports.clone());
-        cache.files.insert(
-            r,
-            FileImports {
-                hash: hash_value,
-                imports,
-            },
-        );
+        keys_by_file.insert(rel(&repo_abs, path), module_key(path, &repo_abs));
     }
-    if cache.version != IMPACT_CACHE_VERSION {
-        cache.version = IMPACT_CACHE_VERSION;
-    }
-    save_impact_cache(&repo_abs, &cache);
 
     // Reverse dependency map: target file -> files importing it.
     let mut reverse: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (importer, imports) in &imports_by_file {
-        for import in imports {
-            let target = normalize_module(import);
+    for (importer, file_facts) in &facts {
+        for import in &file_facts.imports {
+            let resolved = if import.starts_with("./") || import.starts_with("../") {
+                normalize_import_path(importer, import)
+            } else {
+                import.clone()
+            };
+            let target = normalize_module(&resolved);
             for (candidate, keys) in &keys_by_file {
                 if candidate == importer {
                     continue;
@@ -396,8 +492,17 @@ pub(crate) fn run_impact(repo: &Path) -> u8 {
     all_paths.extend(affected_vec.iter().cloned());
     let blast = blast_radius(&all_paths);
     let command = recommended_command(&all_paths);
-    let co_change = load_co_change_json(&repo_abs, &changed);
+    let co_change = git_co_change_partners(&repo_abs, &changed_vec);
+    let co_change: Vec<Value> = if co_change.is_empty() {
+        load_co_change_json(&repo_abs, &changed)
+    } else {
+        co_change
+            .into_iter()
+            .map(|h| json!({"file": h.file, "partner": h.partner, "count": h.count}))
+            .collect()
+    };
     let tia = select_tests(&repo_abs, &changed_vec);
+    let route_partners = route_partners(&repo_abs, &changed_vec);
 
     let value = json!({
         "changed": changed_vec,
@@ -405,6 +510,7 @@ pub(crate) fn run_impact(repo: &Path) -> u8 {
         "blast_radius": blast,
         "recommended_command": command,
         "co_change": co_change,
+        "route_partners": route_partners,
         "tia": tia,
     });
     println!("{}", bounded_json(&value));
@@ -432,12 +538,6 @@ fn bounded_json(value: &Value) -> String {
         }
         return serde_json::to_string(&json!({"blast_radius": "low", "co_change": []}))
             .unwrap_or_else(|_| "{}".to_string());
-    }
-}
-
-impl FileImports {
-    fn version_hash(&self) -> String {
-        self.hash.clone()
     }
 }
 

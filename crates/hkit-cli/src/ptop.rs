@@ -7,12 +7,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use crate::derive_span_id;
 use crate::run::RunAgent;
 use crate::util::enhanced_path;
 use serde_json::{json, Value};
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -512,35 +510,14 @@ pub(crate) fn append_resource_span(
             "value": {"boolValue": valid},
         }));
     }
-    let now = crate::util::now_epoch_secs() as u128 * 1_000_000_000;
-    let span = json!({
-        "name": "resource.profile",
-        "traceId": trace_id,
-        "spanId": derive_span_id(parent_span_id, "resource.profile"),
-        "parentSpanId": parent_span_id,
-        "flags": 1,
-        "startTimeUnixNano": now.to_string(),
-        "endTimeUnixNano": (now + 1_000_000).to_string(),
-        "attributes": attrs,
-        "events": [],
-        "status": {"code": 1},
-    });
-    let payload = json!({
-        "resourceSpans": [{
-            "scopeSpans": [{
-                "scope": {"name": "hkit.ptop"},
-                "spans": [span],
-            }],
-            "resource": {"attributes": []},
-        }]
-    });
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(run_dir.join("trace.otlp.json"))
-        .map_err(|e| format!("open trace: {e}"))?;
-    let line = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
-    writeln!(file, "{line}").map_err(|e| format!("write trace: {e}"))
+    crate::verify_span::append_otlp_span(
+        &run_dir.join("trace.otlp.json"),
+        "hkit.ptop",
+        "resource.profile",
+        trace_id,
+        parent_span_id,
+        Value::Array(attrs),
+    )
 }
 
 #[cfg(test)]

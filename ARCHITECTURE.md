@@ -35,7 +35,11 @@
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
 │       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
 │       ├── curate.rs         # `curate --digest` curator digest (+ <= 1 KB Bots section)
-│       ├── codeintel.rs      # `intel --refs/--impact/--rename`, Gold `co_change_pairs.parquet` blast radius
+│       ├── codeintel.rs      # `intel --refs/--impact/--rename`, v2 blake3 cache, route edges + git co-change
+│       ├── ast.rs            # CLI-only tree-sitter facts (spans/imports/routes), 5 dialects, cached queries
+│       ├── hints.rs          # Append-only PostToolUse hints (HKIT_HINTS, session caps, no source text)
+│       ├── hints_locations.rs# Host-agnostic Claude/OpenCode/Pi location normalization
+│       ├── queries/*.scm     # Pinned tree-sitter queries (rust/python/js/ts) loaded via include_str!
 │       ├── tia.rs            # Test Impact Analysis (`pytest --testmon` / `vitest related` / deterministic fallback)
 │       ├── bots.rs           # `curate --bots` / `--approve-bots`: SOUL.md anti-bloat, blake3 drift, Gold pi telemetry
 │       ├── skills.rs         # Embedded `skills/*/SKILL.md` install/uninstall for `install-user`

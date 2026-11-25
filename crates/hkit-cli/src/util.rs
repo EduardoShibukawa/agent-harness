@@ -1,7 +1,7 @@
 //! Shared filesystem / process helpers plus the project Gold-directory resolver.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::env;
 use std::fs;
 use std::io::Read;
@@ -420,133 +420,10 @@ pub(crate) fn rel(repo: &Path, path: &Path) -> String {
         .to_string()
 }
 
-/// Append a JIT hotspot warning to an allowed PreToolUse decision's reason.
-/// Extracts the session id from the payload; kept here so hook dispatch stays small.
-pub(crate) fn augment_pre_decision(
-    repo: &Path,
-    payload: Option<&Value>,
-    touched: Option<&str>,
-    decision: &mut hkit_core::HookDecision,
-) {
-    if decision.decision != hkit_core::Decision::Allow {
-        return;
-    }
-    let session = payload.and_then(|val| {
-        val.get("session_id")
-            .and_then(Value::as_str)
-            .or_else(|| val.get("sessionId").and_then(Value::as_str))
-    });
-    let Some(warning) = jit_hotspot_warning(repo, touched, session, now_epoch_secs()) else {
-        return;
-    };
-    if decision.reason.is_empty() {
-        decision.reason = warning;
-    } else {
-        decision.reason.push_str(" | ");
-        decision.reason.push_str(&warning);
-    }
-}
-
-/// Render the Antigravity `allow` shape. When a JIT hotspot warning was added
-/// to the reason, carry a compact `reason`; otherwise keep the baseline
-/// `{"decision":"allow"}` shape byte-for-byte for backward compatibility.
-pub(crate) fn agy_allow_json(reason: &str) -> Value {
-    const MARKER: &str = "JIT hotspot [";
-    if reason.contains(MARKER) {
-        json!({"decision": "allow", "reason": reason})
-    } else {
-        json!({"decision": "allow"})
-    }
-}
-
-/// Best-effort JIT hotspot warning for an allowed PreToolUse edit.
-///
-/// Reads `.storage/curator_hotspots.json`; when the touched path matches a
-/// hotspot module (by path suffix or filename) returns a compact warning.
-/// Throttled to once per session per file with a 24h rolling prune. All I/O is
-/// best-effort: a missing/corrupt file simply yields no warning (never blocks).
-fn jit_hotspot_warning(
-    repo: &Path,
-    touched_path: Option<&str>,
-    session_id: Option<&str>,
-    now: u64,
-) -> Option<String> {
-    let touched = touched_path.map(str::trim).filter(|s| !s.is_empty())?;
-    let raw = fs::read_to_string(repo.join(".storage/curator_hotspots.json")).ok()?;
-    let value = serde_json::from_str::<Value>(&raw).ok()?;
-    let hotspots = value.get("hotspots")?.as_array()?;
-    let matched = hotspots.iter().find(|h| {
-        h.get("module")
-            .and_then(Value::as_str)
-            .is_some_and(|module| path_hotspot_match(touched, module))
-    })?;
-    let session = session_id.filter(|s| !s.is_empty()).unwrap_or("default");
-    let key = format!("{session}|{touched}");
-    if !claim_hotspot_warning(repo, &key, now) {
-        return None;
-    }
-    Some(hotspot_warning_text(matched))
-}
-
-fn path_hotspot_match(touched: &str, module: &str) -> bool {
-    let norm = |s: &str| s.replace('\\', "/");
-    let t = norm(touched);
-    let m = norm(module);
-    if t == m || t.ends_with(&format!("/{m}")) || m.ends_with(&format!("/{t}")) {
-        return true;
-    }
-    let tbase = t.rsplit('/').next().unwrap_or(&t);
-    let mbase = m.rsplit('/').next().unwrap_or(&m);
-    !t.is_empty() && tbase == mbase
-}
-
-fn hotspot_warning_text(hotspot: &Value) -> String {
-    let module = hotspot.get("module").and_then(Value::as_str).unwrap_or("?");
-    let decision = hotspot
-        .get("decision")
-        .and_then(Value::as_str)
-        .unwrap_or("?");
-    let reason = hotspot.get("reason").and_then(Value::as_str).unwrap_or("");
-    let mut warning = format!("JIT hotspot [{decision}]: {module}");
-    if !reason.is_empty() {
-        let short: String = reason.chars().take(80).collect();
-        warning.push_str(&format!(" — {short}"));
-    }
-    warning.push_str("; prefer targeted edits and run tests.");
-    const MAX: usize = 200;
-    if warning.len() <= MAX {
-        warning
-    } else {
-        let mut cut: String = warning.chars().take(MAX).collect();
-        while !cut.is_char_boundary(cut.len()) {
-            cut.pop();
-        }
-        cut.push_str("...");
-        cut
-    }
-}
-
-/// Best-effort claim of a `<session>|<path>` slot for 24h; true if newly claimed.
-fn claim_hotspot_warning(repo: &Path, key: &str, now: u64) -> bool {
-    let path = repo.join(".storage/jit_hotspot_warnings.json");
-    let mut map: Map<String, Value> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let cutoff = now.saturating_sub(86_400);
-    map.retain(|_, v| v.as_u64().is_some_and(|t| t >= cutoff));
-    if map.get(key).is_some() {
-        return false;
-    }
-    map.insert(key.to_string(), Value::from(now));
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&Value::Object(map)) {
-        let _ = fs::write(&path, json);
-    }
-    true
+/// Render the Antigravity `allow` shape. Hints are append-only PostToolUse
+/// context (PR-2), so `allow` always keeps its baseline byte-for-byte shape.
+pub(crate) fn agy_allow_json(_reason: &str) -> Value {
+    json!({"decision": "allow"})
 }
 
 #[cfg(test)]
@@ -634,58 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn jit_warning_matches_module_and_throttles_per_session() {
-        use super::augment_pre_decision;
-        use hkit_core::{Decision, HookDecision};
-
-        let dir = temp_dir("jit-warn");
-        let _ = fs::create_dir_all(dir.join(".storage"));
-        let hotspots = serde_json::json!({
-            "hotspots": [{
-                "module": "crates/hkit-cli/src/hook.rs",
-                "decision": "escalate",
-                "reason": "high rework",
-                "file_lines": 640
-            }]
-        });
-        let _ = fs::write(
-            dir.join(".storage/curator_hotspots.json"),
-            hotspots.to_string(),
-        );
-        let payload = serde_json::json!({"session_id": "s1"});
-        let mut allow = HookDecision::allow("RULE", "ok");
-        augment_pre_decision(
-            &dir,
-            Some(&payload),
-            Some("crates/hkit-cli/src/hook.rs"),
-            &mut allow,
-        );
-        assert_eq!(allow.decision, Decision::Allow);
-        assert!(allow.reason.contains("JIT hotspot"));
-        assert!(allow.reason.contains("hook.rs"));
-
-        // Second call for same session|path is throttled -> reason unchanged.
-        let mut second = HookDecision::allow("RULE", "ok");
-        augment_pre_decision(
-            &dir,
-            Some(&payload),
-            Some("crates/hkit-cli/src/hook.rs"),
-            &mut second,
-        );
-        assert_eq!(second.reason, "ok");
-
-        // A deny decision is never augmented.
-        let mut deny = HookDecision::deny("RULE", "blocked", "fix it");
-        augment_pre_decision(&dir, Some(&payload), Some("hook.rs"), &mut deny);
-        assert!(deny.reason.contains("blocked"));
-        assert!(!deny.reason.contains("JIT hotspot"));
-
-        // Throttle state lives only under .storage/.
-        assert!(dir.join(".storage/jit_hotspot_warnings.json").exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn run_cmd_unwrapped_in_injects_hkit_no_wrap() {
         let dir = temp_dir("unwrapped-env");
         let probe = dir.join("probe.sh");
@@ -704,16 +529,15 @@ mod tests {
     }
 
     #[test]
-    fn agy_allow_baseline_shape_is_preserved_without_warning() {
+    fn agy_allow_shape_is_always_baseline() {
         use super::agy_allow_json;
         assert_eq!(
             agy_allow_json("ok"),
             serde_json::json!({"decision": "allow"})
         );
-        let warned = agy_allow_json("ok | JIT hotspot [escalate]: hook.rs — rework");
-        assert_eq!(warned["decision"], "allow");
-        assert!(warned["reason"]
-            .as_str()
-            .is_some_and(|s| s.contains("JIT hotspot")));
+        assert_eq!(
+            agy_allow_json("ok | JIT hotspot [escalate]: hook.rs"),
+            serde_json::json!({"decision": "allow"})
+        );
     }
 }

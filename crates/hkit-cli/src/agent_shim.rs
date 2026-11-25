@@ -112,6 +112,9 @@ fn default_brew_bin_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(dir));
         }
     }
+    if cfg!(test) {
+        return None;
+    }
     BREW_BIN_CANDIDATES
         .iter()
         .map(PathBuf::from)

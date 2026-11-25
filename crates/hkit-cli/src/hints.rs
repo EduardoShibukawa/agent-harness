@@ -1,0 +1,300 @@
+//! Append-only PostToolUse hints: search outlines + edit co-change/route/hotspot notes.
+//! Never emits matched source text — only paths, identifiers, and normalized routes.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use crate::{codeintel, now_epoch_secs, renameable};
+pub(crate) use hints_locations::match_locations;
+use hkit_core::{enclosing_span, hint_mode, render_post_hint, HintMode, RouteRole};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+#[path = "hints_locations.rs"]
+mod hints_locations;
+
+pub(crate) struct HintDelivery {
+    pub id: String,
+    pub text: String,
+    pub kind: &'static str,
+    pub paths: Vec<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SessionState {
+    day: u64,
+    count: u32,
+    bytes: usize,
+    claims: BTreeSet<String>,
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct HintState {
+    sessions: BTreeMap<String, SessionState>,
+}
+
+fn tool_name(p: &Value) -> Option<String> {
+    let call = p.get("toolCall").and_then(|c| c.get("name"));
+    p.get("tool_name")
+        .or_else(|| p.get("tool"))
+        .or(call)
+        .and_then(Value::as_str)
+        .map(|s| s.to_ascii_lowercase())
+}
+
+fn session_key(p: &Value) -> String {
+    let day = now_epoch_secs() / 86_400;
+    let explicit = p
+        .get("session_id")
+        .or_else(|| p.get("sessionId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    if let Some(id) = explicit {
+        return id.to_string();
+    }
+    let ppid = std::env::var("PPID").unwrap_or_else(|_| std::process::id().to_string());
+    format!("{ppid}-{day}")
+}
+
+/// Claim one hint slot: max 6 hints and 1536 bytes per session/day, no duplicates.
+fn claim(repo: &Path, session: &str, key: &str, bytes: usize) -> bool {
+    let path = repo.join(".storage/hint_warnings.json");
+    let raw = fs::read_to_string(&path).unwrap_or_default();
+    let mut state: HintState = serde_json::from_str(&raw).unwrap_or_default();
+    let day = now_epoch_secs() / 86_400;
+    let slot = state.sessions.entry(session.to_string()).or_default();
+    if slot.day != day {
+        *slot = SessionState {
+            day,
+            ..SessionState::default()
+        };
+    }
+    if slot.count >= 6 || slot.bytes.saturating_add(bytes) > 1536 || !slot.claims.insert(key.into())
+    {
+        return false;
+    }
+    slot.count += 1;
+    slot.bytes += bytes;
+    if let (Some(parent), Ok(json)) = (path.parent(), serde_json::to_string(&state)) {
+        let _ = fs::create_dir_all(parent);
+        let _ = fs::write(&path, json);
+    }
+    true
+}
+
+fn literal_run(pattern: &str) -> Option<String> {
+    let (mut best, mut cur) = (String::new(), String::new());
+    for c in pattern.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.' | '-') {
+            cur.push(c);
+        } else if cur.len() > best.len() {
+            best = std::mem::take(&mut cur);
+        } else {
+            cur.clear();
+        }
+    }
+    if cur.len() > best.len() {
+        best = cur;
+    }
+    (best.len() >= 3).then_some(best)
+}
+
+fn find_line(src: &str, needle: &str) -> Option<u32> {
+    src.lines()
+        .position(|line| line.contains(needle))
+        .map(|i| i as u32 + 1)
+}
+
+fn span_line(file: &str, span: &hkit_core::SymbolSpan) -> String {
+    format!(
+        "{}:{}-{} {}",
+        file, span.start_line, span.end_line, span.name
+    )
+}
+
+fn search_lines(
+    repo: &Path,
+    payload: &Value,
+    locations: &[(String, Option<u32>)],
+    files: &[String],
+) -> Vec<String> {
+    let tool = tool_name(payload).unwrap_or_default();
+    if tool == "glob" && files.len() > 3 {
+        return Vec::new();
+    }
+    let input = payload.get("tool_input");
+    let needle = input
+        .and_then(|i| i.get("pattern"))
+        .and_then(Value::as_str)
+        .and_then(literal_run);
+    let mut ranked: Vec<(String, usize, Option<u32>)> = Vec::new();
+    for file in files.iter().take(5) {
+        let Ok(src) = fs::read_to_string(repo.join(file)) else {
+            continue;
+        };
+        let count = src.lines().count();
+        if count <= 200 {
+            continue;
+        }
+        let known = locations
+            .iter()
+            .find(|(p, _)| p == file)
+            .and_then(|(_, l)| *l);
+        let line = known.or_else(|| needle.as_ref().and_then(|n| find_line(&src, n)));
+        ranked.push((file.clone(), count, line));
+    }
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let paths: Vec<String> = ranked.iter().map(|r| r.0.clone()).collect();
+    let facts = codeintel::cached_facts_for_paths(repo, &paths);
+    let mut out = Vec::new();
+    for (file, _, line) in ranked {
+        let Some(file_facts) = facts.get(&file) else {
+            continue;
+        };
+        if tool == "glob" {
+            for span in file_facts.spans.iter().take(3) {
+                out.push(span_line(&file, span));
+            }
+        } else if let Some(span) = line.and_then(|l| enclosing_span(&file_facts.spans, l)) {
+            out.push(span_line(&file, span));
+        }
+        if let Some(route) = file_facts.routes.first() {
+            let tag = if route.role == RouteRole::Declares {
+                format!(
+                    "declares {} {}",
+                    route.method.as_deref().unwrap_or("?"),
+                    route.key
+                )
+            } else {
+                format!("uses {}", route.key)
+            };
+            out.push(format!("{file} ({tag})"));
+        }
+    }
+    out
+}
+
+fn path_hotspot_match(touched: &str, module: &str) -> bool {
+    let norm = |s: &str| s.replace('\\', "/");
+    let (t, m) = (norm(touched), norm(module));
+    if t == m || t.ends_with(&format!("/{m}")) || m.ends_with(&format!("/{t}")) {
+        return true;
+    }
+    !t.is_empty() && t.rsplit('/').next().unwrap_or("") == m.rsplit('/').next().unwrap_or("")
+}
+
+fn hotspot_warning_text(hotspot: &Value) -> String {
+    let get = |key| hotspot.get(key).and_then(Value::as_str).unwrap_or("");
+    let short: String = get("reason").chars().take(80).collect();
+    let mut text = format!("JIT hotspot [{}]: {}", get("decision"), get("module"));
+    if !short.is_empty() {
+        text.push_str(&format!(" — {short}"));
+    }
+    text.push_str("; prefer targeted edits and run tests.");
+    crate::util::truncate_utf8(text, 200, "...")
+}
+
+fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String> {
+    let raw = fs::read_to_string(repo.join(".storage/curator_hotspots.json")).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let hotspots = value.get("hotspots")?.as_array()?;
+    for file in changed {
+        let found = hotspots.iter().find(|h| {
+            h.get("module")
+                .and_then(Value::as_str)
+                .is_some_and(|m| path_hotspot_match(file, m))
+        });
+        if let Some(hotspot) = found {
+            let note = hotspot_warning_text(hotspot);
+            let module = hotspot.get("module").and_then(Value::as_str).unwrap_or("?");
+            if claim(repo, session, &format!("hotspot|{module}"), note.len()) {
+                return Some(note);
+            }
+        }
+    }
+    None
+}
+
+fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> Vec<String> {
+    let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
+    let is_test = |s: &str| s.contains("test") || s.contains("spec");
+    let mut co: Vec<_> = codeintel::git_co_change_partners(repo, changed)
+        .into_iter()
+        .filter(|h| !changed_set.contains(h.partner.as_str()))
+        .collect();
+    co.sort_by(|a, b| {
+        is_test(&a.partner)
+            .cmp(&is_test(&b.partner))
+            .then_with(|| b.count.cmp(&a.count))
+    });
+    let mut out: Vec<String> = co
+        .into_iter()
+        .take(3)
+        .map(|h| format!("{} (cochange x{})", h.partner, h.count))
+        .collect();
+    out.extend(codeintel::route_partners(repo, changed));
+    if let Some(note) = curator_note(repo, session, changed) {
+        out.push(note);
+    }
+    out
+}
+
+/// Build one bounded PostToolUse hint, or `None` when policy/throttle suppresses it.
+pub(crate) fn build_post_hint(
+    repo: &Path,
+    payload: Option<&Value>,
+    changed: &[String],
+) -> Option<HintDelivery> {
+    let payload = payload?;
+    let mode = hint_mode(std::env::var("HKIT_HINTS").ok().as_deref());
+    let tool = tool_name(payload)?;
+    let search = matches!(
+        tool.as_str(),
+        "grep" | "glob" | "grep_search" | "find_by_name"
+    );
+    if mode == HintMode::Off
+        || (search && mode == HintMode::Edit)
+        || (!search && mode == HintMode::Search)
+    {
+        return None;
+    }
+    let session = session_key(payload);
+    let (lines, paths) = if search {
+        let locations = match_locations(repo, payload);
+        let files: Vec<String> = locations.iter().map(|(p, _)| p.clone()).collect();
+        if files.is_empty() {
+            return None;
+        }
+        (
+            search_lines(repo, payload, &locations, &files),
+            files.into_iter().take(5).collect(),
+        )
+    } else {
+        let mut files: Vec<String> = changed
+            .iter()
+            .filter(|p| renameable(Path::new(p)))
+            .cloned()
+            .collect();
+        files.sort();
+        files.dedup();
+        (
+            edit_lines(repo, &session, &files),
+            files.into_iter().take(5).collect(),
+        )
+    };
+    let text = render_post_hint(&lines, 1536)?;
+    let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
+    if !claim(repo, &session, &id, text.len()) {
+        return None;
+    }
+    let kind = if search { "search" } else { "edit" };
+    Some(HintDelivery {
+        id,
+        text,
+        kind,
+        paths,
+    })
+}

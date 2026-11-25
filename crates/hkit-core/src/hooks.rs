@@ -23,6 +23,9 @@ pub struct HookEvent {
     pub repo_root: String,
     pub payload_preview: Option<String>,
     pub trace_id: Option<String>,
+    /// Metadata of an append-only PostToolUse hint (`id`, `kind`, `paths`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<serde_json::Value>,
 }
 
 /// Append a hook event to the append-only JSONL log.

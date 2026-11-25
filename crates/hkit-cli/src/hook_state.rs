@@ -40,15 +40,18 @@ pub(crate) fn run_hook_post(
     failure_sig: Option<String>,
     ok: bool,
     payload: Option<&Value>,
-) -> HookDecision {
+) -> (HookDecision, Option<crate::hints::HintDelivery>) {
     let state_path = repo.join(".storage/hook_state.json");
     let mut state = match load_hook_state(&state_path) {
         Ok(state) => state,
         Err(err) => {
-            return HookDecision::deny(
-                "HG-HOOK-CORRUPT-STATE",
-                err,
-                "Remove or repair .storage/hook_state.json before continuing.",
+            return (
+                HookDecision::deny(
+                    "HG-HOOK-CORRUPT-STATE",
+                    err,
+                    "Remove or repair .storage/hook_state.json before continuing.",
+                ),
+                None,
             )
         }
     };
@@ -61,10 +64,19 @@ pub(crate) fn run_hook_post(
     };
     let decision = update_circuit_breaker(&mut state, resolved_sig.as_deref());
     write_hook_state(&state_path, &state);
-    if resolved_sig.is_none() && should_refresh_jit(extract_tool_name(payload).as_deref()) {
-        crate::intel::refresh_jit_delta(repo, extract_touched_path(payload).as_deref());
+    let mut hint = None;
+    if resolved_sig.is_none() {
+        let tool = extract_tool_name(payload);
+        if should_refresh_jit(tool.as_deref()) {
+            // One git collection feeds both the hint engine and JIT delta.
+            let changed = crate::collect_changed_paths(repo);
+            hint = crate::hints::build_post_hint(repo, payload, &changed);
+            crate::intel::refresh_jit_delta(repo, extract_touched_path(payload).as_deref());
+        } else {
+            hint = crate::hints::build_post_hint(repo, payload, &[]);
+        }
     }
-    decision
+    (decision, hint)
 }
 
 /// Read-only tools must never spawn git status/diff or overwrite JIT state.
@@ -255,7 +267,7 @@ mod tests {
     fn post_hook_skips_jit_refresh_for_read_tools() {
         let dir = temp_repo("read");
         let payload = json!({"tool_name": "READ", "tool_input": {"filePath": "src/a.rs"}});
-        let decision = run_hook_post(&dir, None, true, Some(&payload));
+        let (decision, _) = run_hook_post(&dir, None, true, Some(&payload));
         assert_eq!(decision.decision, hkit_core::Decision::Allow);
         let raw = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
         assert_eq!(raw, "seed", "read tool must not overwrite JIT state");
@@ -266,7 +278,7 @@ mod tests {
     fn post_hook_refreshes_jit_for_mutating_tools() {
         let dir = temp_repo("edit");
         let payload = json!({"tool_name": "edit", "tool_input": {"filePath": "src/a.rs"}});
-        let decision = run_hook_post(&dir, None, true, Some(&payload));
+        let (decision, _) = run_hook_post(&dir, None, true, Some(&payload));
         assert_eq!(decision.decision, hkit_core::Decision::Allow);
         let raw = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
         let bundle: hkit_core::JitContextBundle = serde_json::from_str(&raw).unwrap_or_default();

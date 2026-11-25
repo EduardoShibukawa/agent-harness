@@ -15,14 +15,40 @@ function findHarnessRoot(start: string): string | null {
   }
 }
 
-function runHkit(args: string[], payload: unknown): { block: boolean; reason?: string } {
+type HookResult = { block: boolean; reason?: string; context?: string };
+
+function runHkit(args: string[], payload: unknown): HookResult {
+  const isPost = args[0] === "hook" && args[1] === "post";
+  const options: Parameters<typeof execFileSync>[2] = {
+    input: JSON.stringify(payload),
+    stdio: ["pipe", "pipe", "pipe"],
+  };
+  // Post hooks are advisory: never stall the Pi turn on a slow JIT refresh.
+  if (isPost) options.timeout = 3_000;
+  let stdout = "";
   try {
-    execFileSync("hkit", args, { input: JSON.stringify(payload), stdio: ["pipe", "pipe", "pipe"] });
-    return { block: false };
+    stdout = String(execFileSync("hkit", args, options) ?? "");
   } catch (err: unknown) {
+    if (isPost) return { block: false };
     const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
     return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit 2)` };
   }
+  if (!isPost || !stdout.trim()) return { block: false };
+  try {
+    const parsed = JSON.parse(stdout) as { hookSpecificOutput?: { additionalContext?: unknown } } | null;
+    const context = parsed?.hookSpecificOutput?.additionalContext;
+    return typeof context === "string" ? { block: false, context } : { block: false };
+  } catch {
+    return { block: false };
+  }
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((item) => (item && typeof item === "object" && "text" in item ? String((item as { text: unknown }).text) : ""))
+    .join("\n");
 }
 
 // --- WS3b: OpenTelemetry instrumentation -------------------------------------------------------
@@ -298,7 +324,16 @@ export default function hkitExtension(pi: {
     return res.block ? { block: true, reason: res.reason } : undefined;
   });
   pi.on("tool_result", (ev) => {
-    const res = hook("post", { tool_name: ev.toolName, is_error: Boolean(ev.isError), content: ev.content ?? null });
+    const sessionId = ev.session_id ?? ev.sessionId;
+    const postPayload: Record<string, unknown> = {
+      tool_name: ev.toolName,
+      tool_input: ev.input ?? {},
+      tool_response: contentText(ev.content ?? null).slice(0, 8192),
+      is_error: Boolean(ev.isError),
+      content: ev.content ?? null,
+    };
+    if (typeof sessionId === "string" && sessionId) postPayload.session_id = sessionId;
+    const res = hook("post", postPayload);
     try {
       const tool = String(ev.toolName ?? "unknown");
       const spanId = toolSpans.get(tool);
@@ -306,6 +341,14 @@ export default function hkitExtension(pi: {
       toolSpans.delete(tool);
     } catch {
       // Never let telemetry change the hook outcome.
+    }
+    if (res.context) {
+      return {
+        content: [
+          ...(Array.isArray(ev.content) ? ev.content : []),
+          { type: "text", text: res.context },
+        ],
+      };
     }
     return res.block ? { block: true, reason: res.reason } : undefined;
   });

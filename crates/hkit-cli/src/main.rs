@@ -5,6 +5,9 @@ mod cli;
 mod codeintel;
 mod config;
 mod curate;
+mod hints;
+#[cfg(test)]
+mod hints_tests;
 mod hook;
 mod hook_state;
 mod intel;
@@ -14,6 +17,9 @@ mod mutation;
 mod output;
 
 mod agent_shim;
+mod ast;
+#[cfg(test)]
+mod ast_tests;
 mod ptop;
 mod route;
 mod run;
@@ -33,10 +39,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cli::*;
 pub(crate) use route::{file_line_hotspots, load_module_health_hotspots};
 pub(crate) use util::{
-    agy_allow_json, augment_pre_decision, canonical_repo, collect_changed_paths,
-    collect_repo_source_files, data_ml_dir, enhanced_path, format_utc_iso, git_head_sha, gold_dir,
-    in_comment_or_string, now_epoch_secs, project_name, rel, renameable, run_cmd_bounded,
-    run_cmd_in, run_cmd_unwrapped_in, source_ext, word_match_ranges,
+    agy_allow_json, canonical_repo, collect_changed_paths, collect_repo_source_files, data_ml_dir,
+    enhanced_path, format_utc_iso, git_head_sha, gold_dir, in_comment_or_string, now_epoch_secs,
+    project_name, rel, renameable, run_cmd_bounded, run_cmd_in, run_cmd_unwrapped_in, source_ext,
+    word_match_ranges,
 };
 pub(crate) use verify::{collect_slop_metrics, load_active_packs};
 
