@@ -73,8 +73,6 @@ pub(crate) enum Commands {
         #[arg(long)]
         file: Option<PathBuf>,
         #[arg(long)]
-        lsp: bool,
-        #[arg(long)]
         jit: bool,
         #[arg(long)]
         refs: Option<String>,

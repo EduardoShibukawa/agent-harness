@@ -21,7 +21,7 @@
 │   │   ├── lib.rs            # Shared types, DiscoveredModel (+runtime), DEFAULT_PROTECTED_PATHS, core tests
 │   │   ├── config.rs         # Pure YAML-subset/JSON parser + fail-closed `HarnessConfig` validator
 │   │   ├── hooks.rs          # PreToolUse boundary guards, Stop gate, AGY `should_agy_stop_continue`, 3x breaker
-│   │   ├── intel.rs          # Pure LSP Content-Length codec, JSON-RPC builders/parsers, bounded JIT formatter
+│   │   ├── intel.rs          # Compact JIT context model, diagnostic types, bounded formatter
 │   │   ├── quota.rs          # Live Orca `rateLimits` snapshot, `--exclude-family`, `--free-only`/`--runtime` filters
 │   │   ├── route.rs          # Pool routing, unverified PAYG guard, escalate_only Laya, curation hotspots
 │   │   ├── verify.rs         # Output cap, budget-aware anti-slop ratchet, ETL/UI-API layers, symbols, packs
@@ -30,7 +30,7 @@
 │       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
 │       ├── config.rs         # `harness.yaml` loader, `init`, `attach`/`detach`, global `install-user`/`uninstall-user`, `doctor`
 │       ├── hook.rs           # Standard + AGY `--host` hook runner, `--require-harness-yaml`, deny tracking, `blake3` tree hash
-│       ├── intel.rs          # On-demand bounded `rust-analyzer` probe + static fallback, `ruff` diagnostics, JIT delta
+│       ├── intel.rs          # Static symbols, fast subproject `ruff` diagnostics, co-change hotspots, JIT delta
 │       ├── verify.rs         # `harness.yaml` + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
 │       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route

@@ -113,21 +113,6 @@ pub(crate) fn read_gold_json(repo: &Path, filename: &str) -> Option<Value> {
     serde_json::from_str(&raw).ok()
 }
 
-/// Drain a child's stdout into an mpsc channel in bounded chunks.
-pub(crate) fn pump_stdout(mut stdout: impl Read, tx: mpsc::Sender<Vec<u8>>) {
-    let mut chunk = [0u8; 8192];
-    loop {
-        match stdout.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if tx.send(chunk[..n].to_vec()).is_err() {
-                    break;
-                }
-            }
-        }
-    }
-}
-
 pub(crate) fn collect_changed_paths(repo: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let (ok_status, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
