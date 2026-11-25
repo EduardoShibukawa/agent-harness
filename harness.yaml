@@ -23,6 +23,29 @@ verify_commands:
     - uv run ruff check .
     - uv run pytest -q
 
+verify_rules:
+  - paths: ["adapters/**"]
+    run:
+      - bun test adapters/opencode_plugin.test.ts adapters/opencode_plugin_stop.test.ts adapters/pi_extension.test.ts
+  - paths: ["harness/**"]
+    run:
+      - bun test harness/agent-catalogs/catalog.test.js
+      - uv run pytest -q harness/tests/
+  - paths: ["data-ml/**"]
+    run:
+      - cd data-ml && uv run ruff check . && uv run pytest -q
+
+post_checks:
+  - paths: ["adapters/**"]
+    run:
+      - bun test adapters/opencode_plugin_stop.test.ts
+  - paths: ["harness/*.py", "harness/tests/**"]
+    run:
+      - uv run ruff check harness/
+  - paths: ["data-ml/src/**"]
+    run:
+      - cd data-ml && uv run ruff check .
+
 slop_budget:
   claude_md_max_lines: 80
   max_file_lines: 750
@@ -31,16 +54,24 @@ slop_budget:
 quota_threshold_pct: 90
 
 routing_overrides:
+  prefer_providers:
+    - opencode
+    - cent-ai
   pool_models:
-    orchestrator: "cent-ai/hy4-flash-free"
-    dreamer: "cent-ai/hy4-flash-free"
-    lucid: "cent-ai/hy4-flash-free"
-    architect: "cent-ai/hy4-flash-free"
-    bulk_coder: "cent-ai/hy4-flash-free"
+    orchestrator: "opencode/hy4-flash-free"
+    dreamer: "opencode/hy4-flash-free"
+    lucid: "opencode/hy4-flash-free"
+    architect: "opencode/hy4-flash-free"
+    bulk_coder: "opencode/hy4-flash-free"
     frontier_reasoner: "openrouter/anthropic/claude-3.5-sonnet"
     arch_reviewer: "openrouter/google/gemini-1.5-pro"
-    fast_scout: "cent-ai/hy4-flash-free"
+    fast_scout: "opencode/hy4-flash-free"
     vision_judge: "openrouter/openai/gpt-4o"
+  fallback_chain:
+    - pool: bulk_coder
+      providers: ["opencode/hy4-flash-free", "cent-ai/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"]
+    - pool: fast_scout
+      providers: ["opencode/hy4-flash-free", "cent-ai/hy4-flash-free"]
 
 self_improvement:
   promotion_criteria:
@@ -62,7 +93,7 @@ self_improvement:
     max_candidates_per_cycle: 3                # candidates a testar por ciclo
   
   model:
-    provider: "cent-ai"
-    model: "cent-ai/hy4-flash-free"
+    provider: "opencode"
+    model: "opencode/hy4-flash-free"
     temperature: 0.3
     max_tokens: 8192
