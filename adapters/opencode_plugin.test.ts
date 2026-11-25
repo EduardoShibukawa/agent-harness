@@ -548,7 +548,10 @@ describe("hkit OpenCode plugin", () => {
       const before = toolHooks.get("execute.before")!;
       const after = toolHooks.get("execute.after")!;
 
-      // read offset=0 -> full; read limit=20 -> range; edit with writable result -> claimed+delivered=true; edit without writable result -> claimed=true, delivered=false
+      // directory read -> no read_mode; read offset=0 -> full; read limit=20 -> range; edit with writable result -> claimed+delivered=true; edit without writable result -> claimed=true, delivered=false
+      await before({ id: "r0", tool: "read", input: { filePath: REPO_ROOT } });
+      await after({ id: "r0", tool: "read", status: "completed", output: "dir" });
+
       await before({ id: "r1", tool: "read", input: { filePath: "a.ts", offset: 0 } });
       await after({ id: "r1", tool: "read", status: "completed", output: "ok" });
 
@@ -582,15 +585,16 @@ describe("hkit OpenCode plugin", () => {
       expect(intAttr(llms[1], "gen_ai.usage.cache_read.input_tokens")).toBe("900");
 
       const tools = spans.filter((s) => s.name === "tool.call");
-      expect(tools.length).toBe(4);
-      expect(strAttr(tools[0], "hkit.read_mode")).toBe("full");
-      expect(strAttr(tools[0], "hkit.hint_claimed")).toBe("false");
-      expect(strAttr(tools[0], "hkit.hint_delivered")).toBe("false");
-      expect(strAttr(tools[1], "hkit.read_mode")).toBe("range");
-      expect(strAttr(tools[2], "hkit.hint_claimed")).toBe("true");
-      expect(strAttr(tools[2], "hkit.hint_delivered")).toBe("true");
+      expect(tools.length).toBe(5);
+      expect(strAttr(tools[0], "hkit.read_mode")).toBeUndefined();
+      expect(strAttr(tools[1], "hkit.read_mode")).toBe("full");
+      expect(strAttr(tools[1], "hkit.hint_claimed")).toBe("false");
+      expect(strAttr(tools[1], "hkit.hint_delivered")).toBe("false");
+      expect(strAttr(tools[2], "hkit.read_mode")).toBe("range");
       expect(strAttr(tools[3], "hkit.hint_claimed")).toBe("true");
-      expect(strAttr(tools[3], "hkit.hint_delivered")).toBe("false");
+      expect(strAttr(tools[3], "hkit.hint_delivered")).toBe("true");
+      expect(strAttr(tools[4], "hkit.hint_claimed")).toBe("true");
+      expect(strAttr(tools[4], "hkit.hint_delivered")).toBe("false");
     } finally {
       process.env.HKIT_BIN = prevBin;
     }

@@ -22,11 +22,16 @@ pub(crate) struct HintDelivery {
     pub paths: Vec<String>,
 }
 
+const MAX_SESSION_HINTS: u32 = 6;
+const MAX_SEARCH_HINTS: u32 = 2;
+const MAX_SESSION_BYTES: usize = 1536;
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SessionState {
     day: u64,
     count: u32,
+    search_count: u32,
     bytes: usize,
     claims: BTreeSet<String>,
 }
@@ -59,8 +64,8 @@ fn session_key(p: &Value) -> String {
     format!("{ppid}-{day}")
 }
 
-/// Claim one hint slot: max 6 hints and 1536 bytes per session/day, no duplicates.
-fn claim(repo: &Path, session: &str, key: &str, bytes: usize) -> bool {
+/// Claim one hint slot: max 6 hints (<= 2 search, reserving >= 4 for edits) and 1536 bytes/session/day.
+fn claim(repo: &Path, session: &str, key: &str, bytes: usize, is_search: bool) -> bool {
     let path = repo.join(".storage/hint_warnings.json");
     let raw = fs::read_to_string(&path).unwrap_or_default();
     let mut state: HintState = serde_json::from_str(&raw).unwrap_or_default();
@@ -72,11 +77,17 @@ fn claim(repo: &Path, session: &str, key: &str, bytes: usize) -> bool {
             ..SessionState::default()
         };
     }
-    if slot.count >= 6 || slot.bytes.saturating_add(bytes) > 1536 || !slot.claims.insert(key.into())
+    if slot.count >= MAX_SESSION_HINTS
+        || (is_search && slot.search_count >= MAX_SEARCH_HINTS)
+        || slot.bytes.saturating_add(bytes) > MAX_SESSION_BYTES
+        || !slot.claims.insert(key.into())
     {
         return false;
     }
     slot.count += 1;
+    if is_search {
+        slot.search_count += 1;
+    }
     slot.bytes += bytes;
     if let (Some(parent), Ok(json)) = (path.parent(), serde_json::to_string(&state)) {
         let _ = fs::create_dir_all(parent);
@@ -214,7 +225,13 @@ fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String
         if let Some(hotspot) = found {
             let note = hotspot_warning_text(hotspot);
             let module = hotspot.get("module").and_then(Value::as_str).unwrap_or("?");
-            if claim(repo, session, &format!("hotspot|{module}"), note.len()) {
+            if claim(
+                repo,
+                session,
+                &format!("hotspot|{module}"),
+                note.len(),
+                false,
+            ) {
                 return Some(note);
             }
         }
@@ -295,7 +312,7 @@ pub(crate) fn build_post_hint(
     };
     let text = render_post_hint(&lines, 1536)?;
     let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
-    if !claim(repo, &session, &id, text.len()) {
+    if !claim(repo, &session, &id, text.len(), search) {
         return None;
     }
     let kind = if search { "search" } else { "edit" };

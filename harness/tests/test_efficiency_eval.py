@@ -185,6 +185,37 @@ def test_metrics_from_export_counts_tokens_and_tools() -> None:
     assert run.hint_delivery_gaps == 0
 
 
+def test_metrics_from_opencode_v2_export_shape() -> None:
+    v2_export = {
+        "info": {"id": "ses_v2_min", "time": {"created": 1700000000000, "updated": 1700000010000}},
+        "messages": [
+            {"type": "user", "id": "u1"},
+            {
+                "type": "assistant",
+                "id": "a1",
+                "time": {"created": 1700000001000, "completed": 1700000003000},
+                "tokens": {"input": 1000, "output": 100, "reasoning": 50, "cache": {"read": 9000}},
+                "content": [
+                    {"type": "tool", "name": "read", "state": {"status": "completed", "input": {"offset": 0}}},
+                    {"type": "tool", "name": "read", "state": {"status": "completed", "input": {"limit": 20}}},
+                    {"type": "tool", "name": "grep", "state": {"status": "completed", "input": {"pattern": "x"}}},
+                    {"type": "tool", "name": "edit", "state": {"status": "completed", "input": {"filePath": "a.py"}}},
+                ],
+            },
+        ],
+    }
+    run = metrics_from_opencode_export(v2_export)
+    assert run.llm_calls == 1
+    assert run.tokens_input == 1000
+    assert run.tokens_output == 100
+    assert run.tokens_reasoning == 50
+    assert run.tokens_cache_read == 9000
+    assert run.tool_calls_total == 4
+    assert run.full_reads == 1
+    assert run.range_reads == 1
+    assert run.explore_before_edit == 3
+
+
 def test_export_vs_otlp_parity_within_1pct() -> None:
     run = metrics_from_opencode_export(_fixture())
     # Trace OTLP com duration 0.5% maior: deltas relativos devem ficar <= 1%.

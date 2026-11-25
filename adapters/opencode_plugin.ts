@@ -1,5 +1,5 @@
 import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -98,6 +98,8 @@ const extractExtraTokens = (tokens: Record<string, unknown>): LlmExtraTokens => 
 const readModeForTool = (tool: string, args?: Record<string, unknown>): "range" | "full" | undefined => {
   const lower = tool.toLowerCase();
   if (lower !== "read" && lower !== "view_file") return undefined;
+  const target = typeof args?.filePath === "string" ? args.filePath : typeof args?.path === "string" ? args.path : "";
+  if (target) { try { if (statSync(target).isDirectory()) return undefined; } catch { /* Missing file still counts as file read. */ } }
   return (args?.limit !== undefined && args?.limit !== null) || (typeof args?.offset === "number" && args.offset > 0)
     ? "range"
     : "full";

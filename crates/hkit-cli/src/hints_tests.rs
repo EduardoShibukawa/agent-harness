@@ -157,7 +157,25 @@ fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
         search_hint.text
     );
 
-    // 3. Edit on src/api.py suggests normal co-change + /v1/overdue consumer, never docs/noise.md.
+    // 2b. Additional distinct grep searches beyond MAX_SEARCH_HINTS (2) must not starve H2 edit slots.
+    for idx in 0..4 {
+        let big = dir.join(format!("src/search_extra_{idx}.py"));
+        let mut s = format!("def extra_search_{idx}():\n    return {idx}\n");
+        for l in 0..205 {
+            s.push_str(&format!("# line {l}\n"));
+        }
+        let _ = std::fs::write(&big, s);
+        let abs_big = big.display().to_string();
+        let gp = json!({
+            "tool_name": "grep",
+            "session_id": "sess_e2e",
+            "tool_input": {"pattern": format!("extra_search_{idx}")},
+            "tool_response": format!("Found 1 matches\n{abs_big}:\n  Line 1: def extra_search_{idx}():\n")
+        });
+        let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&gp));
+    }
+
+    // 3. Edit on src/api.py still gets H2 edit hint (because search was capped at 2) and suggests normal co-change + /v1/overdue consumer, never docs/noise.md.
     let edit_payload = json!({
         "tool_name": "edit",
         "session_id": "sess_e2e",

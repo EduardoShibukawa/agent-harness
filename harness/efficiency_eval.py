@@ -230,7 +230,8 @@ def metrics_from_opencode_export(
         if not isinstance(message, dict):
             continue
         msg_info = message.get("info") if isinstance(message.get("info"), dict) else {}
-        if str(msg_info.get("role") or "") != "assistant":
+        role = str(msg_info.get("role") or message.get("type") or "")
+        if role != "assistant":
             continue
         llm_calls += 1
         tokens = _tokens(message)
@@ -238,19 +239,20 @@ def metrics_from_opencode_export(
         tokens_out += int(_num(tokens.get("output")))
         tokens_reasoning += int(_num(tokens.get("reasoning")))
         tokens_cache_read += _cache_read(tokens)
-        time = msg_info.get("time") if isinstance(msg_info.get("time"), dict) else {}
+        raw_time = msg_info.get("time") if isinstance(msg_info.get("time"), dict) else message.get("time")
+        time = raw_time if isinstance(raw_time, dict) else {}
         start = _num(time.get("created"))
-        end = _num(time.get("updated"))
+        end = _num(time.get("updated") or time.get("completed"))
         if end > start:
             latencies.append(end - start)
 
-        parts = message.get("parts")
+        parts = message.get("parts") if isinstance(message.get("parts"), list) else message.get("content")
         if not isinstance(parts, list):
             continue
         for part in parts:
             if not isinstance(part, dict) or part.get("type") != "tool":
                 continue
-            tool = str(part.get("tool") or "").strip().lower()
+            tool = str(part.get("tool") or part.get("name") or "").strip().lower()
             state = part.get("state") if isinstance(part.get("state"), dict) else {}
             tool_calls += 1
             status = str(state.get("status") or "").strip().lower()
