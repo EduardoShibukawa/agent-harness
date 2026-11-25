@@ -7,6 +7,10 @@ use serde_json::json;
 /// Compact failure budget (2 KB) to avoid flooding LLM contexts on test/lint failures.
 pub const COMPACT_FAIL_OUTPUT_BYTES: usize = 2048;
 
+/// Major version of the Rust<->`hkit-dream` JSON/CLI contract. `hkit doctor`
+/// compares this with `hkit-dream --contract-version` and warns on mismatch.
+pub const DREAM_CONTRACT_MAJOR: u32 = 1;
+
 /// Output verbosity mode shared across `hkit` CLI subcommands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputMode {

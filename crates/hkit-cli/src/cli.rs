@@ -62,10 +62,6 @@ pub(crate) enum Commands {
         layer: LayerArg,
         #[command(flatten)]
         layers: Box<crate::layers::LayerInputs>,
-        #[arg(long)]
-        eval: Option<PathBuf>,
-        #[arg(long)]
-        bot: Option<String>,
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
@@ -114,24 +110,6 @@ pub(crate) enum Commands {
         cloud_free_only: bool,
         #[arg(long)]
         runtime: Option<String>,
-    },
-    Bootstrap {
-        #[command(subcommand)]
-        action: BootstrapAction,
-    },
-    Orchestrate {
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long)]
-        bot: PathBuf,
-    },
-    Mine {
-        #[command(subcommand)]
-        action: MineAction,
-    },
-    DreamLoop {
-        #[command(subcommand)]
-        action: DreamLoopAction,
     },
     Attach {
         repo_path: PathBuf,
@@ -330,74 +308,10 @@ pub(crate) enum HookPhase {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum BootstrapAction {
-    DreamLoop {
-        #[arg(long)]
-        name: String,
-        #[arg(long, default_value_t = 2)]
-        level: u8,
-        #[arg(long, default_value = "src/**")]
-        fs_globs: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
 pub(crate) enum MiseAction {
     Sync {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum MineAction {
-    EvalCases {
-        #[arg(long)]
-        bot: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum DreamLoopAction {
-    Status {
-        #[arg(long)]
-        bot: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-    Quality {
-        #[arg(long)]
-        bot: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long, default_value = "7d")]
-        since: String,
-    },
-    ArchitectReport {
-        #[arg(long)]
-        bot: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-    },
-    Cost {
-        #[arg(long)]
-        bot: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long, default_value = "30d")]
-        since: String,
-    },
-    Trace {
-        #[arg(long)]
-        bot: String,
-        #[arg(long, default_value = ".")]
-        repo: PathBuf,
-        #[arg(long, default_value_t = 1)]
-        iteration: u32,
     },
 }
 

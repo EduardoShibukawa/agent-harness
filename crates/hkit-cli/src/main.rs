@@ -1,23 +1,17 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod bootstrap;
 mod bots;
 mod cli;
 mod codeintel;
 mod config;
 mod curate;
-mod dream_llm;
-mod dream_metrics;
-mod dream_observability;
 mod hook;
 mod hook_state;
 mod intel;
 mod layers;
 mod lsp;
-mod mine;
 mod mise;
 mod mutation;
-mod orchestrate_bot;
 mod output;
 
 mod agent_shim;
@@ -30,7 +24,6 @@ mod skills;
 mod tia;
 mod util;
 mod verify;
-mod verify_eval;
 mod verify_span;
 
 use clap::Parser;
@@ -77,27 +70,19 @@ fn main() -> ExitCode {
             tier3,
             layer,
             layers,
-            eval,
-            bot,
             repo,
-        } => {
-            if let Some(eval_path) = eval {
-                verify_eval::run_verify_eval(&eval_path, bot.as_deref().unwrap_or(""), &repo)
-            } else {
-                run_verify(
-                    verify::VerifyOptions {
-                        diff,
-                        ratchet,
-                        update_ratchet,
-                        layer,
-                        layers: *layers,
-                    },
-                    tier3,
-                    &repo,
-                    mode,
-                )
-            }
-        }
+        } => run_verify(
+            verify::VerifyOptions {
+                diff,
+                ratchet,
+                update_ratchet,
+                layer,
+                layers: *layers,
+            },
+            tier3,
+            &repo,
+            mode,
+        ),
         Commands::Intel {
             diff,
             repo,
@@ -146,37 +131,6 @@ fn main() -> ExitCode {
             cloud_free,
             cloud_free_only,
         }),
-        Commands::Bootstrap { action } => match action {
-            BootstrapAction::DreamLoop {
-                name,
-                level,
-                fs_globs,
-                repo,
-            } => bootstrap::run_bootstrap_dream_loop(&name, level, &fs_globs, &repo),
-        },
-        Commands::Mine { action } => match action {
-            MineAction::EvalCases { bot, repo } => mine::run_mine_eval_cases(&bot, &repo),
-        },
-        Commands::DreamLoop { action } => match action {
-            DreamLoopAction::Status { bot, repo } => {
-                dream_observability::run_dream_loop_status(&bot, &repo)
-            }
-            DreamLoopAction::Quality { bot, repo, since } => {
-                dream_observability::run_dream_loop_quality(&bot, &repo, &since)
-            }
-            DreamLoopAction::ArchitectReport { bot, repo } => {
-                dream_observability::run_dream_loop_architect_report(&bot, &repo)
-            }
-            DreamLoopAction::Cost { bot, repo, since } => {
-                dream_observability::run_dream_loop_cost(&bot, &repo, &since)
-            }
-            DreamLoopAction::Trace {
-                bot,
-                repo,
-                iteration,
-            } => dream_observability::run_dream_loop_trace(&bot, &repo, iteration),
-        },
-        Commands::Orchestrate { repo, bot } => orchestrate_bot::run_orchestrate_bot(&bot, &repo),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),
         Commands::Doctor { repo } => config::run_doctor_with_mode(&repo, None, mode),
@@ -318,6 +272,80 @@ fn run_lsp(action: LspAction) -> u8 {
             None => 0,
         },
     }
+}
+
+/// Pure `dream_plugin` doctor report from a resolved source and its
+/// `--contract-version`. No source means the plugin is absent, which never
+/// fails `doctor` (spec §6.5).
+pub(crate) fn dream_plugin_report(source: Option<&str>, version: Option<u32>) -> serde_json::Value {
+    let compatible = source.is_some() && version == Some(hkit_core::DREAM_CONTRACT_MAJOR);
+    serde_json::json!({
+        "present": source.is_some(),
+        "source": source,
+        "contract_version": version,
+        "compatible": compatible,
+    })
+}
+
+/// True only when a present `hkit-dream` disagrees on the major contract.
+pub(crate) fn dream_plugin_mismatch(report: &serde_json::Value) -> bool {
+    report["present"].as_bool() == Some(true) && report["compatible"].as_bool() == Some(false)
+}
+
+/// Mismatch hint printed by `doctor` (only for a present, incompatible plugin).
+pub(crate) fn dream_plugin_warning(report: &serde_json::Value) -> Option<String> {
+    dream_plugin_mismatch(report).then(|| {
+        format!(
+            "hkit-dream contract v{} != core v{} (source: {})",
+            report["contract_version"].as_u64().unwrap_or(0),
+            hkit_core::DREAM_CONTRACT_MAJOR,
+            report["source"].as_str().unwrap_or("unknown"),
+        )
+    })
+}
+
+/// Probe `hkit-dream --contract-version`, resolving the plugin like the
+/// dispatcher: sibling of `current_exe()`, PATH, then
+/// `uv run --project <data_ml_dir> hkit-dream`. No source -> absent report.
+pub(crate) fn probe_dream_plugin(repo: &Path) -> serde_json::Value {
+    let bin = "hkit-dream";
+    let sibling = std::env::current_exe().ok().and_then(|exe| {
+        exe.parent()
+            .map(|dir| dir.join(bin))
+            .filter(|path| path.is_file())
+    });
+    let resolved = match sibling {
+        Some(path) => Some(("sibling", Command::new(path))),
+        None => find_in_path(bin).map(|path| ("path", Command::new(path))),
+    };
+    let (source, mut command) = match resolved {
+        Some(resolved) => resolved,
+        None => match (data_ml_dir(repo), find_in_path("uv")) {
+            (Some(project), Some(uv)) => {
+                let mut command = Command::new(uv);
+                command.args(["run", "--project"]).arg(project).arg(bin);
+                ("data_ml_dir", command)
+            }
+            _ => return dream_plugin_report(None, None),
+        },
+    };
+    let version = command
+        .arg("--contract-version")
+        .env("HKIT_NO_WRAP", "1")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .parse::<u32>()
+                .ok()
+        });
+    dream_plugin_report(Some(source), version)
 }
 
 /// Resolve an `hkit-<name>` plugin into a ready-to-exec command. `Err` is the
