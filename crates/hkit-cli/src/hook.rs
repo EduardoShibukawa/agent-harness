@@ -212,7 +212,7 @@ fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecis
             .and_then(|n| n.as_str())
             .map(|s| s.to_string())
     } else {
-        tool
+        tool.or_else(|| crate::hook_state::extract_tool_name(payload))
     };
     let target_path = if agy {
         payload
@@ -222,7 +222,7 @@ fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecis
             .and_then(|p| p.as_str())
             .map(|s| s.to_string())
     } else {
-        path
+        path.or_else(|| crate::hook_state::extract_touched_path(payload))
     };
     let event = HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),

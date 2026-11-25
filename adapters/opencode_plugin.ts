@@ -218,15 +218,9 @@ export class OpencodeTracer {
   private start(name: string, kind: number, parentSpanId: string, attributes: Record<string, AttrValue>): string {
     const spanId = hex(8);
     this.spans.push({
-      name,
-      kind,
-      traceId: this.traceId,
-      spanId,
-      parentSpanId,
-      startTimeUnixNano: nowNanos(),
-      endTimeUnixNano: nowNanos(),
-      attributes: { ...attributes },
-      events: [],
+      name, kind, traceId: this.traceId, spanId, parentSpanId,
+      startTimeUnixNano: nowNanos(), endTimeUnixNano: nowNanos(),
+      attributes: { ...attributes }, events: [],
     });
     return spanId;
   }
@@ -251,7 +245,7 @@ export class OpencodeTracer {
     return this.start("tool.call", 1, this.runRootSpanId, attrs);
   }
 
-  toolResult(spanId: string, error?: string, hint?: { claimed: boolean; delivered: boolean }): void {
+  toolResult(spanId: string, error?: string, hint?: { claimed: boolean; delivered: boolean; loopWarned?: boolean }): void {
     const span = this.find(spanId);
     if (!span) return;
     const isError = Boolean(error);
@@ -262,6 +256,7 @@ export class OpencodeTracer {
     if (hint) {
       span.attributes["hkit.hint_claimed"] = String(hint.claimed);
       span.attributes["hkit.hint_delivered"] = String(hint.delivered);
+      if (hint.loopWarned) span.attributes["hkit.loop_warned"] = "true";
     }
     // `hkit.error` presence marks failure in metrics.rs — only set on error.
     if (isError) span.attributes["hkit.error"] = String(error).slice(0, 200);
@@ -377,12 +372,7 @@ export class OpencodeTracer {
     }));
     if (this.tracestate) resourceAttrs.push({ key: "w3c.tracestate", value: { stringValue: this.tracestate } });
     return JSON.stringify({
-      resourceSpans: [
-        {
-          resource: { attributes: resourceAttrs },
-          scopeSpans: [{ scope: { name: "agent.opencode.ts" }, spans }],
-        },
-      ],
+      resourceSpans: [{ resource: { attributes: resourceAttrs }, scopeSpans: [{ scope: { name: "agent.opencode.ts" }, spans }] }],
     });
   }
 
@@ -485,9 +475,11 @@ function createPluginRuntime(directory: string) {
         session_id: input.sessionID,
         error: input.error ?? null,
       });
-      const claimed = typeof res.context === "string" && res.context.length > 0;
+      const lines = (res.context ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+      const loopWarned = lines.some((l) => l.startsWith("[hkit loop-guard]"));
+      const claimed = lines.some((l) => !l.startsWith("[hkit loop-guard]"));
       let delivered = false;
-      if (claimed && res.context) {
+      if (res.context) {
         if (deliver) {
           delivered = deliver(res.context);
         } else if (output && typeof output.output === "string") {
@@ -497,7 +489,7 @@ function createPluginRuntime(directory: string) {
       }
       try {
         const spanId = popCall(toolSpans, key, String(input.tool));
-        if (tracer && spanId) tracer.toolResult(spanId, input.error, { claimed, delivered });
+        if (tracer && spanId) tracer.toolResult(spanId, input.error, { claimed, delivered: claimed && delivered, loopWarned });
       } catch {
         // Never let telemetry change the hook outcome.
       }

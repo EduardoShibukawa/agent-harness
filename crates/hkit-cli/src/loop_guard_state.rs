@@ -71,8 +71,16 @@ pub(crate) fn from_payload(repo: &Path, payload: Option<&Value>) -> Option<ReadS
         return None;
     }
     let path = rel(repo, Path::new(raw_path.trim_start_matches("./")));
-    let offset = value_as_u64(args.get("offset"));
-    let limit = value_as_u64(args.get("limit"));
+    let offset = value_as_u64(
+        args.get("offset")
+            .or_else(|| args.get("StartLine"))
+            .or_else(|| args.get("start_line")),
+    );
+    let limit = value_as_u64(
+        args.get("limit")
+            .or_else(|| args.get("EndLine"))
+            .or_else(|| args.get("end_line")),
+    );
     let pattern = args
         .get("pattern")
         .and_then(Value::as_str)
@@ -131,6 +139,11 @@ mod tests {
         let edit = json!({"tool_name": "edit", "tool_input": {"filePath": "src/a.rs"}});
         assert!(from_payload(root, Some(&edit)).is_none());
         assert!(from_payload(root, None).is_none());
+        let agy = json!({"tool_name": "read_file", "tool_input": {"Path": "src/a.rs", "StartLine": 10, "EndLine": 40}});
+        if let Some(sig) = from_payload(root, Some(&agy)) {
+            assert_eq!(sig.offset, Some(10));
+            assert_eq!(sig.limit, Some(40));
+        }
     }
 
     #[test]

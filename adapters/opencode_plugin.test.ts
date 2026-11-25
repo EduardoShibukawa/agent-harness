@@ -654,4 +654,46 @@ describe("hkit OpenCode plugin", () => {
       process.env.HKIT_BIN = prevBin;
     }
   });
+
+  it("records hkit.loop_warned without inflating hint_claimed when post emits only loop-guard warning", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hkit-oc-loop-attr-"));
+    writeFileSync(join(dir, "harness.yaml"), "version: 1\n");
+    const jsonl = join(dir, ".storage", "harness", "runs", "wrap_loop", "trace.otlp.json");
+    const stubBin = join(dir, "hkit");
+    writeFileSync(
+      stubBin,
+      [
+        "#!/bin/sh",
+        "cat >/dev/null",
+        'if [ "$1" = "hook" ] && [ "$2" = "post" ]; then',
+        '  echo \'{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hkit loop-guard] Already ran identical read"}}\'',
+        "fi",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const prevBin = process.env.HKIT_BIN;
+    const prevJsonl = process.env.HKIT_OTEL_JSONL;
+    process.env.HKIT_BIN = stubBin;
+    process.env.HKIT_OTEL_JSONL = jsonl;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      const hooks = await mod.HkitOpenCodePlugin({ directory: dir });
+      await hooks["tool.execute.before"]({ tool: "read", callID: "l1" }, { args: { filePath: "a.ts" } });
+      const out = { output: "content" };
+      await hooks["tool.execute.after"]({ tool: "read", callID: "l1" }, out);
+      expect(out.output).toContain("[hkit loop-guard]");
+      await hooks["session.idle"]();
+      const span = JSON.parse(readFileSync(jsonl, "utf8").trim().split("\n").pop()!).resourceSpans[0].scopeSpans[0].spans.find(
+        (s: { name: string }) => s.name === "tool.call",
+      );
+      const attr = (k: string) => span.attributes.find((a: { key: string; value: { stringValue?: string } }) => a.key === k)?.value.stringValue;
+      expect(attr("hkit.hint_claimed")).toBe("false");
+      expect(attr("hkit.hint_delivered")).toBe("false");
+      expect(attr("hkit.loop_warned")).toBe("true");
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+      if (prevJsonl === undefined) delete process.env.HKIT_OTEL_JSONL;
+      else process.env.HKIT_OTEL_JSONL = prevJsonl;
+    }
+  });
 });
