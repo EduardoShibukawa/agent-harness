@@ -158,11 +158,13 @@ pub fn evaluate_stop_gate(
     ];
     for (bad, id) in checks {
         if bad {
-            let reason = if r.summary.trim().is_empty() {
-                "receipt failed the stop gate".to_string()
-            } else {
+            let reason = if !r.summary.trim().is_empty()
+                && matches!(id, "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS")
+            {
                 let summary: String = r.summary.chars().take(300).collect();
                 format!("receipt failed the stop gate: {summary}")
+            } else {
+                "receipt failed the stop gate".to_string()
             };
             let remediation = match id {
                 "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS" => {
@@ -307,6 +309,14 @@ mod hook_tests {
                 .as_deref()
                 .is_some_and(|r| r.contains("last-fail.log"))
         );
+        r.verdict = "PASS".into();
+        r.tests_passed = 1;
+        r.tests_failed = 0;
+        r.summary = "verdict=PASS, 5 passed".into();
+        r.receipt_hash = compute_canonical_receipt_hash(&r);
+        let stale = evaluate_stop_gate(Some(&r), "blake3:other", 600, 1200);
+        assert_eq!(stale.rule_id, "HG-STOP-STALE-TREE");
+        assert!(!stale.reason.contains("verdict=PASS"), "{}", stale.reason);
     }
 
     #[test]

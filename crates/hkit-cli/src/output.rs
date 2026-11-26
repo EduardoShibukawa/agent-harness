@@ -43,14 +43,12 @@ pub(crate) fn emit_verify_result(
     raw_logs: &str,
     receipt_hash: &str,
 ) {
-    if !passed {
-        persist_fail_log(repo, raw_logs);
-    }
-    let log_ref = if !passed && matches!(mode, OutputMode::Compact | OutputMode::Json) {
-        Some(LAST_FAIL_LOG_REL.to_string())
-    } else {
+    let persisted = if passed {
         None
+    } else {
+        persist_fail_log(repo, raw_logs)
     };
+    let log_ref = persisted.filter(|_| matches!(mode, OutputMode::Compact | OutputMode::Json));
     println!(
         "{}",
         format_verify_output_with_mode(mode, passed, raw_logs, receipt_hash, log_ref.as_deref())
