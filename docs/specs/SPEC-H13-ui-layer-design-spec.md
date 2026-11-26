@@ -19,7 +19,7 @@ acs:
 
 # SPEC-H13 — UI Layer Passes the Design Spec to the Visual Judge
 
-> **Baseline:** `main` @ `76045e6` (SPEC-H12 merged). **Horizon:** V1. **Source:** the alti dogfood (2026-11-26): alti's `mise run verify-ui-hkit` calls `hkit verify --layer ui ... --judge`, but `run_ui_verifier` (`crates/hkit-cli/src/layers.rs:308`) never passes `--spec`, so `verify_ui.py`'s `_extract_design` (SPEC-H06 3.5) always sees no spec and the judge never gets the product's design direction.
+> **Baseline:** `main` @ `76045e6` (SPEC-H12 merged). **Horizon:** V1. **Source:** the alti dogfood (2026-11-26): alti's `mise run verify-ui-hkit` calls `hkit verify --layer ui ... --judge`, but `run_ui_verifier` (`crates/hkit-cli/src/layers.rs:308`) never passes `--spec`, so `verify_ui.py`'s `_extract_design` (SPEC-H06 3.5) always sees no spec and the judge never gets the product's design direction. **Review (Gemini, with alti SPEC-008):** r1 `ctx_688bc17b4390` WARN, 2 P2 (test through clap, cite the AC; report `.storage/handoff/spec-h13-alti008-review-r1.md`), applied.
 
 ## 1. Principle
 
@@ -39,7 +39,7 @@ SPEC-H06 3.5 made the visual judge compare against the spec's `## Design` fields
 
 | ID | Scope (<= 5 files) | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|
-| **T01** | `crates/hkit-cli/src/layers.rs` (field, `ui_verifier_args`, tests in its existing `mod tests`) | AC-1 | — | `cargo test -p hkit-cli layers` |
+| **T01** | `crates/hkit-cli/src/layers.rs` (field, `ui_verifier_args`, one test in its existing `mod tests` that starts with `// SPEC-H13:AC-1`, parses real argv through the clap parser that owns `LayerInputs`, and covers three cases: `--ui-spec` without a UI input gives `None`; a UI input without `--ui-spec` gives no `--spec`; a UI input with `--ui-spec` gives `--spec <resolved path>`) | AC-1 | — | `cargo test -p hkit-cli layers` |
 | **T02** | Coordinator: `docs/tasks/SPEC-H13/*`, this spec (`status: active`, log), `docs/INDEX.md`; rebuild and reinstall `hkit`; run section 6 | — | T01 | `hkit verify --layer contract`, `mise run test-all` |
 
 ## 5. Non-Goals
