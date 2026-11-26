@@ -380,6 +380,43 @@ fn red_commit_gate_allows_only_frozen_staged_paths() {
 }
 
 #[test]
+fn red_commit_gate_rejects_compound_and_unlisted_forms() {
+    // SPEC-H06:AC-13 — only one allow-listed git commit invocation qualifies.
+    let (dir, _base) = red_fixture("gate-table", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(&dir, "tests/test_red.py", "assert False\n");
+    write(&dir, "src/lib.rs", "pub fn x() {}\n");
+    write(&dir, "msg.txt", "test(T01): RED\n");
+    git(&dir, &["add", "--", "tests/test_red.py"]);
+
+    for cmd in [
+        "git add -A && git commit -m \"test(T01): RED\"",
+        "git commit -a -m \"test(T01): RED\"",
+        "git commit --all -m \"test(T01): RED\"",
+        "git commit -m \"test(T01): RED\" src/lib.rs",
+        "git commit --include -m \"test(T01): RED\"",
+        "git commit --only -m \"test(T01): RED\"",
+        "git commit -i -m \"test(T01): RED\"",
+        "git commit -o -m \"test(T01): RED\"",
+        "git commit -m \"test(T01): RED\"; git push",
+        "git commit -m \"test(T01): RED\" | git push",
+        "git commit -m \"test(T01): RED\" || git push",
+        "git commit -m \"test(T01): RED\" & git push",
+        "git commit -m \"$(printf x)\"",
+        "git commit -m `printf x`",
+    ] {
+        assert!(!red_commit_gate(&dir, cmd), "must deny: {cmd}");
+    }
+    for cmd in [
+        "git commit --message=\"test(T01): RED\"",
+        "git commit -q -m \"test(T01): RED\"",
+        "git commit --quiet --file=msg.txt",
+    ] {
+        assert!(red_commit_gate(&dir, cmd), "must allow: {cmd}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn red_commit_exception_passes_pre_receipt_gate() {
     // SPEC-H06:AC-13 — RED bypasses the receipt gate; a normal commit stays denied.
     let (dir, _base) = red_fixture("gate-hook", "T01", "sh -c 'echo AssertionError; exit 1'");

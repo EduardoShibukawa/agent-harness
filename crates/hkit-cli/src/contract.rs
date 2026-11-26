@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use yaml_serde::Value;
 
 /// Collect repo data and run the pure contract gates; fail closed on bad I/O.
 pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) {
@@ -179,23 +180,20 @@ fn red_finding(message: impl Into<String>) -> ContractFinding {
     }
 }
 
-fn yaml_strings(value: &yaml_serde::Value, key: &str) -> Vec<String> {
+fn yaml_strings(value: &Value, key: &str) -> Vec<String> {
     match value.get(key) {
-        Some(yaml_serde::Value::String(s)) => vec![s.clone()],
-        Some(yaml_serde::Value::Sequence(seq)) => seq
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Sequence(seq)) => seq
             .iter()
-            .filter_map(yaml_serde::Value::as_str)
+            .filter_map(Value::as_str)
             .map(str::to_string)
             .collect(),
         _ => Vec::new(),
     }
 }
 
-fn yaml_string(value: &yaml_serde::Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(yaml_serde::Value::as_str)
-        .map(str::to_string)
+fn yaml_string(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 fn git_log(repo: &Path, base: &str, findings: &mut Vec<ContractFinding>) -> Vec<(String, String)> {
@@ -229,8 +227,7 @@ fn run_red(repo: &Path, red_sha: &str, frozen: &[String], done_when: &str) -> St
     };
     let ext = frozen
         .first()
-        .and_then(|p| Path::new(p).extension())
-        .and_then(|e| e.to_str())
+        .and_then(|p| Path::new(p).extension().and_then(|e| e.to_str()))
         .unwrap_or("");
     let language = match ext {
         "rs" => "rust",
@@ -250,11 +247,8 @@ fn run_red(repo: &Path, red_sha: &str, frozen: &[String], done_when: &str) -> St
     let prefix = &red_sha[..red_sha.len().min(8)];
     let tmp = std::env::temp_dir().join(format!("hkit-red-{prefix}-{nonce}"));
     let tmp_name = tmp.to_string_lossy();
-    let (added, out) = run_cmd_in(
-        repo,
-        "git",
-        &["worktree", "add", "--detach", &tmp_name, red_sha],
-    );
+    let add = ["worktree", "add", "--detach", tmp_name.as_ref(), red_sha];
+    let (added, out) = run_cmd_in(repo, "git", &add);
     if !added {
         let _ = fs::remove_dir_all(&tmp);
         return format!("git worktree add failed: {out}");
@@ -267,11 +261,10 @@ fn run_red(repo: &Path, red_sha: &str, frozen: &[String], done_when: &str) -> St
         .output();
     let (exit_code, output) = match result {
         Ok(out) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
+            let text = [&out.stdout, &out.stderr]
+                .iter()
+                .map(|b| String::from_utf8_lossy(b))
+                .collect::<String>();
             (out.status.code().unwrap_or(-1), text)
         }
         Err(err) => (-1, format!("failed to spawn sh: {err}")),
@@ -371,32 +364,43 @@ fn file_subject(repo: &Path, path: &str) -> Option<String> {
         .and_then(|s| first_line(&s))
 }
 
+fn joined_value(first: &str, rest: &[String]) -> String {
+    std::iter::once(first.to_string())
+        .chain(rest.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Parse an allow-listed commit invocation; every token must be consumed.
 fn commit_subject(repo: &Path, args: &[String]) -> Option<String> {
-    for (i, arg) in args.iter().enumerate() {
-        if arg == "-F" || arg == "--file" {
-            return file_subject(repo, args.get(i + 1)?);
-        }
-        if arg == "-m" || arg == "--message" {
-            return args.get(i + 1).and_then(|s| first_line(s));
-        }
-        if let Some(msg) = arg
-            .strip_prefix("--file=")
-            .or_else(|| arg.strip_prefix("--message="))
-        {
-            return file_subject(repo, msg);
-        }
-        if let Some(msg) = arg.strip_prefix("-m").filter(|m| !m.is_empty()) {
-            let joined = std::iter::once(msg.to_string())
-                .chain(args[i + 1..].iter().cloned())
-                .collect::<Vec<_>>()
-                .join(" ");
-            return first_line(&joined);
-        }
-        if let Some(path) = arg.strip_prefix("-F").filter(|p| !p.is_empty()) {
-            return file_subject(repo, path);
+    let mut subject = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if matches!(arg.as_str(), "-q" | "--quiet") {
+            i += 1;
+        } else if arg == "-m" || arg == "--message" {
+            subject = args.get(i + 1).and_then(|s| first_line(s));
+            i += 2;
+        } else if arg == "-F" || arg == "--file" {
+            subject = file_subject(repo, args.get(i + 1)?);
+            i += 2;
+        } else if let Some(msg) = arg.strip_prefix("--message=") {
+            subject = first_line(msg);
+            i += 1;
+        } else if let Some(path) = arg.strip_prefix("--file=") {
+            subject = file_subject(repo, path);
+            i += 1;
+        } else if let Some(msg) = arg.strip_prefix("-m").filter(|m| !m.is_empty()) {
+            subject = first_line(&joined_value(msg, &args[i + 1..]));
+            i = args.len();
+        } else {
+            let path = arg.strip_prefix("-F").filter(|p| !p.is_empty())?;
+            subject = file_subject(repo, &joined_value(path, &args[i + 1..]));
+            i = args.len();
         }
     }
-    None
+    subject.filter(|s| !s.is_empty())
 }
 
 fn task_text_for(repo: &Path, task: &str) -> Option<String> {
@@ -413,14 +417,17 @@ fn task_text_for(repo: &Path, task: &str) -> Option<String> {
 
 /// Narrow receipt-gate exception: a RED commit may stage only frozen test paths.
 pub(crate) fn red_commit_gate(repo: &Path, cmd: &str) -> bool {
-    let tokens = hkit_core::shell_policy::tokenize_shell(cmd);
-    let Some(pos) = tokens
-        .windows(2)
-        .position(|pair| pair[0] == "git" && pair[1] == "commit")
-    else {
+    if ["|", ";", "&&", "||", "&", "$(", "`"]
+        .iter()
+        .any(|op| cmd.contains(op))
+    {
         return false;
-    };
-    let Some(subject) = commit_subject(repo, &tokens[pos + 2..]) else {
+    }
+    let tokens = hkit_core::shell_policy::tokenize_shell(cmd);
+    if tokens.len() < 2 || tokens[0] != "git" || tokens[1] != "commit" {
+        return false;
+    }
+    let Some(subject) = commit_subject(repo, &tokens[2..]) else {
         return false;
     };
     let (ok, staged_out) = run_cmd_in(repo, "git", &["diff", "--cached", "--name-only"]);
