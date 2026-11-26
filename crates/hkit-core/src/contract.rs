@@ -523,7 +523,8 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
         for gate in gate_citations(text) {
             if all_atr_gates.contains(&gate) {
                 cited_gates.insert(gate);
-            } else {
+            } else if !inputs.atrs.is_empty() {
+                // Gate tokens mean nothing in a repo that has no ATR documents.
                 gate_orphans.insert((path.clone(), gate));
             }
         }

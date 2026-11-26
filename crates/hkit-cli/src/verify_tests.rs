@@ -70,6 +70,7 @@ fn test_slop_scan_scope_excludes_tests_and_bronze_adjacent_trees() {
     }
 }
 
+// SPEC-H07:AC-5
 #[test]
 fn test_configured_scan_roots_count_comment_slop() {
     let dir = temp_dir("scan-roots");

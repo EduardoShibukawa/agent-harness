@@ -472,6 +472,7 @@ fn atr_chain(dir: &Path) {
     write(dir, "tests/test_atr.rs", "// ATR-K01\nfn probe() {}\n");
 }
 
+// SPEC-H07:AC-4
 #[test]
 fn configured_vision_file_passes() {
     // AC-4: contract.vision names the horizon table read by the contract layer.
@@ -492,6 +493,7 @@ fn configured_vision_file_passes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H07:AC-4
 #[test]
 fn missing_configured_vision_fails_closed() {
     // AC-4: a missing configured horizon file is HG-CONTRACT-IO naming that path.
@@ -514,6 +516,7 @@ fn missing_configured_vision_fails_closed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H07:AC-1 SPEC-H07:AC-2
 #[test]
 fn atr_gate_chain_passes() {
     // AC-1: an ATR gate declared in docs/atrs is covered by a test and a task brief.
@@ -529,6 +532,7 @@ fn atr_gate_chain_passes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H07:AC-2
 #[test]
 fn uncited_atr_gate_fails_uncovered() {
     // AC-2: a declared ATR gate with no test citation is HG-AC-UNCOVERED.
@@ -542,6 +546,7 @@ fn uncited_atr_gate_fails_uncovered() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H07:AC-1
 #[test]
 fn spec_naming_missing_atr_fails_dangling() {
     // AC-1: an ATR id that resolves to no docs/atrs file is HG-DOC-DANGLING.

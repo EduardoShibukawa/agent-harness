@@ -124,6 +124,7 @@ def test_clean_commands_pass(tmp_path: Path, code: str, extra: dict) -> None:
         ([1, 2], {"HG-CLI-BAD-PROBE"}, "FAIL"),
     ],
 )
+# SPEC-H07:AC-7
 def test_probe_env(
     tmp_path: Path, env: object, expected_rules: set[str], expected_verdict: str
 ) -> None:
@@ -142,6 +143,7 @@ def test_probe_env(
         assert report["metrics"]["probes_failed"] == 1
 
 
+# SPEC-H07:AC-7
 def test_tui_probe_env_layers_over_term(tmp_path: Path) -> None:
     out = tmp_path / "tui-env.txt"
     probe = {

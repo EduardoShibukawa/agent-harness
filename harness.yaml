@@ -2,7 +2,7 @@ version: 1
 project_name: agent-harness
 
 contract:
-  legacy: ["SPEC-H01", "SPEC-H02", "SPEC-H03", "SPEC-H04", "SPEC-H05", "specs/*.md", "SPEC-H07"]
+  legacy: ["SPEC-H01", "SPEC-H02", "SPEC-H03", "SPEC-H04", "SPEC-H05", "specs/*.md"]
 
 protected_paths:
   - /Users/shibuka/orca/workspaces/alti/grouper

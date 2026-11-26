@@ -526,6 +526,7 @@ fn red_commit_allowed_gates_staged_paths_to_frozen_tests() {
     assert!(!red_commit_allowed("test(T09): RED", &staged, only_t04));
 }
 
+// SPEC-H07:AC-1
 #[test]
 fn atr_gates_reads_bold_gate_cells_only() {
     // Only bold ATR-letters-digits cells are gates; deduped in first-seen order.
@@ -540,6 +541,7 @@ fn atr_gates_reads_bold_gate_cells_only() {
     assert_eq!(atr_gates(&table), vec![k01, t02]);
 }
 
+// SPEC-H07:AC-1
 #[test]
 fn atr_acceptance_source_resolves_and_dangles() {
     // An atrs entry must resolve to exactly one docs/atrs file.
@@ -573,6 +575,7 @@ fn atr_acceptance_source_resolves_and_dangles() {
     );
 }
 
+// SPEC-H07:AC-3
 #[test]
 fn acceptance_source_needs_acs_or_atrs() {
     // A non-empty atrs list alone satisfies the source rule.
@@ -596,6 +599,7 @@ fn acceptance_source_needs_acs_or_atrs() {
     );
 }
 
+// SPEC-H07:AC-9
 #[test]
 fn draft_skips_uncovered_but_keeps_other_checks() {
     // A draft keeps dangling checks but drops coverage.
@@ -624,6 +628,7 @@ fn draft_skips_uncovered_but_keeps_other_checks() {
     );
 }
 
+// SPEC-H07:AC-9
 #[test]
 fn invalid_status_fails_closed() {
     // Only draft and active are valid status values.
@@ -640,6 +645,7 @@ fn invalid_status_fails_closed() {
     );
 }
 
+// SPEC-H07:AC-2
 #[test]
 fn gate_citations_cover_or_fail_like_acs() {
     // A gate needs a test citation and a task brief entry.
@@ -688,28 +694,30 @@ fn gate_citations_cover_or_fail_like_acs() {
     );
 }
 
+// SPEC-H07:AC-2
 #[test]
 fn undeclared_gate_citation_is_orphan() {
-    // A bare gate no ATR declares is an orphan.
+    // A bare gate no ATR declares is an orphan, but only in a repo that has ATRs.
     let unknown = gate("Z", "09");
-    let mut inputs = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
-    inputs.tasks.push((
-        "docs/tasks/SPEC-V/T99.md".into(),
-        task_doc("SPEC-V", "AC-1"),
-    ));
-    inputs.tests.push((
-        "tests/probe.rs".into(),
-        format!("// {}\n// {unknown}\nfn probe() {{}}", cite("SPEC-V", 1)),
-    ));
-    let findings = evaluate_docs(&inputs);
-    assert!(
-        findings.iter().any(|f| {
+    for has_atrs in [true, false] {
+        let mut inputs = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
+        let task = task_doc("SPEC-V", "AC-1");
+        inputs.tasks.push(("docs/tasks/SPEC-V/T99.md".into(), task));
+        let test = format!("// {}\n// {unknown}\nfn probe() {{}}", cite("SPEC-V", 1));
+        inputs.tests.push(("tests/probe.rs".into(), test));
+        if has_atrs {
+            let doc = atr_doc(&atr_id("001"), &[&gate("K", "01")]);
+            inputs.atrs.push(("docs/atrs/ATR-001-x.md".into(), doc));
+        }
+        let findings = evaluate_docs(&inputs);
+        let orphan = findings.iter().any(|f| {
             f.rule_id == "HG-AC-ORPHAN" && f.message.contains("is not declared by any ATR")
-        }),
-        "{findings:?}"
-    );
+        });
+        assert_eq!(orphan, has_atrs, "{findings:?}");
+    }
 }
 
+// SPEC-H07:AC-10
 #[test]
 fn legacy_spec_citations_are_ignored() {
     // A citation of a legacy spec never orphans, by id or by path glob.

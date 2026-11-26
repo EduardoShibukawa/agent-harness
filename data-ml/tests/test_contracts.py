@@ -179,6 +179,7 @@ SPEC_ATRS_ONLY = {k: v for k, v in BASE_SPEC.items() if k != "acs"} | {"atrs": [
     ],
     ids=["spec-atrs-only", "spec-status-draft", "spec-status-active", "task-atr-gate-id"],
 )
+# SPEC-H07:AC-3 SPEC-H07:AC-9
 def test_spec_h07_valid_payloads(def_name: str, payload: dict[str, Any]) -> None:
     errors = list(_contract_validator(def_name).iter_errors(payload))
     assert not errors, [error.message for error in errors]
@@ -194,10 +195,12 @@ def test_spec_h07_valid_payloads(def_name: str, payload: dict[str, Any]) -> None
     ],
     ids=["spec-status-wip", "task-atr-doc-id"],
 )
+# SPEC-H07:AC-3 SPEC-H07:AC-9
 def test_spec_h07_invalid_payloads(def_name: str, payload: dict[str, Any]) -> None:
     assert list(_contract_validator(def_name).iter_errors(payload)), "invalid payload accepted"
 
 
+# SPEC-H07:AC-4 SPEC-H07:AC-5
 def test_harness_config_accepts_vision_and_scan_roots() -> None:
     # contract.vision names the horizon file.
     # slop_budget.scan_roots replaces the built-in slop roots.
@@ -210,3 +213,15 @@ def test_harness_config_accepts_vision_and_scan_roots() -> None:
     validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
     errors = list(validator.iter_errors(payload))
     assert not errors, [error.message for error in errors]
+
+
+# SPEC-H07:AC-6
+def test_typescript_red_markers_match_vitest_output() -> None:
+    # Lines captured from a real vitest run in the alti dogfood worktree (failed expect, todo stub).
+    markers = json.loads((REPO_ROOT / "packs" / "typescript.json").read_text())[
+        "red_assertion_markers"
+    ]
+    assertion = "AssertionError: expected 1 to be 2 // Object.is equality"
+    todo_stub = "Error: todo"
+    assert any(marker in assertion for marker in markers)
+    assert any(marker in todo_stub for marker in markers)
