@@ -93,6 +93,7 @@ class BronzeConfig:
     output_dir: Path = DEFAULT_OUTPUT_DIR
     schemas_dir: Path = DEFAULT_SCHEMAS_DIR
     project_name: str | None = None
+    bronze_jail: str = "none"
 
 
 def _project_output_dir(base: Path, project_name: str | None) -> Path:
@@ -592,6 +593,7 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     gold_n, gold_hash = compute_table_checksum(gold_path)
     manifest = {
         "project_name": cfg.project_name,
+        "bronze_jail": cfg.bronze_jail,
         "output_dir": str(out_dir),
         "bronze_ingested": ingested,
         "silver_rows": len(silver),

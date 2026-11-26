@@ -10,9 +10,11 @@ multi-line literals so identifiers are never split mid-word.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import itertools
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -621,6 +623,7 @@ def run_cli(argv: list[str] | None = None) -> int:
     """Parse ``argv`` and dispatch a reporting/ETL subcommand; return exit code."""
     args = _build_parser().parse_args(argv)
     if args.cmd == "run":
+        from hkit_data.bronze_jail import enter_jail
         from hkit_data.medallion import BronzeConfig
 
         overrides: dict[str, Any] = {}
@@ -639,7 +642,8 @@ def run_cli(argv: list[str] | None = None) -> int:
             hkit_storage_dir=Path(args.hkit_storage) if args.hkit_storage else None,
             **overrides,
         )
-        out = run_medallion(cfg)
+        state = enter_jail(cfg, argv if argv is not None else sys.argv[1:])
+        out = run_medallion(dataclasses.replace(cfg, bronze_jail=state))
         print(json.dumps(out, indent=2))
         return 0
     if args.cmd == "laya-calibrate":
