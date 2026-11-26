@@ -86,7 +86,8 @@ pub(crate) fn check_layers(repo: &Path, layer: LayerArg, opts: &LayerInputs) -> 
     let mut ok = true;
     let mut logs = String::new();
     let cwd = std::env::current_dir().unwrap_or_else(|_| repo.to_path_buf());
-    if layer == LayerArg::Contract {
+    // A repo adopts the contract layer into `all` by carrying task briefs.
+    if layer == LayerArg::Contract || (layer == LayerArg::All && repo.join("docs/tasks").is_dir()) {
         let (contract_ok, contract_log) = crate::contract::check_contract(repo, opts);
         ok &= contract_ok;
         logs.push_str(&contract_log);

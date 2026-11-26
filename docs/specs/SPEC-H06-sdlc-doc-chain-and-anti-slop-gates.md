@@ -143,6 +143,7 @@ Probes are one fenced block per Design section, info string `yaml probes`. Each 
 ### 3.3 Contract Gates (`hkit verify --layer contract`, included in `all` from T12)
 
 The contract layer joins `--layer all` only in T12. Joining earlier would fail every `hkit verify --layer all`, because SPEC-H06 itself only passes once T12 writes its task briefs.
+A repo adopts the layer into `all` by having a `docs/tasks/` directory; without briefs AC coverage can never pass, so `all` skips it there while `--layer contract` always runs it fail-closed.
 
 | Rule | Fails when |
 |---|---|
