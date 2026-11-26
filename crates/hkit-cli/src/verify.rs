@@ -261,6 +261,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         max_nesting_depth,
         duplicate_blocks,
         metrics_version: SLOP_METRICS_VERSION,
+        comment_slop: 0,
         tree_hash,
     }
 }

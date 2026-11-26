@@ -115,7 +115,7 @@ pub struct EvidenceReceipt {
 
 /// Current metrics schema version. Baselines below this version are legacy and
 /// are not held to the newer structural complexity metrics.
-pub const SLOP_METRICS_VERSION: u32 = 2;
+pub const SLOP_METRICS_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlopMetrics {
@@ -129,6 +129,8 @@ pub struct SlopMetrics {
     pub max_nesting_depth: u32,
     #[serde(default)]
     pub duplicate_blocks: u32,
+    #[serde(default)]
+    pub comment_slop: u32,
     #[serde(default)]
     pub metrics_version: u32,
     #[serde(default)]
