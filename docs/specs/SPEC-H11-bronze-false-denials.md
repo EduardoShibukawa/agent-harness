@@ -14,14 +14,14 @@ horizon: V1
 adrs: [ADR-H04]
 status: draft
 acs:
-  AC-1: "PreToolUse segments a shell command after removing inert heredoc bodies (section 3.1): the body and closing line of a heredoc with a quoted delimiter, on an operator line with no unquoted `|`, `(` or backtick, whose segment head is cat, tee, `gh pr`, `gh issue` or `git commit`, are not segments; every other heredoc body stays segmented as today, and lines inside any heredoc body are never scanned for operators."
-  AC-2: "For a plain segment (SPEC-H10 3.2 step 1) whose program (section 3.2) is pytest, vitest, cargo or gh, the values of that program's text flags are removed before the SPEC-H10 mention check; when the reduced segment names no protected path, the Bronze check returns None; values after `--` and every other program keep today's behavior."
+  AC-1: "PreToolUse segments only the first line of a single inert heredoc command (section 3.1: one heredoc, its operator and quoted delimiter ending line 1, its exact closing line last, a clean operator line, and a last segment headed by cat, tee, `gh pr`, `gh issue` or `git commit`); every other command, including each section 2 and section 3.1 bypass case, is segmented unchanged as today."
+  AC-2: "For a segment that passes SPEC-H10 3.2 steps 1-4 and whose program (section 3.2) is pytest, vitest, cargo or gh, the values of that program's text flags (never a redirect token, never after `--`) are removed and the mention check is recomputed; when the reduced segment names no protected path, the Bronze check returns None; every other segment keeps today's behavior."
   AC-3: "`uv run ruff format --check .` exits 0 at the repo root, with a diff that only reformats (no hand edits), and `uv run ruff check .` plus the root pytest run keep their pre-change outcome."
 ---
 
 # SPEC-H11 — Fewer Bronze False Denials and Root Format Drift
 
-> **Baseline:** `main` @ `d70dc30` (SPEC-H10 merged). **Horizon:** V1. **Source:** SPEC-H10 section 3.1 "Known false denials" and the SPEC-H10 handoff open items.
+> **Baseline:** `main` @ `d70dc30` (SPEC-H10 merged). **Horizon:** V1. **Source:** SPEC-H10 section 3.1 "Known false denials" and the SPEC-H10 handoff open items. **Reviews (Gemini):** r1 `ctx_f8ddfb808703` FAIL 6 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h11-review-r1.md`: five heredoc bypasses through line continuation, an open quote, multi-line wrappers, comments and delimiter trimming; text-flag reduction eating a redirect), applied in r2 by narrowing 3.1 to a single heredoc command and moving 3.2 after the redirect steps.
 
 ## 1. Principle
 
@@ -33,25 +33,33 @@ Probed with the installed `hkit hook pre` on a scratch repo with alti's `harness
 - heredoc bodies: `git commit -F - <<'EOF'` + `fix the data loader` + `EOF`; `cat > /tmp/msg <<'EOF'` + `mentions B here` + `EOF`. `split_shell_segments` splits on every newline, so each body line is its own segment with its own head (`fix`, `mentions`).
 - text flags: `pytest -k data`, `uv run pytest -q tests/test_x.py -k data`, `gh pr create --title x --body 'fix data loader'`, `cargo test --features=data`.
 
-These must stay denied: `rm -rf data`, `bash <<'EOF'` + `rm -rf data` + `EOF`, `cat <<EOF` + `$(rm -rf data)` + `EOF`, `xargs rm <<'EOF'` + `data` + `EOF`, `cat > data/x <<'EOF'` + `hi` + `EOF`.
+These must stay denied: `rm -rf data`, `bash <<'EOF'` + `rm -rf data` + `EOF`, `cat <<EOF` + `$(rm -rf data)` + `EOF`, `xargs rm <<'EOF'` + `data` + `EOF`, `cat > data/x <<'EOF'` + `hi` + `EOF`, and the r1 bypasses of the first draft (`B` written out; each runs the body or writes Bronze in bash):
+- `cat <<'EOF' \` + `> B/x` + `hi` + `EOF` and `cat <<'EOF' \` + `| bash` + `rm -rf B` + `EOF` (line continuation);
+- `cat <<'EOF'; eval "` + `rm -rf B` + `EOF` + `"` (a quote left open on the operator line);
+- `{` + `cat <<'EOF'` + `rm -rf B` + `EOF` + `} | bash`, and `$(` + `cat <<'EOF'` + `rm -rf B` + `EOF` + `)` (multi-line wrappers);
+- `cat # <<'EOF'` + `rm -rf B` + `EOF` (the operator is a comment);
+- `cat <<EOF` + `EOF ` (trailing space) + `cat <<'X'` + `EOF` + `rm -rf B` + `X` (bash does not trim a closing line);
+- `cat '<<' ; bash <<'EOF'` + `rm -rf B` + `EOF` (a quoted `<<` in another segment);
+- `pytest -k >B/x foo` and `cargo test -F 2>data/x` (a redirect right after a text flag).
 
 Separately, `uv run ruff format --check .` at the root reports 22 files (17 `.py`, 5 `specs/*.md`) as unformatted.
 
 ## 3. Target Behavior
 
 ### 3.1 Inert heredocs (`shell_policy.rs`, `hooks.rs`)
-A new `pub fn strip_inert_heredocs(cmd: &str) -> String` in `shell_policy.rs` returns `cmd` with the body lines and the closing line of every **inert** heredoc removed; all other lines are kept unchanged and in order. `evaluate_pre_tool_use` in `hooks.rs` segments `strip_inert_heredocs(cmd)` instead of `cmd`; `detect_cli_secret_exposure` still gets the full `cmd`. `split_shell_with`, `tokenize_shell`, `find_command_head` and the loop guard's `strip_heredoc_bodies` (hkit-cli, different purpose) are not changed.
+A new `pub fn strip_inert_heredoc(cmd: &str) -> &str` in `shell_policy.rs` returns only the first line of `cmd` when `cmd` is a **single inert heredoc command**, and `cmd` unchanged otherwise. `evaluate_pre_tool_use` in `hooks.rs` segments `strip_inert_heredoc(cmd)` instead of `cmd`; `detect_cli_secret_exposure` still gets the full `cmd`. `split_shell_with`, `tokenize_shell`, `find_command_head` and the loop guard's `strip_heredoc_bodies` (hkit-cli, different purpose) are not changed.
 
-Scan the lines of `cmd` in order, tracking single quotes, double quotes and backslash escapes across lines (as `split_shell_with` does) everywhere except inside a heredoc body, which is raw text:
-- An **operator** is an unquoted, unescaped `<<` that is not part of `<<<`. A line outside a body with no operator is kept.
-- A line that starts inside an open quote and has an operator, a line with two or more operators, or whose delimiter is not a **word** (after `<<` or `<<-` and optional spaces: `'W'`, `"W"`, `\W` or a bare `W`, with `W` matching `[A-Za-z0-9_.-]+`), ends the scan: it and every later line are kept unchanged.
-- Otherwise the operator opens a body that ends at the first later line equal to `W` after trimming trailing whitespace (and leading tabs for `<<-`). With no such line, the scan ends and every later line is kept unchanged. The body lines are never scanned for operators or quotes.
-- The heredoc is **inert** when all hold: the delimiter is quoted (`'W'`, `"W"` or `\W`, so the body is not expanded); the operator line has no unquoted `|` (a pipe could feed the body to an interpreter), `(` or backtick; and the head (`tokenize_shell` + `find_command_head`) of the `split_shell_segments` segment of the operator line that contains the operator is `cat` or `tee`, is `gh` with `pr` or `issue` as the very next token, or is `git` with `commit` as the very next token. An inert heredoc's body lines and closing line are removed; a non-inert one's are kept, so each still becomes a segment as today.
+Split `cmd` on `\n` into lines, removing at most one trailing `\r` from each, and drop trailing empty lines. `cmd` is a single inert heredoc command when all of these hold; any doubt means "not inert", which keeps today's behavior:
+1. **Shape.** There are at least two lines. Line 1 is the **operator line**; the last line is the **closing line**; the lines between are the body. Nothing comes before the operator line or after the closing line, so no wrapper (`{`, `(`, `$(`, `if`, `while`, `} | bash`, `)`) can enclose the heredoc.
+2. **Clean operator line.** Scan line 1 left to right with single quotes, double quotes and backslash escapes (a backslash outside single quotes escapes the next character). It must end outside any quote and not with an escaping backslash (no open quote, no line continuation). Outside quotes and escapes it must contain exactly one `<<`, no `<<<`, and none of `|`, `(`, `)`, `{`, `}`, backtick, and no `#` at the start of the line or right after whitespace, `;` or `&` (a comment).
+3. **Quoted delimiter ending the line.** Right after that `<<` comes an optional `-`, optional spaces or tabs, then the delimiter: `'W'`, `"W"` or `\W` with `W` matching `[A-Za-z0-9_.-]+` (quoted, so bash does not expand the body), then only optional spaces or tabs up to the end of the line. A bare `W` is not inert.
+4. **Exact closing line.** The closing line equals `W` exactly (for `<<-`, after removing leading tabs; never trimming spaces or trailing whitespace), and no body line equals `W` under the same comparison.
+5. **Text sink.** Split line 1 with `split_shell_segments` and take the **last** segment (the heredoc's, since the delimiter ends the line and there is no pipe). Its head (`tokenize_shell` + `find_command_head`) is `cat` or `tee`, or is `gh` with `pr` or `issue` as the next token, or is `git` with `commit` as the next token.
 
-The operator line itself always stays and is checked as before, so `cat > data/x <<'EOF'` is still denied by its redirect, and `tee data/x <<'EOF'` by the read list.
+Line 1 is still segmented and checked as before, so `cat > data/x <<'EOF'` stays denied by its redirect, `tee data/x <<'EOF'` by the read list, and `rm -rf data && cat <<'EOF'` by its first segment.
 
 ### 3.2 Text flags (`bronze.rs`)
-In `check_protected_shell_mutation`, when `names_protected` is true and `lex_segment(raw_segment).plain` is true, find the **program** among the lexer token texts: start at the head index from `find_command_head`; if the head is `uv` or `poetry` and the next token is `run`, move two tokens on; if the head is `python` or `python3` and the next token is `-m`, move two on; if the head is `npx`, `bunx` or `uvx`, move one on. The program name is the final `/` component of that token. Its **text flags**:
+In `check_protected_shell_mutation`, right after SPEC-H10 3.2 step 4 (Bronze executable) and before step 5 (git), so the segment is already plain, has no redirect in its head, no output redirect to a protected path and no Bronze executable, find the **program** among the lexer token texts: start at the head index `cmd_idx`; if the head is `uv` or `poetry` and the next token is `run`, move two tokens on; if the head is `python` or `python3` and the next token is `-m`, move two on; if the head is `npx`, `bunx` or `uvx`, move one on. When that index is past the last token, there is no program and no reduction (use `.get`, never index). The program name is the final `/` component of that token. Its **text flags**:
 
 | Program | Text flags |
 |---|---|
@@ -60,7 +68,7 @@ In `check_protected_shell_mutation`, when `names_protected` is true and `lex_seg
 | `cargo` | `-F`, `--features` |
 | `gh` | `-t`, `--title`, `-b`, `--body` |
 
-Among the tokens after the program and before the first `--` token, a **text value** is: the token after a token equal to a text flag; a token that starts with a short text flag and is longer (`-kdata`); or a token that starts with a long text flag followed by `=` (`--body=...`). Remove every text value, and recompute `names_protected` on the remaining lexer token texts, using those texts joined by single spaces as the raw segment. When that is false, return `None`. In every other case the check goes on exactly as in SPEC-H10. A non-plain segment never gets this reduction, so `gh pr create --body "$(rm -rf data)"` stays denied.
+The scan window is the lexer tokens after the program up to, not including, the first token equal to `--` (or the end). Inside it, a **text value** is: the token right after a token equal to a text flag, when that next token is inside the window; a token that starts with a short text flag and is longer (`-kdata`); or a token that starts with a long text flag followed by `=` (`--body=...`). A lexer token with `unquoted_redirect(token).is_some()` is never a text value. Remove every text value, and recompute `names_protected` on the remaining lexer token texts, using those texts joined by single spaces as the raw segment. When that is false, return `None`. In every other case the check goes on exactly as in SPEC-H10. A non-plain segment is denied at step 1 before this point, so `gh pr create --body "$(rm -rf data)"` stays denied.
 
 ### 3.3 Root format drift
 Run `uv run ruff format .` at the repo root (ruff `>=0.17.6`, the root `pyproject.toml` pin) and commit the result as is. No hand edits; `data-ml/` is already clean and out of scope.
@@ -79,7 +87,7 @@ T01, T02 and T03 touch disjoint files and run in parallel.
 ## 5. Non-Goals
 
 - No change to the SPEC-H10 threat model, read list, read-only git, or the lexer.
-- No general text-flag knowledge: only the four programs in 3.2. `pytest data` (positional), `git -C r commit -F - <<'EOF'` (the `git commit` sink needs `commit` right after `git`) and unquoted-delimiter heredocs stay denied when they name a protected path; the hint still applies (write the text to a file, use `--body-file`).
+- No general text-flag knowledge: only the four programs in 3.2. These stay denied when they name a protected path, and the hint still applies (write the text to a file, use `--body-file` or `git commit -F <file>`): `pytest data` (positional), `git -C r commit -F - <<'EOF'` (`commit` must follow `git`), unquoted-delimiter heredocs, two heredocs in one command, a heredoc followed by more commands, and `git commit -m "$(cat <<'EOF' ... EOF)"` (the `$(` makes the segment non-plain).
 - No change to the loop guard's heredoc handling.
 - OS-level read-only Bronze is a separate spec (SPEC-H12).
 
