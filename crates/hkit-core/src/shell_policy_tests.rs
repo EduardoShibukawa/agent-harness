@@ -110,6 +110,15 @@ fn recovery_allowed_cargo_allowlist() {
         "cargo clippy --allow-dirty",
         "cargo run -p hkit-cli",
         "cargo clean",
+        "cargo build --config build.rustc-wrapper=/tmp/evil",
+        "cargo build --config=build.rustc-wrapper=/tmp/evil",
+        "cargo --config build.rustc-wrapper=/tmp/evil build",
+        "cargo check -Z unstable-options",
+        "cargo check -Zunstable-options",
+        "cargo test -Zhelp",
+        "cargo build --manifest-path /tmp/evil/Cargo.toml",
+        "cargo test --manifest-path=/tmp/evil/Cargo.toml",
+        "cargo --manifest-path /tmp/evil/Cargo.toml test",
     ] {
         assert!(!recovery_allowed("Bash", Some(cmd)), "expected deny: {cmd}");
     }
@@ -118,13 +127,22 @@ fn recovery_allowed_cargo_allowlist() {
 #[test]
 fn recovery_allowed_hkit_allowlist_and_bare_head() {
     // SPEC-H08:AC-1
-    assert!(recovery_allowed("Bash", Some("hkit doctor")));
+    for cmd in [
+        "hkit doctor",
+        "hkit doctor --repo .",
+        "hkit doctor --repo /tmp/x",
+    ] {
+        assert!(recovery_allowed("Bash", Some(cmd)), "expected allow: {cmd}");
+    }
     for cmd in [
         "/tmp/fake/hkit doctor",
         "./hkit doctor",
         "hkit",
         "hkit verify",
-        "hkit doctor --repo .",
+        "hkit doctor --repo",
+        "hkit doctor --repo=.",
+        "hkit doctor --repos .",
+        "hkit doctor --repo . --verbose",
         "hkit doctor && git status",
     ] {
         assert!(!recovery_allowed("Bash", Some(cmd)), "expected deny: {cmd}");

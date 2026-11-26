@@ -545,7 +545,11 @@ pub fn recovery_allowed(tool_name: &str, command: Option<&str>) -> bool {
     match head.as_str() {
         "git" => recovery_git_allowed(&tokens[1..]),
         "cargo" => recovery_cargo_allowed(&tokens[1..]),
-        "hkit" => tokens.len() == 2 && tokens[1] == "doctor",
+        "hkit" => match &tokens[1..] {
+            [sub] => sub == "doctor",
+            [sub, flag, path] => sub == "doctor" && flag == "--repo" && !path.is_empty(),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -581,6 +585,15 @@ fn recovery_git_allowed(rest: &[String]) -> bool {
 }
 
 fn recovery_cargo_allowed(rest: &[String]) -> bool {
+    if rest.iter().any(|arg| {
+        arg == "--config"
+            || arg.starts_with("--config=")
+            || arg.starts_with("-Z")
+            || arg == "--manifest-path"
+            || arg.starts_with("--manifest-path=")
+    }) {
+        return false;
+    }
     let Some(sub) = rest.first() else {
         return false;
     };
