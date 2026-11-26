@@ -123,3 +123,10 @@ Issues found during execution:
 - With configured `scan_roots`, `*.test.ts` / `*.spec.ts` files inside a root are not excluded (open).
 - AC-8 (alti dogfood) was moved out of `acs`: it is an evaluation outcome, not an in-repo test; its result is recorded below.
 - The agent-harness repo carries tests copied from alti that cite `ATR-T01`.. with no `docs/atrs/`: 11 HG-AC-ORPHAN -> gate tokens count only in repos that have ATR documents (T07 core fix, AC-2 reworded).
+
+**alti dogfood result (AC-8, evaluation).** Worktree `/Users/shibuka/orca/workspaces/alti/dogfood-h06-audit`, branch `EduardoShibukawa/dogfood-h06-audit`, on top of alti `420b2d4`:
+
+- `be6b811` adopts the contract: `contract.vision` = `harness/governance/GOV-002-implementation-roadmap.md` (its stage table gives horizons `1`..`5`), SPEC-003 gets `horizon: "2"`, `atrs: [ATR-002]`, `status: draft`, and the other six specs go to `contract.legacy`. Baseline `hkit verify --diff --layer contract`: exit 1 with exactly 5 HG-AC-UNCOVERED (ATR-A02..A06) and nothing else.
+- `3beac24` (free-model worker, `opencode/hy4-flash-free`): adds one `# ATR-A0N` comment above each existing proving test in `tests/integration/test_altpay_rules.py`, adds no new tests, and flips SPEC-003 to `active`. Result: `hkit verify --diff --layer contract` exit 0, `uv run pytest -q tests/integration/test_altpay_rules.py` 17 passed. A negative control (removing the ATR-A02 citation) returned HG-AC-UNCOVERED.
+- Slop ratchet with `scan_roots: [altpay, common, etl, src, scripts, web/src]`: `comment_slop` 119 (64 with the built-in roots), `duplicate_blocks` 44 (4), `suppression_count` 38 (31). The baseline had to be moved aside by hand because a scope change reads as a regression (SPEC-H08).
+- Gaps reported by the worker: ATR-A04 (mixed-currency rejection) and ATR-A05 (more than 6 instalments, sum mismatch, past due dates) are cited but not fully asserted by the existing tests.
