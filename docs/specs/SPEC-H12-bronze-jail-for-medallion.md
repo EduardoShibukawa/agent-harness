@@ -12,7 +12,7 @@ related:
 updated: 2026-11-26T20:00:00Z
 horizon: V1
 adrs: [ADR-H05]
-status: draft
+status: active
 acs:
   AC-1: "The profile built by `jail_profile` (section 3.2), applied with `/usr/bin/sandbox-exec -p`, makes a write to any jail root fail with PermissionError, while reads of files under the roots, a `mode=ro` SQLite read of a WAL database inside a root (with and without existing `-shm`/`-wal`), `git log` in a root, and writes under the output directory all succeed."
   AC-2: "On macOS, `hkit-medallion run` re-executes itself under sandbox-exec (section 3.3) and its `manifest.json` records `bronze_jail: sandbox-exec`; it exits 2 with an `HG-BRONZE-JAIL` message before ingesting anything when sandbox-exec is missing, the profile cannot be built (unquotable path, no roots, an output directory that equals, contains or lies inside a root, a relative protected entry escaping the repo), the parent is already sandboxed, the re-exec fails, or the child's marker is not the profile digest or the child is not sandboxed."
@@ -91,3 +91,12 @@ On this machine: `uv run --project data-ml hkit-medallion run --project-name h12
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
+| 1 | T01 (+ one review fix: AC citations) | `opencode/hy4-flash-free` |
+| 2 | T02 (coordinator) | — |
+
+Spec reviews before execution: two Gemini `gemini-4-hydrogen` rounds. r1 found structural profile and marker holes, so 3.1-3.3 were rewritten; r2 judged 3.1-3.3 sound and found narrow test-scope issues, applied in r3, which went to execution without another round.
+
+Issues found during execution:
+
+- T01 review: the coordinator read `bronze_jail.py` against 3.1-3.3 (no deviation) and found the new tests carried no `SPEC-H12:AC-n` citations, which the contract layer reads; fixed in a second worker commit. On macOS the jail tests run (none skipped): `test_bronze_jail.py` + `test_wave7.py` 13 passed; data-ml 338 passed (was 331).
+- Section 6 on this machine, against the real Bronze (reads only): the jailed `hkit-medallion run --project-name h12check` exited 0 with `bronze_jail: sandbox-exec`, `bronze_ingested` 2250, 2249 silver + 1 quarantine, `conservation_ok: true`; an in-process `run_medallion` with the same config gave the same counts with `bronze_jail: none`; `--out-dir ~/.claude/projects/<x>` exited 2 with `HG-BRONZE-JAIL: output directory overlaps jail root` and created nothing; `hkit curate --digest` reported `medallion: refreshed` and its manifest records `bronze_jail: sandbox-exec`.

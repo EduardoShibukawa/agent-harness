@@ -144,7 +144,7 @@ flowchart TD
 ```
 
 ## 4. Boundary Rules
-- **External Bronze Immutability:** `data-ml/` opens SQLite with `?mode=ro` and reads `~/.claude`, `~/.gemini`, `~/.pi`, and `.storage` strictly read-only; `hkit-core` denies mutating Bronze paths and inline-interpreter commands (`exit 2` standard / exit `0` JSON `deny` for AGY); smoke tests run only on disposable detached worktrees outside `alti/grouper`.
+- **External Bronze Immutability:** on macOS `hkit-medallion run` re-executes itself under `sandbox-exec` with a write-deny profile over every Bronze root (`data-ml/src/hkit_data/bronze_jail.py`, ADR-H05); `data-ml/` opens SQLite with `?mode=ro` and reads `~/.claude`, `~/.gemini`, `~/.pi`, and `.storage` strictly read-only; `hkit-core` denies mutating Bronze paths and inline-interpreter commands (`exit 2` standard / exit `0` JSON `deny` for AGY); smoke tests run only on disposable detached worktrees outside `alti/grouper`.
 - **Sans-IO Purity:** `crates/hkit-core` forbids `unsafe`, `.unwrap()`, `.expect()`, `panic!`, and performs zero filesystem, network, or subprocess I/O.
 - **Zero Crate Bloat & Mandatory Formatting:** Strictly 2 Rust crates (`hkit-core`, `hkit-cli`, each `.rs <= 750L` formatted under `cargo fmt`) and cohesive Python modules (`150..=750L` formatted under `ruff format`).
 - **Bot Governance:** `hkit` never writes `~/.orca/bots/*`; drift is detected against `.storage/bots_baseline.json`, which only the owner refreshes with `hkit curate --approve-bots`.
