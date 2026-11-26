@@ -523,6 +523,201 @@ pub(crate) fn check_protected_shell_mutation(
     }
 }
 
+/// Closed allowlist used on a config error: allow recovery reads/builds only.
+pub fn recovery_allowed(tool_name: &str, command: Option<&str>) -> bool {
+    let Some(cmd) = command else {
+        return crate::loop_guard::is_read_only_tool(tool_name);
+    };
+    if recovery_has_unsafe_operator(cmd) {
+        return false;
+    }
+    let segments = split_shell_segments(cmd);
+    if segments.len() != 1 {
+        return false;
+    }
+    let tokens = tokenize_shell(&segments[0]);
+    let Some(head) = tokens.first() else {
+        return false;
+    };
+    if head.contains('/') {
+        return false;
+    }
+    match head.as_str() {
+        "git" => recovery_git_allowed(&tokens[1..]),
+        "cargo" => recovery_cargo_allowed(&tokens[1..]),
+        "hkit" => match &tokens[1..] {
+            [sub] => sub == "doctor",
+            [sub, flag, path] => sub == "doctor" && flag == "--repo" && !path.is_empty(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn recovery_has_unsafe_operator(cmd: &str) -> bool {
+    cmd.contains(|c: char| {
+        matches!(
+            c,
+            '|' | ';' | '&' | '>' | '<' | '`' | '\n' | '\r' | '(' | ')' | '{' | '}'
+        )
+    }) || cmd.contains("$(")
+}
+
+fn recovery_git_allowed(rest: &[String]) -> bool {
+    let Some(sub) = rest.first() else {
+        return false;
+    };
+    let args = &rest[1..];
+    match sub.as_str() {
+        "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" => !args.iter().any(|arg| {
+            arg.starts_with("-c")
+                || arg == "-C"
+                || arg.starts_with("--config-env")
+                || arg.starts_with("--output")
+                || arg.starts_with("--ext-diff")
+                || arg.starts_with("--exec-path")
+                || arg.starts_with("--git-dir")
+                || arg.starts_with("--work-tree")
+        }),
+        "branch" => args.len() == 1 && args[0] == "--show-current",
+        _ => false,
+    }
+}
+
+fn recovery_cargo_allowed(rest: &[String]) -> bool {
+    if rest.iter().any(|arg| {
+        arg == "--config"
+            || arg.starts_with("--config=")
+            || arg.starts_with("-Z")
+            || arg == "--manifest-path"
+            || arg.starts_with("--manifest-path=")
+    }) {
+        return false;
+    }
+    let Some(sub) = rest.first() else {
+        return false;
+    };
+    let args = &rest[1..];
+    match sub.as_str() {
+        "check" | "build" | "test" => true,
+        "fmt" => args.iter().any(|arg| arg == "--check"),
+        "clippy" => !args
+            .iter()
+            .any(|arg| arg.starts_with("--fix") || arg.starts_with("--allow-dirty")),
+        _ => false,
+    }
+}
+
+/// True only for `<anything>/.claude/projects/<project>/memory` and below.
+pub fn is_agent_memory_path(path: &str) -> bool {
+    if path.ends_with(".jsonl") {
+        return false;
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.contains(&"..") {
+        return false;
+    }
+    let pair = parts.iter().enumerate().find_map(|(i, part)| {
+        (*part == ".claude" && parts.get(i + 1) == Some(&"projects")).then_some(i)
+    });
+    let Some(i) = pair else {
+        return false;
+    };
+    let project = parts.get(i + 2).copied().unwrap_or("");
+    if project.is_empty() || matches!(project, "." | ".." | "memory" | "subagents") {
+        return false;
+    }
+    parts.get(i + 3) == Some(&"memory")
+}
+
+/// True only for `hkit verify ... && git commit ...` with no other operator.
+pub fn is_verify_then_commit(cmd: &str) -> bool {
+    if cmd.contains(|c: char| {
+        matches!(
+            c,
+            '|' | ';' | '>' | '<' | '`' | '\n' | '\r' | '(' | ')' | '{' | '}'
+        )
+    }) || cmd.contains("$(")
+    {
+        return false;
+    }
+    let mut operators = 0;
+    let mut chars = cmd.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '&' {
+            continue;
+        }
+        if chars.peek() == Some(&'&') {
+            chars.next();
+            operators += 1;
+        } else {
+            return false;
+        }
+    }
+    if operators != 1 {
+        return false;
+    }
+    let segments = split_shell_lists(cmd);
+    if segments.len() != 2 {
+        return false;
+    }
+    verify_segment_allowed(&tokenize_shell(&segments[0]))
+        && commit_segment_allowed(&tokenize_shell(&segments[1]))
+}
+
+fn verify_segment_allowed(tokens: &[String]) -> bool {
+    if tokens.len() < 2 || tokens[0] != "hkit" || tokens[1] != "verify" {
+        return false;
+    }
+    let flags = &tokens[2..];
+    let (mut i, mut seen) = (0, [false; 3]);
+    while i < flags.len() {
+        match flags[i].as_str() {
+            "--diff" if !seen[0] => {
+                seen[0] = true;
+                i += 1;
+            }
+            "--ratchet" if !seen[1] => {
+                seen[1] = true;
+                i += 1;
+            }
+            "--layer" if !seen[2] && flags.get(i + 1).is_some_and(|v| v.as_str() == "all") => {
+                seen[2] = true;
+                i += 2;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn commit_segment_allowed(tokens: &[String]) -> bool {
+    if tokens.len() < 2 || tokens[0] != "git" || tokens[1] != "commit" {
+        return false;
+    }
+    let args = &tokens[2..];
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-q" | "--quiet" => i += 1,
+            "-m" | "--message" | "-F" | "--file" => {
+                if args.get(i + 1).is_none_or(String::is_empty) {
+                    return false;
+                }
+                i += 2;
+            }
+            arg if arg.starts_with("--message=") && arg.len() > "--message=".len() => i += 1,
+            arg if arg.starts_with("--file=") && arg.len() > "--file=".len() => i += 1,
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+#[path = "shell_policy_tests.rs"]
+mod policy_tests;
+
 #[cfg(test)]
 mod shell_policy_tests {
     use super::*;

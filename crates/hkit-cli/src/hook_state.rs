@@ -289,10 +289,98 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
     format!("blake3:{}", hasher.finalize().to_hex())
 }
 
+/// Dirty paths when every one is an allowlisted documentation file.
+/// A clean tree or any other path takes the full receipt path instead.
+fn docs_only_dirty(repo: &Path) -> Option<Vec<String>> {
+    let (ok, status) = run_cmd_in(
+        repo,
+        "git",
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    if !ok {
+        return None;
+    }
+    let mut paths = Vec::new();
+    for line in status.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let target = &line[3..];
+        let pieces: Vec<&str> = target
+            .split_once(" -> ")
+            .map_or_else(|| vec![target], |(old, new)| vec![old, new]);
+        for path in pieces {
+            let allowlisted = matches!(
+                path,
+                "README.md"
+                    | "ARCHITECTURE.md"
+                    | "CONVENTIONS.md"
+                    | "VISION_AND_MVP.md"
+                    | "CLAUDE.md"
+            ) || ((path.starts_with("docs/") || path.starts_with("templates/"))
+                && path.ends_with(".md"));
+            if !allowlisted {
+                return None;
+            }
+            paths.push(path.to_string());
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+/// Gate a docs-only dirty tree on config, CLAUDE.md budget and (when adopted)
+/// the in-process contract, without requiring a code receipt.
+fn docs_only_stop_decision(repo: &Path, dirty: &[String]) -> HookDecision {
+    let budget = match crate::config::load_harness_config(repo) {
+        Ok(Some(cfg)) => cfg.slop_budget.claude_md_max_lines,
+        Ok(None) => hkit_core::config::SlopBudget::default().claude_md_max_lines,
+        Err(err) => {
+            return HookDecision::deny(
+                "HG-STOP-DOCS-CONFIG",
+                format!("docs-only dirty tree but harness.yaml is invalid: {err}"),
+                "Fix harness.yaml before stopping on a docs-only tree.",
+            )
+        }
+    };
+    if dirty.iter().any(|p| p == "CLAUDE.md") {
+        let text = fs::read_to_string(repo.join("CLAUDE.md")).ok();
+        let count = text.as_deref().map(|t| t.lines().count());
+        if count.is_none_or(|n| n > budget as usize) {
+            return HookDecision::deny(
+                "HG-STOP-DOCS-CLAUDE-MD",
+                format!("CLAUDE.md line count {count:?} exceeds budget {budget}"),
+                "Trim CLAUDE.md to the configured line budget.",
+            );
+        }
+    }
+    if repo.join("docs/tasks").exists() {
+        let (ok, log) =
+            crate::contract::check_contract(repo, &crate::layers::LayerInputs::default());
+        if !ok {
+            let first = log
+                .lines()
+                .find(|line| !line.contains("HG-DOC-SKIPPED"))
+                .unwrap_or("contract check failed");
+            return HookDecision::deny(
+                "HG-STOP-DOCS-CONTRACT",
+                format!("docs-only dirty tree failed the contract: {first}"),
+                "Fix the contract finding before stopping on a docs-only tree.",
+            );
+        }
+    }
+    HookDecision::allow(
+        "HG-STOP-DOCS-ONLY",
+        "docs-only dirty tree; no code receipt required",
+    )
+}
+
 /// Stop hook: verify receipt integrity before delegating to the stop gate.
 pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
     use hkit_core::{compute_canonical_receipt_hash, evaluate_stop_gate, EvidenceReceipt};
     state_store::gc(repo, state_store::DEFAULT_MAX_AGE_SECS);
+    if let Some(dirty) = docs_only_dirty(repo) {
+        return docs_only_stop_decision(repo, &dirty);
+    }
     let tampered = |reason: String| {
         HookDecision::deny(
             "HG-STOP-TAMPERED-RECEIPT",
@@ -536,7 +624,10 @@ pub(crate) fn pre_receipt_gate(repo: &Path, cmd: &str) -> Option<HookDecision> {
     } else {
         None
     }?;
-    if prefix == "HG-COMMIT" && crate::contract::red_commit_gate(repo, cmd) {
+    if prefix == "HG-COMMIT"
+        && (crate::contract::red_commit_gate(repo, cmd)
+            || hkit_core::shell_policy::is_verify_then_commit(cmd))
+    {
         return None;
     }
     let target = if let Some(d) = (prefix == "HG-COMMIT")

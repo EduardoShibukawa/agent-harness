@@ -1,5 +1,5 @@
 use super::*;
-use hkit_core::{normalize_hook_payload, HookState};
+use hkit_core::{normalize_hook_payload, HookState, PreToolInput};
 
 fn temp_repo(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-hook-{tag}-{}", std::process::id()));
@@ -32,6 +32,23 @@ fn agy_payload(cwd: &Path, tool: &str, path: &str) -> Value {
 fn pre(payload: &Value, host: HookHost) -> u8 {
     let repo = Path::new(".");
     dispatch_pre((None, None, None), repo, host, true, Some(payload))
+}
+
+fn config_repo(tag: &str, config: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hkit-hook-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::write(dir.join("harness.yaml"), config);
+    dir
+}
+
+fn cli_input(tool: &str, cmd: Option<&str>, path: Option<&str>) -> PreToolInput {
+    PreToolInput {
+        tool_name: tool.to_string(),
+        command: cmd.map(str::to_string),
+        target_path: path.map(str::to_string),
+        protected_paths: Vec::new(),
+    }
 }
 
 #[test]
@@ -264,4 +281,80 @@ fn test_stop_render_honors_host_schemas() {
             .unwrap_or_default(),
         json!({})
     );
+}
+
+// SPEC-H08:AC-1 — an invalid config still runs Bronze/secret/sleep checks, then a closed recovery allowlist.
+#[test]
+fn test_config_error_recovery_allowlist() {
+    let dir = config_repo(
+        "cfg-invalid",
+        "version: 1\nproject_name: dogfood\nfuture_key: 1\n",
+    );
+    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir);
+
+    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir);
+    assert_eq!(read.rule_id, "HG-CONFIG-RECOVERY", "{}", read.reason);
+    assert_eq!(read.decision, Decision::Allow);
+    for cmd in [
+        "git status",
+        "git diff",
+        "cargo build",
+        "cargo fmt --all -- --check",
+        "hkit doctor --repo .",
+    ] {
+        let d = bash(cmd);
+        assert_eq!(d.rule_id, "HG-CONFIG-RECOVERY", "{cmd}: {}", d.reason);
+        assert_eq!(d.decision, Decision::Allow, "{cmd}");
+    }
+
+    for cmd in [
+        "git diff --output=x",
+        "cargo fmt",
+        "cargo build --config build.rustc-wrapper=/tmp/x",
+        "/tmp/fake/hkit doctor",
+        "git status && touch x",
+    ] {
+        let d = bash(cmd);
+        assert_eq!(d.rule_id, "HG-CONFIG-INVALID", "{cmd}: {}", d.reason);
+        assert_eq!(d.decision, Decision::Deny, "{cmd}");
+        assert!(
+            d.remediation.as_deref().is_some_and(|hint| {
+                hint.contains("hkit doctor --repo .")
+                    && hint.contains("cargo build --release -p hkit-cli")
+            }),
+            "{cmd}: {:?}",
+            d.remediation
+        );
+    }
+    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir);
+    assert_eq!(write.rule_id, "HG-CONFIG-INVALID", "{}", write.reason);
+
+    // Bronze deny runs before the recovery allowlist even when the config is invalid.
+    let bronze = evaluate_pre(
+        cli_input("Write", None, Some("/Users/u/.claude/projects/p/s.jsonl")),
+        &dir,
+    );
+    assert_eq!(bronze.rule_id, "HG-BRONZE-READONLY", "{}", bronze.reason);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-3 — a configured `.claude/projects` path still carves out memory notes only.
+#[test]
+fn test_configured_protected_path_memory_carveout() {
+    let dir = config_repo(
+        "cfg-memory",
+        "version: 1\nproject_name: dogfood\nprotected_paths:\n  - .claude/projects\n",
+    );
+    let memory = "/Users/u/.claude/projects/p/memory/note.md";
+    let transcript = "/Users/u/.claude/projects/p/s.jsonl";
+
+    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir);
+    assert_eq!(note.decision, Decision::Allow, "{}", note.reason);
+
+    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir);
+    assert_eq!(trans.rule_id, "HG-BRONZE-READONLY", "{}", trans.reason);
+
+    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir);
+    assert_eq!(rm.rule_id, "HG-BRONZE-READONLY", "{}", rm.reason);
+    let _ = fs::remove_dir_all(&dir);
 }

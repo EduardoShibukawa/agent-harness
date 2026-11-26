@@ -157,12 +157,7 @@ fn is_task(path: &str) -> bool {
 }
 
 fn is_test(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    path.starts_with("tests/")
-        || path.contains("/tests/")
-        || name.starts_with("test_")
-        || name.ends_with("_tests.rs")
-        || name.ends_with(".test.ts")
+    hkit_core::verify::is_test_path(path)
 }
 
 fn changed(repo: &Path, opts: &LayerInputs, findings: &mut Vec<ContractFinding>) -> Vec<String> {

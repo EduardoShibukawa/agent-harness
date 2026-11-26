@@ -593,11 +593,23 @@ fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> HookDecision {
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,
         Err(err) => {
+            // Config unreadable: only built-in protected paths are known here.
+            let guard = evaluate_pre_tool_use(&input);
+            if guard.decision == Decision::Deny {
+                return guard;
+            }
+            if hkit_core::shell_policy::recovery_allowed(&input.tool_name, input.command.as_deref())
+            {
+                return HookDecision::allow(
+                    "HG-CONFIG-RECOVERY",
+                    "harness.yaml is invalid; only recovery commands are allowed",
+                );
+            }
             return HookDecision::deny(
                 "HG-CONFIG-INVALID",
                 err,
-                "Fix invalid harness.yaml before running tools.",
-            )
+                "Run `hkit doctor --repo .`; if harness.yaml uses keys this hkit does not know, rebuild with `cargo build --release -p hkit-cli`.",
+            );
         }
     };
     if let Some(harness_cfg) = cfg {

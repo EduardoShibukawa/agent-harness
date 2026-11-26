@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod atr;
 pub mod comment;
 pub mod complexity;
 pub mod config;
@@ -118,7 +119,7 @@ pub struct EvidenceReceipt {
 
 /// Current metrics schema version. Baselines below this version are legacy and
 /// are not held to the newer structural complexity metrics.
-pub const SLOP_METRICS_VERSION: u32 = 3;
+pub const SLOP_METRICS_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlopMetrics {
@@ -138,6 +139,10 @@ pub struct SlopMetrics {
     pub metrics_version: u32,
     #[serde(default)]
     pub tree_hash: String,
+    /// blake3 of the effective slop scan roots plus pack extensions; an empty
+    /// value means a baseline captured before scope tracking existed.
+    #[serde(default)]
+    pub scope_hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

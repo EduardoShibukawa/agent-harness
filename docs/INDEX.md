@@ -40,6 +40,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H05** | Parity & State Hardening | [Multi-Agent Parity, Sharded Locked State & Rust Tool Spans](specs/SPEC-H05-multi-agent-parity-and-state-hardening.md) | Drafted (`main` @ `f2dc391`, audited by Opus 5.5) |
 | **SPEC-H06** | SDLC & Anti-Slop Gates | [SDLC Doc Chain, Task Contracts & Anti-Slop Gates](specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md) | Implemented on EduardoShibukawa/ghostshark |
 | **SPEC-H07** | Product-Repo Portability | [Contracts, RED Markers & Slop Ratchet for Product Repos](specs/SPEC-H07-product-repo-portability-for-contracts.md) | Implemented (PR #3, from the alti dogfood) |
+| **SPEC-H08** | Hooks Gate Deliverables | [Hooks Gate Deliverables, Not Thinking](specs/SPEC-H08-hooks-gate-deliverables-not-thinking.md) | Implemented on EduardoShibukawa/spec-h08 |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
