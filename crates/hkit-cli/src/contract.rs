@@ -41,6 +41,7 @@ pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) 
         specs,
         tasks,
         tests,
+        atrs: Vec::new(),
         repo_files,
         horizons,
         legacy,
