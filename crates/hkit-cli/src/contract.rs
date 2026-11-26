@@ -3,6 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::{config::load_harness_config, layers::LayerInputs, run_cmd_in};
+use hkit_core::config::ContractConfig;
 use hkit_core::contract::{
     classify_red, evaluate_docs, evaluate_task_diff, get_str, parse_frontmatter, red_subject_task,
     string_values, ContractFinding, ContractInputs,
@@ -16,13 +17,31 @@ use std::process::Command;
 pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) {
     let mut findings = Vec::new();
     let repo_files = repo_files(repo, &mut findings);
-    let horizons = horizons(repo, &mut findings);
-    let legacy = legacy(repo, &mut findings);
+    let config = match load_harness_config(repo) {
+        Ok(Some(cfg)) => cfg.contract,
+        Ok(None) => ContractConfig::default(),
+        Err(err) => {
+            findings.push(io_error(
+                "harness.yaml",
+                format!("invalid harness config: {err}"),
+            ));
+            ContractConfig::default()
+        }
+    };
+    let horizons = horizons(repo, config.vision.as_deref(), &mut findings);
+    let legacy = config.legacy;
 
     let mut specs = Vec::new();
     let mut tasks = Vec::new();
     let mut tests = Vec::new();
+    let mut atrs = Vec::new();
     for file in &repo_files {
+        if is_atr(file) {
+            if let Some(text) = read(repo, file, &mut findings) {
+                atrs.push((file.clone(), text));
+            }
+            continue;
+        }
         if !(is_spec(file) || is_task(file) || is_test(file)) {
             continue;
         }
@@ -41,7 +60,7 @@ pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) 
         specs,
         tasks,
         tests,
-        atrs: Vec::new(),
+        atrs,
         repo_files,
         horizons,
         legacy,
@@ -101,8 +120,13 @@ fn read(repo: &Path, path: &str, findings: &mut Vec<ContractFinding>) -> Option<
     }
 }
 
-fn horizons(repo: &Path, findings: &mut Vec<ContractFinding>) -> BTreeSet<String> {
-    let Some(text) = read(repo, "VISION_AND_MVP.md", findings) else {
+fn horizons(
+    repo: &Path,
+    vision: Option<&str>,
+    findings: &mut Vec<ContractFinding>,
+) -> BTreeSet<String> {
+    let path = vision.unwrap_or("VISION_AND_MVP.md");
+    let Some(text) = read(repo, path, findings) else {
         return BTreeSet::new();
     };
     text.lines()
@@ -114,23 +138,13 @@ fn horizons(repo: &Path, findings: &mut Vec<ContractFinding>) -> BTreeSet<String
         .collect()
 }
 
-fn legacy(repo: &Path, findings: &mut Vec<ContractFinding>) -> Vec<String> {
-    match load_harness_config(repo) {
-        Ok(Some(cfg)) => cfg.contract.legacy,
-        Ok(None) => Vec::new(),
-        Err(err) => {
-            findings.push(io_error(
-                "harness.yaml",
-                format!("invalid harness config: {err}"),
-            ));
-            Vec::new()
-        }
-    }
-}
-
 fn md_below(path: &str, prefix: &str) -> bool {
     path.strip_prefix(prefix)
         .is_some_and(|rest| rest.ends_with(".md") && !rest.contains('/'))
+}
+
+fn is_atr(path: &str) -> bool {
+    md_below(path, "docs/atrs/")
 }
 
 fn is_spec(path: &str) -> bool {

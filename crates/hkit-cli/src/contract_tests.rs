@@ -433,3 +433,124 @@ fn red_commit_exception_passes_pre_receipt_gate() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn chain_with_vision(dir: &Path, vision_rel: &str) {
+    write(dir, vision_rel, VISION);
+    write(dir, "docs/specs/SPEC-T.md", &spec_doc("ADR-T"));
+    write(dir, "docs/adr/ADR-T-one.md", "# ADR\n");
+    write(
+        dir,
+        "docs/tasks/SPEC-T/T01.md",
+        &task_doc("docs/specs/SPEC-T.md"),
+    );
+    write(
+        dir,
+        "tests/test_chain.rs",
+        &format!("// {}\nfn probe() {{}}\n", cite("SPEC-T", 1)),
+    );
+}
+
+fn atr_spec_doc(atrs: &str) -> String {
+    format!("---\ntype: Spec\nid: SPEC-T\nhorizon: V1\natrs: [{atrs}]\n---\n\n# Spec\n")
+}
+
+fn atr_task_doc() -> String {
+    "---\nspec: SPEC-T\ntask: T01\nacs: [ATR-K01]\ntouch: [\"docs/specs/SPEC-T.md\"]\n\
+     tests_frozen: []\ndone_when: \"cargo test -p hkit-cli contract\"\n---\n\n# T01\n"
+        .to_string()
+}
+
+fn atr_chain(dir: &Path) {
+    write(dir, "VISION_AND_MVP.md", VISION);
+    write(dir, "docs/specs/SPEC-T.md", &atr_spec_doc("ATR-001"));
+    write(
+        dir,
+        "docs/atrs/ATR-001-x.md",
+        "| **ATR-K01** | gate one (see ATR-ZZ99) |\n",
+    );
+    write(dir, "docs/tasks/SPEC-T/T01.md", &atr_task_doc());
+    write(dir, "tests/test_atr.rs", "// ATR-K01\nfn probe() {}\n");
+}
+
+#[test]
+fn configured_vision_file_passes() {
+    // AC-4: contract.vision names the horizon table read by the contract layer.
+    let dir = temp_repo("vision-ok");
+    write(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: vision\ncontract:\n  vision: docs/VISION.md\n",
+    );
+    chain_with_vision(&dir, "docs/VISION.md");
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(ok, "configured vision chain must pass, log: {log}");
+    assert!(
+        log.is_empty(),
+        "configured vision chain must be clean, got: {log}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_configured_vision_fails_closed() {
+    // AC-4: a missing configured horizon file is HG-CONTRACT-IO naming that path.
+    let dir = temp_repo("vision-missing");
+    write(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: vision\ncontract:\n  vision: docs/VISION.md\n",
+    );
+    chain_with_vision(&dir, "docs/VISION.md");
+    commit_all(&dir);
+    let _ = fs::remove_file(dir.join("docs/VISION.md"));
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(!ok, "missing configured vision must fail");
+    assert!(log.contains("HG-CONTRACT-IO"), "got: {log}");
+    assert!(
+        log.contains("docs/VISION.md"),
+        "must name configured path, got: {log}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn atr_gate_chain_passes() {
+    // AC-1: an ATR gate declared in docs/atrs is covered by a test and a task brief.
+    let dir = temp_repo("atr-ok");
+    atr_chain(&dir);
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(ok, "covered ATR gate chain must pass, log: {log}");
+    assert!(
+        log.is_empty(),
+        "an ATR doc is not a test or spec, got: {log}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn uncited_atr_gate_fails_uncovered() {
+    // AC-2: a declared ATR gate with no test citation is HG-AC-UNCOVERED.
+    let dir = temp_repo("atr-uncited");
+    atr_chain(&dir);
+    write(&dir, "tests/test_atr.rs", "// no citation\nfn probe() {}\n");
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(!ok, "uncited ATR gate must fail");
+    assert!(log.contains("HG-AC-UNCOVERED"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn spec_naming_missing_atr_fails_dangling() {
+    // AC-1: an ATR id that resolves to no docs/atrs file is HG-DOC-DANGLING.
+    let dir = temp_repo("atr-dangling");
+    write(&dir, "VISION_AND_MVP.md", VISION);
+    write(&dir, "docs/specs/SPEC-T.md", &atr_spec_doc("ATR-009"));
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(!ok, "dangling ATR must fail");
+    assert!(log.contains("HG-DOC-DANGLING"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
