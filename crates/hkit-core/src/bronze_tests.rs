@@ -490,3 +490,46 @@ fn h10_t02_read_list_denied() {
         Some("Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.")
     );
 }
+
+#[test]
+fn h11_text_flag_values_are_not_mentions_allowed() {
+    // SPEC-H11:AC-2
+    for cmd in [
+        "pytest -k data",
+        "pytest -kdata",
+        "uv run pytest -q tests/test_x.py -k data",
+        "python -m pytest -m data",
+        "python3 -m pytest -k 'data and not slow'",
+        "cargo test --features=data",
+        "cargo test -F data",
+        "gh pr create --title x --body 'fix data loader'",
+        "gh pr create -t x -b 'about data'",
+        "gh issue create --body=data",
+        "vitest run -t data",
+        "npx vitest -t data",
+        "./node_modules/.bin/vitest run --testNamePattern data",
+    ] {
+        allow_check(cmd);
+    }
+}
+
+#[test]
+fn h11_text_flag_values_are_not_mentions_denied() {
+    // SPEC-H11:AC-2
+    for cmd in [
+        "rm -rf data".to_string(),
+        "pytest data".to_string(),
+        "pytest -k -- data".to_string(),
+        "pytest -k data data/x.py".to_string(),
+        "pytest -k >/Users/shibuka/Projetos/alti/x foo".to_string(),
+        "cargo test -F 2>data/x".to_string(),
+        "gh repo clone o/r -u -b /Users/shibuka/Projetos/alti/x".to_string(),
+        "gh pr create -t -b data/x".to_string(),
+        "gh pr create --body \"$(rm -rf data)\"".to_string(),
+        "uv run python -c \"open('data/x','w')\"".to_string(),
+        "uv run -k data".to_string(),
+        "pytest -k data > data/x".to_string(),
+    ] {
+        deny_check(&cmd);
+    }
+}

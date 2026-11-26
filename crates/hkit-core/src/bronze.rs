@@ -473,6 +473,76 @@ fn read_list_deny(cmd_name: &str) -> HookDecision {
     )
 }
 
+/// A protected name inside a known program's text flag value is inert shell
+/// text, so it is removed before the mention check is recomputed.
+fn text_flags_only_mention(
+    cmd_name: &str,
+    heads: &[String],
+    lexed: &[crate::bronze_lex::LexToken],
+    cmd_idx: usize,
+    protected: &[String],
+) -> bool {
+    let mut idx = cmd_idx;
+    match heads.get(idx).map(String::as_str) {
+        Some("uv" | "poetry") if heads.get(idx + 1).map(String::as_str) == Some("run") => idx += 2,
+        Some("python" | "python3") if heads.get(idx + 1).map(String::as_str) == Some("-m") => {
+            idx += 2;
+        }
+        Some("npx" | "bunx" | "uvx") => idx += 1,
+        _ => {}
+    }
+    let Some(program) = heads.get(idx).and_then(|token| token.rsplit('/').next()) else {
+        return false;
+    };
+    let flags: &[&str] = match program {
+        "pytest" => &["-k", "-m"],
+        "vitest" => &["-t", "--testNamePattern"],
+        "cargo" => &["-F", "--features"],
+        "gh" if matches!(heads.get(idx + 1).map(String::as_str), Some("pr" | "issue")) => {
+            &["-t", "--title", "-b", "--body"]
+        }
+        _ => return false,
+    };
+    let window_end = heads[idx + 1..]
+        .iter()
+        .position(|token| token == "--")
+        .map_or(heads.len(), |offset| idx + 1 + offset);
+    let mut marked = vec![false; heads.len()];
+    let mut i = idx + 1;
+    while i < window_end {
+        let head = heads[i].as_str();
+        if flags.contains(&head) && i + 1 < window_end && unquoted_redirect(&lexed[i + 1]).is_none()
+        {
+            marked[i + 1] = true;
+            i += 2;
+            continue;
+        }
+        let attached = flags.iter().any(|flag| {
+            head.strip_prefix(flag).is_some_and(|rest| {
+                if flag.starts_with("--") {
+                    rest.starts_with('=')
+                } else {
+                    !rest.is_empty()
+                }
+            })
+        });
+        if attached && unquoted_redirect(&lexed[i]).is_none() {
+            marked[i] = true;
+        }
+        i += 1;
+    }
+    if !marked.iter().any(|hit| *hit) {
+        return false;
+    }
+    let reduced: Vec<String> = heads
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !marked[*i])
+        .map(|(_, token)| token.clone())
+        .collect();
+    !names_protected(cmd_name, &reduced.join(" "), &reduced, protected)
+}
+
 pub(crate) fn check_protected_shell_mutation(
     cmd_name: &str,
     raw_segment: &str,
@@ -559,6 +629,9 @@ pub(crate) fn check_protected_shell_mutation(
                 READ_ONLY_HINT,
             ));
         }
+    }
+    if text_flags_only_mention(cmd_name, &heads, &lexed.tokens, cmd_idx, protected) {
+        return None;
     }
     if cmd_name == "git" {
         return check_read_only_git(cmd_name, &lexed.tokens, cmd_idx, protected);
