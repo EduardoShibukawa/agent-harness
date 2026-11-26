@@ -133,7 +133,8 @@ def test_tui_fixture_probe(tmp_path: Path, args: list[str], expected: str | None
     [
         ("\x1b[1;80H", None),
         ("\x1b[1;81H", "HG-TUI-WIDTH"),
-        ("\x1b[24;80Hx", "HG-TUI-WIDTH"),
+        ("\x1b[24;80Hx", None),
+        ("\x1b[24;80Hxy", "HG-TUI-WIDTH"),
         ("\x1b[25;1H", "HG-TUI-WIDTH"),
         ("\x1b[1;1H\r\nsecond\x1b[2K\x1b[?25l\x1b(B\x1b=\x1b]0;title\x07ok", None),
     ],

@@ -106,10 +106,9 @@ def _cursor_violation(output: str, cols: int, rows: int) -> bool:
         elif char == "\b":
             col = max(1, col - 1)
         elif ord(char) >= 0x20 and char != "\x7f":
-            col += 1
             if col > cols:
                 return True
-    return False
+            col += 1
     return False
 
 
