@@ -11,6 +11,7 @@ mod bronze_lex;
 pub mod comment;
 pub mod complexity;
 pub mod config;
+pub mod context_budget;
 pub mod contract;
 pub mod correlate;
 pub mod hook_payload;
