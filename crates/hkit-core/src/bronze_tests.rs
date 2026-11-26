@@ -50,7 +50,6 @@ fn alti_pipeline_is_allowed() {
 fn mutating_commands_still_denied() {
     // SPEC-H09:AC-1
     for cmd in [
-        "sort data/a.csv",
         "uniq data/a.csv data/b.csv",
         "awk '{print}' data/a.csv",
         "xxd data/a.csv",
@@ -401,4 +400,93 @@ fn h10_sed_mention_requires_w_prefix() {
     }
     allow_check("sed -i s/a/b/ tests/test_data_loader.py");
     deny_check("sed -i s/a/b/ data/x");
+}
+
+#[test]
+fn h10_t02_section2_listed_reads_denied() {
+    // SPEC-H10:AC-1
+    for cmd in [
+        format!("find {B} -fprint {B}/x"),
+        format!("sqlite3 -readonly {B}/db \".output {B}/x\""),
+        format!("rg --pre {B}/evil x /tmp/f"),
+        format!("rg --hostname-bin {B}/evil x /tmp/f"),
+        format!("file -bC {B}/x"),
+        format!("sort {B}/in -o {B}/out"),
+        format!("sed -n 'w {B}/x'"),
+        "sed -n 'wdata/x' /tmp/a".to_string(),
+        "sed -n '-e1p;wdata/x' /tmp/a".to_string(),
+        "sed --expression=wdata/x /tmp/a".to_string(),
+    ] {
+        deny_check(&cmd);
+    }
+}
+
+#[test]
+fn h10_t02_read_list_allowed() {
+    // SPEC-H10:AC-2
+    for cmd in [
+        "grep -rn invoice data/".to_string(),
+        "find data -name '*.csv'".to_string(),
+        "file -b data/a.csv".to_string(),
+        "file --mime-type data/a.csv".to_string(),
+        "du -sh data".to_string(),
+        "sed -n 1,5p data/a.csv".to_string(),
+        "sed -n '/invoice/p' data/a.csv".to_string(),
+        "sed 5q data/a.csv".to_string(),
+        "sort -t, -k2 data/a.csv".to_string(),
+        "sort -nr data/a.csv".to_string(),
+        "sort -k2,2 -t, data/a.csv".to_string(),
+        "sort data/a.csv".to_string(),
+        "uniq -c data/a.csv".to_string(),
+        "uniq -f 1 data/a.csv".to_string(),
+        format!("sqlite3 -readonly {B}/db .tables"),
+        format!("sqlite3 -readonly {B}/db .schema"),
+        format!("sqlite3 -readonly -header -csv {B}/db \"SELECT edited_at FROM t\""),
+        "echo data/a.csv".to_string(),
+    ] {
+        allow_check(&cmd);
+    }
+}
+
+#[test]
+fn h10_t02_read_list_denied() {
+    // SPEC-H10:AC-2
+    for cmd in [
+        "awk '{print}' data/a.csv".to_string(),
+        "rg x data/".to_string(),
+        "xxd data/a.csv".to_string(),
+        "tree data".to_string(),
+        "tar -tf data/x.tar".to_string(),
+        "sort -o data/b data/a".to_string(),
+        "sort -uo data/b data/a".to_string(),
+        "sort --output=data/b data/a".to_string(),
+        "sort -T data data/a".to_string(),
+        "sort --compress-program=gzip data/a".to_string(),
+        "sort data/a -k".to_string(),
+        "uniq data/a data/b".to_string(),
+        "uniq - data/b".to_string(),
+        "uniq -- data/a data/b".to_string(),
+        "sed s/a/b/ data/a.csv".to_string(),
+        "sed -i 1p data/a.csv".to_string(),
+        "sed -n data/a.csv".to_string(),
+        "sed -f prog data/a.csv".to_string(),
+        "find data -delete".to_string(),
+        "find data -name x -exec rm {} ;".to_string(),
+        "file -C -m data/m".to_string(),
+        "file --compile data/m".to_string(),
+        format!("sqlite3 {B}/db .tables"),
+        format!("sqlite3 -readonly {B}/db \".output /tmp/x\""),
+        format!("sqlite3 -readonly {B}/db \"SELECT writefile('/tmp/x','y')\""),
+        format!("sqlite3 -readonly {B}/db \"SELECT 1-writefile('x','y')\""),
+        format!("sqlite3 -readonly {B}/db \"ATTACH 'x' AS y\""),
+        format!("sqlite3 -readonly {B}/db"),
+        format!("sqlite3 -readonly -separator {B}/db"),
+    ] {
+        deny_check(&cmd);
+    }
+    let outcome = evaluate_pre_tool_use(&bash("rg x data/"));
+    assert_eq!(
+        outcome.remediation.as_deref(),
+        Some("Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.")
+    );
 }
