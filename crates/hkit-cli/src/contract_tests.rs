@@ -559,3 +559,32 @@ fn spec_naming_missing_atr_fails_dangling() {
     assert!(log.contains("HG-DOC-DANGLING"), "got: {log}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H08:AC-9
+#[test]
+fn tsx_test_file_cites_ac() {
+    // A *.test.tsx file is a test, so its runtime-built citation covers the spec AC.
+    let dir = temp_repo("tsx-citation");
+    write(&dir, "VISION_AND_MVP.md", VISION);
+    write(
+        &dir,
+        "docs/specs/SPEC-H08.md",
+        "---\ntype: Spec\nid: SPEC-H08\nhorizon: V1\nadrs: [ADR-T]\nacs:\n  AC-9: \"desc\"\n---\n\n# Spec\n",
+    );
+    write(&dir, "docs/adr/ADR-T-one.md", "# ADR\n");
+    write(
+        &dir,
+        "docs/tasks/SPEC-H08/T07.md",
+        "---\nspec: SPEC-H08\ntask: T07\nacs: [AC-9]\ntouch: [\"docs/specs/SPEC-H08.md\"]\n\
+         tests_frozen: []\ndone_when: \"cargo test -p hkit-cli contract\"\n---\n\n# T07\n",
+    );
+    write(
+        &dir,
+        "web/src/app.test.tsx",
+        &format!("// {}\n", cite("SPEC-H08", 9)),
+    );
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(ok, "tsx citation must cover AC-9, log: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}

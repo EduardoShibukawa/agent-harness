@@ -164,6 +164,14 @@ def test_harness_config_accepts_contract_legacy() -> None:
 
 BASE_SPEC = _frontmatter(SPEC_PATH)
 SPEC_ATRS_ONLY = {k: v for k, v in BASE_SPEC.items() if k != "acs"} | {"atrs": ["ATR-005"]}
+SPEC_ACS_ONLY = {k: v for k, v in BASE_SPEC.items() if k != "atrs"}
+SPEC_NO_ACCEPTANCE = {k: v for k, v in BASE_SPEC.items() if k not in ("acs", "atrs")}
+SPEC_EMPTY_ATRS = {k: v for k, v in BASE_SPEC.items() if k != "acs"} | {"atrs": []}
+REAL_SPECS = [
+    "SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md",
+    "SPEC-H07-product-repo-portability-for-contracts.md",
+    "SPEC-H08-hooks-gate-deliverables-not-thinking.md",
+]
 
 
 @pytest.mark.parametrize(
@@ -198,6 +206,35 @@ def test_spec_h07_valid_payloads(def_name: str, payload: dict[str, Any]) -> None
 # SPEC-H07:AC-3 SPEC-H07:AC-9
 def test_spec_h07_invalid_payloads(def_name: str, payload: dict[str, Any]) -> None:
     assert list(_contract_validator(def_name).iter_errors(payload)), "invalid payload accepted"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [SPEC_NO_ACCEPTANCE, SPEC_EMPTY_ATRS],
+    ids=["no-acceptance-source", "empty-atrs"],
+)
+# SPEC-H08:AC-10
+def test_spec_requires_nonempty_acceptance_source(payload: dict[str, Any]) -> None:
+    assert list(_contract_validator("spec").iter_errors(payload)), "invalid payload accepted"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [SPEC_ACS_ONLY, SPEC_ATRS_ONLY],
+    ids=["acs-only", "atrs-only"],
+)
+# SPEC-H08:AC-10
+def test_spec_accepts_either_acceptance_source(payload: dict[str, Any]) -> None:
+    errors = list(_contract_validator("spec").iter_errors(payload))
+    assert not errors, [error.message for error in errors]
+
+
+@pytest.mark.parametrize("filename", REAL_SPECS)
+# SPEC-H08:AC-10
+def test_real_spec_frontmatters_validate(filename: str) -> None:
+    path = REPO_ROOT / "docs" / "specs" / filename
+    errors = list(_contract_validator("spec").iter_errors(_frontmatter(path)))
+    assert not errors, [error.message for error in errors]
 
 
 # SPEC-H07:AC-4 SPEC-H07:AC-5
