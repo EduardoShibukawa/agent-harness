@@ -3,5 +3,6 @@
   "extensions": [".ts", ".tsx", ".js", ".jsx"],
   "verify_commands": ["npx tsc --noEmit"],
   "symbol_prefixes": ["export "],
-  "suppression_markers": ["// @ts-expect-error", "// @ts-ignore"]
+  "suppression_markers": ["// @ts-expect-error", "// @ts-ignore"],
+  "red_assertion_markers": ["expect(received)", "error: todo"]
 }
