@@ -28,6 +28,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 - [ADR-H02 — Harness Medallion and Self-Improvement Loop](adr/ADR-H02-harness-medallion-and-self-improvement-loop.md)
 - [ADR-H03 — Dynamic Model Pools, Laya, and Mandatory Structs](adr/ADR-H03-dynamic-model-pools-laya-and-mandatory-structs.md)
 - [ADR-H04 — Verification UX, Receipts, and Anti-Slop Ratchet](adr/ADR-H04-verification-ux-receipts-and-anti-slop-ratchet.md)
+- [ADR-H05 — OS-Level Bronze Jail for hkit's Own Readers](adr/ADR-H05-os-level-bronze-jail-for-hkit-readers.md)
 
 ## 3. Active & Next-Horizon Specifications (`docs/specs/`)
 
@@ -44,6 +45,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H09** | Bronze Reads & Staged Commits | [Bronze Reads by Shell and Staged Verify-then-Commit](specs/SPEC-H09-bronze-reads-and-staged-commits.md) | Implemented on EduardoShibukawa/spec-h09 |
 | **SPEC-H10** | Closed Bronze Shell Check | [Closed Bronze Shell Check](specs/SPEC-H10-closed-bronze-shell-check.md) | Implemented on EduardoShibukawa/spec-h10 |
 | **SPEC-H11** | Fewer Bronze False Denials | [Fewer Bronze False Denials and Root Format Drift](specs/SPEC-H11-bronze-false-denials.md) | Implemented on EduardoShibukawa/spec-h11 |
+| **SPEC-H12** | Bronze Jail (OS level) | [OS-Level Bronze Jail for the Medallion ETL](specs/SPEC-H12-bronze-jail-for-medallion.md) | Implemented on EduardoShibukawa/spec-h12 (macOS `sandbox-exec`) |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
