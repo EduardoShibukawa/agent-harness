@@ -31,6 +31,7 @@ acs:
   AC-10: "HG-CLI-HELP, HG-CLI-ANSI, HG-CLI-JSON, HG-CLI-STDERR and HG-CLI-EMOJI fire on fixture commands; HG-TUI-WIDTH fires when a pty capture at 80x24 has a line wider than 80 columns, and HG-TUI-QUIT when the declared quit key does not exit."
   AC-11: "classify_comment labels the 5 slop kinds, returns None for doc comments and why-comments, and a comment_slop increase fails verify --ratchet."
   AC-12: "CLAUDE.md stays <= 80 lines, every touched file stays <= 750L formatted, mise run test-all and mise run ci-gate pass."
+  AC-13: "The commit gate allows a git commit whose subject is 'test(<T>): RED' and whose staged paths are all in task <T>'s tests_frozen, even with a failing receipt; the same commit with any other staged path, or without a task brief, is still denied with HG-COMMIT-NO-RECEIPT."
 ---
 
 # SPEC-H06 — SDLC Doc Chain, Task Contracts & Anti-Slop Gates
@@ -109,7 +110,7 @@ Frozen tests are always whole files. Rust tests that must be frozen live in a si
 
 Both shapes are governed by `schemas/spec_contract.schema.json`. `$defs.spec` lists the OKF header keys (`type`, `id`, `title`, `description`, `rag_index`, `tags`, `related`, `updated`) together with the contract keys, and `$defs.task` lists the task keys; both set `additionalProperties: false`.
 
-**Bootstrap:** the gates in this spec do not exist while it is being built. SPEC-H06 tasks follow the scaffold → RED → implementation commit order by hand, and T12 runs the finished contract layer over SPEC-H06's own history.
+**Bootstrap:** the gates in this spec do not exist while it is being built. Until T06b lands, the commit gate (`pre_receipt_gate`) denies any commit while tests fail, so a separate RED commit is impossible. SPEC-H06 tasks before T06b therefore commit tests and implementation together, and record the RED run (command, exit code, failure count, assertion lines) in `worker_done` and in the commit body. T12 checks SPEC-H06's history with this waiver: tasks before T06b need the recorded RED evidence instead of a RED commit.
 
 ### 3.2 Design Is Part of the Spec
 
@@ -156,6 +157,8 @@ All contract rules are binary (`Decision::Allow | Deny`, receipt `PASS | FAIL`);
 ### 3.4 RED Proof
 
 Commit order per task: `scaffold(<T>)` adds the public signatures with `todo!()` / `raise NotImplementedError` / `throw new Error("todo")` so the tests compile and import; `test(<T>): RED` touches only `tests_frozen`; the implementation commits follow. At the RED commit, `done_when` must exit non-zero and its output must contain a pack `red_assertion_markers` entry (Rust `panicked at` + `assertion`/`not yet implemented`, Python `AssertionError`/`NotImplementedError`, TS `expect(received)`/`error: todo`). A missing marker is `HG-RED-UNPROVEN`; a build or import error is evidence the scaffold step was skipped. The proof runs once in a detached worktree that shares `CARGO_TARGET_DIR`, and is cached in `.storage/red_proofs.json` keyed by `(red_sha, blake3(done_when))`, so the stop hook does not rebuild.
+
+**RED commits and the commit gate.** `pre_receipt_gate` (`crates/hkit-cli/src/hook_state.rs:532`) denies `git commit` on a dirty tree unless the receipt passes, so a RED commit is blocked by design. The gate gains one narrow exception. It allows the commit when all of these hold: the commit subject (from `-m`, or the first line of the `-F` file) matches `^test\((T[0-9A-Za-z]+)\): RED$`; a brief `docs/tasks/<SPEC-ID>/<T>.md` exists for that task; and every path in `git diff --cached --name-only` is in that brief's `tests_frozen`. Anything else keeps the current fail-closed behavior. The check lives in `hkit-cli/src/contract.rs` (`red_commit_allowed`), and `hook_state.rs` (723L) only gains the call.
 
 ### 3.5 Surface Gates
 
@@ -236,7 +239,7 @@ Serial chains that share files: `hkit-core/src/lib.rs` T03b → T06a → T10; `h
 | **T05** | `crates/hkit-cli/src/verify.rs` (move the `#[cfg(test)] mod` at `:592-739` to `verify_tests.rs` via `#[path]`, keeping the `#[cfg(test)]` helper at `:354`; no-stack and `tests_run` bypass for `contract`, and for `cli` when `--cli-spec` is given), `crates/hkit-cli/src/verify_tests.rs` | AC-6 | T04 | `cargo test -p hkit-cli verify`; `test $(wc -l < crates/hkit-cli/src/verify.rs) -le 620` |
 | **T06a** | `crates/hkit-core/src/contract.rs` (RED classifier), `crates/hkit-core/src/contract_tests.rs`, `crates/hkit-core/src/lib.rs` (`LanguagePack.red_assertion_markers`, `#[serde(default)]`) | AC-4 | T03b | `cargo test -p hkit-core` |
 | **T06p** | `packs/rust.json`, `packs/python.json`, `packs/typescript.json` (`red_assertion_markers`) | AC-4 | T06a | `cargo test --workspace` (pack validation) |
-| **T06b** | `crates/hkit-cli/src/contract.rs` (commit walk, detached worktree, `.storage/red_proofs.json` cache), `crates/hkit-cli/src/contract_tests.rs`, `crates/hkit-cli/src/verify.rs` (`ActivePack` field copy) | AC-4 | T05, T06a | `cargo test --workspace` |
+| **T06b** | `crates/hkit-cli/src/contract.rs` (commit walk, detached worktree, `.storage/red_proofs.json` cache), `crates/hkit-cli/src/contract_tests.rs`, `crates/hkit-cli/src/verify.rs` (`ActivePack` field copy), `crates/hkit-cli/src/hook_state.rs` (call `red_commit_allowed` in `pre_receipt_gate`, ≤ 10 lines) | AC-4, AC-13 | T05, T06a | `cargo test --workspace`; `test $(wc -l < crates/hkit-cli/src/hook_state.rs) -le 740` |
 | **T07** | `data-ml/src/hkit_data/verify_ui.py`, `data-ml/tests/test_verify_ui.py` | AC-8 | — | `cd data-ml && uv run pytest -q tests/test_verify_ui.py` |
 | **T08** | `data-ml/src/hkit_data/vision_judge.py` (`_live_prompt`), `data-ml/src/hkit_data/verify_ui.py` (`--spec`), `data-ml/tests/test_verify_ui.py` | AC-9 | T07 | `cd data-ml && uv run pytest -q tests/test_verify_ui.py` |
 | **T09** | `data-ml/src/hkit_data/verify_cli.py` (new), `data-ml/tests/test_verify_cli.py` (new), `data-ml/pyproject.toml` (`hkit-verify-cli`), `tests/fixtures/tui/demo.py` (new) | AC-10 | T00, T02 | `cd data-ml && uv run pytest -q tests/test_verify_cli.py` |
@@ -291,6 +294,7 @@ Parallel waves: {T00, T01, T02, T07}, then {T03a, T08, T09}, {T03b}, {T04, T06a}
 | R3 P1-2 `curses` output breaks the width rule | `TERM=xterm-256color`, cursor-column tracking, all non-`H` sequences consumed (§3.5) |
 | R3 P2-1 `-le 600` too tight | T05 check relaxed to `-le 620` |
 | R3 P2-2 `--layer cli` in a stackless repo | T05 bypass covers `cli` with `--cli-spec`; T04 notes AC-10 dispatch |
+| Execution, wave 1: the commit gate blocks every RED commit (raised by the T02 and T07 workers) | Narrow RED exception in `pre_receipt_gate` (§3.4, AC-13, T06b); bootstrap waiver until T06b lands (§3.1) |
 | R2 P1-A probe syntax, TUI ANSI, help/stderr semantics | `yaml probes` block (§3.2), `TIOCSWINSZ` + CSI/OSC handling, per-`expect` semantics |
 | R2 P1-B OKF keys vs `additionalProperties: false` | `$defs.spec` lists the OKF keys (§3.1, T02) |
 | R2 P1-C T00/T02 checks, T04 ACs | Runnable T00 command, `test_contracts.py` in T02, AC-2/AC-7 on T04 |
