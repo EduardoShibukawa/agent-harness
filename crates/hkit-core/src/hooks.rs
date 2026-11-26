@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::shell_policy::{
     check_git_segment, check_protected_shell_mutation, collect_protected_paths,
-    is_sleep_polling_loop, path_hits_protected,
+    is_sleep_polling_loop, path_hits_protected, strip_inert_heredoc,
 };
 pub use crate::shell_policy::{
     find_command_head, is_git_commit_command, is_worker_done_success_command, split_shell_lists,
@@ -82,7 +82,7 @@ pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
             "Pass secrets via stdin, file descriptor, or secret manager rather than CLI argv literals.",
         );
     }
-    let segments = split_shell_segments(cmd);
+    let segments = split_shell_segments(strip_inert_heredoc(cmd));
     if is_sleep_polling_loop(&segments) {
         return HookDecision::deny(
             "HG-NO-SLEEP-POLL",
