@@ -181,7 +181,7 @@ fn contract_only_repo(tag: &str) -> PathBuf {
     write_file(
         &dir,
         "tests/test_chain.rs",
-        "// SPEC-T:AC-1\nfn probe() {}\n",
+        &format!("// {}:AC-{}\nfn probe() {{}}\n", "SPEC-T", 1),
     );
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "init"]);
@@ -227,7 +227,38 @@ fn test_verify_all_layer_fails_closed_without_code_stack() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// SPEC-H06:AC-11
+#[test]
+fn test_verify_all_adopts_contract_only_when_task_briefs_exist() {
+    // SPEC-H06:AC-1 — task briefs opt a repo into the contract layer under `all`.
+    let dir = temp_dir("all-contract-adoption");
+    let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let _ = fs::write(dir.join("packs/rust.json"), pack);
+    write_file(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname='fixture'\nversion='0.1.0'\n",
+    );
+    write_file(&dir, "src/main.rs", "fn main() {\n    let x = 1;\n}\n");
+    write_file(
+        &dir,
+        "VISION_AND_MVP.md",
+        "| Horizon | What Exists |\n| :--- | :--- |\n| **V1** | second |\n",
+    );
+    write_file(
+        &dir,
+        "docs/specs/SPEC-X.md",
+        "---\ntype: Spec\nid: SPEC-X\nhorizon: V1\nadrs: [ADR-MISSING]\nacs:\n  AC-1: \"desc\"\n---\n\n# Spec\n",
+    );
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["add", "-A"]);
+    assert_eq!(run_verify_with(contract_options(LayerArg::All), &dir), 0);
+    let _ = fs::create_dir_all(dir.join("docs/tasks"));
+    assert_eq!(run_verify_with(contract_options(LayerArg::All), &dir), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H06:AC-11, SPEC-H06:AC-12
 #[test]
 fn test_comment_slop_increase_denies_ratchet() {
     let dir = temp_dir("ratchet-comment-slop");
