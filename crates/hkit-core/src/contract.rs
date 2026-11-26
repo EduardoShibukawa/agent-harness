@@ -149,14 +149,29 @@ fn glob_match(pattern: &str, path: &str) -> bool {
         })
 }
 
-fn is_legacy(path: &str, id: Option<&str>, legacy: &[String]) -> bool {
+fn is_legacy_path(path: &str, legacy: &[String]) -> bool {
     legacy.iter().any(|entry| {
         if entry.contains('*') {
             glob_match(entry.as_str(), path)
         } else {
-            id == Some(entry.as_str()) || entry.as_str() == path
+            entry.as_str() == path
         }
     })
+}
+
+fn is_legacy_id(id: &str, legacy: &[String]) -> bool {
+    legacy
+        .iter()
+        .any(|entry| !entry.contains('*') && entry.as_str() == id)
+}
+
+fn skipped(path: &str, id: Option<&str>) -> ContractFinding {
+    ContractFinding {
+        rule_id: "HG-DOC-SKIPPED".to_string(),
+        path: path.to_string(),
+        message: format!("{} skipped: listed in contract.legacy", id.unwrap_or(path)),
+        skipped: true,
+    }
 }
 
 fn finding(rule_id: &str, path: &str, message: impl Into<String>) -> ContractFinding {
@@ -175,6 +190,10 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
     let mut spec_ids = BTreeSet::new();
 
     for (path, text) in &inputs.specs {
+        if is_legacy_path(path, &inputs.legacy) {
+            out.push(skipped(path, None));
+            continue;
+        }
         let Some(front) = parse_frontmatter(text) else {
             out.push(finding(
                 "HG-DOC-CONTRACT-MISSING",
@@ -184,17 +203,11 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
             continue;
         };
         let raw_id = get_str(&front, "id");
-        if is_legacy(path, raw_id.as_deref(), &inputs.legacy) {
-            out.push(ContractFinding {
-                rule_id: "HG-DOC-SKIPPED".to_string(),
-                path: path.clone(),
-                message: format!(
-                    "{} skipped: listed in contract.legacy",
-                    raw_id.as_deref().unwrap_or(path)
-                ),
-                skipped: true,
-            });
-            continue;
+        if let Some(id) = raw_id.as_deref() {
+            if is_legacy_id(id, &inputs.legacy) {
+                out.push(skipped(path, Some(id)));
+                continue;
+            }
         }
         let Some(id) = raw_id.filter(|s| !s.is_empty()) else {
             out.push(finding(
@@ -269,9 +282,19 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
     let mut task_acs = BTreeSet::new();
     for (path, text) in &inputs.tasks {
         let Some(front) = parse_frontmatter(text) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no task frontmatter"),
+            ));
             continue;
         };
-        let Some(spec) = get_str(&front, "spec") else {
+        let Some(spec) = get_str(&front, "spec").filter(|s| !s.is_empty()) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no spec"),
+            ));
             continue;
         };
         if !spec_ids.contains(&spec) {
@@ -308,13 +331,23 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
     }
     for ((spec_id, ac), path) in &declared {
         let key = (spec_id.clone(), ac.clone());
-        if !cited.contains(&key) && !task_acs.contains(&key) {
-            out.push(finding(
-                "HG-AC-UNCOVERED",
-                path,
-                format!("{spec_id}:{ac} has no test citation or task coverage"),
-            ));
+        let cited = cited.contains(&key);
+        let covered = task_acs.contains(&key);
+        if cited && covered {
+            continue;
         }
+        let missing = if !cited && !covered {
+            "no test citation and no task coverage"
+        } else if !cited {
+            "no test citation"
+        } else {
+            "no task coverage"
+        };
+        out.push(finding(
+            "HG-AC-UNCOVERED",
+            path,
+            format!("{spec_id}:{ac} has {missing}"),
+        ));
     }
     out
 }
@@ -325,10 +358,14 @@ pub fn evaluate_task_diff(
     changed: &[String],
     frozen_changed_in_window: &[String],
 ) -> Vec<ContractFinding> {
-    let mut out = Vec::new();
     let Some(front) = parse_frontmatter(task_text) else {
-        return out;
+        return vec![finding(
+            "HG-DOC-CONTRACT-MISSING",
+            "<task>",
+            "task has no frontmatter",
+        )];
     };
+    let mut out = Vec::new();
     let touch = string_values(&front, "touch");
     let frozen = string_values(&front, "tests_frozen");
     let allowed: BTreeSet<&str> = touch

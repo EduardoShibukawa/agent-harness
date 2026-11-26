@@ -165,6 +165,32 @@ fn evaluate_docs_rules_and_clean_case() {
     ));
     check("dangling task spec", &task_spec, &["HG-DOC-DANGLING"], &[]);
 
+    // SPEC-H06:AC-1 — tasks fail closed without frontmatter or without spec.
+    let mut bad_tasks = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
+    bad_tasks.tasks.push((
+        "docs/tasks/SPEC-V/T98.md".into(),
+        "# plain markdown, no frontmatter".into(),
+    ));
+    bad_tasks.tasks.push((
+        "docs/tasks/SPEC-V/T97.md".into(),
+        "---\ntask: T97\n---\n\n# T97".into(),
+    ));
+    let findings = evaluate_docs(&bad_tasks);
+    assert!(
+        findings.iter().any(|f| {
+            f.rule_id == "HG-DOC-CONTRACT-MISSING"
+                && f.message == "docs/tasks/SPEC-V/T98.md has no task frontmatter"
+        }),
+        "{findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f.rule_id == "HG-DOC-CONTRACT-MISSING"
+                && f.message == "docs/tasks/SPEC-V/T97.md has no spec"
+        }),
+        "{findings:?}"
+    );
+
     // SPEC-H06:AC-5 — non-legacy spec without contract frontmatter fails.
     let bare = spec_doc("", &["type: Spec", "id: SPEC-M"]);
     let missing = base_inputs(vec![("docs/specs/SPEC-M.md", bare.clone())]);
@@ -201,6 +227,19 @@ fn evaluate_docs_rules_and_clean_case() {
         "glob legacy must skip: {findings:?}"
     );
 
+    // SPEC-H06:AC-5 — a legacy path with no frontmatter skips before parsing.
+    let mut no_frontmatter = base_inputs(vec![(
+        "specs/ws1.md",
+        "# WS1\n\nplain markdown, no frontmatter\n".into(),
+    )]);
+    no_frontmatter.legacy.push("specs/*.md".into());
+    let findings = evaluate_docs(&no_frontmatter);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0].skipped && findings[0].rule_id == "HG-DOC-SKIPPED",
+        "{findings:?}"
+    );
+
     // SPEC-H06:AC-7 — surfaces without a Design section fail.
     let design_missing = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc("", VALID))]);
     check(
@@ -218,7 +257,45 @@ fn evaluate_docs_rules_and_clean_case() {
 
     // SPEC-H06:AC-2 — no citation and no task leaves an AC uncovered.
     let uncovered = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
-    check("uncovered", &uncovered, &["HG-AC-UNCOVERED"], &[]);
+    let findings = evaluate_docs(&uncovered);
+    assert!(
+        findings.iter().any(|f| {
+            f.rule_id == "HG-AC-UNCOVERED"
+                && f.message.contains("no test citation and no task coverage")
+        }),
+        "{findings:?}"
+    );
+
+    // SPEC-H06:AC-2 — either missing half fails; the message names which one.
+    let mut cited_only = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
+    cited_only.tests.push((
+        "crates/hkit-core/src/contract_tests.rs".into(),
+        "// SPEC-V:AC-1\nfn probe() {}".into(),
+    ));
+    let findings = evaluate_docs(&cited_only);
+    assert!(
+        findings.iter().any(|f| {
+            f.rule_id == "HG-AC-UNCOVERED"
+                && f.message.contains("no task coverage")
+                && !f.message.contains("no test citation")
+        }),
+        "{findings:?}"
+    );
+
+    let mut task_only = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
+    task_only.tasks.push((
+        "docs/tasks/SPEC-V/T99.md".into(),
+        task_doc("SPEC-V", "AC-1"),
+    ));
+    let findings = evaluate_docs(&task_only);
+    assert!(
+        findings.iter().any(|f| {
+            f.rule_id == "HG-AC-UNCOVERED"
+                && f.message.contains("no test citation")
+                && !f.message.contains("no task coverage")
+        }),
+        "{findings:?}"
+    );
 
     // SPEC-H06:AC-2 — a test citing an undeclared AC is an orphan.
     let mut orphan = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
@@ -270,6 +347,15 @@ fn evaluate_task_diff_rules_and_clean_case() {
     assert!(
         evaluate_task_diff(&task, &allowed, &[]).is_empty(),
         "in-scope diff with no frozen edit must be clean"
+    );
+
+    // SPEC-H06:AC-1 — a malformed task brief fails closed in the diff gate too.
+    let findings = evaluate_task_diff("# plain markdown", &[], &[]);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule_id == "HG-DOC-CONTRACT-MISSING"),
+        "{findings:?}"
     );
 }
 
