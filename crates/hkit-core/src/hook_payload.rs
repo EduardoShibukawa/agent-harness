@@ -123,6 +123,8 @@ pub struct NormalizedHookPayload {
     pub host: HostKind,
     pub event: HookPhaseEvent,
     pub session_id: Option<String>,
+    /// Host transcript path (Claude sends this on every hook event).
+    pub transcript_path: Option<String>,
     pub call_id: Option<String>,
     /// Lowercased, alias-canonical name (`shell`, `question`, `apply_patch`, ...).
     pub tool_name: String,
@@ -433,6 +435,7 @@ pub fn normalize_hook_payload(value: &Value) -> NormalizedHookPayload {
         host: detect_host(value),
         event: detect_event(value),
         session_id: first_str(value, &["session_id", "sessionId", "conversationId"]),
+        transcript_path: first_str(value, &["transcript_path"]),
         call_id: str_field(value, "tool_use_id")
             .or_else(|| value.get("toolCall").and_then(|call| str_field(call, "id")))
             .or_else(|| str_field(value, "callID"))
