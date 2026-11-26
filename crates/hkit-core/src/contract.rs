@@ -1,0 +1,400 @@
+//! Sans-IO contract gates for the typed doc chain and task diffs.
+
+use std::collections::{BTreeMap, BTreeSet};
+use yaml_serde::Value;
+
+/// One binary contract outcome. `skipped` marks an informational legacy note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContractFinding {
+    pub rule_id: String,
+    pub path: String,
+    pub message: String,
+    pub skipped: bool,
+}
+
+/// All data the gates need; the CLI owns the I/O that fills it.
+#[derive(Debug, Clone, Default)]
+pub struct ContractInputs {
+    pub specs: Vec<(String, String)>,
+    pub tasks: Vec<(String, String)>,
+    pub tests: Vec<(String, String)>,
+    pub repo_files: BTreeSet<String>,
+    pub horizons: BTreeSet<String>,
+    pub legacy: Vec<String>,
+}
+
+/// YAML between the first two `---` lines, or `None` when unparseable.
+pub fn parse_frontmatter(text: &str) -> Option<Value> {
+    let mut lines = text.lines();
+    lines.find(|line| line.trim() == "---")?;
+    let mut yaml = String::new();
+    for line in lines {
+        if line.trim() == "---" {
+            return yaml_serde::from_str(&yaml).ok();
+        }
+        yaml.push_str(line);
+        yaml.push('\n');
+    }
+    None
+}
+
+/// True for a level-2 `Design` heading, optionally numbered (`## 9. Design`).
+pub fn has_design_section(text: &str) -> bool {
+    text.lines().any(|line| {
+        let Some(rest) = line.trim_end().strip_prefix("## ") else {
+            return false;
+        };
+        let heading = rest.trim();
+        if heading == "Design" {
+            return true;
+        }
+        [". ", ") "].iter().any(|sep| {
+            heading.split_once(sep).is_some_and(|(n, title)| {
+                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && title == "Design"
+            })
+        })
+    })
+}
+
+/// Every `<SPEC-ID>:AC-<digits>` token in a test file.
+pub fn citations(test_text: &str) -> Vec<(String, String)> {
+    let bytes = test_text.as_bytes();
+    let mut found = Vec::new();
+    for (start, _) in test_text.match_indices("SPEC-") {
+        let mut end = start + 5;
+        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-') {
+            end += 1;
+        }
+        if end == start + 5 || bytes.get(end) != Some(&b':') {
+            continue;
+        }
+        let mut pos = end + 1;
+        if !test_text[pos..].starts_with("AC-") {
+            continue;
+        }
+        pos += 3;
+        let digits_start = pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos == digits_start {
+            continue;
+        }
+        if bytes
+            .get(pos)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+        {
+            continue;
+        }
+        found.push((
+            test_text[start..end].to_string(),
+            format!("AC-{}", &test_text[digits_start..pos]),
+        ));
+    }
+    found
+}
+
+fn get_str(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn string_values(value: &Value, key: &str) -> Vec<String> {
+    match value.get(key) {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Sequence(seq)) => seq
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn ac_set(value: &Value) -> BTreeSet<String> {
+    if let Some(Value::Mapping(map)) = value.get("acs") {
+        return map
+            .keys()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+    }
+    string_values(value, "acs").into_iter().collect()
+}
+
+fn resolve_count(id: &str, prefix: &str, repo_files: &BTreeSet<String>) -> usize {
+    let exact = format!("{prefix}{id}.md");
+    let stem = format!("{prefix}{id}-");
+    repo_files
+        .iter()
+        .filter(|f| f.as_str() == exact || f.as_str().starts_with(stem.as_str()))
+        .count()
+}
+
+/// Match one path segment containing a single `*` against a repo path.
+fn glob_match(pattern: &str, path: &str) -> bool {
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let parts: Vec<&str> = path.split('/').collect();
+    if pat.len() != parts.len() {
+        return false;
+    }
+    pat.iter()
+        .zip(parts)
+        .all(|(p, part)| match p.split_once('*') {
+            Some((prefix, suffix)) => {
+                part.len() >= prefix.len() + suffix.len()
+                    && part.starts_with(prefix)
+                    && part.ends_with(suffix)
+            }
+            None => *p == part,
+        })
+}
+
+fn is_legacy_path(path: &str, legacy: &[String]) -> bool {
+    legacy.iter().any(|entry| {
+        if entry.contains('*') {
+            glob_match(entry.as_str(), path)
+        } else {
+            entry.as_str() == path
+        }
+    })
+}
+
+fn is_legacy_id(id: &str, legacy: &[String]) -> bool {
+    legacy
+        .iter()
+        .any(|entry| !entry.contains('*') && entry.as_str() == id)
+}
+
+fn skipped(path: &str, id: Option<&str>) -> ContractFinding {
+    ContractFinding {
+        rule_id: "HG-DOC-SKIPPED".to_string(),
+        path: path.to_string(),
+        message: format!("{} skipped: listed in contract.legacy", id.unwrap_or(path)),
+        skipped: true,
+    }
+}
+
+fn finding(rule_id: &str, path: &str, message: impl Into<String>) -> ContractFinding {
+    ContractFinding {
+        rule_id: rule_id.to_string(),
+        path: path.to_string(),
+        message: message.into(),
+        skipped: false,
+    }
+}
+
+/// Resolve spec references and AC coverage across docs, tasks and tests.
+pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
+    let mut out = Vec::new();
+    let mut declared: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut spec_ids = BTreeSet::new();
+
+    for (path, text) in &inputs.specs {
+        if is_legacy_path(path, &inputs.legacy) {
+            out.push(skipped(path, None));
+            continue;
+        }
+        let Some(front) = parse_frontmatter(text) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no contract frontmatter"),
+            ));
+            continue;
+        };
+        let raw_id = get_str(&front, "id");
+        if let Some(id) = raw_id.as_deref() {
+            if is_legacy_id(id, &inputs.legacy) {
+                out.push(skipped(path, Some(id)));
+                continue;
+            }
+        }
+        let Some(id) = raw_id.filter(|s| !s.is_empty()) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no id"),
+            ));
+            continue;
+        };
+        let Some(horizon) = get_str(&front, "horizon").filter(|h| !h.is_empty()) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no horizon"),
+            ));
+            continue;
+        };
+        let acs = ac_set(&front);
+        if acs.is_empty() {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no acs"),
+            ));
+            continue;
+        }
+        spec_ids.insert(id.clone());
+        for ac in &acs {
+            declared.insert((id.clone(), ac.clone()), path.clone());
+        }
+        if !inputs.horizons.contains(&horizon) {
+            out.push(finding(
+                "HG-DOC-DANGLING",
+                path,
+                format!("horizon '{horizon}' is not a known horizon"),
+            ));
+        }
+        for (key, prefix) in [
+            ("adrs", "docs/adr/"),
+            ("prd", "docs/prd/"),
+            ("trd", "docs/trd/"),
+        ] {
+            for reference in string_values(&front, key) {
+                let count = resolve_count(&reference, prefix, &inputs.repo_files);
+                if count != 1 {
+                    out.push(finding(
+                        "HG-DOC-DANGLING",
+                        path,
+                        format!("{reference} resolves to {count} files"),
+                    ));
+                }
+            }
+        }
+        for base in string_values(&front, "design_base") {
+            if !inputs.repo_files.contains(&base) {
+                out.push(finding(
+                    "HG-DOC-DANGLING",
+                    path,
+                    format!("design base '{base}' resolves to 0 files"),
+                ));
+            }
+        }
+        if !string_values(&front, "surfaces").is_empty() && !has_design_section(text) {
+            out.push(finding(
+                "HG-DESIGN-MISSING",
+                path,
+                format!("{id} has surfaces but no '## Design' section"),
+            ));
+        }
+    }
+
+    let mut task_acs = BTreeSet::new();
+    for (path, text) in &inputs.tasks {
+        let Some(front) = parse_frontmatter(text) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no task frontmatter"),
+            ));
+            continue;
+        };
+        let Some(spec) = get_str(&front, "spec").filter(|s| !s.is_empty()) else {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                format!("{path} has no spec"),
+            ));
+            continue;
+        };
+        if !spec_ids.contains(&spec) {
+            out.push(finding(
+                "HG-DOC-DANGLING",
+                path,
+                format!("{spec} resolves to 0 specs"),
+            ));
+            continue;
+        }
+        for ac in ac_set(&front) {
+            task_acs.insert((spec.clone(), ac));
+        }
+    }
+
+    let mut cited = BTreeSet::new();
+    let mut orphans = BTreeSet::new();
+    for (path, text) in &inputs.tests {
+        for (spec_id, ac) in citations(text) {
+            let key = (spec_id.clone(), ac.clone());
+            if declared.contains_key(&key) {
+                cited.insert(key);
+            } else {
+                orphans.insert((path.clone(), spec_id, ac));
+            }
+        }
+    }
+    for (path, spec_id, ac) in orphans {
+        out.push(finding(
+            "HG-AC-ORPHAN",
+            &path,
+            format!("{spec_id}:{ac} is not declared by its spec"),
+        ));
+    }
+    for ((spec_id, ac), path) in &declared {
+        let key = (spec_id.clone(), ac.clone());
+        let cited = cited.contains(&key);
+        let covered = task_acs.contains(&key);
+        if cited && covered {
+            continue;
+        }
+        let missing = if !cited && !covered {
+            "no test citation and no task coverage"
+        } else if !cited {
+            "no test citation"
+        } else {
+            "no task coverage"
+        };
+        out.push(finding(
+            "HG-AC-UNCOVERED",
+            path,
+            format!("{spec_id}:{ac} has {missing}"),
+        ));
+    }
+    out
+}
+
+/// Check a task diff against its declared `touch` and `tests_frozen`.
+pub fn evaluate_task_diff(
+    task_text: &str,
+    changed: &[String],
+    frozen_changed_in_window: &[String],
+) -> Vec<ContractFinding> {
+    let Some(front) = parse_frontmatter(task_text) else {
+        return vec![finding(
+            "HG-DOC-CONTRACT-MISSING",
+            "<task>",
+            "task has no frontmatter",
+        )];
+    };
+    let mut out = Vec::new();
+    let touch = string_values(&front, "touch");
+    let frozen = string_values(&front, "tests_frozen");
+    let allowed: BTreeSet<&str> = touch
+        .iter()
+        .chain(frozen.iter())
+        .map(String::as_str)
+        .collect();
+    for path in changed {
+        if !allowed.contains(path.as_str()) {
+            out.push(finding(
+                "HG-SCOPE-TOUCH",
+                path,
+                format!("{path} is outside touch or tests_frozen"),
+            ));
+        }
+    }
+    let frozen: BTreeSet<&str> = frozen.iter().map(String::as_str).collect();
+    for path in frozen_changed_in_window {
+        if frozen.contains(path.as_str()) {
+            out.push(finding(
+                "HG-FROZEN-TEST",
+                path,
+                format!("frozen test {path} changed in task window"),
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod tests;
