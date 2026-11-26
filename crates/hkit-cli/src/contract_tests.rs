@@ -1,4 +1,4 @@
-use super::check_contract;
+use super::{check_contract, red_commit_gate};
 use crate::layers::{check_layers, LayerInputs};
 use crate::LayerArg;
 use std::fs;
@@ -165,5 +165,270 @@ fn layer_dispatch_matches_direct_call() {
     let direct = check_contract(&dir, &opts);
     let dispatched = check_layers(&dir, LayerArg::Contract, &opts);
     assert_eq!(direct, dispatched);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn red_task_doc(task_id: &str, done_when: &str) -> String {
+    format!(
+        "---\nspec: SPEC-T\ntask: {task_id}\nacs: [AC-1]\ntouch: [\"docs/specs/SPEC-T.md\"]\n\
+         tests_frozen: [\"tests/test_red.py\"]\ndone_when: \"{done_when}\"\n---\n\n# {task_id}\n"
+    )
+}
+
+fn red_fixture(tag: &str, task_id: &str, done_when: &str) -> (PathBuf, String) {
+    let dir = temp_repo(tag);
+    write(&dir, "VISION_AND_MVP.md", VISION);
+    write(&dir, "docs/specs/SPEC-T.md", &spec_doc("ADR-T"));
+    write(&dir, "docs/adr/ADR-T-one.md", "# ADR\n");
+    write(
+        &dir,
+        &format!("docs/tasks/SPEC-T/{task_id}.md"),
+        &red_task_doc(task_id, done_when),
+    );
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert True\n", cite("SPEC-T", 1)),
+    );
+    commit_all(&dir);
+    let (_, sha) = crate::run_cmd_in(&dir, "git", &["rev-parse", "HEAD"]);
+    (dir, sha.trim().to_string())
+}
+
+fn red_opts(base: &str, dir: &Path, task_id: &str) -> LayerInputs {
+    LayerInputs {
+        task: Some(dir.join(format!("docs/tasks/SPEC-T/{task_id}.md"))),
+        contract_base: Some(base.to_string()),
+        ..LayerInputs::default()
+    }
+}
+
+fn red_commit(dir: &Path, paths: &[&str], subject: &str) -> String {
+    let mut add = vec!["add", "--"];
+    add.extend_from_slice(paths);
+    git(dir, &add);
+    git(dir, &["commit", "-q", "-m", subject]);
+    let (_, sha) = crate::run_cmd_in(dir, "git", &["rev-parse", "HEAD"]);
+    sha.trim().to_string()
+}
+
+#[test]
+fn valid_red_proof_passes() {
+    // SPEC-H06:AC-4 — a failing run with a pack assertion marker proves RED.
+    let (dir, base) = red_fixture("red-valid", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\n", cite("SPEC-T", 1)),
+    );
+    let red_sha = red_commit(&dir, &["tests/test_red.py"], "test(T01): RED");
+    assert!(!red_sha.is_empty(), "RED commit must be created");
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(ok, "valid RED must pass, log: {log}");
+    assert!(!log.contains("HG-RED-UNPROVEN"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_red_commit_fails() {
+    // SPEC-H06:AC-4 — a task brief without a RED commit fails closed.
+    let (dir, base) = red_fixture("red-missing", "T01", "sh -c 'echo AssertionError; exit 1'");
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(!ok, "missing RED commit must fail");
+    assert!(log.contains("HG-RED-UNPROVEN"), "got: {log}");
+    assert!(log.contains("no RED commit"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn red_commit_touching_non_frozen_file_fails() {
+    // SPEC-H06:AC-4 — the RED commit may touch only tests_frozen paths.
+    let (dir, base) = red_fixture("red-scope", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(&dir, "outside.txt", "not a test\n");
+    red_commit(
+        &dir,
+        &["tests/test_red.py", "outside.txt"],
+        "test(T01): RED",
+    );
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(!ok, "RED commit outside tests_frozen must fail");
+    assert!(log.contains("HG-RED-UNPROVEN"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn red_run_exit_zero_fails() {
+    // SPEC-H06:AC-4 — a passing RED run is not proof.
+    let (dir, base) = red_fixture("red-green", "T01", "sh -c 'echo AssertionError; exit 0'");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "test(T01): RED");
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(!ok, "exit 0 must fail the RED proof");
+    assert!(log.contains("HG-RED-UNPROVEN"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn second_red_check_reuses_cache() {
+    // SPEC-H06:AC-4 — the proof is cached under the RED sha and done_when hash.
+    let (dir, base) = red_fixture("red-cache", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\n", cite("SPEC-T", 1)),
+    );
+    let red_sha = red_commit(&dir, &["tests/test_red.py"], "test(T01): RED");
+    let opts = red_opts(&base, &dir, "T01");
+    let first = check_contract(&dir, &opts);
+    assert!(first.0, "first RED check must pass, log: {}", first.1);
+    let cache = dir.join(".storage/red_proofs.json");
+    assert!(cache.exists(), "cache file must be written");
+    let raw = fs::read_to_string(&cache).unwrap_or_default();
+    assert!(
+        raw.contains(&red_sha),
+        "cache key must include RED sha: {raw}"
+    );
+    let second = check_contract(&dir, &opts);
+    assert_eq!(first, second, "cached proof must give the same verdict");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn frozen_test_change_in_task_window_fails() {
+    // SPEC-H06:AC-3 — a frozen test edited after RED in the same task window fails.
+    let (dir, base) = red_fixture("red-window", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "test(T01): RED");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\nassert True\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "feat(T01): extend test");
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(!ok, "in-window frozen test edit must fail");
+    assert!(log.contains("HG-FROZEN-TEST"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn frozen_test_change_after_other_task_red_is_ignored() {
+    // SPEC-H06:AC-3 — another task's RED commit closes this task's window.
+    let (dir, base) = red_fixture("red-boundary", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "test(T01): RED");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\nassert 1\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "test(T09): RED");
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\nassert 2\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "feat(T01): after boundary");
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(ok, "post-boundary edit must not fail T01, log: {log}");
+    assert!(!log.contains("HG-FROZEN-TEST"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn red_commit_gate_allows_only_frozen_staged_paths() {
+    // SPEC-H06:AC-13 — subject, brief and staged paths must all agree.
+    let (dir, _base) = red_fixture("gate-subject", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(&dir, "tests/test_red.py", "assert False\n");
+    write(&dir, "outside.txt", "extra\n");
+    write(&dir, "msg.txt", "test(T01): RED\nbody follows\n");
+
+    git(&dir, &["add", "--", "tests/test_red.py"]);
+    assert!(red_commit_gate(&dir, "git commit -m \"test(T01): RED\""));
+    assert!(red_commit_gate(&dir, "git commit -m 'test(T01): RED'"));
+    assert!(red_commit_gate(&dir, "git commit -mtest(T01): RED"));
+    assert!(red_commit_gate(&dir, "git commit -F msg.txt"));
+    assert!(red_commit_gate(&dir, "git commit --file msg.txt"));
+
+    git(&dir, &["add", "--", "outside.txt"]);
+    assert!(
+        !red_commit_gate(&dir, "git commit -m \"test(T01): RED\""),
+        "an extra staged path must deny"
+    );
+    git(&dir, &["reset", "-q", "--", "outside.txt"]);
+    assert!(
+        !red_commit_gate(&dir, "git commit -m \"feat(T01): work\""),
+        "a non-RED subject must deny"
+    );
+    assert!(
+        !red_commit_gate(&dir, "git commit -m \"test(T09): RED\""),
+        "a missing brief must deny"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn red_commit_gate_rejects_compound_and_unlisted_forms() {
+    // SPEC-H06:AC-13 — only one allow-listed git commit invocation qualifies.
+    let (dir, _base) = red_fixture("gate-table", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(&dir, "tests/test_red.py", "assert False\n");
+    write(&dir, "src/lib.rs", "pub fn x() {}\n");
+    write(&dir, "msg.txt", "test(T01): RED\n");
+    git(&dir, &["add", "--", "tests/test_red.py"]);
+
+    for cmd in [
+        "git add -A && git commit -m \"test(T01): RED\"",
+        "git commit -a -m \"test(T01): RED\"",
+        "git commit --all -m \"test(T01): RED\"",
+        "git commit -m \"test(T01): RED\" src/lib.rs",
+        "git commit --include -m \"test(T01): RED\"",
+        "git commit --only -m \"test(T01): RED\"",
+        "git commit -i -m \"test(T01): RED\"",
+        "git commit -o -m \"test(T01): RED\"",
+        "git commit -m \"test(T01): RED\"; git push",
+        "git commit -m \"test(T01): RED\" | git push",
+        "git commit -m \"test(T01): RED\" || git push",
+        "git commit -m \"test(T01): RED\" & git push",
+        "git commit -m \"$(printf x)\"",
+        "git commit -m `printf x`",
+    ] {
+        assert!(!red_commit_gate(&dir, cmd), "must deny: {cmd}");
+    }
+    for cmd in [
+        "git commit --message=\"test(T01): RED\"",
+        "git commit -q -m \"test(T01): RED\"",
+        "git commit --quiet --file=msg.txt",
+    ] {
+        assert!(red_commit_gate(&dir, cmd), "must allow: {cmd}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn red_commit_exception_passes_pre_receipt_gate() {
+    // SPEC-H06:AC-13 — RED bypasses the receipt gate; a normal commit stays denied.
+    let (dir, _base) = red_fixture("gate-hook", "T01", "sh -c 'echo AssertionError; exit 1'");
+    write(&dir, "tests/test_red.py", "assert False\n");
+    git(&dir, &["add", "--", "tests/test_red.py"]);
+    assert!(
+        crate::hook_state::pre_receipt_gate(&dir, "git commit -m 'test(T01): RED'").is_none(),
+        "RED commit must be allowed"
+    );
+    assert_eq!(
+        crate::hook_state::pre_receipt_gate(&dir, "git commit -m 'wip'").map(|d| d.rule_id),
+        Some("HG-COMMIT-NO-RECEIPT".to_string())
+    );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -39,6 +39,7 @@ pub(crate) struct ActivePack {
     pub extensions: HashSet<String>,
     pub verify_commands: Vec<String>,
     pub suppression_markers: Vec<String>,
+    pub red_assertion_markers: Vec<String>,
 }
 
 /// Built-in pack fallback used when the repo has no `packs/` directory.
@@ -90,6 +91,7 @@ pub(crate) fn load_active_packs(repo: &Path) -> Result<Vec<ActivePack>, Vec<Stri
                     extensions: p.extensions.into_iter().collect(),
                     verify_commands: p.verify_commands,
                     suppression_markers: p.suppression_markers,
+                    red_assertion_markers: p.red_assertion_markers,
                 });
             }
             _ => invalid.push(name),
