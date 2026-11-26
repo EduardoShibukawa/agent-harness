@@ -1,5 +1,6 @@
 use super::*;
 use crate::LayerArg;
+use hkit_core::is_test_path;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-verify-{tag}-{}", std::process::id()));
@@ -15,6 +16,31 @@ fn ratchet_options() -> VerifyOptions {
         update_ratchet: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
+    }
+}
+
+// SPEC-H08:AC-9 — one predicate for built-in roots, configured roots and the contract.
+#[test]
+fn test_is_test_path_shared_predicate_table() {
+    let cases = [
+        ("web/src/app.test.tsx", true),
+        ("web/src/a.spec.js", true),
+        ("src/__tests__/x.ts", true),
+        ("etl/x_test.py", true),
+        ("crates/hkit-cli/src/verify_tests.rs", true),
+        ("tests/unit/test_routing.py", true),
+        ("altpay/test_client.py", true),
+        ("etl/data_tests.rs", true),
+        ("web/src/a.spec.tsx", true),
+        ("web/src/b.test.jsx", true),
+        ("web/src/c.spec.ts", true),
+        ("src/testing.py", false),
+        ("web/src/attest.ts", false),
+        ("src/contest.ts", false),
+        ("src/testing_test.ts", false),
+    ];
+    for (rel, expected) in cases {
+        assert_eq!(is_test_path(rel), expected, "is_test_path({rel})");
     }
 }
 
@@ -355,6 +381,154 @@ fn test_comment_slop_increase_denies_ratchet() {
         run_verify_with(ratchet_options(), &dir),
         0,
         "the same repo without the new comment must pass"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn scope_repository(tag: &str) -> PathBuf {
+    let dir = temp_dir(tag);
+    let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
+    write_file(&dir, "packs/rust.json", pack);
+    write_file(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname='fixture'\nversion='0.1.0'\n",
+    );
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: scope-fixture\nslop_budget:\n  scan_roots: [a]\n",
+    );
+    write_file(&dir, "a/x.rs", "fn main() {\n    let x = 1;\n}\n");
+    dir
+}
+
+fn scope_baseline(dir: &Path) -> SlopMetrics {
+    let raw = fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default();
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn scoped_packs(dir: &Path) -> Vec<ActivePack> {
+    load_active_packs(dir).unwrap_or_default()
+}
+
+// SPEC-H08:AC-8 — a scope change re-ratifies; the next real regression still denies.
+#[test]
+fn test_scope_change_rebases_then_denies_real_suppression_regression() {
+    let dir = scope_repository("scope-change");
+    let packs = scoped_packs(&dir);
+    let budget = SlopBudget::default();
+    let (ok, log) = check_slop_ratchet(&dir, &packs, &budget, true, false);
+    assert!(ok, "initial baseline must pass: {log}");
+    let base = scope_baseline(&dir);
+    assert!(!base.scope_hash.is_empty());
+
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: scope-fixture\nslop_budget:\n  scan_roots: [a, b]\n",
+    );
+    write_file(&dir, "b/y.rs", "#[allow(dead_code)]\nfn y() {}\n");
+    let (ok, log) = check_slop_ratchet(&dir, &packs, &budget, true, false);
+    assert!(ok, "scope change with a new suppression must rebase: {log}");
+    assert!(
+        log.contains("[HG-RATCHET-REBASE] slop scan scope changed; baseline re-ratified"),
+        "missing scope rebase line: {log}"
+    );
+    let rebased = scope_baseline(&dir);
+    assert_ne!(rebased.scope_hash, base.scope_hash);
+    assert_eq!(rebased.suppression_count, 1);
+
+    write_file(
+        &dir,
+        "b/y.rs",
+        "#[allow(dead_code)]\n#[allow(unused)]\nfn y() {}\n",
+    );
+    let (ok, log) = check_slop_ratchet(&dir, &packs, &budget, true, false);
+    assert!(
+        !ok,
+        "suppression increase under the new scope must deny: {log}"
+    );
+    assert!(log.contains("HG-RATCHET-SUPPRESSIONS"), "log was: {log}");
+    assert_eq!(
+        scope_baseline(&dir).suppression_count,
+        1,
+        "a denied run must not rewrite the baseline"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-8 — scope change does not waive a hard SlopBudget cap.
+#[test]
+fn test_scope_change_still_denies_hard_file_lines_cap() {
+    let dir = scope_repository("scope-hard-cap");
+    let packs = scoped_packs(&dir);
+    let budget = SlopBudget::default();
+    assert!(check_slop_ratchet(&dir, &packs, &budget, true, false).0);
+    let before = scope_baseline(&dir);
+
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: scope-fixture\nslop_budget:\n  scan_roots: [a, b]\n",
+    );
+    let mut big = String::from("fn big() {\n");
+    for _ in 0..(budget.max_file_lines + 20) {
+        big.push_str("    let value = 1;\n");
+    }
+    big.push_str("}\n");
+    write_file(&dir, "b/big.rs", &big);
+    let (ok, log) = check_slop_ratchet(&dir, &packs, &budget, true, false);
+    assert!(
+        !ok,
+        "hard file-line cap must deny despite scope change: {log}"
+    );
+    assert!(log.contains("HG-RATCHET-FILE-LINES"), "log was: {log}");
+    assert!(
+        !log.contains("[HG-RATCHET-REBASE]"),
+        "a deny must not re-ratify: {log}"
+    );
+    assert_eq!(scope_baseline(&dir).scope_hash, before.scope_hash);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-10 — fail-closed on blank vision and blank scan-root entries.
+#[test]
+fn test_empty_config_values_fail_validation() {
+    let dir = temp_dir("config-empty-values");
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: cfg-empty\nslop_budget:\n  scan_roots: [\"\"]\n",
+    );
+    let err = match crate::config::load_harness_config(&dir) {
+        Ok(_) => String::new(),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("scan_roots"),
+        "empty scan root must fail: {err}"
+    );
+
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: cfg-empty\ncontract:\n  vision: \"  \"\n",
+    );
+    let err = match crate::config::load_harness_config(&dir) {
+        Ok(_) => String::new(),
+        Err(e) => e,
+    };
+    assert!(err.contains("vision"), "blank vision must fail: {err}");
+
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: cfg-empty\ncontract:\n  vision: docs/VISION.md\nslop_budget:\n  scan_roots: [a]\n",
+    );
+    assert!(
+        crate::config::load_harness_config(&dir).is_ok(),
+        "non-empty values must still pass"
     );
     let _ = fs::remove_dir_all(&dir);
 }

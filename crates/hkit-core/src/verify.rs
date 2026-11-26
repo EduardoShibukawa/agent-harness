@@ -133,6 +133,38 @@ pub fn format_verify_output(passed: bool, raw_output: &str, receipt_hash: &str) 
     format!("{header}{head}{marker}{tail}")
 }
 
+/// Shared test-file predicate for slop scanning and contract test detection.
+/// Components named `tests`/`__tests__` and the AC-9 file-name patterns count.
+pub fn is_test_path(rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split(['/', '\\']).collect();
+    if parts.iter().any(|p| *p == "tests" || *p == "__tests__") {
+        return true;
+    }
+    let Some(name) = parts.last() else {
+        return false;
+    };
+    if name.starts_with("test_") && name.ends_with(".py") {
+        return true;
+    }
+    if name.ends_with("_test.py") || name.ends_with("_tests.rs") {
+        return true;
+    }
+    for suffix in [".ts", ".tsx", ".js", ".jsx"] {
+        if let Some(stem) = name.strip_suffix(suffix) {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when a stored baseline was captured under a different scan scope.
+/// An empty stored hash means a pre-scope baseline and never counts as a change.
+pub fn is_scope_changed(baseline: Option<&SlopMetrics>, current: &SlopMetrics) -> bool {
+    baseline.is_some_and(|b| !b.scope_hash.is_empty() && b.scope_hash != current.scope_hash)
+}
+
 /// Fail-closed anti-slop ratchet enforcing CLAUDE.md <= 80 lines, crate_count <= 2,
 /// and non-increasing lint/type suppressions vs baseline.
 pub fn evaluate_slop_ratchet(
@@ -176,6 +208,14 @@ pub fn evaluate_slop_ratchet_with_budget(
                 current.max_file_lines, budget.max_file_lines
             ),
             "Split oversized file into cohesive submodules within budget; remove .storage/slop-baseline.json and re-run verify twice to re-ratify",        );
+    }
+    // A changed scan scope re-ratifies instead of comparing metrics: the new
+    // scope legitimately changes every count. Hard caps above still deny.
+    if is_scope_changed(baseline, current) {
+        return HookDecision::allow(
+            "HG-RATCHET-REBASE",
+            "slop scan scope changed; baseline re-ratified",
+        );
     }
     if let Some(base) = baseline {
         if current.suppression_count > base.suppression_count {
@@ -553,6 +593,7 @@ mod tests {
             metrics_version: SLOP_METRICS_VERSION,
             comment_slop: 0,
             tree_hash: String::new(),
+            scope_hash: String::new(),
         }
     }
 
