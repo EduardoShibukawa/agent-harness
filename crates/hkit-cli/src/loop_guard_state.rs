@@ -8,12 +8,14 @@ mod shell;
 use crate::state_store::{self, with_locked_json_or_default};
 use crate::{hook_state, rel};
 use chrono::Utc;
+use hkit_core::context_budget::ContextBudget;
 use hkit_core::loop_guard::{LoopGuardStore, ReadSignature};
 use hkit_core::HookDecision;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -147,6 +149,48 @@ pub(crate) fn session_key(payload: Option<&Value>) -> String {
         .and_then(|n| n.session_id)
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "default".to_string())
+}
+
+/// Advisory for a newly crossed context threshold. The host transcript is only
+/// opened read-only after `metadata` rules out a FIFO, and never written.
+pub(crate) fn context_advisory(
+    repo: &Path,
+    session: &str,
+    transcript_path: &Path,
+    budget: &ContextBudget,
+) -> Option<String> {
+    const SMALL_TAIL: u64 = 256 * 1024;
+    const LARGE_TAIL: u64 = 2 * 1024 * 1024;
+    let len = fs::metadata(transcript_path)
+        .ok()
+        .filter(|m| m.is_file())?
+        .len();
+    let small = read_tail(transcript_path, len, SMALL_TAIL);
+    let used = small
+        .as_deref()
+        .and_then(hkit_core::context_budget::latest_context_tokens)
+        .or_else(|| {
+            if len <= SMALL_TAIL {
+                return None;
+            }
+            read_tail(transcript_path, len, LARGE_TAIL)
+                .as_deref()
+                .and_then(hkit_core::context_budget::latest_context_tokens)
+        })?;
+    with_session_store(repo, session, |store| {
+        let state = store.session_mut(session);
+        let (level, text) = hkit_core::context_budget::advise(budget, used, state.context_warned)?;
+        state.context_warned = level;
+        Some(text)
+    })
+}
+
+fn read_tail(path: &Path, len: u64, cap: u64) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    file.seek(SeekFrom::Start(len.saturating_sub(cap))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Whether the payload marks a *completed* context compaction.
