@@ -68,6 +68,7 @@ def _cfg(tmp_path: Path, **overrides: object) -> BronzeConfig:
 
 
 @_DARWIN
+# SPEC-H12:AC-1
 def test_ac1_profile_applied_by_sandbox_exec(tmp_path: Path) -> None:
     root_dir = tmp_path / "bronze-root"
     root_dir.mkdir()
@@ -147,6 +148,7 @@ def test_ac1_profile_applied_by_sandbox_exec(tmp_path: Path) -> None:
     wal_con.close()
 
 
+# SPEC-H12:AC-1
 def test_ac1_profile_shape_and_validation(tmp_path: Path) -> None:
     db = tmp_path / "db/opencode.db"
     out = tmp_path / "out/projects/t"
@@ -180,6 +182,7 @@ def test_ac1_profile_shape_and_validation(tmp_path: Path) -> None:
         jail_profile(roots, db, tmp_path / 'o"x')
 
 
+# SPEC-H12:AC-1
 def test_ac1_jail_roots_collects_all_sources(tmp_path: Path) -> None:
     db_dir = tmp_path / "odb"
     db_dir.mkdir()
@@ -236,6 +239,7 @@ def test_ac1_jail_roots_collects_all_sources(tmp_path: Path) -> None:
     assert Path(os.path.realpath(common)) not in jail_roots(_cfg(tmp_path, alti_repo_dir=wt_repo))
 
 
+# SPEC-H12:AC-1
 def test_ac1_jail_roots_rejects_escaping_relative_entries(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -254,6 +258,7 @@ def test_ac1_jail_roots_rejects_escaping_relative_entries(tmp_path: Path) -> Non
 
 
 @_DARWIN
+# SPEC-H12:AC-2
 def test_ac2_cli_reexecs_under_sandbox_exec(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -300,6 +305,7 @@ def test_ac2_cli_reexecs_under_sandbox_exec(tmp_path: Path) -> None:
     assert foreign.stderr.startswith("HG-BRONZE-JAIL")
 
 
+# SPEC-H12:AC-2
 def test_ac2_enter_jail_fails_closed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     cfg = _cfg(tmp_path)
     with pytest.raises(SystemExit) as missing:
@@ -312,6 +318,7 @@ def test_ac2_enter_jail_fails_closed(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert capsys.readouterr().err.startswith("HG-BRONZE-JAIL")
 
 
+# SPEC-H12:AC-3
 def test_ac3_unavailable_and_inprocess_none(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
