@@ -47,6 +47,13 @@ Confirmed sections 1–3 (re-ran tests and `verify`). Applied before install: `a
 3. `cargo build --release`, reinstall `hkit`, run `hkit install-user`, then open `codex` once to approve the new hooks (`hkit doctor` prints this while `codex_hooks` is `untrusted`).
 4. After `install-user`, run `hkit detach --repo .` here (repo-local copies would double-fire), then work through the open items of the E1–E4 handoff.
 
-## 5. Not verified
+## 5. Execution log (2026-11-26, after this report was first written)
 
-Real-home `install-user` was never run (only temp-`$HOME` tests); Codex trust behavior is judged from `config.toml` layout in the SPEC-H05 probes, not from a live Codex session; the release binary was not rebuilt.
+- **Branch `EduardoShibukawa/spec-h05`** (from `main` @ `f2dc391`, not pushed, `main` untouched): docs/fixtures → SPEC-H05 implementation → merge of `hkit-e4-t03` (E1–E4, no conflicts) → parity patch + typed exceptions in `judge_cascade.py`. The merge made the suppression ratchet fail (`HG-RATCHET-SUPPRESSIONS` 0→5 from E1-T02's `# noqa: BLE001`); the five broad excepts were replaced by typed ones, so the ratchet stays at 0.
+- **Gates on the integrated tree:** `mise run test-all` fully green (harness 52, python 112, adapters 25, catalogs 11, data-ml 267, rust 153+3+101); `hkit verify --diff --ratchet --layer all` PASS. One unexplained single `verify` FAIL (1 of 241 tests, output not captured) did not reproduce in 4 re-runs.
+- **Installed:** release rebuilt; `~/.local/bin/hkit` replaced (old binary kept as `hkit.prev`); `hkit install-user` ran on the real `$HOME` (backups `*.hkit.bak`; `~/.claude/settings.json` kept `0600`). Per-event group indices of every pre-existing Claude/Codex hook are unchanged and hkit groups were appended after them. `hkit detach .` removed this repo's repo-local copies (`doctor` duplicates `[]`, drift `[]`).
+- **Still manual:** `codex_hooks` is `untrusted` until `codex` is opened once interactively and the new hooks are approved.
+
+## 6. Not verified
+
+Codex trust behavior is judged from `config.toml` layout in the SPEC-H05 probes, not from a live Codex session; Codex matcher semantics (the template omits the matcher, like Orca's own groups); the unexplained one-off `verify` FAIL above.

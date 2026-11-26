@@ -197,7 +197,7 @@ pub(crate) fn adapter_warnings(adapters: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for host in list("duplicates") {
         out.push(format!(
-            "{host}: hkit hooks active both repo-local and user-level (double-fires); run `hkit detach` for this repo"
+            "{host}: hkit hooks active both repo-local and user-level (double-fires); run `hkit detach <repo>`"
         ));
     }
     for host in list("drift") {
