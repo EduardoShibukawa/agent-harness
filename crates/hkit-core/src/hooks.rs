@@ -158,11 +158,22 @@ pub fn evaluate_stop_gate(
     ];
     for (bad, id) in checks {
         if bad {
-            return HookDecision::deny(
-                id,
-                "receipt failed the stop gate".to_string(),
-                "Rerun `hkit verify --diff`.".to_string(),
-            );
+            let reason = if r.summary.trim().is_empty() {
+                "receipt failed the stop gate".to_string()
+            } else {
+                let summary: String = r.summary.chars().take(300).collect();
+                format!("receipt failed the stop gate: {summary}")
+            };
+            let remediation = match id {
+                "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS" => {
+                    "Inspect .storage/receipts/last-fail.log, fix the failing command, then rerun `hkit verify --diff`."
+                }
+                "HG-STOP-STALE-TREE" => {
+                    "Working tree changed since the receipt; rerun `hkit verify --diff`."
+                }
+                _ => "Rerun `hkit verify --diff`.",
+            };
+            return HookDecision::deny(id, reason, remediation.to_string());
         }
     }
     HookDecision::allow("HG-STOP-OK", "fresh content-bound PASS receipt verified")
@@ -266,6 +277,36 @@ mod hook_tests {
         for c in ["git commit -m\"add thing\"", "git commit -uno -m x", "git commit -mn", "git commit -am x", "git commit -Fnotes.txt"] {
             assert_eq!(evaluate_pre_tool_use(&bash(c)).decision, Decision::Allow, "{c}");
         }
+    }
+
+    #[test]
+    fn stop_gate_verdict_fail_reports_summary_and_fail_log() {
+        let mut r = EvidenceReceipt {
+            receipt_id: "rcpt-1".into(),
+            git_sha: "abc".into(),
+            working_tree_hash: "blake3:tree".into(),
+            receipt_hash: "blake3:whatever".into(),
+            verdict: "FAIL".into(),
+            tests_run: 1,
+            tests_passed: 0,
+            tests_failed: 1,
+            stacks_checked: vec![],
+            layers_checked: vec![],
+            ratchet_status: "FAIL".into(),
+            timestamp_utc: "2026-11-26T00:00:00Z".into(),
+            epoch_secs: 1000,
+            command: "hkit verify --diff".into(),
+            summary: "verdict=FAIL, ... failed=1".into(),
+        };
+        r.receipt_hash = compute_canonical_receipt_hash(&r);
+        let d = evaluate_stop_gate(Some(&r), "blake3:tree", 600, 1200);
+        assert_eq!(d.rule_id, "HG-STOP-VERDICT-FAIL");
+        assert!(d.reason.contains("failed=1"), "{}", d.reason);
+        assert!(
+            d.remediation
+                .as_deref()
+                .is_some_and(|r| r.contains("last-fail.log"))
+        );
     }
 
     #[test]

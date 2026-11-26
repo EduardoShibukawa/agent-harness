@@ -43,8 +43,11 @@ pub(crate) fn emit_verify_result(
     raw_logs: &str,
     receipt_hash: &str,
 ) {
+    if !passed {
+        persist_fail_log(repo, raw_logs);
+    }
     let log_ref = if !passed && matches!(mode, OutputMode::Compact | OutputMode::Json) {
-        persist_fail_log(repo, raw_logs)
+        Some(LAST_FAIL_LOG_REL.to_string())
     } else {
         None
     };
@@ -180,6 +183,22 @@ mod tests {
             d.is_ok(),
             "run start --output path must not collide with global --format"
         );
+    }
+
+    #[test]
+    fn emit_verify_result_normal_fail_persists_fail_log() {
+        let dir = std::env::temp_dir().join(format!("hkit-output-normal-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        emit_verify_result(
+            &dir,
+            OutputMode::Normal,
+            false,
+            "cargo test failed\n",
+            "blake3:x",
+        );
+        let saved = fs::read_to_string(dir.join(LAST_FAIL_LOG_REL)).unwrap_or_default();
+        assert!(saved.contains("cargo test failed"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
