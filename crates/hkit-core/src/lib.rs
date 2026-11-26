@@ -6,6 +6,7 @@ use std::fmt;
 
 pub mod complexity;
 pub mod config;
+pub mod contract;
 pub mod correlate;
 pub mod hook_payload;
 pub mod hooks;
