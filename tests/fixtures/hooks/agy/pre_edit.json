@@ -1,0 +1,17 @@
+{
+  "hookEventName": "PreToolUse",
+  "conversationId": "agy-conv-019b0a6e7c2d7f10",
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "workspacePaths": [
+    "/Users/shibuka/orca/agent-harness"
+  ],
+  "toolCall": {
+    "id": "agy-call-9d4e5f6a",
+    "name": "apply_patch",
+    "args": {
+      "TargetFile": "/Users/shibuka/orca/agent-harness/crates/hkit-core/src/hooks.rs",
+      "AbsolutePath": "/Users/shibuka/orca/agent-harness/crates/hkit-core/src/hooks.rs",
+      "patch": "*** Begin Patch\n*** Update File: crates/hkit-core/src/hooks.rs\n@@\n-    let target = input.target_path;\n+    let target = normalized.target_path();\n*** End Patch"
+    }
+  }
+}

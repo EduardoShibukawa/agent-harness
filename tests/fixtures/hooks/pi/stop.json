@@ -1,0 +1,15 @@
+{
+  "hookEventName": "Stop",
+  "event": "agent_before_settle",
+  "session_id": "pi-sess-019b0a6e7c2d7f10",
+  "stop_hook_active": true,
+  "entries": [
+    {
+      "type": "assistant",
+      "message": "All requested changes are complete."
+    }
+  ],
+  "continue": true,
+  "outcome": "complete",
+  "cwd": "/Users/shibuka/orca/agent-harness"
+}

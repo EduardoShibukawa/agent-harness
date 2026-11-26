@@ -1,0 +1,11 @@
+{
+  "hookEventName": "Stop",
+  "conversationId": "agy-conv-019b0a6e7c2d7f10",
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "terminationReason": "MAX_FORCED_INVOCATIONS",
+  "continuationActive": true,
+  "fullyIdle": false,
+  "workspacePaths": [
+    "/Users/shibuka/orca/agent-harness"
+  ]
+}

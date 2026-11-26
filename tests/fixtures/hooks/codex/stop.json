@@ -1,0 +1,11 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "All hkit-core tests pass; compaction boundary reached.",
+  "model": "gpt-5.1-codex-max",
+  "permission_mode": "default",
+  "session_id": "019b0a6e-7c2d-7f10-9f21-2a5c9d4e8b31",
+  "stop_hook_active": true,
+  "transcript_path": "/tmp/onda0-codex/sessions/019b0a6e.jsonl",
+  "turn_id": "turn_01JmX9kL"
+}

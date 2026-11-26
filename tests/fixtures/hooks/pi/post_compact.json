@@ -1,0 +1,15 @@
+{
+  "hookEventName": "SessionStart",
+  "event": "session_compact",
+  "session_id": "pi-sess-019b0a6e7c2d7f10",
+  "session.compacted": true,
+  "compaction": true,
+  "source": "compact",
+  "reason": "threshold",
+  "willRetry": false,
+  "compactionEntry": {
+    "type": "compaction",
+    "summary": "Compacted transcript for continuation"
+  },
+  "cwd": "/Users/shibuka/orca/agent-harness"
+}

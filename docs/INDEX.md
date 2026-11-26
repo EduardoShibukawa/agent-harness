@@ -1,0 +1,51 @@
+---
+type: Index
+id: HKF-ROOT
+title: agent-harness (hkit) — Documentation Index
+description: Map of architecture, vision, decisions, specifications, and verification reports in agent-harness, following the OKF layout with H-series identifiers.
+rag_index: false
+tags: [index, docs, hkit, harness, harness2, jev]
+related:
+  - README.md
+  - ARCHITECTURE.md
+  - CONVENTIONS.md
+  - VISION_AND_MVP.md
+updated: 2026-11-25T18:55:00Z
+---
+
+# Documentation Index — `agent-harness` (`hkit`)
+
+Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and [CONVENTIONS.md](../CONVENTIONS.md) for active invariants and module boundaries.
+
+## 1. Vision & Architecture
+
+- [VISION_AND_MVP.md](../VISION_AND_MVP.md): Delivered baseline roadmap (`MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` / Wave 8).
+- [ARQ-H01 — Adaptive & Judged Harness Vision (Post-Wave 8)](architecture/ARQ-H01-adaptive-harness-vision.md): Next-horizon architecture combining `hkit` deterministic execution guards (Degrau 0), opt-in `mise` / CI PR Scorecard + JEV/System-2 Judge Cascade (Degrau 1), and offline `Harness²`-style recursive calibration + Experience Library (Degrau 2), configured in `.hkit/`.
+
+## 2. Decisions (`docs/adr/`)
+
+- [ADR-H01 — Rust Functional Core and Polyglot Stack Split](adr/ADR-H01-rust-functional-core-and-polyglot-split.md)
+- [ADR-H02 — Harness Medallion and Self-Improvement Loop](adr/ADR-H02-harness-medallion-and-self-improvement-loop.md)
+- [ADR-H03 — Dynamic Model Pools, Laya, and Mandatory Structs](adr/ADR-H03-dynamic-model-pools-laya-and-mandatory-structs.md)
+- [ADR-H04 — Verification UX, Receipts, and Anti-Slop Ratchet](adr/ADR-H04-verification-ux-receipts-and-anti-slop-ratchet.md)
+
+## 3. Active & Next-Horizon Specifications (`docs/specs/`)
+
+| ID | Stage / Scope | Specification | Default / Status |
+|---|---|---|---|
+| **SPEC-H01** | **E1** · Degrau 1 (`mise` / CI / PR) | [PR Scorecard & Judge Cascade (`JEV -> System-2`)](specs/SPEC-H01-pr-scorecard-and-judge-cascade.md) | Off unless `.hkit/judge.yaml` sets `enabled: true` (`advisory` first) |
+| **SPEC-H02** | **E2** · Foundation (`Harness²` Sandbox) | [Versioned Candidate Surface & Evidence Workspace](specs/SPEC-H02-editable-surface-and-evidence.md) | Offline builder; proposers write only `versions/` |
+| **SPEC-H03** | **E3** · Degrau 2 (`Propose -> Probe -> Compose`) | [Offline Recursive Harness Optimization](specs/SPEC-H03-recursive-propose-probe-compose.md) | Off unless `.hkit/harness2.yaml` enables; disposable worktrees |
+| **SPEC-H04** | **E4** · Degrau 2 (`Library` + Weekly Cadence) | [Experience Library & Periodic Calibration Job](specs/SPEC-H04-experience-library-and-periodic-calibration.md) | Off by default; `report_only` default, `draft_pr` opt-in |
+| **SPEC-H05** | Parity & State Hardening | [Multi-Agent Parity, Sharded Locked State & Rust Tool Spans](specs/SPEC-H05-multi-agent-parity-and-state-hardening.md) | Drafted (`main` @ `f2dc391`, audited by Opus 5.5) |
+
+## 4. Delivered & Legacy Engineering Specs (`specs/`)
+
+- Core & Telemetry: [ws1-otel-core](../specs/ws1-otel-core.md), [ws2-hkit-run](../specs/ws2-hkit-run.md), [ws3-adapters-opencode](../specs/ws3-adapters-opencode.md), [ws3-adapters-pi](../specs/ws3-adapters-pi.md), [ws3-adapters-dsh](../specs/ws3-adapters-dsh.md), [ws4-catalogs](../specs/ws4-catalogs.md), [ws5-ptop](../specs/ws5-ptop.md), [ws6-route](../specs/ws6-route.md), [ws7-eval](../specs/ws7-eval.md)
+- Composition & Ratchet: [hkit-revamp-composition](../specs/hkit-revamp-composition.md), [efficiency-verifier-ratchet](../specs/efficiency-verifier-ratchet.md), [self-improvement](../specs/self-improvement.md), [dream-loop](../specs/dream-loop.md), [dream-loop-observability](../specs/dream-loop-observability.md)
+
+## 5. Verification Reports (`docs/reports/`)
+
+- SPEC-H05 execution & harness usage: [2026-11-26-spec-h05-harness-usage-report.md](reports/2026-11-26-spec-h05-harness-usage-report.md) (T00–T12 done, open decisions listed).
+- Latest calibration: [2026-11-25-hkit-loop-guard-and-gate-hardening.md](reports/2026-11-25-hkit-loop-guard-and-gate-hardening.md) (`dogfood-r5` 4/4 PASS, 0 compactions, `-82.3%` active tokens).
+- Prior milestones: [v3-visao-ideal-findings.md](reports/v3-visao-ideal-findings.md), [v2-self-improvement-findings.md](reports/v2-self-improvement-findings.md), [wave8-closing-vision-findings.md](reports/wave8-closing-vision-findings.md), [wave9-final-polish-findings.md](reports/wave9-final-polish-findings.md).

@@ -1,0 +1,20 @@
+{
+  "hookEventName": "PreToolUse",
+  "event": "tool_call",
+  "session_id": "pi-sess-019b0a6e7c2d7f10",
+  "sessionId": "pi-sess-019b0a6e7c2d7f10",
+  "tool_name": "exec_command",
+  "tool_input": {
+    "command": "rg -n 'agent_before_settle' adapters/pi_extension.ts",
+    "SearchPath": "/Users/shibuka/orca/agent-harness/adapters"
+  },
+  "toolCall": {
+    "id": "callID-pi-7f1a2b3c",
+    "name": "exec_command",
+    "args": {
+      "CommandLine": "rg -n 'agent_before_settle' adapters/pi_extension.ts"
+    }
+  },
+  "callID": "callID-pi-7f1a2b3c",
+  "cwd": "/Users/shibuka/orca/agent-harness"
+}

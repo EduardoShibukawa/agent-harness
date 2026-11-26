@@ -1,6 +1,11 @@
 # WS3c: dsh Adapter OTel
 
-> **Status (2026-11): implemented.** `adapters/dsh_wrapper.py` exists and is wired
+> **Status (2026-11-25): retired by SPEC-H05 T12.** `adapters/dsh_wrapper.py` and
+> `launch_dsh_with_otel` were removed: `@deepseek-ai/dsh-hooks-claude-code` is not installed and
+> `dsh` is now traced by the PATH shim (`hkit install-user` → `agent_shim.rs` → `hkit run wrap`).
+> The text below is kept as historical design context only.
+
+> **Original status (obsolete):** `adapters/dsh_wrapper.py` exists and is wired
 > into `hkit run --agent dsh` (`launch_dsh_with_otel` in `crates/hkit-cli/src/run.rs`;
 > wrapper resolved via `$DSH_WRAPPER_PATH`, then `<worktree>/adapters/dsh_wrapper.py`,
 > then the repo root at compile time). The wrapper spawns `dsh-tui` (override `DSH_BIN`)
