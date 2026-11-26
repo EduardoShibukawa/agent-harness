@@ -275,3 +275,23 @@ fn evaluate_pre_tool_use_memory_carve_out() {
     let shell = evaluate_pre_tool_use(&bash("echo x > /Users/u/.claude/projects/p/memory/n.md"));
     assert_eq!(shell.rule_id, "HG-BRONZE-READONLY");
 }
+
+#[test]
+fn moved_items_are_reexported_from_shell_policy() {
+    // SPEC-H09:AC-4
+    assert!(crate::shell_policy::is_verify_then_commit(
+        "hkit verify --diff && git commit -m x"
+    ));
+    assert!(crate::allowlist::is_verify_then_commit(
+        "hkit verify --diff && git commit -m x"
+    ));
+    assert_eq!(
+        crate::shell_policy::recovery_allowed("Bash", Some("git status")),
+        crate::allowlist::recovery_allowed("Bash", Some("git status"))
+    );
+    assert_eq!(
+        crate::shell_policy::is_agent_memory_path(".claude/projects/p/memory/n.md"),
+        crate::allowlist::is_agent_memory_path(".claude/projects/p/memory/n.md")
+    );
+    assert!(crate::bronze::INLINE_INTERPRETERS.contains(&"python3"));
+}
