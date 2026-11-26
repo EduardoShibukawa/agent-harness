@@ -262,3 +262,66 @@ def test_typescript_red_markers_match_vitest_output() -> None:
     todo_stub = "Error: todo"
     assert any(marker in assertion for marker in markers)
     assert any(marker in todo_stub for marker in markers)
+
+
+BASE_HARNESS_CONFIG = {"version": 1, "project_name": "agent-harness"}
+
+
+@pytest.mark.parametrize(
+    ("payload", "accepted"),
+    [
+        (
+            {**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 300000, "warn_at": [0.6, 0.8]}},
+            True,
+        ),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 1000, "warn_at": [1]}}, True),
+        (BASE_HARNESS_CONFIG, True),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 999, "warn_at": [0.6]}}, False),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 10000001, "warn_at": [0.6]}}, False),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 1.5, "warn_at": [0.6]}}, False),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 300000, "warn_at": []}}, False),
+        (
+            {
+                **BASE_HARNESS_CONFIG,
+                "context_budget": {"tokens": 300000, "warn_at": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]},
+            },
+            False,
+        ),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 300000, "warn_at": [0]}}, False),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 300000, "warn_at": [1.5]}}, False),
+        (
+            {**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 300000, "warn_at": [0.6, 0.6]}},
+            False,
+        ),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"tokens": 300000}}, False),
+        ({**BASE_HARNESS_CONFIG, "context_budget": {"warn_at": [0.6]}}, False),
+        (
+            {
+                **BASE_HARNESS_CONFIG,
+                "context_budget": {"tokens": 300000, "warn_at": [0.6], "extra": 1},
+            },
+            False,
+        ),
+    ],
+    ids=[
+        "default",
+        "boundary",
+        "absent",
+        "tokens-below-min",
+        "tokens-above-max",
+        "tokens-not-integer",
+        "warn-empty",
+        "warn-six",
+        "warn-zero",
+        "warn-above-one",
+        "warn-duplicate",
+        "missing-warn-at",
+        "missing-tokens",
+        "extra-key",
+    ],
+)
+# SPEC-H14:AC-1
+def test_harness_config_context_budget(payload: dict[str, Any], accepted: bool) -> None:
+    validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
+    errors = list(validator.iter_errors(payload))
+    assert (not errors) is accepted, [error.message for error in errors]
