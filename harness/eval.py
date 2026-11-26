@@ -60,7 +60,7 @@ ERROR_STATUS = "STATUS_CODE_ERROR"
 EXPLORE_SEARCH_TOOLS = frozenset({"grep", "glob", "grep_search", "find_by_name"})
 EXPLORE_TOOLS = EXPLORE_SEARCH_TOOLS | frozenset({"read", "view_file"})
 READ_TOOLS = frozenset({"read", "view_file"})
-# Mirror crates/hkit-cli/src/hook_state.rs MUTATING_TOOLS exactly.
+# Mirror crates/hkit-core/src/hook_payload.rs MUTATING_TOOLS exactly.
 MUTATING_TOOLS = frozenset(
     {
         "edit",
@@ -72,6 +72,8 @@ MUTATING_TOOLS = frozenset(
         "write_to_file",
         "replace_file_content",
         "multi_replace_file_content",
+        "notebookedit",
+        "notebook_edit",
     }
 )
 

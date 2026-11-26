@@ -522,12 +522,14 @@ def test_runmetrics_fields_partition_exactly_into_four_directions() -> None:
 
 
 def test_mutating_tools_parity_with_rust_hook_state() -> None:
-    """harness.eval.MUTATING_TOOLS mirrors hook_state.rs MUTATING_TOOLS exactly."""
-    hook_state = (ROOT / "crates" / "hkit-cli" / "src" / "hook_state.rs").read_text(encoding="utf-8")
-    marker = "const MUTATING_TOOLS: &[&str] = &["
-    start = hook_state.index(marker) + len(marker)
-    end = hook_state.index("];", start)
-    body = hook_state[start:end]
+    """harness.eval.MUTATING_TOOLS mirrors hkit-core hook_payload.rs MUTATING_TOOLS exactly."""
+    hook_payload = (ROOT / "crates" / "hkit-core" / "src" / "hook_payload.rs").read_text(encoding="utf-8")
+    marker = "pub const MUTATING_TOOLS: &[&str] = &["
+    start = hook_payload.index(marker) + len(marker)
+    end = hook_payload.index("];", start)
+    body = "\n".join(
+        line for line in hook_payload[start:end].splitlines() if not line.strip().startswith("//")
+    )
     rust_tools = frozenset(part.strip().strip('"') for part in body.split(",") if '"' in part)
     assert rust_tools
     assert MUTATING_TOOLS == rust_tools

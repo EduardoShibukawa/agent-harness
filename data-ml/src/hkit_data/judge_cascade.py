@@ -19,8 +19,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from jsonschema import ValidationError
+
 from hkit_data.medallion import redact_text
 from hkit_data.verify_common import validate_payload
+
+# Transport/runner failures that mean "judge unavailable" (never programming errors).
+_JUDGE_ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
 
 DEFAULT_RISK_PATHS: tuple[str, ...] = (
     "crates/hkit-core/**",
@@ -212,7 +217,7 @@ def run_jev_pr(
     reason = ""
     try:
         body = (post or post_jev)(endpoint, payload, headers, timeout)
-    except Exception as exc:  # noqa: BLE001 - any transport failure is a clean escalate/skip
+    except _JUDGE_ERRORS as exc:  # any transport failure is a clean escalate/skip
         reason = f"jev unreachable: {type(exc).__name__}"
     if reason or not isinstance(body, dict):
         result.update(offline=True, reason=reason or "jev response not an object")
@@ -329,7 +334,7 @@ def normalize_verdict(
         verdict["evidence_refs"] = ["pr-scorecard"]
     try:
         validate_payload(VERDICT_SCHEMA, verdict)
-    except Exception:  # noqa: BLE001 - fail closed on any schema violation
+    except ValidationError:  # fail closed on any schema violation
         return None
     return verdict
 
@@ -367,7 +372,7 @@ def run_system2_pr(
     runner = system2_runner or default_system2_runner
     try:
         candidate = runner(prompt, model, repo)
-    except Exception:  # noqa: BLE001 - a throwing runner yields no verdict
+    except _JUDGE_ERRORS:  # a throwing runner yields no verdict
         return None
     return normalize_verdict(candidate, model, task_id)
 
@@ -427,7 +432,7 @@ def run_compare(
             choice, confidence = _choice(
                 (post or post_jev)(str(jev.get("endpoint") or ""), payload, {}, timeout)
             )
-        except Exception:  # noqa: BLE001 - offline means escalate to System-2
+        except _JUDGE_ERRORS:  # offline means escalate to System-2
             choice, confidence = "TIE", 0.0
     if (not choice or confidence < threshold) and s2.get("enabled"):
         model = select_reviewer(repo, str(s2.get("pool") or "arch_reviewer"), runner=route_runner)
@@ -438,7 +443,7 @@ def run_compare(
         runner = system2_runner or default_system2_runner
         try:
             candidate = runner(prompt, model or "unresolved", repo)
-        except Exception:  # noqa: BLE001
+        except _JUDGE_ERRORS:
             candidate = None
         choice, confidence = _choice(candidate)
         answer["judge_path"] = "escalated_system2"
