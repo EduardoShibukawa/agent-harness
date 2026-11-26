@@ -15,7 +15,7 @@ related:
 updated: 2026-11-26T16:00:00Z
 horizon: V1
 adrs: [ADR-H04]
-status: draft
+status: active
 surfaces: [cli]
 acs:
   AC-1: "With an invalid or newer harness.yaml, the Bronze, secret-argv and sleep-poll checks still run; read-only tools and single-segment commands on the recovery allowlist (section 3.1), whose first token is the bare name git, cargo or hkit (no slash), are allowed; anything else is denied with HG-CONFIG-INVALID."
@@ -127,3 +127,25 @@ No new CLI flags. Hints stay one line and name the next command.
 - argv: ["hkit", "doctor", "--repo", "/nonexistent"]
   expect: fail
 ```
+
+## 7. Execution Log
+
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 0 | T00 env probe (coordinator + one opencode worker) | `opencode/hy4-flash-free` |
+| 1 | T01, T05 | `opencode/hy4-flash-free` |
+| 2 | T04, T06 (+ T01 review fix) | `opencode/hy4-flash-free` |
+| 3 | T02, T03, T07 | `opencode/hy4-flash-free` |
+| 4 | T08 (coordinator) | — |
+
+Spec reviews before execution: Gemini `gemini-4-hydrogen` rev 1 FAIL (7 P0), rev 2 FAIL (1 P0, path-prefixed binaries), rev 3 applied.
+
+Issues found during execution:
+
+- T01 review: `cargo build --config build.rustc-wrapper=...` runs an arbitrary program and `--manifest-path` leaves the repo, so both, plus `-Z`, are rejected. The first draft also denied `hkit doctor --repo .`, the command the HG-CONFIG-INVALID hint recommends.
+- T02: a pre-existing test in `config_tests.rs` asserted that `git status` is denied on an invalid config. It now asserts `touch x` is denied and `git status` is allowed with HG-CONFIG-RECOVERY (coordinator-approved, no weakened guarantee).
+- T07: the duplicated `additionalProperties` key was inside `acs`; the `false` copy contradicted the string-value rule and was the one removed.
+- T08: the docs-only contract denial quoted the first log line, which could be an HG-DOC-SKIPPED line; it now quotes the first real finding.
+- Workers in this repo had to verify with `target/debug/hkit`, because the installed binary predated the branch. Once this hkit is installed, a stale binary no longer locks the shell: HG-CONFIG-RECOVERY lets git, cargo and hkit doctor run.
+- `crates/hkit-core/src/shell_policy.rs` is at 739/750 lines: the next shell-policy change needs a split first.
+- Intermittent pty/otel test failures under load reappeared once (pass on rerun).

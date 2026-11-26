@@ -357,7 +357,10 @@ fn docs_only_stop_decision(repo: &Path, dirty: &[String]) -> HookDecision {
         let (ok, log) =
             crate::contract::check_contract(repo, &crate::layers::LayerInputs::default());
         if !ok {
-            let first = log.lines().next().unwrap_or("contract check failed");
+            let first = log
+                .lines()
+                .find(|line| !line.contains("HG-DOC-SKIPPED"))
+                .unwrap_or("contract check failed");
             return HookDecision::deny(
                 "HG-STOP-DOCS-CONTRACT",
                 format!("docs-only dirty tree failed the contract: {first}"),
