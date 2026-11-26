@@ -57,14 +57,19 @@ pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
         if !crate::loop_guard::is_read_only_tool(&input.tool_name)
             && path_hits_protected(target, &protected)
         {
-            return HookDecision::deny(
-                "HG-BRONZE-READONLY",
-                format!(
-                    "blocked mutating tool '{}' on protected Bronze path '{target}'",
-                    input.tool_name
-                ),
-                "External Bronze sources are strictly READ-ONLY; use a detached worktree outside Bronze.",
-            );
+            let memory_write = input.command.is_none()
+                && crate::hook_payload::is_mutating_tool(&input.tool_name)
+                && crate::shell_policy::is_agent_memory_path(target);
+            if !memory_write {
+                return HookDecision::deny(
+                    "HG-BRONZE-READONLY",
+                    format!(
+                        "blocked mutating tool '{}' on protected Bronze path '{target}'",
+                        input.tool_name
+                    ),
+                    "External Bronze sources are strictly READ-ONLY; use a detached worktree outside Bronze.",
+                );
+            }
         }
     }
     let Some(cmd) = input.command.as_deref() else {
