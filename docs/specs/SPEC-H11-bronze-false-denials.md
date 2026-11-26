@@ -12,11 +12,10 @@ related:
 updated: 2026-11-26T18:00:00Z
 horizon: V1
 adrs: [ADR-H04]
-status: draft
+status: active
 acs:
   AC-1: "PreToolUse segments only the first line of a single inert heredoc command (section 3.1: one heredoc, its operator and quoted delimiter ending line 1, its exact closing line last, a clean operator line, and a last segment headed by cat, tee, `gh pr`, `gh issue` or `git commit`); every other command, including each section 2 and section 3.1 bypass case, is segmented unchanged as today."
   AC-2: "For a segment that passes SPEC-H10 3.2 steps 1-4 and whose program (section 3.2) is pytest, vitest, cargo, or gh followed by pr or issue, the values of that program's text flags (never a redirect token, never after `--`) are removed and the mention check is recomputed; when the reduced segment names no protected path, the Bronze check returns None; every other segment keeps today's behavior."
-  AC-3: "`uv run ruff format --check .` exits 0 at the repo root, with a diff that only reformats (no hand edits), and `uv run ruff check .` plus the root pytest run keep their pre-change outcome."
 ---
 
 # SPEC-H11 — Fewer Bronze False Denials and Root Format Drift
@@ -80,7 +79,7 @@ Run `uv run ruff format .` at the repo root (ruff `>=0.17.6`, the root `pyprojec
 |---|---|---|---|---|
 | **T01** | `crates/hkit-core/src/shell_policy.rs` (3.1), `crates/hkit-core/src/hooks.rs` (one call site), `crates/hkit-core/src/shell_policy_tests.rs` | AC-1 | — | `cargo test -p hkit-core` |
 | **T02** | `crates/hkit-core/src/bronze.rs` (3.2), `crates/hkit-core/src/bronze_tests.rs` | AC-2 | — | `cargo test -p hkit-core` |
-| **T03** | The files `uv run ruff format .` rewrites (22 today; tool output, so the 5-file limit does not apply) | AC-3 | — | `uv run ruff format --check . && uv run ruff check .` and root `uv run pytest -q` |
+| **T03** | The files `uv run ruff format .` rewrites (22 today; tool output, so the 5-file limit does not apply) | — (a chore: `uv run ruff format --check .` is already a `harness.yaml` verify command) | — | `uv run ruff format --check . && uv run ruff check .` and root `uv run pytest -q` |
 | **T04** | Coordinator: `docs/tasks/SPEC-H11/*`, this spec (`status: active`, log), `docs/INDEX.md`; rebuild and reinstall `hkit`; run section 6; remove the merged SPEC-H09/H10 child worktrees; record in SPEC-H08 T00 that a Claude worker was probed (dispatch `ctx_9746a65a8ce7`: `structworker_` handle, AskUserQuestion denied) | — | all | `hkit verify --layer contract`, `mise run test-all`, section 6 |
 
 T01, T02 and T03 touch disjoint files and run in parallel.
@@ -89,6 +88,7 @@ T01, T02 and T03 touch disjoint files and run in parallel.
 
 - No change to the SPEC-H10 threat model, read list, read-only git, or the lexer.
 - No general text-flag knowledge: only the four programs in 3.2. These stay denied when they name a protected path, and the hint still applies (write the text to a file, use `--body-file` or `git commit -F <file>`): `pytest data` (positional), `git -C r commit -F - <<'EOF'` (`commit` must follow `git`), unquoted-delimiter heredocs, two heredocs in one command, a heredoc followed by more commands, and `git commit -m "$(cat <<'EOF' ... EOF)"` (the `$(` makes the segment non-plain).
+- No change to the SPEC-H09 staged commit allowlist: `is_verify_then_commit` rejects any `<` or newline, so `git add ... && hkit verify --diff && git commit -F - <<'EOF'` passes the Bronze check but still meets the commit gate (HG-COMMIT-NO-RECEIPT without a fresh receipt). Write the message to a file and use `git commit -F <file>`.
 - No change to the loop guard's heredoc handling.
 - OS-level read-only Bronze is a separate spec (SPEC-H12).
 
@@ -100,3 +100,16 @@ With the rebuilt `hkit`, via `hkit hook pre` on the scratch repo with alti's `ha
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
+| 1 | T03 | `opencode/hy4-flash-free` |
+| 2 | T01, T02 (parallel) | `opencode/hy4-flash-free` |
+| 3 | T04 (coordinator) | — |
+
+Spec reviews before execution: two Gemini `gemini-4-hydrogen` rounds. r1 found structural heredoc bypasses, so 3.1 was rewritten; r2 found three narrow P0s, applied in r3, which went to execution without another round.
+
+Issues found during execution:
+
+- T03: 22 files reformatted; the coordinator compared the AST of all 17 `.py` files before and after (identical); `ruff check` and root `pytest -q` (112 passed, 74 skipped) unchanged.
+- T01 is stricter than 3.1 in one place: a heredoc with an empty body is not inert (it needs at least one body line). It only keeps a denial that names nothing, so it was accepted.
+- Section 6: probing showed the staged commit form with a heredoc still meets the commit gate (pre-existing SPEC-H09 allowlist, see section 5), so `.storage/handoff/probe-h11.sh` marks the two `git commit` heredoc cases `nobronze` (any result but HG-BRONZE-READONLY).
+- Section 6 result: on the merged release build, `probe-h10.sh` 40/40 and `probe-h11.sh` 33/33 (every r1/r2 bypass denied, every target false denial allowed); reinstalled as `~/.local/bin/hkit`. `cargo test --workspace` 371 passed.
+- Also recorded here (T04): a dispatched Claude worker (`ctx_9746a65a8ce7`) carries an `ORCA_TERMINAL_HANDLE` starting with `structworker_` and its AskUserQuestion was denied with HG-HEADLESS-NO-QUESTION; SPEC-H08 T00 now says so.
