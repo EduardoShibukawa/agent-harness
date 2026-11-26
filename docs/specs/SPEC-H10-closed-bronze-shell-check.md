@@ -20,7 +20,7 @@ acs:
 
 # SPEC-H10 — Closed Bronze Shell Check
 
-> **Baseline:** SPEC-H09 merged (the Bronze check lives in `hkit-core/src/bronze.rs`). **Horizon:** V1. **Source:** split out of SPEC-H09 at the owner's request after four review rounds. **Reviews (Gemini, on the SPEC-H09 drafts that held this content):** r1 `ctx_67cdd9d8c1b7` FAIL 5 P0; r2 `ctx_313b4991268d` FAIL 4 P0; r3 `ctx_f026cb32f190` FAIL 5 P0 (threat model accepted); r4 `ctx_a6c8a600e809` pending (target `e3bf7e6`, report `/tmp/spec-h09-review-r4.md`). Apply r4 here before execution.
+> **Baseline:** SPEC-H09 merged (the Bronze check lives in `hkit-core/src/bronze.rs`). **Horizon:** V1. **Source:** split out of SPEC-H09 at the owner's request after four review rounds. **Reviews (Gemini, on the SPEC-H09 drafts that held this content):** r1 `ctx_67cdd9d8c1b7` FAIL 5 P0; r2 `ctx_313b4991268d` FAIL 4 P0; r3 `ctx_f026cb32f190` FAIL 5 P0 (threat model accepted); r4 `ctx_a6c8a600e809` FAIL 3 P0 / 3 P1 / 2 P2 (target `e3bf7e6`, report copied to `.storage/handoff/spec-h10-review-r4.md`): prefix redirects before the head (`>/tmp/cat rm -rf B/x`), `#` comments across newlines, `sed -n '-e1p;wdata/x'`, git write subcommands, `file`/`find` rules contradicting the 3.3 header. Apply r4 here before execution.
 
 ## 1. Principle
 
