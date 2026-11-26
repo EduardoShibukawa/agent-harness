@@ -10,11 +10,11 @@ use hkit_core::{
 };
 use serde_json::{json, Value};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Circuit-breaker shard for one session. R5: workers on a shared worktree
 /// must never trip each other's breaker.
-pub(crate) fn hook_state_path(repo: &Path, session_id: &str) -> std::path::PathBuf {
+pub(crate) fn hook_state_path(repo: &Path, session_id: &str) -> PathBuf {
     state_store::session_dir(repo, session_id).join("hook_state.json")
 }
 
@@ -410,8 +410,7 @@ pub(crate) fn evaluate_stop_with_cap(
     mapped
 }
 
-/// Emit a host-schema-valid Pre/Post response. Codex never receives the
-/// `rule_id`/`exit_code` keys emitted by the legacy standard envelope.
+/// Emit host-schema-valid Pre/Post responses (Codex: no rule_id/exit_code).
 pub(crate) fn emit_decision(decision: &HookDecision, hk: HostKind) -> u8 {
     match hk {
         HostKind::Agy => {
@@ -537,10 +536,26 @@ pub(crate) fn pre_receipt_gate(repo: &Path, cmd: &str) -> Option<HookDecision> {
     } else {
         None
     }?;
-    if !is_working_tree_dirty(repo) {
+    let target = if let Some(d) = (prefix == "HG-COMMIT")
+        .then(|| hkit_core::git_commit_target_dir(cmd))
+        .flatten()
+    {
+        let t = if Path::new(&d).is_absolute() {
+            PathBuf::from(d)
+        } else {
+            repo.join(d)
+        };
+        if !t.join("harness.yaml").exists() {
+            return None;
+        }
+        t
+    } else {
+        repo.to_path_buf()
+    };
+    if !is_working_tree_dirty(&target) {
         return None;
     }
-    let mut decision = run_hook_stop(repo, 3600);
+    let mut decision = run_hook_stop(&target, 3600);
     if decision.decision == Decision::Deny {
         decision.rule_id = decision.rule_id.replacen("HG-STOP", prefix, 1);
         return Some(decision);
@@ -553,7 +568,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn temp_repo(tag: &str) -> std::path::PathBuf {
+    fn temp_repo(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hkit-post-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(dir.join(".storage"));
@@ -603,8 +618,9 @@ mod tests {
         assert!(!should_refresh_jit(Some("bash")), "unknown tools skip");
     }
 
-    fn git_repo(tag: &str) -> std::path::PathBuf {
+    fn git_repo(tag: &str) -> PathBuf {
         let dir = temp_repo(tag);
+        assert!(is_working_tree_dirty(&dir), "non-git fixture must be dirty");
         let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
         for args in [
             vec!["init", "-q"],
@@ -619,13 +635,6 @@ mod tests {
         let (ok, out) = run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init", "--no-verify"]);
         assert!(ok, "git commit failed: {out}");
         dir
-    }
-
-    #[test]
-    fn dirty_tree_fails_closed_for_non_git_fixtures() {
-        let dir = temp_repo("nongit");
-        assert!(is_working_tree_dirty(&dir), "non-git fixture must be dirty");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -675,7 +684,6 @@ mod tests {
             let d = evaluate_stop_with_cap(&dir, Some(&norm), 3600);
             assert_eq!(d.rule_id, "HG-STOP-NO-RECEIPT", "active stop {i}");
         }
-        let _ = fs::write(dir.join("new.txt"), "dirty 5\n");
         let d = evaluate_stop_with_cap(&dir, Some(&norm), 3600);
         assert_eq!(d.decision, hkit_core::Decision::Allow);
         assert_eq!(d.rule_id, "HG-STOP-UNSATISFIED");
@@ -700,6 +708,25 @@ mod tests {
             Some("HG-COMMIT-NO-RECEIPT".to_string())
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pre_receipt_gate_follows_git_dash_c_target() {
+        let root = git_repo("pre-dashc-root");
+        let alt = git_repo("pre-dashc-alt");
+        let _ = fs::write(alt.join("harness.yaml"), "name: hkit\n");
+        let _ = fs::write(alt.join("new.txt"), "dirty\n");
+        let gated = pre_receipt_gate(&root, &format!("git -C {} commit -m 'wip'", alt.display()));
+        assert_eq!(
+            gated.map(|d| d.rule_id),
+            Some("HG-COMMIT-NO-RECEIPT".to_string())
+        );
+        let outside = git_repo("pre-dashc-outside");
+        let _ = fs::write(root.join("new.txt"), "dirty\n");
+        let out_cmd = format!("git -C {} commit -m 'wip'", outside.display());
+        assert!(pre_receipt_gate(&root, &out_cmd).is_none());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&alt);
     }
 
     #[test]

@@ -287,6 +287,38 @@ pub fn is_git_commit_command(cmd: &str) -> bool {
     })
 }
 
+/// Directory a `git commit` targets via `-C`/`--git-dir=`/`--work-tree=` or a
+/// preceding `cd`, if that directory can be determined without shell expansion.
+pub fn git_commit_target_dir(cmd: &str) -> Option<String> {
+    let mut cd_dir: Option<String> = None;
+    for seg in split_shell_segments(cmd) {
+        let t = tokenize_shell(&seg);
+        if let Some((i, n)) = find_command_head(&t) {
+            if n == "git" {
+                let args = &t[i + 1..];
+                let (dir, _, sub) = scan_git_globals(args);
+                if sub.is_some_and(|j| args[j] == "commit") {
+                    return dir.or(cd_dir).map(|d| {
+                        d.strip_suffix("/.git")
+                            .filter(|p| !p.is_empty())
+                            .unwrap_or(&d)
+                            .to_string()
+                    });
+                }
+            }
+            if n == "cd" {
+                cd_dir = t
+                    .get(i + 1)
+                    .filter(|d| !d.contains('$') && !d.starts_with('~'))
+                    .cloned();
+                continue;
+            }
+        }
+        cd_dir = None;
+    }
+    None
+}
+
 /// True when `cmd` sends a successful `orca orchestration send --type worker_done`.
 pub fn is_worker_done_success_command(cmd: &str) -> bool {
     split_shell_segments(cmd).into_iter().any(|seg| {
@@ -488,5 +520,25 @@ pub(crate) fn check_protected_shell_mutation(
             format!("blocked potentially mutating command '{cmd_name}' on protected Bronze path"),
             "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.",
         ))
+    }
+}
+
+#[cfg(test)]
+mod shell_policy_tests {
+    use super::*;
+
+    #[test]
+    fn git_commit_target_dir_detects_explicit_and_cd_targets() {
+        let cases = [
+            ("git -C /a/b commit -m x", Some("/a/b")),
+            ("cd /a/b && git commit -m x", Some("/a/b")),
+            ("git --git-dir=/a/b/.git commit", Some("/a/b")),
+            ("git commit -m x", None),
+            ("cd $HOME && git commit", None),
+            ("git -C /a/b status", None),
+        ];
+        for (cmd, want) in cases {
+            assert_eq!(git_commit_target_dir(cmd).as_deref(), want, "{cmd}");
+        }
     }
 }
