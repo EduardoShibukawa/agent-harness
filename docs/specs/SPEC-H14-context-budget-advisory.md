@@ -10,10 +10,10 @@ related:
   - docs/adr/ADR-H05-os-level-bronze-jail-for-hkit-readers.md
   - crates/hkit-cli/src/hook_state.rs
   - crates/hkit-core/src/loop_guard.rs
-updated: 2026-11-26T23:30:00Z
+updated: 2026-11-27T00:30:00Z
 horizon: V1
 adrs: [ADR-H05]
-status: draft
+status: active
 acs:
   AC-1: "`harness.yaml` without `context_budget` parses as before and the feature is off. With `context_budget: {tokens: <int>, warn_at: [<fractions>]}` it parses when `tokens` is in 1000..=10000000 and `warn_at` has 1..=5 entries, each finite and in (0, 1], strictly increasing; any other key, a missing key, a non-finite or out-of-range value, or a non-increasing `warn_at` fails `parse_harness_config`. `schemas/harness_config.schema.json` accepts and rejects the same shapes except ordering, which JSON Schema cannot express (it checks `uniqueItems` only), so `[0.8, 0.6]` is rejected by the parser alone."
   AC-2: "`latest_context_tokens(tail)` returns `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` (missing counters count as 0) of the LAST line of `tail` that parses as JSON with `type` equal to `assistant`, `isSidechain` not `true`, `isApiErrorMessage` not `true`, `message.model` not `<synthetic>`, an object at `message.usage`, and a non-zero total; it skips lines that do not parse (the first line of a tail cut mid-line) and returns `None` when no line qualifies."
@@ -89,3 +89,12 @@ The reinstalled `hkit` parses this repo's `harness.yaml` with the new block (`hk
 | 1 | T01, T02 | `opencode/hy4-flash-free` |
 | 2 | T03 | `opencode/hy4-flash-free` |
 | 3 | T04 (coordinator) | — |
+
+Spec review: one Gemini round (r1 `ctx_6d16e86b678a`: FAIL, 2 narrow P0 + 4 P1 + 3 P2, all applied in `2f037b9`; no r2, memory `spec-review-loop-cap`).
+
+Issues found during execution:
+
+- T01 (`ctx_67c291278c2b`, `b71204c`): as specified; `cargo test --workspace` 375 passed (was 372).
+- T02 (`ctx_924410f60908`, `f974161`): 14 parameterized schema cases; `[0.8, 0.6]` stays parser-only.
+- T03 (`ctx_a2ed30997977`, `89b8b1a`): the loop-guard session key was hoisted out of its `if` so the advisory uses the same key; 376 passed.
+- Section 6: the release `hkit` on a copy of a real 256 KiB Claude transcript tail with `tokens: 1000, warn_at: [0.5]` printed the advisory (~169696 tokens) on the first PostToolUse and only the loop-guard line on the second, exit 0 both; the live transcript's hash was unchanged.

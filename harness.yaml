@@ -56,6 +56,10 @@ slop_budget:
 
 quota_threshold_pct: 90
 
+context_budget:
+  tokens: 300000
+  warn_at: [0.6, 0.8]
+
 routing_overrides:
   prefer_providers:
     - opencode
