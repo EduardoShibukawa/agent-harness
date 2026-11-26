@@ -82,7 +82,7 @@ pub(crate) fn check_protected_shell_mutation(
                 format!(
                     "blocked inline interpreter '{cmd_name}' referencing a protected Bronze path"
                 ),
-                "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.",
+                "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.",
             ));
         }
     }
@@ -112,9 +112,9 @@ pub(crate) fn check_protected_shell_mutation(
         ));
     }
     let is_ro_cmd = match cmd_name {
-        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "wc" | "stat" | "file" | "test" | "[" => {
-            true
-        }
+        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "wc" | "stat" | "file" | "test" | "["
+        | "cut" | "tr" | "paste" | "nl" | "od" | "column" | "comm" | "cmp" | "diff" | "jq"
+        | "md5" | "md5sum" | "shasum" | "sha256sum" => true,
         "sed" => !tokens.iter().any(|t| t == "-i" || t.starts_with("-i")),
         "find" => !tokens
             .iter()
@@ -134,3 +134,7 @@ pub(crate) fn check_protected_shell_mutation(
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "bronze_tests.rs"]
+mod bronze_tests;
