@@ -1,0 +1,18 @@
+{
+  "hookEventName": "PostToolUseFailure",
+  "conversationId": "agy-conv-019b0a6e7c2d7f10",
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "workspacePaths": [
+    "/Users/shibuka/orca/agent-harness"
+  ],
+  "toolCall": {
+    "id": "agy-call-2c8d0e1f",
+    "name": "exec_command",
+    "args": {
+      "CommandLine": "cargo test -p hkit-core"
+    }
+  },
+  "is_error": true,
+  "error": "error[E0425]: cannot find value `normalized` in this scope",
+  "failure_signature": "E0425 normalized"
+}

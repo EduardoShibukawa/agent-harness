@@ -42,6 +42,24 @@ impl VerifyCommandOverrides {
     }
 }
 
+/// A path-scoped command rule from `harness.yaml`. `paths` are glob patterns
+/// matched against changed paths; `run` holds the commands to execute.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathCommandRule {
+    pub paths: Vec<String>,
+    pub run: Vec<String>,
+}
+
+impl PathCommandRule {
+    /// Fail-closed: a rule must have at least one non-blank path and command.
+    pub fn is_valid(&self) -> bool {
+        let non_blank =
+            |items: &[String]| !items.is_empty() && items.iter().all(|s| !s.trim().is_empty());
+        non_blank(&self.paths) && non_blank(&self.run)
+    }
+}
+
 /// Configurable anti-slop budget ceilings for `hkit verify --ratchet`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,6 +185,13 @@ pub struct HarnessConfig {
     pub stacks: Option<Vec<String>>,
     #[serde(default)]
     pub verify_commands: VerifyCommandOverrides,
+    /// Path-scoped commands run by `hkit verify` (all commands on non-diff,
+    /// diff-matched commands on `--diff`).
+    #[serde(default)]
+    pub verify_rules: Vec<PathCommandRule>,
+    /// Path-scoped commands run as post-checks by the Stop hook.
+    #[serde(default)]
+    pub post_checks: Vec<PathCommandRule>,
     #[serde(default)]
     pub slop_budget: SlopBudget,
     #[serde(default = "default_quota_threshold_pct")]
@@ -232,6 +257,16 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
         {
             return invalid_cfg(format!(
                 "verify_commands.{stack} must contain at least one non-empty command"
+            ));
+        }
+    }
+    for (field, rules) in [
+        ("verify_rules", &cfg.verify_rules),
+        ("post_checks", &cfg.post_checks),
+    ] {
+        if rules.iter().any(|r| !r.is_valid()) {
+            return invalid_cfg(format!(
+                "{field} rules must have non-empty paths and run lists with no blank items"
             ));
         }
     }
@@ -459,6 +494,8 @@ self_improvement:
             protected_paths: vec![String::new()],
             stacks: None,
             verify_commands: VerifyCommandOverrides::default(),
+            verify_rules: Vec::new(),
+            post_checks: Vec::new(),
             slop_budget: SlopBudget::default(),
             quota_threshold_pct: 90,
             routing_overrides: RoutingOverrides::default(),
@@ -515,6 +552,44 @@ routing_overrides:
             .routing_overrides
             .fallback_for_pool(ModelPool::VisionJudge)
             .is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn path_command_rules_parse_and_validate_fail_closed() -> Result<(), String> {
+        let raw = r#"
+version: 1
+project_name: rules
+verify_rules:
+  - paths: ["crates/**/*.rs", "harness.yaml"]
+    run: ["cargo test", "hkit verify --diff"]
+post_checks:
+  - paths: ["src/copilot/ui/**"]
+    run: ["uv run pytest -q"]
+"#;
+        let cfg = parse_harness_config(raw).map_err(|e| format!("valid rules: {e:?}"))?;
+        assert_eq!(cfg.verify_rules.len(), 1);
+        assert_eq!(
+            cfg.verify_rules[0].paths,
+            vec!["crates/**/*.rs", "harness.yaml"]
+        );
+        assert_eq!(cfg.verify_rules[0].run.len(), 2);
+        assert_eq!(cfg.post_checks[0].run, vec!["uv run pytest -q"]);
+
+        // Each invalid variant must be rejected by schema-equivalent validation.
+        for bad in [
+            "verify_rules:\n  - paths: []\n    run: ['echo ok']\n",
+            "verify_rules:\n  - paths: ['a']\n    run: []\n",
+            "verify_rules:\n  - paths: ['  ']\n    run: ['echo ok']\n",
+            "post_checks:\n  - paths: ['a']\n    run: ['   ']\n",
+            "post_checks:\n  - paths: ['a']\n    run: ['echo ok']\n    extra: true\n",
+        ] {
+            let doc = format!("version: 1\nproject_name: bad-rule\n{bad}");
+            assert!(
+                parse_harness_config(&doc).is_err(),
+                "must fail closed: {doc}"
+            );
+        }
         Ok(())
     }
 }

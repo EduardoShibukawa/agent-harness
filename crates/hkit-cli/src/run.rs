@@ -11,7 +11,6 @@ use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -184,20 +183,6 @@ fn run_start_impl(args: RunStartArgs<'_>) -> u8 {
     env::set_var("ORCA_RUN_ID", &run_id);
     env::set_var("ORCA_WORKSPACE_ID", worktree);
     env::set_var("ORCA_AGENT", agent_str);
-    if agent == RunAgent::Dsh {
-        env::set_var("ORCA_RUN_ID", &run_id);
-        env::set_var("ORCA_WORKSPACE_ID", worktree);
-        env::set_var("DSH_MODEL", model);
-        env::set_var(
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-            env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-                .unwrap_or_else(|_| "http://localhost:4318/v1/traces".to_owned()),
-        );
-        if let Err(err) = launch_dsh_with_otel(worktree, &output) {
-            eprintln!("hkit run start: {err}");
-            return 1;
-        }
-    }
     let traceparent = trace.traceparent().to_string();
     let tracestate = trace.tracestate().to_string();
     let trace_id = trace.trace_id().to_string();
@@ -268,49 +253,6 @@ fn generate_run_id() -> String {
 /// Default run directory root (relative to the invoking worktree).
 fn default_runs_root() -> PathBuf {
     PathBuf::from(".storage/harness/runs")
-}
-
-/// Resolve the dsh wrapper: `$DSH_WRAPPER_PATH`, then `<worktree>/adapters/dsh_wrapper.py`,
-/// then the repo-root copy resolved at compile time.
-fn dsh_wrapper_path(worktree: &str) -> PathBuf {
-    if let Ok(path) = env::var("DSH_WRAPPER_PATH") {
-        return PathBuf::from(path);
-    }
-    let in_worktree = PathBuf::from(worktree).join("adapters/dsh_wrapper.py");
-    if in_worktree.is_file() {
-        return in_worktree;
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../adapters/dsh_wrapper.py")
-}
-
-/// Launch the dsh adapter wrapper with the run's trace context (WS3c).
-///
-/// The wrapper is `adapters/dsh_wrapper.py` — looked up first relative to the
-/// worktree argument, then relative to the repo root resolved at compile time
-/// (override with `DSH_WRAPPER_PATH`). It opens an `agent.task` span parented
-/// by the hkit root span, propagates `TRACEPARENT`/`TRACESTATE` to `dsh-tui`
-/// and appends its span to the same `trace.otlp.json`.
-fn launch_dsh_with_otel(worktree: &str, output: &Path) -> Result<(), String> {
-    let wrapper = dsh_wrapper_path(worktree);
-    if !wrapper.is_file() {
-        return Err(format!(
-            "dsh adapter wrapper not found at {} (set DSH_WRAPPER_PATH)",
-            wrapper.display()
-        ));
-    }
-
-    let status = Command::new(env::var("DSH_PYTHON").unwrap_or_else(|_| "python3".to_owned()))
-        .arg(&wrapper)
-        .arg("--repo")
-        .arg(worktree)
-        .arg("--trace-file")
-        .arg(output.join("trace.otlp.json"))
-        .status()
-        .map_err(|e| format!("spawn dsh adapter: {e}"))?;
-    if !status.success() {
-        return Err(format!("dsh adapter exited with {status}"));
-    }
-    Ok(())
 }
 
 /// `hkit run end` - read the run's OTLP JSONL, correlate and aggregate spans,

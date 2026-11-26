@@ -1,0 +1,18 @@
+{
+  "hookEventName": "PreToolUse",
+  "conversationId": "agy-conv-019b0a6e7c2d7f10",
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "workspacePaths": [
+    "/Users/shibuka/orca/agent-harness"
+  ],
+  "toolCall": {
+    "id": "agy-call-7f1a2b3c",
+    "name": "exec_command",
+    "args": {
+      "CommandLine": "rg -n 'PreToolUse' /opt/homebrew/bin/agy",
+      "SearchDirectory": "/Users/shibuka/orca/agent-harness",
+      "StartLine": 1,
+      "EndLine": 80
+    }
+  }
+}

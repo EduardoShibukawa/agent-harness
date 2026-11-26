@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/pr_scorecard.schema.json",
+  "title": "PRScorecard",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "git_sha",
+    "base_sha",
+    "judge_path",
+    "enforcement",
+    "verdict",
+    "effective_score",
+    "grade",
+    "score_interval",
+    "evidence_coverage",
+    "hard_gates",
+    "pillars",
+    "jev_summary",
+    "validation_verdict",
+    "receipt_rule_id"
+  ],
+  "properties": {
+    "schema_version": { "const": "pr_scorecard/1" },
+    "git_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "base_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$" },
+    "verdict": { "$ref": "task_report.schema.json#/properties/verdict" },
+    "effective_score": { "$ref": "task_report.schema.json#/properties/effective_score" },
+    "grade": { "$ref": "task_report.schema.json#/properties/grade" },
+    "score_interval": { "$ref": "task_report.schema.json#/properties/score_interval" },
+    "evidence_coverage": { "$ref": "task_report.schema.json#/properties/evidence_coverage" },
+    "hard_gates": { "$ref": "task_report.schema.json#/properties/hard_gates" },
+    "pillars": { "$ref": "task_report.schema.json#/properties/pillars" },
+    "judge_path": {
+      "type": "string",
+      "enum": [
+        "disabled",
+        "deterministic_only",
+        "jev_confident",
+        "escalated_system2",
+        "skipped_offline"
+      ]
+    },
+    "enforcement": { "type": "string", "enum": ["advisory", "blocking"] },
+    "jev_summary": { "type": ["object", "null"] },
+    "validation_verdict": {
+      "anyOf": [{ "$ref": "validation_verdict.schema.json" }, { "type": "null" }]
+    },
+    "receipt_rule_id": { "type": ["string", "null"] }
+  }
+}

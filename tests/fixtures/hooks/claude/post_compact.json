@@ -1,0 +1,8 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "PostCompact",
+  "session_id": "ctx_c159fd477f3f",
+  "source": "compact",
+  "transcript_path": "/tmp/onda0-claude/ctx_c159fd477f3f.jsonl",
+  "trigger": "auto"
+}

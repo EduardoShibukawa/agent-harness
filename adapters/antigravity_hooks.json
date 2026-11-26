@@ -24,6 +24,13 @@
         ]
       }
     ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "hkit hook post --host antigravity --require-harness-yaml",
+        "timeout": 5
+      }
+    ],
     "Stop": [
       {
         "type": "command",

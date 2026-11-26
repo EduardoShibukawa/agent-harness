@@ -18,6 +18,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::verify_rules::{execute_rules, filter_stacks_for_diff, select_verify_rules};
 use crate::verify_span::emit_verify_span;
 
 /// All `hkit verify` inputs, threaded as one value to keep the signature compact.
@@ -380,23 +381,39 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
             return 1;
         }
     };
-    let mut stacks = harness_cfg
+    let configured_or_detected = harness_cfg
         .as_ref()
         .and_then(|c| c.stacks.clone())
         .unwrap_or_else(|| detect_repo_stacks(&repo_abs));
-    if stacks.is_empty() {
+    let mut stacks = configured_or_detected.clone();
+    // Path-scoped rules can run even when no stack manifest is present.
+    let rule_cmds: Vec<&str> = harness_cfg.as_ref().map_or_else(Vec::new, |c| {
+        let changed = if diff_only {
+            collect_changed_paths(&repo_abs)
+        } else {
+            Vec::new()
+        };
+        select_verify_rules(&c.verify_rules, &changed, diff_only)
+    });
+    if stacks.is_empty() && rule_cmds.is_empty() {
         let msg = format!("no manifest in {}", repo_abs.display());
         crate::output::emit_early_fail(mode, "no-stack", &msg);
         return 1;
     }
     if diff_only {
         stacks = filter_stacks_for_diff(&repo_abs, &stacks);
-        if stacks.is_empty() {
+        if stacks.is_empty() && rule_cmds.is_empty() {
             let msg = format!("no stack changed in {}", repo_abs.display());
             crate::output::emit_early_fail(mode, "no-stack", &msg);
             return 1;
         }
     }
+    // A schema requires >=1 stack; rules-only runs still report the detected set.
+    let stacks_checked = if stacks.is_empty() {
+        configured_or_detected
+    } else {
+        stacks.clone()
+    };
     let mut all_ok = true;
     let mut total_passed: u64 = 0;
     let mut total_failed: u64 = 0;
@@ -449,6 +466,24 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
             } else if stack == "typescript" && p == 0 && f == 0 {
                 total_passed += 1;
             }
+        }
+    }
+
+    let remaining: Vec<&str> = rule_cmds
+        .iter()
+        .copied()
+        .filter(|c| !cmds_ran.iter().any(|r| r == c))
+        .collect();
+    if !remaining.is_empty() {
+        let rule_run = execute_rules(&repo_abs, &remaining, |out| {
+            count_test_outcomes(out, "failed")
+        });
+        cmds_ran.extend(rule_run.commands.iter().cloned());
+        logs.push_str(&rule_run.logs);
+        total_passed += rule_run.passed;
+        total_failed += rule_run.failed;
+        if !rule_run.ok {
+            all_ok = false;
         }
     }
 
@@ -505,7 +540,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         tests_run,
         tests_passed: total_passed,
         tests_failed: total_failed,
-        stacks_checked: stacks,
+        stacks_checked,
         layers_checked: vec![layer.as_str().to_string()],
         ratchet_status: ratchet_status.to_string(),
         timestamp_utc,
@@ -551,44 +586,6 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         0
     } else {
         1
-    }
-}
-
-fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
-    let changed = collect_changed_paths(repo);
-    let touches_shared = changed.iter().any(|p| {
-        p.starts_with("schemas/")
-            || p.starts_with("adapters/")
-            || p.starts_with("packs/")
-            || p == "harness.yaml"
-    });
-    if changed.is_empty() || touches_shared {
-        return stacks.to_vec();
-    }
-    let hit = |pred: fn(&String) -> bool| changed.iter().any(pred);
-    let touched = [
-        (
-            hit(|p| p.ends_with(".rs") || p.ends_with("Cargo.toml") || p.ends_with("Cargo.lock")),
-            "rust",
-        ),
-        (
-            hit(|p| p.ends_with(".py") || p.ends_with("pyproject.toml")),
-            "python",
-        ),
-        (
-            hit(|p| matches!(p.rsplit('.').next(), Some("ts" | "tsx" | "js" | "jsx"))),
-            "typescript",
-        ),
-    ];
-    let filtered: Vec<String> = touched
-        .iter()
-        .filter(|(changed_stack, stack)| *changed_stack && stacks.iter().any(|s| s == stack))
-        .map(|(_, stack)| (*stack).to_string())
-        .collect();
-    if filtered.is_empty() {
-        stacks.to_vec()
-    } else {
-        filtered
     }
 }
 

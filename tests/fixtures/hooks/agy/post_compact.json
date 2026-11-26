@@ -1,0 +1,13 @@
+{
+  "hookEventName": "PostCompact",
+  "conversationId": "agy-conv-019b0a6e7c2d7f10",
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "session": {
+    "compacted": true
+  },
+  "compaction": true,
+  "trigger": "auto",
+  "workspacePaths": [
+    "/Users/shibuka/orca/agent-harness"
+  ]
+}

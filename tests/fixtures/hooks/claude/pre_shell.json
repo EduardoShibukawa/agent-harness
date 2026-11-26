@@ -1,0 +1,14 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "ctx_c159fd477f3f",
+  "tool_input": {
+    "command": "rg -n 'PostToolUseFailure' crates/hkit-cli/src/hook.rs",
+    "description": "Locate failure handling",
+    "timeout": 120000
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01Vn8LqK2mN7pR9sT4wX6yZ",
+  "transcript_path": "/tmp/onda0-claude/ctx_c159fd477f3f.jsonl"
+}

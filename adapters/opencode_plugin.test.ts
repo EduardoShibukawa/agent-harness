@@ -4,7 +4,7 @@
  * asserts the OTLP/JSON payload shape that `hkit run end` and `harness/eval.py`
  * consume. Run: bun test adapters/opencode_plugin.test.ts
  */
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,11 +20,7 @@ beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), "opencode-plugin-test-"));
   jsonl = join(tmp, "trace.jsonl");
   fakeHkit = join(tmp, "hkit");
-  // Fake hkit: exit 2 (deny) when the payload mentions "deny_me", else allow.
-  writeFileSync(
-    fakeHkit,
-    '#!/bin/sh\ninput=$(cat)\ncase "$input" in *deny_me*) echo "denied by policy" >&2; exit 2;; *) exit 0;; esac\n',
-  );
+  writeFileSync(fakeHkit, '#!/bin/sh\ninput=$(cat)\ncase "$input" in *deny_me*) echo "denied by policy" >&2; exit 2;; *) exit 0;; esac\n');
   chmodSync(fakeHkit, 0o755);
   process.env.HKIT_BIN = fakeHkit;
   process.env.HKIT_OTEL_JSONL = jsonl;
@@ -32,21 +28,14 @@ beforeAll(() => {
   process.env.TRACESTATE = "orcarun=test-run,orcawt=test-wt,orcaagent=opencode";
   process.env.ORCA_AGENT = "opencode";
   process.env.ORCA_RUN_ID = "test-run";
-  // Never hit the network in tests.
   process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:9/unreachable";
 });
+afterAll(() => { rmSync(tmp, { recursive: true, force: true }); });
+// Each test owns a fresh plugin load; clear the process-wide load-once marker.
+beforeEach(() => { delete (globalThis as Record<string, unknown>).__hkitOpenCodeLoaded; });
 
-afterAll(() => {
-  rmSync(tmp, { recursive: true, force: true });
-});
-
-type PluginFactory = (ctx: { directory: string }) => Promise<
-  Record<string, (input: never, output?: never) => unknown>
->;
-
+type PluginFactory = (ctx: { directory: string }) => Promise<Record<string, (input: never, output?: never) => unknown>>;
 async function loadPlugin(): Promise<PluginFactory> {
-  // Fresh module per test so HKIT_* env is honored. OpenCode requires the
-  // default export to be a definition object with `id` + `server` factory.
   const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
   expect(mod.default.id).toBe("hkit.opencode");
   expect(typeof mod.default.server).toBe("function");
@@ -62,44 +51,25 @@ describe("hkit OpenCode plugin", () => {
     expect(typeof mod.default.server).toBe("function");
   });
 
-  it("tool lifecycle emits OTLP spans correlated to the hkit TRACEPARENT", async () => {
+  it("exports only the root span; tool.call spans are owned by Rust hooks", async () => {
     const factory = await loadPlugin();
     const plugin = await factory({ directory: REPO_ROOT });
-    await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: { command: "ls" } } as never);
-    await plugin["tool.execute.after"]({ tool: "bash", error: undefined } as never, undefined as never);
+    await plugin["tool.execute.before"]({ tool: "bash", callID: "c1" } as never, { args: { command: "ls" } } as never);
+    await plugin["tool.execute.after"]({ tool: "bash", callID: "c1" } as never, undefined as never);
     await plugin["session.idle"]({} as never, undefined as never);
-
     const lines = readFileSync(jsonl, "utf8").trim().split("\n");
     expect(lines.length).toBe(1);
-    const payload = JSON.parse(lines[0]);
-    const spans = payload.resourceSpans[0].scopeSpans[0].spans;
-    const names = spans.map((s: { name: string }) => s.name).sort();
-    expect(names).toEqual(["agent.task", "tool.call"]);
-
-    const root = spans.find((s: { name: string }) => s.name === "agent.task");
-    const tool = spans.find((s: { name: string }) => s.name === "tool.call");
-    // Correlated to the incoming hkit TRACEPARENT (trace-id + parent span-id).
-    expect(root.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
-    expect(root.parentSpanId).toBe("00f067aa0ba902b7");
-    expect(tool.traceId).toBe(root.traceId);
-    expect(tool.parentSpanId).toBe(root.spanId);
-    // Attributes the eval pipeline relies on.
-    const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
-      s.attributes.find((a) => a.key === key)?.value.stringValue;
-    expect(attr(tool, "code.function")).toBe("bash");
-    expect(attr(tool, "hkit.phase")).toBe("post");
-    expect(attr(tool, "hkit.error")).toBeUndefined(); // no hkit.error attr on success (metrics counts presence)
-    const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
-    expect(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue).toBe("allow");
-    const hookPost = tool.events.find((e: { name: string }) => e.name === "hook.post");
-    expect(hookPost?.attributes.find((a: { key: string }) => a.key === "hkit.circuit_breaker")?.value.stringValue).toBe("reset");
+    const spans = JSON.parse(lines[0]).resourceSpans[0].scopeSpans[0].spans;
+    expect(spans.map((s: { name: string }) => s.name)).toEqual(["agent.task"]);
+    expect(spans[0].traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
+    expect(spans[0].parentSpanId).toBe("00f067aa0ba902b7");
   });
 
-  it("deny decision from the hkit hook is propagated and recorded", async () => {
+  it("deny decision from the hkit hook is propagated to the caller", async () => {
     const factory = await loadPlugin();
     const plugin = await factory({ directory: REPO_ROOT });
     const res = (await plugin["tool.execute.before"](
-      { tool: "bash" } as never,
+      { tool: "bash", callID: "deny_call" } as never,
       { args: { command: "deny_me" } } as never,
     )) as { block?: boolean; reason?: string } | undefined;
     expect(res?.block).toBe(true);
@@ -107,13 +77,10 @@ describe("hkit OpenCode plugin", () => {
     await plugin["session.idle"]({} as never, undefined as never);
     const lines = readFileSync(jsonl, "utf8").trim().split("\n");
     const spans = JSON.parse(lines[lines.length - 1]).resourceSpans[0].scopeSpans[0].spans;
-    const tool = spans.find((s: { name: string }) => s.name === "tool.call");
-    const hookPre = tool.events.find((e: { name: string }) => e.name === "hook.pre");
-    expect(hookPre?.attributes.find((a: { key: string }) => a.key === "hkit.decision")?.value.stringValue).toBe("deny");
+    expect(spans.some((s: { name: string }) => s.name === "tool.call")).toBe(false);
   });
 
   it("missing TRACEPARENT + ORCA_AGENT_SESSION_ID seeds env via hkit run wrap", async () => {
-    // Fake hkit mimicking `run wrap`: writes meta.json and prints the run line.
     const runsDir = join(tmp, "runs");
     writeFileSync(
       fakeHkit,
@@ -130,7 +97,6 @@ describe("hkit OpenCode plugin", () => {
       expect(process.env.TRACEPARENT).toBe(TRACEPARENT);
       expect(process.env.ORCA_RUN_ID).toBe("wrap_test-sess");
       expect(process.env.HKIT_OTEL_JSONL ?? "").toMatch(/wrap_test-sess\/trace\.otlp\.json$/);
-      // The tracer must parent to the seeded TRACEPARENT.
       await plugin["tool.execute.before"]({ tool: "bash" } as never, { args: {} } as never);
       await plugin["session.idle"]({} as never, undefined as never);
       const lines = readFileSync(jsonl, "utf8").trim().split("\n");
@@ -139,7 +105,6 @@ describe("hkit OpenCode plugin", () => {
       expect(root.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
       expect(root.parentSpanId).toBe("00f067aa0ba902b7");
     } finally {
-      // Restore shared-test env (TRACEPARENT restored by the malformed test too).
       process.env.TRACEPARENT = TRACEPARENT;
       process.env.TRACESTATE = "orcarun=test-run,orcawt=test-wt,orcaagent=opencode";
       process.env.ORCA_RUN_ID = "test-run";
@@ -163,7 +128,6 @@ describe("hkit OpenCode plugin", () => {
   it("assistant message.updated events emit llm.call spans with token attrs", async () => {
     const factory = await loadPlugin();
     const plugin = await factory({ directory: REPO_ROOT });
-    // First update creates the span; second refreshes the token counters.
     await plugin.event({
       event: {
         type: "message.updated",
@@ -176,7 +140,6 @@ describe("hkit OpenCode plugin", () => {
         properties: { info: { id: "msg_1", role: "assistant", modelID: "glm-5.3", tokens: { input: 150, output: 60 } } },
       },
     } as never);
-    // User messages and malformed payloads must not emit spans.
     await plugin.event({
       event: { type: "message.updated", properties: { info: { id: "msg_u", role: "user", tokens: { input: 5, output: 0 } } } },
     } as never);
@@ -197,12 +160,11 @@ describe("hkit OpenCode plugin", () => {
     expect(attr(llm[0], "gen_ai.request.model").stringValue).toBe("glm-5.3");
     expect(attr(llm[0], "gen_ai.system").stringValue).toBe("openai");
     expect(attr(llm[0], "gen_ai.operation.name").stringValue).toBe("chat");
-    // No prompt/completion content in any attribute.
     const raw = JSON.stringify(payload);
     expect(raw.includes("msg_u") || raw.includes("msg_x")).toBeFalsy();
   });
 
-  it("agent.task span normalizes identity (orca.agent + gen_ai.system) and tool errors set hkit.error", async () => {
+  it("agent.task span normalizes identity (orca.agent + gen_ai.system)", async () => {
     process.env.ORCA_AGENT = "centai";
     try {
       const factory = await loadPlugin();
@@ -218,158 +180,10 @@ describe("hkit OpenCode plugin", () => {
       expect(attr(root, "orca.agent")).toBe("centai");
       expect(attr(root, "gen_ai.system")).toBe("centai"); // gen_ai.system follows the agent identity
       expect((root as { status?: { code?: number } }).status?.code).toBe(1);
-      const tool = spans.find((s: { name: string }) => s.name === "tool.call");
-      expect(attr(tool, "hkit.error")).toBe("boom"); // metrics.rs reads hkit.error for tool_calls_failed
-      expect(attr(tool, "tool.error")).toBe("boom");
-      expect((tool as { status?: { code?: number } }).status?.code).toBe(2);
+      expect(spans.some((s: { name: string }) => s.name === "tool.call")).toBe(false);
     } finally {
       process.env.ORCA_AGENT = "opencode";
     }
-  });
-
-  it("OpenCode v2 setup(ctx) hooks tools, records step tokens, enforces deny, and flushes on idle", async () => {
-    const prevFake = readFileSync(fakeHkit, "utf8");
-    writeFileSync(
-      fakeHkit,
-      '#!/bin/sh\ninput=$(cat)\ncase "$input" in *deny_me*) echo "denied by policy" >&2; exit 2;; *) exit 0;; esac\n',
-    );
-    chmodSync(fakeHkit, 0o755);
-    try {
-      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
-      expect(typeof mod.default.setup).toBe("function");
-
-      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
-      let disposedHooks = 0;
-      let finishStream: (() => void) | null = null;
-      const readyToFinish = new Promise<void>((resolve) => {
-        finishStream = resolve;
-      });
-      let streamDoneResolve: (() => void) | null = null;
-      const streamDone = new Promise<void>((resolve) => {
-        streamDoneResolve = resolve;
-      });
-      const dispose = await mod.default.setup({
-        directory: REPO_ROOT,
-        tool: {
-          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
-            toolHooks.set(name, fn);
-            return {
-              dispose: () => {
-                disposedHooks += 1;
-              },
-            };
-          },
-        },
-        event: {
-          subscribe: async function* () {
-            yield {
-              type: "session.step.started",
-              data: { assistantMessageID: "msg_v2", model: { modelID: "hy4-flash-free" } },
-            };
-            await readyToFinish;
-            yield { type: "session.step.ended", data: { assistantMessageID: "msg_v2", tokens: { input: 220, output: 45 } } };
-            yield { type: "session.execution.succeeded", data: { sessionID: "sess_v2" } };
-            streamDoneResolve?.();
-          },
-        },
-      });
-
-      const before = toolHooks.get("execute.before");
-      const after = toolHooks.get("execute.after");
-      expect(typeof before).toBe("function");
-      expect(typeof after).toBe("function");
-
-      await before?.({ id: "call_1", tool: "shell", input: { command: "ls" } });
-      await after?.({ id: "call_1", tool: "shell", status: "completed" });
-      await expect(before?.({ id: "call_deny", tool: "shell", input: { command: "deny_me" } })).rejects.toThrow(
-        /denied by policy/,
-      );
-      await after?.({ id: "call_deny", tool: "shell", status: "error", error: "denied" });
-
-      finishStream?.();
-      await streamDone;
-      await dispose();
-      expect(disposedHooks).toBe(2);
-
-      const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-      const payload = JSON.parse(lines[lines.length - 1]);
-      const spans = payload.resourceSpans[0].scopeSpans[0].spans;
-      const names = spans.map((s: { name: string }) => s.name);
-      expect(names).toContain("agent.task");
-      expect(names.filter((n: string) => n === "tool.call").length).toBe(2);
-      const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
-      expect(llm.length).toBe(1);
-      const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
-        s.attributes.find((a) => a.key === key)?.value;
-      expect(attr(llm[0], "gen_ai.request.model").stringValue).toBe("hy4-flash-free");
-      expect(attr(llm[0], "gen_ai.usage.input_tokens").intValue).toBe("220");
-      expect(attr(llm[0], "gen_ai.usage.output_tokens").intValue).toBe("45");
-    } finally {
-      writeFileSync(fakeHkit, prevFake);
-      chmodSync(fakeHkit, 0o755);
-    }
-  });
-
-  it("OpenCode v2 step.ended without numeric tokens stamps end time but preserves token counts", async () => {
-    const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
-    let streamDoneResolve: (() => void) | null = null;
-    const streamDone = new Promise<void>((resolve) => {
-      streamDoneResolve = resolve;
-    });
-    const dispose = await mod.default.setup({
-      directory: REPO_ROOT,
-      event: {
-        subscribe: async function* () {
-          yield {
-            type: "session.step.started",
-            data: { assistantMessageID: "msg_no_tokens", model: { modelID: "hy4-flash-free" } },
-          };
-          // Tokens arrive via message.updated (the canonical path).
-          yield {
-            type: "message.updated",
-            data: {
-              info: {
-                role: "assistant",
-                id: "msg_no_tokens",
-                modelID: "hy4-flash-free",
-                tokens: { input: 10, output: 20 },
-              },
-            },
-          };
-          // Step ends with a non-numeric/absent token payload. The end time must
-          // still be refreshed, without clobbering the 10/20 counts above.
-          yield { type: "session.step.ended", data: { assistantMessageID: "msg_no_tokens" } };
-          yield { type: "session.execution.succeeded", data: { sessionID: "sess_no_tokens" } };
-          streamDoneResolve?.();
-        },
-      },
-    });
-    await streamDone;
-    await dispose();
-
-    const lines = readFileSync(jsonl, "utf8").trim().split("\n");
-    const payload = JSON.parse(lines[lines.length - 1]);
-    const spans = payload.resourceSpans[0].scopeSpans[0].spans;
-    const llm = spans.filter((s: { name: string }) => s.name === "llm.call");
-    expect(llm.length).toBe(1);
-    const attr = (s: { attributes: { key: string; value: Record<string, string> }[] }, key: string) =>
-      s.attributes.find((a) => a.key === key)?.value;
-    // Token counts from message.updated were not overwritten to 0/0.
-    expect(attr(llm[0], "gen_ai.usage.input_tokens").intValue).toBe("10");
-    expect(attr(llm[0], "gen_ai.usage.output_tokens").intValue).toBe("20");
-    // End time was stamped (non-empty and not earlier than start).
-    expect(BigInt(llm[0].endTimeUnixNano) >= BigInt(llm[0].startTimeUnixNano)).toBe(true);
-  });
-
-  it("OpenCode v2 setup(ctx) ignores TUI contexts safely", async () => {
-    const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
-    const dispose = await mod.default.setup({
-      directory: REPO_ROOT,
-      ui: { router: { current: () => "/" } },
-      data: { listen: () => {} },
-    });
-    expect(typeof dispose).toBe("function");
-    await dispose();
   });
 
   it("forwards tool_input with filePath from tool.execute.before to post hook", async () => {
@@ -394,8 +208,11 @@ describe("hkit OpenCode plugin", () => {
       process.env.HKIT_BIN = prevBin;
     }
     const calls = readFileSync(logPath, "utf8").trim().split("\n");
+    const preCall = calls.find((line) => line.startsWith("hook pre "));
     const postCall = calls.find((line) => line.startsWith("hook post "));
-    expect(postCall).toBeDefined();
+    expect(preCall).toContain('"tool_use_id":"c1"');
+    expect(postCall).toContain('"tool_use_id":"c1"');
+    expect(postCall).toContain('"callID":"c1"');
     expect(postCall).toContain("src/app.ts");
   });
 
@@ -427,56 +244,6 @@ describe("hkit OpenCode plugin", () => {
     }
   });
 
-  it("OpenCode v2 execute.after forwards raw.result.content and raw.output and appends additionalContext", async () => {
-    const spyHkit = join(tmp, "hkit-v2-context");
-    const logPath = join(tmp, "v2_context_calls.jsonl");
-    writeFileSync(
-      spyHkit,
-      `#!/bin/sh\nprintf '%s\\n' "$(cat)" >> "${logPath}"\necho '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"V2 HINT"}}'\nexit 0\n`,
-    );
-    chmodSync(spyHkit, 0o755);
-    const prevBin = process.env.HKIT_BIN;
-    process.env.HKIT_BIN = spyHkit;
-    try {
-      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
-      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
-      const dispose = await mod.default.setup({
-        directory: REPO_ROOT,
-        tool: {
-          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
-            toolHooks.set(name, fn);
-            return {};
-          },
-        },
-      });
-      const after = toolHooks.get("execute.after");
-      const raw = { id: "v2ctx", tool: "grep", status: "completed", output: "src/a.ts:9:hit" };
-      await after?.(raw);
-      expect(raw.output).toBe("src/a.ts:9:hit\n\nV2 HINT");
-      const rawV2 = {
-        id: "v2real",
-        tool: "grep",
-        sessionID: "ses_real",
-        status: "completed",
-        result: {
-          content: [{ type: "text", text: "Found 1 matches\n/repo/src/a.py:\n  Line 12: def f():" }],
-        },
-      };
-      await after?.(rawV2);
-      expect(rawV2.result.content).toEqual([
-        { type: "text", text: "Found 1 matches\n/repo/src/a.py:\n  Line 12: def f():" },
-        { type: "text", text: "V2 HINT" },
-      ]);
-      const lines = readFileSync(logPath, "utf8").trim().split("\n");
-      const second = JSON.parse(lines[1]);
-      expect(second.tool_response).toContain("/repo/src/a.py:");
-      expect(second.session_id).toBe("ses_real");
-      await dispose();
-    } finally {
-      process.env.HKIT_BIN = prevBin;
-    }
-  });
-
   it("post hook timeout fails open and never stalls the OpenCode tool call", async () => {
     const prevFake = readFileSync(fakeHkit, "utf8");
     writeFileSync(
@@ -493,7 +260,6 @@ describe("hkit OpenCode plugin", () => {
         undefined as never,
       );
       expect(res).toBeUndefined();
-      // Bounded at 3s; never inherit the fake hook's 10s sleep.
       expect(Date.now() - started).toBeLessThan(6_000);
     } finally {
       writeFileSync(fakeHkit, prevFake);

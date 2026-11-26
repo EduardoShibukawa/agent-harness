@@ -244,6 +244,14 @@ fn git_commits(repo: &Path) -> Vec<Vec<String>> {
     commits
 }
 
+/// Infrastructure/health endpoints filtered from search and edit hints.
+pub(crate) fn is_infra_route(key: &str) -> bool {
+    matches!(
+        key.trim_end_matches('/').rsplit('/').next(),
+        Some("health" | "healthz" | "ready" | "readyz" | "metrics")
+    )
+}
+
 /// `Declares <-> Uses` partners, non-test files first, capped at 3.
 pub(crate) fn route_partners(repo: &Path, changed: &[String]) -> Vec<String> {
     let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
@@ -255,10 +263,7 @@ pub(crate) fn route_partners(repo: &Path, changed: &[String]) -> Vec<String> {
             continue;
         }
         for token in tokens {
-            if matches!(
-                token.key.as_str(),
-                "/health" | "/healthz" | "/ready" | "/readyz" | "/metrics"
-            ) {
+            if is_infra_route(&token.key) {
                 continue;
             }
             let mut partners: Vec<(&String, &hkit_core::RouteToken)> = routes

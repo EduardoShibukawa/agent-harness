@@ -4,8 +4,9 @@
 use crate::{agy_allow_json, canonical_repo, run_cmd_in, HookHost};
 use chrono::Utc;
 use hkit_core::{
-    append_hook_event, evaluate_pre_tool_use, should_agy_stop_continue, validate_struct_decision,
-    Decision, HookDecision, HookEvent, PreToolInput,
+    append_hook_event, evaluate_pre_tool_use, normalize_hook_payload, should_agy_stop_continue,
+    validate_struct_decision, Decision, HookDecision, HookEvent, HookPhaseEvent, HostKind,
+    NormalizedHookPayload, PreToolInput,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -71,12 +72,33 @@ const AGY_KEYS: &[&str] = &[
     "continuationActive",
 ];
 
+/// Resolve the host family from the explicit flag or a normalized payload.
+fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
+    if host == HookHost::Antigravity {
+        return HostKind::Agy;
+    }
+    if is_antigravity(host, payload) {
+        return HostKind::Agy;
+    }
+    match host {
+        HookHost::Claude => HostKind::Claude,
+        HookHost::Codex => HostKind::Codex,
+        HookHost::Standard => HostKind::Standard,
+        HookHost::Auto | HookHost::Antigravity => payload
+            .map(|val| normalize_hook_payload(val).host)
+            .unwrap_or_default(),
+    }
+}
+
 /// Resolve the host from the explicit flag or Antigravity payload fingerprints.
 fn is_antigravity(host: HookHost, payload: Option<&Value>) -> bool {
     match host {
         HookHost::Antigravity => true,
-        HookHost::Standard => false,
-        HookHost::Auto => payload.is_some_and(|val| AGY_KEYS.iter().any(|k| val.get(k).is_some())),
+        HookHost::Claude | HookHost::Codex | HookHost::Standard => false,
+        HookHost::Auto => payload.is_some_and(|val| {
+            normalize_hook_payload(val).host == HostKind::Agy
+                || AGY_KEYS.iter().any(|k| val.get(k).is_some())
+        }),
     }
 }
 
@@ -115,7 +137,7 @@ fn resolve_repo_root(repo: &Path, payload: Option<&Value>) -> PathBuf {
     start
 }
 
-fn deny_reason(d: &HookDecision) -> String {
+pub(crate) fn deny_reason(d: &HookDecision) -> String {
     let hint = d.remediation.as_deref().unwrap_or("resolve gate failure");
     format!("[hkit {}] {} | Hint: {}", d.rule_id, d.reason, hint)
 }
@@ -128,7 +150,7 @@ fn bad_input(err: String) -> HookDecision {
     )
 }
 
-fn emit_standard(decision: &HookDecision) -> u8 {
+pub(crate) fn emit_standard(decision: &HookDecision) -> u8 {
     if let Ok(json) = serde_json::to_string(decision) {
         println!("{json}");
     }
@@ -140,90 +162,139 @@ fn emit_standard(decision: &HookDecision) -> u8 {
 }
 
 /// Fail-open no-op when `--require-harness-yaml` finds no contract in the ancestry.
-fn no_harness(root: &Path, require: bool, agy: bool, rule_id: &str, empty: bool) -> Option<u8> {
+/// The response contains only keys permitted by the host's output schema.
+fn no_harness(
+    root: &Path,
+    require: bool,
+    host: HookHost,
+    payload: Option<&Value>,
+    rule_id: &str,
+    empty: bool,
+) -> Option<u8> {
     if !require || root.join("harness.yaml").exists() {
         return None;
     }
-    if agy {
-        let body = if empty {
-            json!({})
-        } else {
-            json!({"decision": "allow"})
-        };
-        println!("{body}");
-        return Some(0);
+    match host_kind(host, payload) {
+        HostKind::Agy => {
+            let body = if empty {
+                json!({})
+            } else {
+                json!({"decision": "allow"})
+            };
+            println!("{body}");
+        }
+        HostKind::Codex | HostKind::Claude => println!("{}", json!({})),
+        HostKind::Standard => {
+            emit_standard(&HookDecision::allow(
+                rule_id,
+                "no harness.yaml in repo ancestry",
+            ));
+        }
     }
-    emit_standard(&HookDecision::allow(
-        rule_id,
-        "no harness.yaml in repo ancestry",
-    ));
     Some(0)
 }
 
-/// Tool output can contain secrets or matched source text; never persist it in
-/// the append-only event log. Strip those keys before serialization (PR-2).
-fn payload_preview(payload: Option<&Value>) -> Option<String> {
-    let mut safe = payload?.clone();
-    strip_sensitive(&mut safe);
-    serde_json::to_string(&safe).ok().filter(|s| s.len() < 500)
+/// Mask obvious credential literals before a command enters the append-only log.
+fn redact_command(cmd: &str) -> String {
+    cmd.split_whitespace()
+        .map(|token| {
+            let lower = token.to_ascii_lowercase();
+            let sensitive = lower.starts_with("sk-")
+                || lower.starts_with("ghp_")
+                || lower.starts_with("bearer")
+                || lower.contains("_token=")
+                || lower.contains("_key=")
+                || lower.contains("secret=")
+                || lower.contains("password=");
+            if sensitive {
+                "[REDACTED]".to_string()
+            } else {
+                token.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect()
 }
 
-fn strip_sensitive(v: &mut Value) {
-    if let Some(obj) = v.as_object_mut() {
-        obj.remove("tool_response");
-        obj.remove("content");
-        for child in obj.values_mut() {
-            strip_sensitive(child);
-        }
-    } else if let Some(arr) = v.as_array_mut() {
-        for child in arr {
-            strip_sensitive(child);
+/// Allowlisted preview (R2): identity plus a redacted command only. Raw tool
+/// args/outputs are never copied into the append-only event log.
+fn payload_preview(payload: Option<&Value>) -> Option<String> {
+    let raw = payload?;
+    let norm = normalize_hook_payload(raw);
+    let mut safe = serde_json::Map::new();
+    if !norm.tool_name.is_empty() {
+        safe.insert("tool_name".to_string(), json!(norm.tool_name));
+    }
+    if let Some(path) = norm
+        .target_path
+        .or_else(|| crate::hook_state::extract_touched_path(Some(raw)))
+    {
+        safe.insert("path".to_string(), json!(path));
+    }
+    if let Some(cmd) = norm
+        .command
+        .or_else(|| crate::hook_state::extract_pre_command(None, Some(raw)))
+    {
+        let redacted = redact_command(&cmd);
+        if !redacted.is_empty() {
+            safe.insert("redacted_cmd".to_string(), json!(redacted));
         }
     }
+    if let Some(session_id) = norm.session_id {
+        safe.insert("session_id".to_string(), json!(session_id));
+    }
+    safe.insert("event".to_string(), json!(norm.event.as_str()));
+    serde_json::to_string(&Value::Object(safe))
+        .ok()
+        .filter(|s| s.len() < 500)
 }
 
 struct HookEventInputs<'a> {
     phase: &'a str,
     host: HookHost,
-    agy: bool,
     payload: Option<&'a Value>,
-    tool: Option<String>,
-    path: Option<String>,
+    tool_name: Option<String>,
+    target_path: Option<String>,
 }
 
-fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecision) {
+fn host_str(host: HookHost) -> &'static str {
+    match host {
+        HookHost::Auto => "auto",
+        HookHost::Standard => "standard",
+        HookHost::Claude => "claude",
+        HookHost::Codex => "codex",
+        HookHost::Antigravity => "antigravity",
+    }
+}
+
+fn stop_inputs<'a>(host: HookHost, payload: Option<&'a Value>) -> HookEventInputs<'a> {
+    HookEventInputs {
+        phase: "stop",
+        host,
+        payload,
+        tool_name: None,
+        target_path: None,
+    }
+}
+
+/// Record one append-only hook event for any phase, centralizing the shared
+/// timestamp/host/trace/preview fields and the optional PostToolUse hint.
+fn record_hook_event(
+    root: &Path,
+    inputs: HookEventInputs<'_>,
+    decision: &HookDecision,
+    hint: Option<Value>,
+) {
     let HookEventInputs {
         phase,
         host,
-        agy,
         payload,
-        tool,
-        path,
+        tool_name,
+        target_path,
     } = inputs;
-    let host_str = match host {
-        HookHost::Auto => "auto",
-        HookHost::Standard => "standard",
-        HookHost::Antigravity => "antigravity",
-    };
-    let tool_name = if agy {
-        payload
-            .and_then(|v| v.get("toolCall"))
-            .and_then(|c| c.get("name"))
-            .and_then(|n| n.as_str())
-            .map(|s| s.to_string())
-    } else {
-        tool
-    };
-    let target_path = if agy {
-        payload
-            .and_then(|v| v.get("toolCall"))
-            .and_then(|c| c.get("args"))
-            .and_then(|a| a.get("Path"))
-            .and_then(|p| p.as_str())
-            .map(|s| s.to_string())
-    } else {
-        path
-    };
     let event = HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),
         phase: phase.to_string(),
@@ -233,13 +304,13 @@ fn log_hook_event(root: &Path, inputs: HookEventInputs<'_>, decision: &HookDecis
         rule_id: decision.rule_id.clone(),
         reason: decision.reason.clone(),
         remediation: decision.remediation.clone(),
-        host: host_str.to_string(),
+        host: host_str(host).to_string(),
         repo_root: root.display().to_string(),
         payload_preview: payload_preview(payload),
         trace_id: std::env::var("TRACEPARENT")
             .ok()
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
-        hint: None,
+        hint,
     };
     append_hook_event(root, &event);
 }
@@ -251,16 +322,36 @@ pub(crate) fn dispatch_pre(
     require_harness_yaml: bool,
     payload: Option<&Value>,
 ) -> u8 {
+    let receipt_cmd = crate::hook_state::extract_pre_command(flags.0.as_deref(), payload);
     let (cmd, tool, path) = flags;
+    let norm = payload.map(normalize_hook_payload);
+    let session_id = norm
+        .as_ref()
+        .and_then(|n| n.session_id.as_deref())
+        .unwrap_or("default");
     let agy = is_antigravity(host, payload);
     let root = resolve_repo_root(repo, payload);
-    if let Some(code) = no_harness(&root, require_harness_yaml, agy, "HG-PRE-NO-HARNESS", false) {
+    if let Some(code) = no_harness(
+        &root,
+        require_harness_yaml,
+        host,
+        payload,
+        "HG-PRE-NO-HARNESS",
+        false,
+    ) {
         return code;
     }
-    let decision = if agy {
+    let decision = if let Some(d) = crate::loop_guard_state::headless_question_decision(payload)
+        .or_else(|| crate::loop_guard_state::pre_decision(&root, payload))
+    {
+        if d.decision == Decision::Deny {
+            crate::hook_state::record_deny(&root, session_id);
+        }
+        d
+    } else if agy {
         let d = evaluate_pre(agy_pre_input(payload), &root);
         if d.decision == Decision::Deny {
-            crate::hook_state::record_deny(&root);
+            crate::hook_state::record_deny(&root, session_id);
         }
         d
     } else {
@@ -269,24 +360,40 @@ pub(crate) fn dispatch_pre(
             Err(err) => bad_input(err),
         }
     };
-    log_hook_event(
-        &root,
-        HookEventInputs {
-            phase: "pre",
-            host,
-            agy,
-            payload,
-            tool,
-            path,
-        },
-        &decision,
-    );
-    if agy {
-        println!("{}", agy_json(&decision, "deny"));
-        0
+    let decision = if decision.decision == Decision::Allow {
+        receipt_cmd
+            .and_then(|text| crate::hook_state::pre_receipt_gate(&root, &text))
+            .map_or(decision, |gated| {
+                if gated.decision == Decision::Deny {
+                    crate::hook_state::record_deny(&root, session_id);
+                }
+                gated
+            })
     } else {
-        emit_standard(&decision)
-    }
+        decision
+    };
+    let tool_name = tool.or_else(|| {
+        norm.as_ref()
+            .filter(|n| !n.tool_name.is_empty())
+            .and_then(|n| {
+                n.raw_tool_name
+                    .clone()
+                    .or_else(|| Some(n.tool_name.clone()))
+            })
+    });
+    let target_path = path
+        .or_else(|| norm.as_ref().and_then(|n| n.target_path.clone()))
+        .or_else(|| crate::hook_state::extract_touched_path(payload));
+    let inputs = HookEventInputs {
+        phase: "pre",
+        host,
+        payload,
+        tool_name,
+        target_path,
+    };
+    record_hook_event(&root, inputs, &decision, None);
+    crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
+    crate::hook_state::emit_decision(&decision, host_kind(host, payload))
 }
 
 pub(crate) fn dispatch_post(
@@ -297,54 +404,80 @@ pub(crate) fn dispatch_post(
     require_harness_yaml: bool,
     payload: Option<&Value>,
 ) -> u8 {
-    let agy = is_antigravity(host, payload);
     let root = resolve_repo_root(repo, payload);
-    if let Some(code) = no_harness(&root, require_harness_yaml, agy, "HG-POST-NO-HARNESS", true) {
+    if let Some(code) = no_harness(
+        &root,
+        require_harness_yaml,
+        host,
+        payload,
+        "HG-POST-NO-HARNESS",
+        true,
+    ) {
         return code;
     }
+    let norm = payload.map(normalize_hook_payload);
+    // A completed compaction is a boundary event: reset only the session's loop
+    // guard shard and return before breaker, hints or post-checks can fire.
+    if norm
+        .as_ref()
+        .is_some_and(|n| n.event == HookPhaseEvent::Compact)
+    {
+        let session = norm
+            .as_ref()
+            .and_then(|n| n.session_id.clone())
+            .unwrap_or_else(|| "default".to_string());
+        crate::loop_guard_state::with_session_store(&root, &session, |store| {
+            hkit_core::loop_guard::reset_session(store.session_mut(&session));
+        });
+        let decision = HookDecision::allow(
+            "HG-POST-COMPACT",
+            "compaction boundary: loop guard session reset",
+        );
+        let inputs = HookEventInputs {
+            phase: "post",
+            host,
+            payload,
+            tool_name: None,
+            target_path: None,
+        };
+        record_hook_event(&root, inputs, &decision, None);
+        println!("{}", json!({}));
+        return 0;
+    }
     let (decision, hint) = crate::hook_state::run_hook_post(&root, failure_sig, ok, payload);
-    // For post, we don't have tool/path from flags, extract from payload
-    let tool_name = crate::hook_state::extract_tool_name(payload);
-    let target_path = crate::hook_state::extract_touched_path(payload);
-    let event = HookEvent {
-        timestamp_utc: Utc::now().to_rfc3339(),
-        phase: "post".to_string(),
+    let tool_name = norm.as_ref().filter(|n| !n.tool_name.is_empty()).map(|n| {
+        n.raw_tool_name
+            .clone()
+            .unwrap_or_else(|| n.tool_name.clone())
+    });
+    let target_path = norm
+        .as_ref()
+        .and_then(|n| n.target_path.clone())
+        .or_else(|| crate::hook_state::extract_touched_path(payload));
+    let hint_value = hint
+        .as_ref()
+        .filter(|h| h.kind != "loop_guard")
+        .map(|h| json!({"id": h.id, "kind": h.kind, "paths": h.paths}));
+    let inputs = HookEventInputs {
+        phase: "post",
+        host,
+        payload,
         tool_name,
         target_path,
-        decision: decision.decision,
-        rule_id: decision.rule_id.clone(),
-        reason: decision.reason.clone(),
-        remediation: decision.remediation.clone(),
-        host: match host {
-            HookHost::Auto => "auto",
-            HookHost::Standard => "standard",
-            HookHost::Antigravity => "antigravity",
-        }
-        .to_string(),
-        repo_root: root.display().to_string(),
-        payload_preview: payload_preview(payload),
-        trace_id: std::env::var("TRACEPARENT")
-            .ok()
-            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
-        hint: hint
-            .as_ref()
-            .map(|h| json!({"id": h.id, "kind": h.kind, "paths": h.paths})),
     };
-    append_hook_event(&root, &event);
-    if agy {
-        println!("{}", json!({}));
-        0
-    } else if decision.decision == Decision::Deny {
-        emit_standard(&decision)
-    } else if let Some(hint) = hint {
-        println!(
-            "{}",
-            json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": hint.text}})
-        );
-        0
-    } else {
-        0
+    record_hook_event(&root, inputs, &decision, hint_value);
+    let hk = host_kind(host, payload);
+    crate::tool_spans::on_post(&root, norm.as_ref(), payload, hint.as_ref(), &decision, hk);
+    let code = crate::hook_state::emit_decision(&decision, hk);
+    if code == 0 && matches!(hk, HostKind::Standard | HostKind::Claude) {
+        if let Some(hint) = hint {
+            println!(
+                "{}",
+                json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": hint.text}})
+            );
+        }
     }
+    code
 }
 
 pub(crate) fn dispatch_stop(
@@ -355,17 +488,19 @@ pub(crate) fn dispatch_stop(
     validate_struct: Option<&Path>,
     payload: Option<&Value>,
 ) -> u8 {
-    let agy = is_antigravity(host, payload);
     let root = resolve_repo_root(repo, payload);
     if let Some(code) = no_harness(
         &root,
         require_harness_yaml,
-        agy,
+        host,
+        payload,
         "HG-STOP-NO-HARNESS",
         false,
     ) {
         return code;
     }
+    let norm = payload.map(normalize_hook_payload);
+    let hk = host_kind(host, payload);
     // Optional structural gate: fail closed on an unknown-field/invalid-status payload.
     if let Some(candidate) = validate_struct {
         let path = root.join(candidate); // Path::join replaces base for absolute candidates.
@@ -379,100 +514,53 @@ pub(crate) fn dispatch_stop(
             ),
         };
         if decision.decision == Decision::Deny {
-            let event = HookEvent {
-                timestamp_utc: Utc::now().to_rfc3339(),
-                phase: "stop".to_string(),
-                tool_name: None,
-                target_path: None,
-                decision: decision.decision,
-                rule_id: decision.rule_id.clone(),
-                reason: decision.reason.clone(),
-                remediation: decision.remediation.clone(),
-                host: match host {
-                    HookHost::Auto => "auto",
-                    HookHost::Standard => "standard",
-                    HookHost::Antigravity => "antigravity",
-                }
-                .to_string(),
-                repo_root: root.display().to_string(),
-                payload_preview: payload_preview(payload),
-                trace_id: std::env::var("TRACEPARENT")
-                    .ok()
-                    .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
-                hint: None,
-            };
-            append_hook_event(&root, &event);
-            return emit_standard(&decision);
+            record_hook_event(&root, stop_inputs(host, payload), &decision, None);
+            return crate::hook_state::emit_stop(&decision, hk);
         }
     }
-    if agy {
-        let decision = agy_stop_decision(&root, payload, max_age_secs);
-        let event = HookEvent {
-            timestamp_utc: Utc::now().to_rfc3339(),
-            phase: "stop".to_string(),
-            tool_name: None,
-            target_path: None,
-            decision: decision.decision,
-            rule_id: decision.rule_id.clone(),
-            reason: decision.reason.clone(),
-            remediation: decision.remediation.clone(),
-            host: match host {
-                HookHost::Auto => "auto",
-                HookHost::Standard => "standard",
-                HookHost::Antigravity => "antigravity",
-            }
-            .to_string(),
-            repo_root: root.display().to_string(),
-            payload_preview: payload_preview(payload),
-            trace_id: std::env::var("TRACEPARENT")
-                .ok()
-                .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
-            hint: None,
-        };
-        append_hook_event(&root, &event);
+    let decision = if hk == HostKind::Agy {
+        agy_stop_decision(&root, norm.as_ref(), payload, max_age_secs)
+    } else {
+        crate::hook_state::evaluate_stop_with_cap(&root, norm.as_ref(), max_age_secs)
+    };
+    record_hook_event(&root, stop_inputs(host, payload), &decision, None);
+    crate::tool_spans::on_stop(&root);
+    if hk == HostKind::Agy {
         println!("{}", agy_json(&decision, "continue"));
         return 0;
     }
-    let decision = run_hook_stop(&root, max_age_secs);
-    let event = HookEvent {
-        timestamp_utc: Utc::now().to_rfc3339(),
-        phase: "stop".to_string(),
-        tool_name: None,
-        target_path: None,
-        decision: decision.decision,
-        rule_id: decision.rule_id.clone(),
-        reason: decision.reason.clone(),
-        remediation: decision.remediation.clone(),
-        host: match host {
-            HookHost::Auto => "auto",
-            HookHost::Standard => "standard",
-            HookHost::Antigravity => "antigravity",
-        }
-        .to_string(),
-        repo_root: root.display().to_string(),
-        payload_preview: payload_preview(payload),
-        trace_id: std::env::var("TRACEPARENT")
-            .ok()
-            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
-        hint: None,
-    };
-    append_hook_event(&root, &event);
-    emit_standard(&decision)
+    crate::hook_state::emit_stop(&decision, hk)
 }
 
-fn agy_stop_decision(root: &Path, payload: Option<&Value>, max_age_secs: u64) -> HookDecision {
-    let field = |key: &str| payload.and_then(|val| val.get(key));
-    let reason = field("terminationReason")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let continuation = field("continuationActive")
+fn agy_stop_decision(
+    root: &Path,
+    norm: Option<&NormalizedHookPayload>,
+    payload: Option<&Value>,
+    max_age_secs: u64,
+) -> HookDecision {
+    let Some(n) = norm else {
+        return run_hook_stop(root, max_age_secs);
+    };
+    let idle_false = payload
+        .and_then(|val| val.get("fullyIdle"))
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        == Some(false);
+    if idle_false || n.agy_termination_reason.as_deref() == Some("MAX_FORCED_INVOCATIONS") {
+        return HookDecision::allow(
+            "HG-AGY-STOP-ALLOW",
+            "fully idle or forced-invocation termination: not eligible for continuation",
+        );
+    }
     let (ok, out) = run_cmd_in(root, "git", &["status", "--porcelain"]);
-    if !should_agy_stop_continue(reason, continuation, ok && !out.trim().is_empty()) {
+    let dirty = ok && !out.trim().is_empty();
+    if !should_agy_stop_continue(
+        n.agy_termination_reason.as_deref().unwrap_or(""),
+        n.agy_continuation_active,
+        dirty,
+    ) {
         return HookDecision::allow("HG-AGY-STOP-ALLOW", "stop is not eligible for continuation");
     }
-    run_hook_stop(root, max_age_secs)
+    crate::hook_state::evaluate_stop_with_cap(root, norm, max_age_secs)
 }
 
 /// Evaluate PreToolUse hook after loading optional `harness.yaml` `protected_paths`.
@@ -553,30 +641,23 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             protected_paths: Vec::new(),
         };
     };
-    let text = |v: &Value, keys: &[&str]| {
-        keys.iter()
-            .find_map(|key| v.get(*key).and_then(Value::as_str))
-            .map(str::to_string)
-    };
-    let call = val.get("toolCall");
-    let args = call
-        .and_then(|c| c.get("args"))
-        .or_else(|| val.get("tool_input"))
-        .or_else(|| val.get("input"))
-        .unwrap_or(val);
+    let norm = normalize_hook_payload(val);
     PreToolInput {
-        tool_name: call
-            .and_then(|c| text(c, &["name"]))
-            .or_else(|| text(val, &["tool_name", "tool"]))
+        tool_name: crate::hook_state::extract_tool_name(Some(val))
+            .or_else(|| (!norm.tool_name.is_empty()).then_some(norm.tool_name))
             .unwrap_or_else(|| "Bash".to_string()),
-        command: text(args, &["CommandLine", "command", "cmd"]),
-        target_path: text(args, crate::hook_state::TOUCHED_PATH_KEYS),
+        command: norm
+            .command
+            .or_else(|| crate::hook_state::extract_pre_command(None, Some(val))),
+        target_path: norm
+            .target_path
+            .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
         protected_paths: Vec::new(),
     }
 }
 
 /// Render an Antigravity hook response (`allow`, or `deny`/`continue` with the gate reason).
-fn agy_json(decision: &HookDecision, deny: &str) -> Value {
+pub(crate) fn agy_json(decision: &HookDecision, deny: &str) -> Value {
     if decision.decision == Decision::Allow {
         return agy_allow_json(&decision.reason);
     }
@@ -585,135 +666,5 @@ fn agy_json(decision: &HookDecision, deny: &str) -> Value {
 pub(crate) use crate::hook_state::{compute_working_tree_hash, run_hook_stop};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hkit_core::HookState;
-
-    fn temp_repo(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hkit-hook-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::create_dir_all(&dir);
-        let _ = run_cmd_in(&dir, "git", &["init", "-q"]);
-        let _ = run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
-        let _ = run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
-        let _ = fs::write(
-            dir.join("harness.yaml"),
-            "version: 1\nproject_name: agy-dogfood\nprotected_paths:\n  - data/\n",
-        );
-        let _ = fs::write(dir.join("README.md"), "seed\n");
-        let _ = run_cmd_in(&dir, "git", &["add", "."]);
-        let _ = run_cmd_in(&dir, "git", &["commit", "-q", "-m", "seed"]);
-        dir
-    }
-
-    fn read_state(dir: &Path) -> HookState {
-        let raw = fs::read_to_string(dir.join(".storage/hook_state.json")).unwrap_or_default();
-        serde_json::from_str(&raw).unwrap_or_default()
-    }
-
-    fn agy_payload(cwd: &Path, tool: &str, path: &str) -> Value {
-        json!({"hookEventName": "PreToolUse", "cwd": cwd.to_string_lossy(),
-            "toolCall": {"name": tool, "args": {"Path": path}}})
-    }
-
-    fn pre(payload: &Value, host: HookHost) -> u8 {
-        let repo = Path::new(".");
-        dispatch_pre((None, None, None), repo, host, true, Some(payload))
-    }
-
-    #[test]
-    fn test_agy_pre_denies_protected_write_records_deny_and_allows_read() {
-        let dir = temp_repo("agy-pre");
-        let write = agy_payload(&dir, "write_file", "data/bronze.csv");
-        assert_eq!(pre(&write, HookHost::Auto), 0, "AGY must always exit 0");
-        let state = read_state(&dir);
-        assert_eq!((state.total_denies, state.recent_denies), (1, 1));
-        assert_eq!(
-            agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir), "deny")["decision"],
-            "deny"
-        );
-
-        let read = agy_payload(&dir, "read_file", "data/bronze.csv");
-        assert_eq!(pre(&read, HookHost::Auto), 0);
-        assert_eq!(
-            agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir), "deny")["decision"],
-            "allow"
-        );
-        assert_eq!(read_state(&dir).total_denies, 1, "read must not deny");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_agy_stop_continuation_only_for_no_tool_call_dirty_non_continuation() {
-        assert!(!should_agy_stop_continue("NO_TOOL_CALL", true, true));
-        assert!(!should_agy_stop_continue("USER_CANCELED", false, true));
-        assert!(!should_agy_stop_continue("NO_TOOL_CALL", false, false));
-        assert!(should_agy_stop_continue("NO_TOOL_CALL", false, true));
-
-        let dir = temp_repo("agy-stop");
-        let decide = |reason: &str, active: bool| {
-            let ev = json!({"terminationReason": reason, "continuationActive": active});
-            agy_stop_decision(&dir, Some(&ev), 3600)
-        };
-        assert_eq!(decide("NO_TOOL_CALL", false).decision, Decision::Allow);
-        let _ = fs::write(dir.join("dirgy.txt"), "uncommitted\n");
-        assert_eq!(decide("NO_TOOL_CALL", true).decision, Decision::Allow);
-        assert_eq!(decide("USER_CANCELED", false).decision, Decision::Allow);
-        let dirty = decide("NO_TOOL_CALL", false);
-        assert_eq!(dirty.decision, Decision::Deny);
-        let out = agy_json(&dirty, "continue");
-        assert_eq!(out["decision"], "continue");
-        assert!(out["reason"].as_str().is_some());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
-        let dir = temp_repo("opencode-filepath");
-        let _ = fs::create_dir_all(dir.join("src"));
-        let _ = fs::write(dir.join("src/mod.rs"), "pub fn alpha() -> u8 { 1 }\n");
-
-        let pre_blocked = json!({
-            "tool_name": "edit",
-            "tool_input": {"filePath": dir.join("data/bronze.csv").display().to_string()}
-        });
-        assert_eq!(
-            evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir).decision,
-            Decision::Deny,
-            "OpenCode camelCase filePath must be enforced by HG-BRONZE-READONLY"
-        );
-
-        let post_payload = json!({
-            "tool_name": "edit",
-            "tool_input": {"filePath": "src/mod.rs"},
-            "error": null
-        });
-        assert_eq!(
-            dispatch_post(
-                None,
-                true,
-                &dir,
-                HookHost::Standard,
-                false,
-                Some(&post_payload)
-            ),
-            0
-        );
-        let jit = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
-        assert!(
-            jit.contains("src/mod.rs"),
-            "jit_context must record filePath"
-        );
-        assert!(
-            jit.contains("pub fn alpha"),
-            "jit_context must extract symbols"
-        );
-        let events =
-            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
-        assert!(
-            events.contains(r#""tool_name":"edit""#),
-            "hook_events must capture OpenCode tool_name: {events}"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "hook_tests.rs"]
+mod tests;

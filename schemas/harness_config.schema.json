@@ -51,6 +51,14 @@
         }
       }
     },
+    "verify_rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/pathCommandRule" }
+    },
+    "post_checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/pathCommandRule" }
+    },
     "slop_budget": {
       "type": "object",
       "additionalProperties": false,
@@ -125,6 +133,25 @@
     "self_improvement": {
       "type": "object",
       "description": "Opaque self-improvement loop settings owned by the Python pipeline."
+    }
+  },
+  "$defs": {
+    "pathCommandRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths", "run"],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "run": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
     }
   }
 }

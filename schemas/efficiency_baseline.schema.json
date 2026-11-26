@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/efficiency_baseline.schema.json",
+  "title": "EfficiencyBaseline",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "provenance", "policy", "arms"],
+  "properties": {
+    "version": { "const": 1 },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report",
+        "harness_commit",
+        "target_repo",
+        "base_commit",
+        "model",
+        "task_id"
+      ],
+      "properties": {
+        "report": { "type": "string" },
+        "harness_commit": { "type": "string" },
+        "target_repo": { "type": "string" },
+        "base_commit": { "type": "string" },
+        "model": { "type": "string" },
+        "task_id": { "type": "string" }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_runs",
+        "aggregation",
+        "tolerance_pct",
+        "ratio_abs_tol",
+        "cache_eviction_floor",
+        "small_count_slack",
+        "gate_mode",
+        "ratchet_rebase"
+      ],
+      "properties": {
+        "min_runs": { "type": "integer" },
+        "aggregation": { "type": "string" },
+        "tolerance_pct": { "type": "number" },
+        "ratio_abs_tol": { "type": "number" },
+        "cache_eviction_floor": { "type": "number" },
+        "small_count_slack": { "type": "integer" },
+        "gate_mode": { "type": "string" },
+        "ratchet_rebase": { "type": "string" }
+      }
+    },
+    "arms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["no_harness", "pre_pr2", "current_ratchet"],
+      "properties": {
+        "no_harness": { "$ref": "#/$defs/arm" },
+        "pre_pr2": { "$ref": "#/$defs/arm" },
+        "current_ratchet": { "$ref": "#/$defs/arm" }
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "note"],
+      "properties": {
+        "run_id": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "arm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs",
+        "source",
+        "active_tokens",
+        "tokens_input",
+        "tokens_output",
+        "tokens_reasoning",
+        "tokens_cache_read",
+        "cache_hit_ratio",
+        "duration_ms",
+        "llm_calls",
+        "tool_calls_total",
+        "explore_before_edit",
+        "full_reads",
+        "range_reads",
+        "hints_claimed",
+        "hints_delivered",
+        "status",
+        "single_slot_valid"
+      ],
+      "properties": {
+        "runs": { "type": "integer", "minimum": 1 },
+        "source": { "$ref": "#/$defs/source" },
+        "active_tokens": { "type": "integer" },
+        "tokens_input": { "type": "integer" },
+        "tokens_output": { "type": "integer" },
+        "tokens_reasoning": { "type": "integer" },
+        "tokens_cache_read": { "type": "integer" },
+        "cache_hit_ratio": { "type": "number" },
+        "duration_ms": { "type": "integer" },
+        "llm_calls": { "type": "integer" },
+        "tool_calls_total": { "type": "integer" },
+        "explore_before_edit": { "type": ["integer", "null"] },
+        "full_reads": { "type": "integer" },
+        "range_reads": { "type": "integer" },
+        "hints_claimed": { "type": "integer" },
+        "hints_delivered": { "type": "integer" },
+        "hints_search": { "type": ["integer", "null"] },
+        "hints_edit": { "type": ["integer", "null"] },
+        "status": { "type": "string" },
+        "single_slot_valid": { "type": "boolean" }
+      }
+    }
+  }
+}

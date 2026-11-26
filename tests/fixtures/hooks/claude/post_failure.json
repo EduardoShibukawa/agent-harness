@@ -1,0 +1,16 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "PostToolUseFailure",
+  "permission_mode": "default",
+  "session_id": "ctx_c159fd477f3f",
+  "tool_input": {
+    "command": "cargo clippy --workspace --all-targets -- -D warnings",
+    "description": "Run clippy",
+    "timeout": 120000
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_03Wm6TyP0aD4jK8nR2sV9bC",
+  "transcript_path": "/tmp/onda0-claude/ctx_c159fd477f3f.jsonl",
+  "is_error": true,
+  "error": "error[E0599]: no method named `target_path` found for struct `NormalizedHookPayload`"
+}

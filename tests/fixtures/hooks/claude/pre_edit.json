@@ -1,0 +1,14 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "ctx_c159fd477f3f",
+  "tool_input": {
+    "file_path": "/Users/shibuka/orca/agent-harness/crates/hkit-core/src/hooks.rs",
+    "new_string": "    let target = normalized.target_path();",
+    "old_string": "    let target = input.target_path;"
+  },
+  "tool_name": "Edit",
+  "tool_use_id": "toolu_02Kp4RtY8bQ1sN3vM5xC7dA",
+  "transcript_path": "/tmp/onda0-claude/ctx_c159fd477f3f.jsonl"
+}

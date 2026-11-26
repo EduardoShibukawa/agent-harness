@@ -1,12 +1,19 @@
 //! PreToolUse shell/guard policies, fail-closed Stop gate, and circuit breaker.
 
 use crate::verify::detect_cli_secret_exposure;
-use crate::{
-    Decision, EvidenceReceipt, HookDecision, HookState, PreToolInput, DEFAULT_PROTECTED_PATHS,
-};
+use crate::{Decision, EvidenceReceipt, HookDecision, HookState, PreToolInput};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+
+use crate::shell_policy::{
+    check_git_segment, check_protected_shell_mutation, collect_protected_paths,
+    is_sleep_polling_loop, path_hits_protected,
+};
+pub use crate::shell_policy::{
+    find_command_head, is_git_commit_command, is_worker_done_success_command, split_shell_lists,
+    split_shell_segments, tokenize_shell,
+};
 
 /// Append-only hook event for observability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,18 +49,14 @@ pub fn append_hook_event(repo_root: &Path, event: &HookEvent) {
     }
 }
 
-/// Interpreter/runner command heads that can execute arbitrary inline code and
-/// must never be allowed to touch a protected Bronze path via an inline script.
-const INLINE_INTERPRETERS: &[&str] = &[
-    "python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl", "uv", "deno", "bun", "pwsh",
-];
-
 /// Evaluate PreToolUse policies for shell parser safety, Bronze RO protection,
 /// CLI secret exposure, and blocked sleep polling loops.
 pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
     let protected = collect_protected_paths(&input.protected_paths);
     if let Some(target) = input.target_path.as_deref() {
-        if !is_read_only_tool(&input.tool_name) && path_hits_protected(target, &protected) {
+        if !crate::loop_guard::is_read_only_tool(&input.tool_name)
+            && path_hits_protected(target, &protected)
+        {
             return HookDecision::deny(
                 "HG-BRONZE-READONLY",
                 format!(
@@ -130,57 +133,37 @@ pub fn evaluate_stop_gate(
     let Some(r) = receipt else {
         return HookDecision::deny(
             "HG-STOP-NO-RECEIPT",
-            "no verification EvidenceReceipt found",
-            "Run `hkit verify --diff` to produce a fresh blake3-bound receipt before stopping.",
+            "no verification EvidenceReceipt found".to_string(),
+            "Run `hkit verify --diff`.".to_string(),
         );
     };
-    if r.receipt_hash != compute_canonical_receipt_hash(r) {
-        return HookDecision::deny(
+    let checks = [
+        (
+            r.receipt_hash != compute_canonical_receipt_hash(r),
             "HG-STOP-TAMPERED-RECEIPT",
-            format!(
-                "receipt_hash '{}' does not match canonical recomputation",
-                r.receipt_hash
-            ),
-            "Receipt was mutated after signing; rerun `hkit verify --diff` to produce a fresh receipt.",
-        );
-    }
-    if r.verdict != "PASS" {
-        return HookDecision::deny(
-            "HG-STOP-VERDICT-FAIL",
-            format!("latest receipt verdict is '{}', expected 'PASS'", r.verdict),
-            "Fix failing checks and rerun `hkit verify --diff` until verdict is PASS.",
-        );
-    }
-    if r.tests_run == 0 || r.tests_failed > 0 || r.tests_passed == 0 {
-        return HookDecision::deny(
+        ),
+        (r.verdict != "PASS", "HG-STOP-VERDICT-FAIL"),
+        (
+            r.tests_run == 0 || r.tests_failed > 0 || r.tests_passed == 0,
             "HG-STOP-ZERO-TESTS",
-            format!(
-                "fail-closed stop gate: tests_run={}, tests_passed={}, tests_failed={}",
-                r.tests_run, r.tests_passed, r.tests_failed
-            ),
-            "Ensure at least one real test executes and passes via `hkit verify --diff`.",
-        );
-    }
-    if r.working_tree_hash != current_tree_hash {
-        return HookDecision::deny(
+        ),
+        (
+            r.working_tree_hash != current_tree_hash,
             "HG-STOP-STALE-TREE",
-            format!(
-                "receipt working_tree_hash '{}' does not match current tree '{}'",
-                r.working_tree_hash, current_tree_hash
-            ),
-            "Working tree changed after verification; rerun `hkit verify --diff`.",
-        );
-    }
-    if now_epoch_secs.saturating_sub(r.epoch_secs) > max_age_secs {
-        return HookDecision::deny(
+        ),
+        (
+            now_epoch_secs.saturating_sub(r.epoch_secs) > max_age_secs,
             "HG-STOP-EXPIRED-RECEIPT",
-            format!(
-                "receipt age {}s exceeds max_age_secs {}s",
-                now_epoch_secs.saturating_sub(r.epoch_secs),
-                max_age_secs
-            ),
-            "Rerun `hkit verify --diff` to refresh the verification receipt.",
-        );
+        ),
+    ];
+    for (bad, id) in checks {
+        if bad {
+            return HookDecision::deny(
+                id,
+                "receipt failed the stop gate".to_string(),
+                "Rerun `hkit verify --diff`.".to_string(),
+            );
+        }
     }
     HookDecision::allow("HG-STOP-OK", "fresh content-bound PASS receipt verified")
 }
@@ -228,19 +211,6 @@ pub fn update_circuit_breaker(
     )
 }
 
-fn collect_protected_paths(extra: &[String]) -> Vec<String> {
-    let mut paths: Vec<String> = DEFAULT_PROTECTED_PATHS
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    for p in extra {
-        if !p.is_empty() && !paths.iter().any(|existing| existing == p) {
-            paths.push(p.clone());
-        }
-    }
-    paths
-}
-
 /// Decide whether an Antigravity `Stop` hook may force the agent to continue.
 pub fn should_agy_stop_continue(
     termination_reason: &str,
@@ -248,415 +218,6 @@ pub fn should_agy_stop_continue(
     tree_dirty: bool,
 ) -> bool {
     termination_reason == "NO_TOOL_CALL" && !continuation_active && tree_dirty
-}
-
-fn is_read_only_tool(tool_name: &str) -> bool {
-    matches!(
-        tool_name.to_ascii_lowercase().as_str(),
-        "read"
-            | "read_file"
-            | "view"
-            | "view_file"
-            | "view_file_outline"
-            | "view_code_item"
-            | "list_dir"
-            | "find_by_name"
-            | "grep_search"
-            | "grep"
-            | "glob"
-            | "search"
-    )
-}
-
-fn path_hits_protected(candidate: &str, protected: &[String]) -> bool {
-    let clean = candidate
-        .trim()
-        .trim_start_matches("./")
-        .trim_end_matches('/');
-    if clean.is_empty() {
-        return false;
-    }
-    protected.iter().any(|prot| {
-        let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
-        if p.is_empty() {
-            return false;
-        }
-        if p.starts_with('/') {
-            clean == p || clean.starts_with(&format!("{p}/"))
-        } else {
-            clean == p
-                || clean.starts_with(&format!("{p}/"))
-                || clean.ends_with(&format!("/{p}"))
-                || clean.contains(&format!("/{p}/"))
-        }
-    })
-}
-
-fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
-    let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
-    if p.is_empty() {
-        return false;
-    }
-    let mut rest = raw_segment;
-    while let Some(pos) = rest.find(p) {
-        let before = rest[..pos].chars().last();
-        let after = rest[pos + p.len()..].chars().next();
-        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-        if p.starts_with('/')
-            || (before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)))
-        {
-            return true;
-        }
-        rest = &rest[pos + p.len()..];
-    }
-    false
-}
-
-fn split_shell_segments(cmd: &str) -> Vec<String> {
-    let (mut segments, mut cur, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
-    let (mut in_single, mut in_double, mut escaped) = (false, false, false);
-    while let Some(ch) = chars.next() {
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' && !in_single {
-            cur.push(ch);
-            escaped = true;
-            continue;
-        }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            cur.push(ch);
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            cur.push(ch);
-            continue;
-        }
-        if !in_single && !in_double {
-            match ch {
-                ';' | '\n' => {
-                    push_segment(&mut segments, &mut cur);
-                    continue;
-                }
-                '&' if chars.peek() == Some(&'&') => {
-                    chars.next();
-                    push_segment(&mut segments, &mut cur);
-                    continue;
-                }
-                '|' => {
-                    if chars.peek() == Some(&'|') {
-                        chars.next();
-                    }
-                    push_segment(&mut segments, &mut cur);
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        cur.push(ch);
-    }
-    push_segment(&mut segments, &mut cur);
-    segments
-}
-
-fn push_segment(segments: &mut Vec<String>, cur: &mut String) {
-    let trimmed = cur
-        .trim()
-        .trim_start_matches('(')
-        .trim_end_matches(')')
-        .trim();
-    if !trimmed.is_empty() {
-        segments.push(trimmed.to_string());
-    }
-    cur.clear();
-}
-
-pub(crate) fn tokenize_shell(seg: &str) -> Vec<String> {
-    let (mut tokens, mut cur) = (Vec::new(), String::new());
-    let (mut in_single, mut in_double, mut escaped, mut had_token) = (false, false, false, false);
-    for ch in seg.chars() {
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-            had_token = true;
-            continue;
-        }
-        if ch == '\\' && !in_single {
-            escaped = true;
-            had_token = true;
-            continue;
-        }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            had_token = true;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            had_token = true;
-            continue;
-        }
-        if !in_single && !in_double && ch.is_whitespace() {
-            if had_token || !cur.is_empty() {
-                tokens.push(std::mem::take(&mut cur));
-                had_token = false;
-            }
-            continue;
-        }
-        cur.push(ch);
-        had_token = true;
-    }
-    if had_token || !cur.is_empty() {
-        tokens.push(cur);
-    }
-    tokens
-}
-
-fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
-    for (idx, tok) in tokens.iter().enumerate() {
-        let t = tok.as_str();
-        if matches!(
-            t,
-            "do" | "then" | "else" | "elif" | "if" | "!" | "{" | "env" | "command"
-        ) {
-            continue;
-        }
-        if is_env_assignment(t) {
-            continue;
-        }
-        let base = t.rsplit('/').next().unwrap_or(t);
-        return Some((idx, base));
-    }
-    None
-}
-
-fn is_env_assignment(tok: &str) -> bool {
-    let Some((k, _)) = tok.split_once('=') else {
-        return false;
-    };
-    !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn is_sleep_polling_loop(segments: &[String]) -> bool {
-    let mut has_loop = false;
-    let mut has_sleep = false;
-    for seg in segments {
-        let tokens = tokenize_shell(seg);
-        if let Some(first) = tokens.first() {
-            if matches!(first.as_str(), "while" | "until" | "for") {
-                has_loop = true;
-            }
-        }
-        if let Some((_, cmd_name)) = find_command_head(&tokens) {
-            if cmd_name == "sleep" {
-                has_sleep = true;
-            }
-        }
-        if tokens.iter().any(|t| t == "while" || t == "until")
-            && tokens.iter().any(|t| t == "sleep")
-        {
-            return true;
-        }
-    }
-    has_loop && has_sleep
-}
-
-fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecision> {
-    let (mut i, mut repo_dir, mut subcmd_idx) = (0, None, None);
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "-C" {
-            if let Some(dir) = args.get(i + 1) {
-                repo_dir = Some(dir.as_str());
-                i += 2;
-                continue;
-            }
-        } else if let Some(dir) = arg.strip_prefix("-C") {
-            if !dir.is_empty() {
-                repo_dir = Some(dir);
-                i += 1;
-                continue;
-            }
-        } else if let Some(dir) = arg.strip_prefix("--git-dir=") {
-            repo_dir = Some(dir);
-            i += 1;
-            continue;
-        } else if let Some(dir) = arg.strip_prefix("--work-tree=") {
-            repo_dir = Some(dir);
-            i += 1;
-            continue;
-        } else if matches!(
-            arg,
-            "-c" | "--git-dir"
-                | "--work-tree"
-                | "--namespace"
-                | "--super-prefix"
-                | "--config-env"
-                | "--exec-path"
-        ) {
-            i += 2;
-            continue;
-        } else if arg.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        subcmd_idx = Some(i);
-        break;
-    }
-    let idx = subcmd_idx?;
-    let subcmd = args[idx].as_str();
-    let rest = &args[idx + 1..];
-    if let Some(dir) = repo_dir {
-        if path_hits_protected(dir, protected) && !is_read_only_git_subcmd(subcmd, rest) {
-            return Some(HookDecision::deny(
-                "HG-BRONZE-READONLY",
-                format!(
-                    "blocked mutating git subcommand '{subcmd}' on protected Bronze repo '{dir}'"
-                ),
-                "Create a detached worktree outside Bronze (`git -C <bronze> worktree add --detach /tmp/...`).",
-            ));
-        }
-    }
-    if matches!(subcmd, "commit" | "push" | "merge") {
-        let mut skip_next = false;
-        for arg in rest {
-            if skip_next {
-                skip_next = false;
-                continue;
-            }
-            let a = arg.as_str();
-            if a == "--" {
-                break;
-            }
-            if subcmd == "commit"
-                && matches!(
-                    a,
-                    "-m" | "-F" | "-C" | "-c" | "-t" | "-S" | "--message" | "--file"
-                )
-            {
-                skip_next = true;
-                continue;
-            }
-            if a == "--no-verify" {
-                return Some(HookDecision::deny(
-                    "HG-NO-VERIFY-BYPASS",
-                    format!("blocked 'git {subcmd} --no-verify' harness gate bypass"),
-                    "Fix the failing hook or verification issue instead of bypassing with --no-verify.",
-                ));
-            }
-            if subcmd == "commit"
-                && a.starts_with('-')
-                && !a.starts_with("--")
-                && a[1..].contains('n')
-            {
-                return Some(HookDecision::deny(
-                    "HG-NO-VERIFY-BYPASS",
-                    format!("blocked 'git commit {a}' (--no-verify) harness gate bypass"),
-                    "Remove -n/--no-verify and pass the harness gates cleanly.",
-                ));
-            }
-        }
-    }
-    None
-}
-
-fn is_read_only_git_subcmd(subcmd: &str, rest: &[String]) -> bool {
-    if matches!(
-        subcmd,
-        "status"
-            | "log"
-            | "diff"
-            | "show"
-            | "branch"
-            | "rev-parse"
-            | "ls-files"
-            | "grep"
-            | "describe"
-            | "tag"
-    ) {
-        return !(subcmd == "tag" && rest.iter().any(|a| a == "-d" || !a.starts_with('-')));
-    }
-    if subcmd == "worktree" {
-        return matches!(
-            rest.first().map(String::as_str),
-            Some("list" | "add" | "remove" | "prune")
-        );
-    }
-    false
-}
-
-fn check_protected_shell_mutation(
-    cmd_name: &str,
-    raw_segment: &str,
-    tokens: &[String],
-    protected: &[String],
-) -> Option<HookDecision> {
-    if INLINE_INTERPRETERS.contains(&cmd_name) {
-        let raw_hit = protected
-            .iter()
-            .any(|p| segment_mentions_protected(raw_segment, p));
-        let token_hit = tokens.iter().any(|t| path_hits_protected(t, protected));
-        if raw_hit || token_hit {
-            return Some(HookDecision::deny(
-                "HG-BRONZE-READONLY",
-                format!(
-                    "blocked inline interpreter '{cmd_name}' referencing a protected Bronze path"
-                ),
-                "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.",
-            ));
-        }
-    }
-    let touches_protected = tokens.iter().any(|t| {
-        let candidate = t
-            .trim_start_matches('>')
-            .trim_start_matches('<')
-            .trim_matches(|c| c == '\'' || c == '"');
-        !candidate.is_empty() && path_hits_protected(candidate, protected)
-    });
-    if !touches_protected {
-        return None;
-    }
-    if cmd_name == "git" {
-        return None;
-    }
-    let has_redirect_to_protected = tokens.windows(2).any(|w| {
-        (w[0] == ">" || w[0] == ">>" || w[0] == ">|") && path_hits_protected(&w[1], protected)
-    }) || tokens
-        .iter()
-        .any(|t| t.starts_with('>') && path_hits_protected(t.trim_start_matches('>'), protected));
-    if has_redirect_to_protected {
-        return Some(HookDecision::deny(
-            "HG-BRONZE-READONLY",
-            format!("blocked shell output redirection to protected Bronze path in '{cmd_name}'"),
-            "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.",
-        ));
-    }
-    let is_ro_cmd = match cmd_name {
-        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "wc" | "stat" | "file" | "test" | "[" => {
-            true
-        }
-        "sed" => !tokens.iter().any(|t| t == "-i" || t.starts_with("-i")),
-        "find" => !tokens
-            .iter()
-            .any(|t| t == "-delete" || t == "-exec" || t == "-execdir"),
-        "sqlite3" => tokens
-            .iter()
-            .any(|t| t == "-readonly" || t.contains("mode=ro")),
-        _ => false,
-    };
-    if is_ro_cmd {
-        None
-    } else {
-        Some(HookDecision::deny(
-            "HG-BRONZE-READONLY",
-            format!("blocked potentially mutating command '{cmd_name}' on protected Bronze path"),
-            "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.",
-        ))
-    }
 }
 
 fn normalize_failure_signature(sig: &str) -> String {
@@ -678,4 +239,44 @@ fn normalize_failure_signature(sig: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+#[rustfmt::skip]
+mod hook_tests {
+    use super::*;
+
+    fn bash(c: &str) -> PreToolInput {
+        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, protected_paths: vec![] }
+    }
+
+    #[test]
+    fn hookspath_bypass_and_config() {
+        for c in ["git -c core.hooksPath=/dev/null commit -m x", "git -cCore.Hookspath=/dev/null push origin main", "git -c core.hooksPath=/dev/null merge feat", "git config core.hooksPath /tmp/x"] {
+            assert_eq!(evaluate_pre_tool_use(&bash(c)).rule_id, "HG-NO-VERIFY-BYPASS", "{c}");
+        }
+        assert_eq!(evaluate_pre_tool_use(&bash("git config --get core.hooksPath")).decision, Decision::Allow);
+    }
+
+    #[test]
+    fn no_verify_short_cluster_ignores_attached_option_values() {
+        for c in ["git commit -n", "git commit -nm x", "git commit -an -m x", "git commit -m x -n"] {
+            assert_eq!(evaluate_pre_tool_use(&bash(c)).rule_id, "HG-NO-VERIFY-BYPASS", "{c}");
+        }
+        for c in ["git commit -m\"add thing\"", "git commit -uno -m x", "git commit -mn", "git commit -am x", "git commit -Fnotes.txt"] {
+            assert_eq!(evaluate_pre_tool_use(&bash(c)).decision, Decision::Allow, "{c}");
+        }
+    }
+
+    #[test]
+    fn commit_and_worker_done_detectors() {
+        let commit = ["git commit -m 'git commit'", "git -C /tmp/repo commit -m x"];
+        let no_commit = ["echo -m 'git commit'", "git -m \"git commit\" status"];
+        let done = ["orca orchestration send --type worker_done --outcome succeeded", "orca orchestration send --outcome=succeeded --type=worker_done"];
+        let no_done = ["orca orchestration send --type worker_done --outcome failed", "orca orchestration send --type status --outcome succeeded"];
+        assert!(commit.iter().all(|c| is_git_commit_command(c)));
+        assert!(no_commit.iter().all(|c| !is_git_commit_command(c)));
+        assert!(done.iter().all(|c| is_worker_done_success_command(c)));
+        assert!(no_done.iter().all(|c| !is_worker_done_success_command(c)));
+    }
 }

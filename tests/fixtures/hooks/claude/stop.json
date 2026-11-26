@@ -1,0 +1,8 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "All requested changes are complete and verified.",
+  "session_id": "ctx_c159fd477f3f",
+  "stop_hook_active": true,
+  "transcript_path": "/tmp/onda0-claude/ctx_c159fd477f3f.jsonl"
+}

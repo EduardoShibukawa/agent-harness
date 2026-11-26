@@ -1,0 +1,208 @@
+use super::*;
+use serde_json::json;
+
+fn repo(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hkit-loop-guard-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn read_payload(path: &str, offset: Option<u64>, session: Option<&str>) -> Value {
+    let mut args = json!({"filePath": path});
+    if let Some(off) = offset {
+        args["offset"] = json!(off);
+    }
+    let mut body = json!({"tool_name": "read", "tool_input": args});
+    if let Some(sid) = session {
+        body["session_id"] = json!(sid);
+    }
+    body
+}
+
+#[test]
+fn from_payload_normalizes_read_signature_and_skips_non_reads() {
+    let root = Path::new("/repo");
+    let parsed = from_payload(root, Some(&read_payload("/repo/src/a.rs", Some(20), None)));
+    assert!(parsed.is_some());
+    if let Some(sig) = parsed {
+        assert_eq!(sig.tool, "read");
+        assert_eq!(sig.path, "src/a.rs");
+        assert_eq!(sig.offset, Some(20));
+    }
+    let edit = json!({"tool_name": "edit", "tool_input": {"filePath": "src/a.rs"}});
+    assert!(from_payload(root, Some(&edit)).is_none());
+    assert!(from_payload(root, None).is_none());
+    let agy = json!({"tool_name": "read_file", "tool_input": {"Path": "src/a.rs", "StartLine": 10, "EndLine": 40}});
+    if let Some(sig) = from_payload(root, Some(&agy)) {
+        assert_eq!(sig.offset, Some(10));
+        assert_eq!(sig.limit, Some(40));
+    }
+}
+
+#[test]
+fn from_payload_uses_relative_and_pattern_fields() {
+    let root = Path::new("/repo");
+    let payload = json!({"tool_name": "grep_search", "tool_input": {
+        "path": "./src/lib.rs", "pattern": "fn alpha", "limit": 50
+    }});
+    let parsed = from_payload(root, Some(&payload));
+    assert!(parsed.is_some());
+    if let Some(sig) = parsed {
+        assert_eq!(sig.tool, "grep_search");
+        assert_eq!(sig.path, "src/lib.rs");
+        assert_eq!(sig.pattern.as_deref(), Some("fn alpha"));
+        assert_eq!(sig.limit, Some(50));
+    }
+}
+
+#[test]
+fn persistence_round_trip_records_third_read_denial_and_session_isolation() {
+    let dir = repo("persist");
+    let parsed = from_payload(&dir, Some(&read_payload("src/a.rs", None, Some("s1"))));
+    assert!(parsed.is_some());
+    let Some(sig) = parsed else { return };
+    for _ in 0..2 {
+        let mut store = load(&dir);
+        let s = store.session_mut("s1");
+        hkit_core::loop_guard::ensure_day(s, "2026-11-25");
+        let _ = hkit_core::loop_guard::record_read(s, &sig);
+        save(&dir, &store);
+    }
+    let mut loaded = load(&dir);
+    assert!(hkit_core::loop_guard::should_deny(
+        loaded.session_mut("s1"),
+        &sig
+    ));
+    assert!(!hkit_core::loop_guard::should_deny(
+        loaded.session_mut("s2"),
+        &sig
+    ));
+    assert_eq!(loaded.session_mut("s1").file_read_counts["src/a.rs"], 2);
+
+    hkit_core::loop_guard::reset_path(loaded.session_mut("s1"), "src/a.rs");
+    save(&dir, &loaded);
+    let mut reloaded = load(&dir);
+    assert!(!hkit_core::loop_guard::should_deny(
+        reloaded.session_mut("s1"),
+        &sig
+    ));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shell_stderr_redirect_heredoc_pipe_head_tail_and_sed_work_correctly() {
+    let root = Path::new("/repo");
+    // 2>&1 and 2>/dev/null do not bypass read tracking.
+    let err_redir =
+        json!({"tool_name": "shell", "tool_input": {"command": "sed -n '1,80p' src/a.rs 2>&1"}});
+    let s1 = signatures_from_payload(root, Some(&err_redir));
+    assert_eq!(s1.len(), 1);
+    assert_eq!(s1[0].offset, None); // offset=1 normalizes to None!
+    assert_eq!(s1[0].limit, Some(80));
+
+    // Heredocs strip body lines instead of parsing `cat` inside body.
+    let heredoc = json!({"tool_name": "shell", "tool_input": {"command": "python3 - <<'EOF'\ncat src/a.rs\nhead -n 10 src/b.rs\nEOF"}});
+    assert!(signatures_from_payload(root, Some(&heredoc)).is_empty());
+
+    // `cat f | head -80` combines range and matches `read(f, limit=80)`.
+    let piped_head =
+        json!({"tool_name": "shell", "tool_input": {"command": "cat -n src/a.rs | head -80"}});
+    let s2 = signatures_from_payload(root, Some(&piped_head));
+    assert_eq!(s2.len(), 1);
+    assert_eq!(s2[0], s1[0]);
+
+    // `cat f | grep foo` uses `"pipe"` marker so it never collides with full `read(f)`.
+    let piped_grep =
+        json!({"tool_name": "shell", "tool_input": {"command": "cat src/a.rs | grep foo"}});
+    let s3 = signatures_from_payload(root, Some(&piped_grep));
+    assert_eq!(s3[0].pattern.as_deref(), Some("pipe"));
+
+    // `tail -n 50 f` carries a `"tail"` marker so it never collides with `read(f, limit=50)`.
+    let tail_p = json!({"tool_name": "shell", "tool_input": {"command": "tail -n 50 src/a.rs"}});
+    let s4 = signatures_from_payload(root, Some(&tail_p));
+    assert_eq!(s4[0].pattern.as_deref(), Some("tail"));
+    assert_eq!(s4[0].limit, Some(50));
+
+    // `tail -n +100 f` tracks start offset 100.
+    let tail_plus =
+        json!({"tool_name": "shell", "tool_input": {"command": "tail -n +100 src/a.rs"}});
+    let s5 = signatures_from_payload(root, Some(&tail_plus));
+    assert_eq!(s5[0].offset, Some(100));
+    assert_eq!(s5[0].pattern.as_deref(), Some("tail+"));
+
+    // `pytest | tail -12` has no file arg -> ignored.
+    let pytest =
+        json!({"tool_name": "shell", "tool_input": {"command": "pytest -q 2>&1 | tail -n 12"}});
+    assert!(signatures_from_payload(root, Some(&pytest)).is_empty());
+}
+
+#[test]
+fn apply_patch_and_shell_mutations_reset_loop_guard_paths() {
+    let dir = repo("mutations");
+    let r = read_payload("src/a.rs", None, Some("s1"));
+    let _ = record_post(&dir, Some(&r));
+    let _ = record_post(&dir, Some(&r));
+    assert!(pre_decision(&dir, Some(&r)).is_some());
+
+    let patch = json!({
+        "session_id": "s1",
+        "tool_name": "apply_patch",
+        "tool_input": {"patchText": "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-old\n+new\n*** End Patch"}
+    });
+    let paths = mutated_paths_from_payload(&dir, Some(&patch));
+    assert_eq!(paths, vec!["src/a.rs".to_string()]);
+    let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&patch));
+    assert!(pre_decision(&dir, Some(&r)).is_none());
+
+    // Shell `sed -i` + `sed -n` resets without recording/denying `src/a.rs`.
+    let _ = record_post(&dir, Some(&r));
+    let _ = record_post(&dir, Some(&r));
+    let sed_edit = json!({
+        "session_id": "s1",
+        "tool_name": "shell",
+        "tool_input": {"command": "sed -i 's/a/b/' src/a.rs && sed -n '1,40p' src/a.rs"}
+    });
+    let muts = mutated_paths_from_payload(&dir, Some(&sed_edit));
+    assert_eq!(muts, vec!["src/a.rs".to_string()]);
+    assert!(signatures_from_payload(&dir, Some(&sed_edit)).is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multi_file_cat_does_not_poison_cycle_detection() {
+    let dir = repo("multicat");
+    let cat_ab = json!({"session_id": "s1", "tool_name": "shell", "tool_input": {"command": "cat src/a.rs src/b.rs"}});
+    let _ = record_post(&dir, Some(&cat_ab));
+    let _ = record_post(&dir, Some(&read_payload("src/a.rs", Some(10), Some("s1"))));
+    // Second read of b.rs with distinct range must NOT deny as A,B,A,B cycle.
+    let read_b = read_payload("src/b.rs", Some(20), Some("s1"));
+    assert!(pre_decision(&dir, Some(&read_b)).is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn trivial_single_file_grep_maps_to_full_read_signature() {
+    let dir = repo("trivial_grep");
+    let file = dir.join("src/a.rs");
+    let _ = fs::create_dir_all(file.parent().unwrap_or(&dir));
+    let _ = fs::write(&file, "fn main() {}\n");
+    let g = json!({"tool_name": "grep", "tool_input": {"path": file.to_string_lossy(), "pattern": "."}});
+    let sigs = signatures_from_payload(&dir, Some(&g));
+    assert_eq!(sigs.len(), 1);
+    assert_eq!(sigs[0].tool, "read");
+    assert_eq!(sigs[0].path, "src/a.rs");
+    assert_eq!(sigs[0].pattern, None);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn headless_question_tool_is_denied_only_when_orca_session_is_set() {
+    let q = json!({"tool_name": "question", "tool_input": {"questions": []}});
+    assert!(headless_question_decision_for(Some(&q), false).is_none());
+    let denied = headless_question_decision_for(Some(&q), true);
+    assert!(denied.is_some());
+    if let Some(d) = denied {
+        assert_eq!(d.rule_id, "HG-HEADLESS-NO-QUESTION");
+    }
+}

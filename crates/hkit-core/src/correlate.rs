@@ -44,10 +44,44 @@ pub struct RunCorrelation {
     pub trace_ids: Vec<String>,
 }
 
+/// Keep only the last emission of each span (same `spanId` and `name`).
+/// Adapters reopen an `agent.task` root span after an idle pause by re-exporting
+/// it under the same id; the later occurrence carries the authoritative
+/// `endTimeUnixNano` and must replace the earlier paused one instead of being
+/// double-counted. The name guard keeps distinct synthetic spans that happen
+/// to share an id from collapsing into one another.
+fn dedupe_last_by_span_id(spans: &[Value]) -> Vec<&Value> {
+    let key = |span: &Value| -> Option<(String, String)> {
+        let id = span
+            .get("spanId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())?;
+        let name = span
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        Some((id.to_string(), name.to_string()))
+    };
+    let mut last: HashMap<(String, String), usize> = HashMap::new();
+    for (index, span) in spans.iter().enumerate() {
+        if let Some(k) = key(span) {
+            last.insert(k, index);
+        }
+    }
+    spans
+        .iter()
+        .enumerate()
+        .filter(|(index, span)| key(span).is_none_or(|k| last.get(&k).copied() == Some(*index)))
+        .map(|(_, span)| span)
+        .collect()
+}
+
 /// Correlate OTLP spans of one run: resolve ids, classify spans, detect
 /// orphans/cycles/time gaps. Accepts the flat span maps produced by
-/// [`crate::otel::read_otlp_jsonl`].
+/// [`crate::otel::read_otlp_jsonl`]. Spans are deduplicated last-wins-by-spanId
+/// before any counting so reopened roots are not double-counted.
 pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
+    let deduped = dedupe_last_by_span_id(spans);
     let mut run_id = String::new();
     let mut session_id: Option<String> = None;
     let mut trace_ids: Vec<String> = Vec::new();
@@ -60,7 +94,7 @@ pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
     let mut root_start = None;
     let mut root_end = None;
 
-    for span in spans {
+    for span in &deduped {
         let name = span
             .get("name")
             .and_then(Value::as_str)
@@ -138,7 +172,7 @@ pub fn correlate_spans(spans: &[Value]) -> RunCorrelation {
         cycle_spans,
         time_gap_ms,
         duration_ms,
-        span_count: spans.len(),
+        span_count: deduped.len(),
         trace_ids,
     }
 }
@@ -389,5 +423,55 @@ mod tests {
         let correlation =
             correlate_spans(&[span("agent.task", "aaa", "0000000000000000", 1, 3), other]);
         assert_eq!(correlation.trace_ids.len(), 2);
+    }
+
+    #[test]
+    fn last_wins_by_span_id_overrides_superseded_root_span() {
+        let mut paused = span(
+            "agent.task",
+            "aaa",
+            "0000000000000000",
+            1_000_000_000,
+            1_100_000_000,
+        );
+        paused["attributes"] = json!([{"key": "orca.run_id", "value": {"stringValue": "old_run"}}]);
+        paused["traceState"] = json!("orcarun=old_run");
+        let reopened = span(
+            "agent.task",
+            "aaa",
+            "0000000000000000",
+            1_000_000_000,
+            3_000_000_000,
+        );
+        let child = span("tool.call", "bbb", "aaa", 1_200_000_000, 1_300_000_000);
+        let correlation = correlate_spans(&[paused, reopened, child]);
+        assert_eq!(
+            correlation.run_id, "run_corr",
+            "last occurrence supplies ids"
+        );
+        assert_eq!(correlation.span_count, 2, "superseded root is not counted");
+        assert_eq!(
+            correlation.span_kinds,
+            vec![("agent.task".to_string(), 1), ("tool.call".to_string(), 1),]
+        );
+        assert_eq!(correlation.root_span_id.as_deref(), Some("aaa"));
+        assert!(
+            (correlation.duration_ms - 2000.0).abs() < 0.001,
+            "reopened end time wins: {:?}",
+            correlation.duration_ms
+        );
+    }
+
+    #[test]
+    fn duplicate_span_ids_do_not_double_count_kinds_or_starts() {
+        let first = span("tool.call", "dup", "0000000000000000", 1, 2);
+        let second = span("tool.call", "dup", "0000000000000000", 5, 9);
+        let other = span("llm.call", "solo", "0000000000000000", 3, 4);
+        let correlation = correlate_spans(&[first, second, other]);
+        assert_eq!(correlation.span_count, 2);
+        assert_eq!(
+            correlation.span_kinds,
+            vec![("llm.call".to_string(), 1), ("tool.call".to_string(), 1),]
+        );
     }
 }

@@ -216,6 +216,45 @@ fn install_agent_shim(dir: &Path, agent: &AgentShim, bun: &Path) -> Result<Optio
     Ok(None)
 }
 
+/// Doctor probe: `(agent, status)` with status `ok` (shim + `.real`), `absent` (agent not
+/// installed), `unshimmed` (real binary at the PATH name, never shimmed), `overwritten` (a
+/// `brew upgrade`/`npm i -g` replaced our shim while a stale `.real` remains) or `broken`
+/// (our shim without its `.real`, or `.real` without a shim).
+pub(crate) fn check_shim_integrity(home: &Path) -> Vec<(&'static str, &'static str)> {
+    check_shim_integrity_in(home, default_brew_bin_dir().as_deref())
+}
+
+fn check_shim_integrity_in(
+    home: &Path,
+    brew_bin_dir: Option<&Path>,
+) -> Vec<(&'static str, &'static str)> {
+    AGENTS
+        .iter()
+        .map(|agent| {
+            let dir = match (agent.brew_bin, brew_bin_dir) {
+                (None, _) => home.join(agent.bin_rel),
+                (Some(_), Some(dir)) => dir.to_path_buf(),
+                (Some(_), None) => return (agent.name, "absent"),
+            };
+            let real = dir.join(format!("{}.real", agent.name)).exists();
+            let status = match fs::read(dir.join(agent.name)) {
+                Err(_) if real => "broken",
+                Err(_) => "absent",
+                Ok(bytes) if is_our_shim(&String::from_utf8_lossy(&bytes), agent) => {
+                    if real {
+                        "ok"
+                    } else {
+                        "broken"
+                    }
+                }
+                Ok(_) if real => "overwritten",
+                Ok(_) => "unshimmed",
+            };
+            (agent.name, status)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +501,41 @@ mod tests {
             shim_of(&home, ".local/bin", "codex").contains("HKIT_AGENT_SHIM=codex"),
             "other agents must still install despite one refusal"
         );
+        let _ = fs::remove_dir_all(&home);
+        let _ = fs::remove_dir_all(&brew);
+    }
+
+    #[test]
+    fn test_check_shim_integrity_flags_overwritten_and_broken_shims() {
+        let home = temp_dir("integrity-home");
+        let brew = temp_dir("integrity-brew");
+        seed_real(&home, ".local/bin", "claude");
+        seed_real(&home, ".local/bin", "codex");
+        assert!(install_agent_shims_in(&home, Some(&brew), &test_bun()).is_ok());
+        let status = |name: &str| {
+            check_shim_integrity_in(&home, Some(&brew))
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, s)| s)
+        };
+        assert_eq!(status("claude"), Some("ok"));
+        assert_eq!(
+            status("pi"),
+            Some("absent"),
+            "agents never installed are absent"
+        );
+
+        // `npm i -g` / `brew upgrade` replaces the shim with a fresh binary; `.real` goes stale.
+        let bin = home.join(".local/bin");
+        let _ = fs::write(
+            bin.join("claude"),
+            "#!/bin/sh
+echo NEW\n",
+        );
+        assert_eq!(status("claude"), Some("overwritten"));
+        // Our shim whose `.real` vanished can no longer exec the agent.
+        let _ = fs::remove_file(bin.join("codex.real"));
+        assert_eq!(status("codex"), Some("broken"));
         let _ = fs::remove_dir_all(&home);
         let _ = fs::remove_dir_all(&brew);
     }

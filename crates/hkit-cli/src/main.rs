@@ -12,6 +12,7 @@ mod hook;
 mod hook_state;
 mod intel;
 mod layers;
+mod loop_guard_state;
 mod mise;
 mod mutation;
 mod output;
@@ -26,9 +27,13 @@ mod run;
 mod run_llm;
 mod run_wrap;
 mod skills;
+mod state_store;
 mod tia;
+mod tool_spans;
+mod user_adapters;
 mod util;
 mod verify;
+mod verify_rules;
 mod verify_span;
 
 use clap::Parser;
@@ -159,8 +164,8 @@ fn main() -> ExitCode {
         Commands::Mise { action } => match action {
             MiseAction::Sync { repo } => mise::run_mise_sync(&repo),
         },
-        Commands::InstallUser => config::run_install_user(None),
-        Commands::UninstallUser => config::run_uninstall_user(None),
+        Commands::InstallUser => user_adapters::run_install_user(None),
+        Commands::UninstallUser => user_adapters::run_uninstall_user(None),
         Commands::Init { repo, force } => config::run_init(&repo, force),
         Commands::Run { action } => match action {
             RunAction::Start {

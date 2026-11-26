@@ -1,0 +1,21 @@
+{
+  "hookEventName": "PostToolUseFailure",
+  "event": "tool_result",
+  "session_id": "pi-sess-019b0a6e7c2d7f10",
+  "tool_name": "exec_command",
+  "tool_input": {
+    "command": "uv run pytest -q"
+  },
+  "toolCall": {
+    "id": "callID-pi-2c8d0e1f",
+    "name": "exec_command",
+    "args": {
+      "CommandLine": "uv run pytest -q"
+    }
+  },
+  "is_error": true,
+  "error": "1 failed, 11 passed",
+  "failure_signature": "pytest FAILED data-ml/tests/test_verify_etl.py",
+  "content": "FAILED test_verify_etl.py::test_mismatch",
+  "cwd": "/Users/shibuka/orca/agent-harness"
+}

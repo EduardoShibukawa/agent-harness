@@ -6,15 +6,16 @@
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
-- `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `intel`, `quota`, `route`, `verify`, `<= 750L` formatted)
-- `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
+- `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `hook_payload`, `shell_policy`, `loop_guard`, `intel`, `quota`, `route`, `verify`, `complexity`, `correlate`, `metrics`, `mise`, `otel`, `output`, `providers`, `<= 750L` formatted)
+- `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `user_adapters`, `state_store`, `tool_spans`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
-- `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`)
-- `docs/adr/ADR-H01..H04` & `docs/reports/` — Architectural decisions & verified findings
+- `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`, `judge_config`, `pr_scorecard`, `harness2_config`)
+- `docs/INDEX.md` — Consolidated documentation entry point; `docs/adr/ADR-H01..H04` & `docs/reports/` — decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
 - `roles.json` & `skills/` — Role→pool catalog + 7 skills (`orchestrate`, `reflect`, `review`, `verify`, `release` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
-- `data-ml/` — Medallion ETL, verifiers & `hkit-dream` (`connectors`, `medallion`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `vision_judge`, `verify_api`, `dream`, `<= 750L` formatted)
+- `data-ml/` — Medallion ETL, verifiers & `hkit-*` CLIs (`connectors`, `medallion`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `vision_judge`, `verify_api`, `dream`; E1–E4: `judge`, `judge_cascade`, `surface`, `evidence`, `worktree_probe`, `recursion`, `library`, `calibrate`; `<= 750L` formatted)
+- Retired: `harness/hooks/`, `harness/diagnose.py`, and the `.storage/harness/improvements/active_candidate.json` pointer; self-improvement is `--once` only (no daemon)
 
 ## Non-Negotiable Invariants
 1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`.
@@ -31,6 +32,8 @@ mise run test-all        # cargo test + pytest (tests/) + data-ml + catalogs (bu
 mise run ci-gate         # eval pipeline + PASS/FAIL gate (mise run eval-pipeline)
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
+mise run judge                # E1 opt-in deterministic PR scorecard (+ opt-in JEV/System-2 cascade)
+uv run --project data-ml hkit-harness2 --repo . --dry-run   # E3 Prove->Compose optimizer (opt-in)
 hkit doctor --repo . && hkit intel --diff --jit --repo . && hkit verify --diff --ratchet --layer all && hkit hook stop   # opt-in: --tier3 mutation
 ```
 

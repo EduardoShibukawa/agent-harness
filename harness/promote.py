@@ -220,14 +220,14 @@ def evaluate_promotion(
 
 
 def apply_candidate(candidate: Any, decision: PromotionDecision, output_dir: Path) -> dict[str, Any]:
-    """Persist a promoted candidate as the active improvement for the next run.
+    """Build the promoted-candidate payload in memory; no disk pointer is written.
 
-    This writes *only* to derived state under ``output_dir`` (by convention
-    ``.storage/harness/improvements/``). It never mutates Bronze/source files:
-    no prompts, configs or code are edited in place. The active candidate is a
-    stable pointer that downstream runs may opt into consuming.
+    Unsafe invariant overrides are rejected before a payload is produced. The
+    caller decides whether/how to persist the returned payload; Bronze/source
+    files are never mutated. There is no ``active_candidate.json`` pointer file.
 
-    Returns the exact payload written to disk.
+    Returns the payload dict in memory. ``output_dir`` is kept for call-site
+    compatibility but is no longer used.
     """
     changes = getattr(candidate, "changes", None)
     if not isinstance(changes, dict):
@@ -245,10 +245,6 @@ def apply_candidate(candidate: Any, decision: PromotionDecision, output_dir: Pat
         "metrics_comparison": decision.metrics_comparison,
         "applied_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
     }
-    output_dir.mkdir(parents=True, exist_ok=True)
-    active_path = output_dir / "active_candidate.json"
-    with active_path.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, sort_keys=True)
     return payload
 
 

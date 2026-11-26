@@ -1,0 +1,15 @@
+{
+  "cwd": "/Users/shibuka/orca/agent-harness",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5.1-codex-max",
+  "permission_mode": "default",
+  "session_id": "019b0a6e-7c2d-7f10-9f21-2a5c9d4e8b31",
+  "tool_input": {
+    "input": "*** Begin Patch\n*** Update File: crates/hkit-core/src/hooks.rs\n@@\n-    let target = input.target_path;\n+    let target = normalized.target_path();\n*** End Patch",
+    "patch": "*** Begin Patch\n*** Update File: crates/hkit-core/src/hooks.rs\n@@\n-    let target = input.target_path;\n+    let target = normalized.target_path();\n*** End Patch"
+  },
+  "tool_name": "apply_patch",
+  "tool_use_id": "call_01GhT4pQ9wZ3",
+  "transcript_path": "/tmp/onda0-codex/sessions/019b0a6e.jsonl",
+  "turn_id": "turn_01JmX9kL"
+}

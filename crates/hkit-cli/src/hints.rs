@@ -22,11 +22,16 @@ pub(crate) struct HintDelivery {
     pub paths: Vec<String>,
 }
 
+const MAX_SESSION_HINTS: u32 = 6;
+const MAX_SEARCH_HINTS: u32 = 2;
+const MAX_SESSION_BYTES: usize = 1536;
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SessionState {
     day: u64,
     count: u32,
+    search_count: u32,
     bytes: usize,
     claims: BTreeSet<String>,
 }
@@ -37,52 +42,51 @@ struct HintState {
 }
 
 fn tool_name(p: &Value) -> Option<String> {
-    let call = p.get("toolCall").and_then(|c| c.get("name"));
-    p.get("tool_name")
-        .or_else(|| p.get("tool"))
-        .or(call)
-        .and_then(Value::as_str)
-        .map(|s| s.to_ascii_lowercase())
+    let norm = hkit_core::normalize_hook_payload(p);
+    (!norm.tool_name.is_empty()).then_some(norm.tool_name)
 }
 
 fn session_key(p: &Value) -> String {
     let day = now_epoch_secs() / 86_400;
-    let explicit = p
-        .get("session_id")
-        .or_else(|| p.get("sessionId"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty());
-    if let Some(id) = explicit {
-        return id.to_string();
+    if let Some(id) = hkit_core::normalize_hook_payload(p)
+        .session_id
+        .filter(|s| !s.trim().is_empty())
+    {
+        return id;
     }
     let ppid = std::env::var("PPID").unwrap_or_else(|_| std::process::id().to_string());
     format!("{ppid}-{day}")
 }
 
-/// Claim one hint slot: max 6 hints and 1536 bytes per session/day, no duplicates.
-fn claim(repo: &Path, session: &str, key: &str, bytes: usize) -> bool {
-    let path = repo.join(".storage/hint_warnings.json");
-    let raw = fs::read_to_string(&path).unwrap_or_default();
-    let mut state: HintState = serde_json::from_str(&raw).unwrap_or_default();
+/// Claim one hint slot: max 6 hints (<= 2 search, reserving >= 4 for edits) and 1536 bytes/session/day.
+fn claim(repo: &Path, session: &str, key: &str, bytes: usize, is_search: bool) -> bool {
+    let path = crate::state_store::session_dir(repo, session).join("hints.json");
     let day = now_epoch_secs() / 86_400;
-    let slot = state.sessions.entry(session.to_string()).or_default();
-    if slot.day != day {
-        *slot = SessionState {
-            day,
-            ..SessionState::default()
-        };
-    }
-    if slot.count >= 6 || slot.bytes.saturating_add(bytes) > 1536 || !slot.claims.insert(key.into())
-    {
-        return false;
-    }
-    slot.count += 1;
-    slot.bytes += bytes;
-    if let (Some(parent), Ok(json)) = (path.parent(), serde_json::to_string(&state)) {
-        let _ = fs::create_dir_all(parent);
-        let _ = fs::write(&path, json);
-    }
-    true
+    let key = key.to_string();
+    let mut claim = |state: &mut HintState| {
+        let slot = state.sessions.entry(session.to_string()).or_default();
+        if slot.day != day {
+            *slot = SessionState {
+                day,
+                ..SessionState::default()
+            };
+        }
+        if slot.count >= MAX_SESSION_HINTS
+            || (is_search && slot.search_count >= MAX_SEARCH_HINTS)
+            || slot.bytes.saturating_add(bytes) > MAX_SESSION_BYTES
+            || !slot.claims.insert(key.clone())
+        {
+            return false;
+        }
+        slot.count += 1;
+        if is_search {
+            slot.search_count += 1;
+        }
+        slot.bytes += bytes;
+        true
+    };
+    crate::state_store::with_locked_json_or_default::<HintState, _>(&path, &mut claim)
+        .unwrap_or(false)
 }
 
 fn literal_run(pattern: &str) -> Option<String> {
@@ -125,11 +129,16 @@ fn search_lines(
     if tool == "glob" && files.len() > 3 {
         return Vec::new();
     }
-    let input = payload.get("tool_input");
-    let needle = input
-        .and_then(|i| i.get("pattern"))
-        .and_then(Value::as_str)
-        .and_then(literal_run);
+    let norm = hkit_core::normalize_hook_payload(payload);
+    let raw_target = norm
+        .search_path
+        .as_deref()
+        .or(norm.target_path.as_deref())
+        .unwrap_or("");
+    if tool == "grep" && (raw_target.is_empty() || raw_target == ".") && files.len() > 25 {
+        return Vec::new();
+    }
+    let needle = norm.search_pattern.as_deref().and_then(literal_run);
     let mut ranked: Vec<(String, usize, Option<u32>)> = Vec::new();
     for file in files.iter().take(5) {
         let Ok(src) = fs::read_to_string(repo.join(file)) else {
@@ -161,7 +170,11 @@ fn search_lines(
         } else if let Some(span) = line.and_then(|l| enclosing_span(&file_facts.spans, l)) {
             out.push(span_line(&file, span));
         }
-        if let Some(route) = file_facts.routes.first() {
+        if let Some(route) = file_facts
+            .routes
+            .iter()
+            .find(|r| !codeintel::is_infra_route(&r.key))
+        {
             let tag = if route.role == RouteRole::Declares {
                 format!(
                     "declares {} {}",
@@ -210,7 +223,13 @@ fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String
         if let Some(hotspot) = found {
             let note = hotspot_warning_text(hotspot);
             let module = hotspot.get("module").and_then(Value::as_str).unwrap_or("?");
-            if claim(repo, session, &format!("hotspot|{module}"), note.len()) {
+            if claim(
+                repo,
+                session,
+                &format!("hotspot|{module}"),
+                note.len(),
+                false,
+            ) {
                 return Some(note);
             }
         }
@@ -218,28 +237,58 @@ fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String
     None
 }
 
-fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> Vec<String> {
+pub(crate) fn is_noise_partner(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if lower.starts_with("docs/")
+        || lower.starts_with("deploy/")
+        || lower.starts_with(".github/")
+        || lower.ends_with(".md")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".rst")
+        || lower.ends_with(".example")
+    {
+        return true;
+    }
+    let base = lower.rsplit('/').next().unwrap_or("");
+    matches!(
+        base,
+        "makefile" | "dockerfile" | ".gitignore" | "cargo.lock" | "uv.lock" | "pnpm-lock.yaml"
+    )
+}
+
+fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, Vec<String>) {
     let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
     let is_test = |s: &str| s.contains("test") || s.contains("spec");
     let mut co: Vec<_> = codeintel::git_co_change_partners(repo, changed)
         .into_iter()
-        .filter(|h| !changed_set.contains(h.partner.as_str()))
+        .filter(|h| !changed_set.contains(h.partner.as_str()) && !is_noise_partner(&h.partner))
         .collect();
     co.sort_by(|a, b| {
         is_test(&a.partner)
             .cmp(&is_test(&b.partner))
             .then_with(|| b.count.cmp(&a.count))
     });
-    let mut out: Vec<String> = co
-        .into_iter()
-        .take(3)
-        .map(|h| format!("{} (cochange x{})", h.partner, h.count))
-        .collect();
-    out.extend(codeintel::route_partners(repo, changed));
+    let mut partner_paths: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    for h in co.into_iter().take(3) {
+        if !partner_paths.contains(&h.partner) && partner_paths.len() < 5 {
+            partner_paths.push(h.partner.clone());
+        }
+        out.push(format!("{} (cochange x{})", h.partner, h.count));
+    }
+    for line in codeintel::route_partners(repo, changed) {
+        if let Some(p) = line.split(" (").next() {
+            let p_str = p.to_string();
+            if !partner_paths.contains(&p_str) && partner_paths.len() < 5 {
+                partner_paths.push(p_str);
+            }
+        }
+        out.push(line);
+    }
     if let Some(note) = curator_note(repo, session, changed) {
         out.push(note);
     }
-    out
+    (out, partner_paths)
 }
 
 /// Build one bounded PostToolUse hint, or `None` when policy/throttle suppresses it.
@@ -284,14 +333,17 @@ pub(crate) fn build_post_hint(
             .collect();
         files.sort();
         files.dedup();
-        (
-            edit_lines(repo, &session, &files),
-            files.into_iter().take(5).collect(),
-        )
+        let (lines, partners) = edit_lines(repo, &session, &files);
+        let hint_paths = if partners.is_empty() {
+            files.into_iter().take(5).collect()
+        } else {
+            partners
+        };
+        (lines, hint_paths)
     };
     let text = render_post_hint(&lines, 1536)?;
     let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
-    if !claim(repo, &session, &id, text.len()) {
+    if !claim(repo, &session, &id, text.len(), search) {
         return None;
     }
     let kind = if search { "search" } else { "edit" };

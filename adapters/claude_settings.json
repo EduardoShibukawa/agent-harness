@@ -2,19 +2,40 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit",
-        "hooks": [{ "type": "command", "command": "hkit hook pre" }]
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob",
+        "hooks": [{ "type": "command", "command": "hkit hook pre --host claude --require-harness-yaml", "timeout": 10 }]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "hkit hook pre --host claude --require-harness-yaml", "timeout": 5 }]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|Grep|Glob",
-        "hooks": [{ "type": "command", "command": "hkit hook post" }]
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob",
+        "hooks": [{ "type": "command", "command": "hkit hook post --host claude --require-harness-yaml", "timeout": 10 }]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob",
+        "hooks": [{ "type": "command", "command": "hkit hook post --host claude --require-harness-yaml", "timeout": 10 }]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [{ "type": "command", "command": "hkit hook post --host claude --require-harness-yaml", "timeout": 5 }]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [{ "type": "command", "command": "hkit hook post --host claude --require-harness-yaml", "timeout": 5 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "hkit hook stop" }]
+        "hooks": [{ "type": "command", "command": "hkit hook stop --host claude --require-harness-yaml", "timeout": 15 }]
       }
     ]
   }

@@ -1,0 +1,79 @@
+{
+  "info": {
+    "id": "ses_synthetic_0001",
+    "slug": "synthetic-export-min",
+    "directory": "/synthetic/worktree",
+    "title": "synthetic export",
+    "version": "2020-12",
+    "time": { "created": 1700000000000, "updated": 1700000060000 }
+  },
+  "messages": [
+    {
+      "info": { "id": "msg_assistant_0001", "role": "assistant", "modelID": "synthetic-model" },
+      "tokens": {
+        "input": 133108,
+        "output": 11832,
+        "reasoning": 15837,
+        "cache": { "read": 4990976, "write": 0 }
+      },
+      "parts": [
+        {
+          "type": "tool",
+          "tool": "read",
+          "state": {
+            "status": "completed",
+            "time": { "start": 1700000001000, "end": 1700000002000 },
+            "input": { "filePath": "/synthetic/worktree/file_a", "offset": 0 }
+          }
+        },
+        {
+          "type": "tool",
+          "tool": "read",
+          "state": {
+            "status": "completed",
+            "time": { "start": 1700000003000, "end": 1700000004000 },
+            "input": { "filePath": "/synthetic/worktree/file_a", "offset": 40, "limit": 20 }
+          }
+        },
+        {
+          "type": "tool",
+          "tool": "grep",
+          "state": {
+            "status": "completed",
+            "time": { "start": 1700000005000, "end": 1700000006000 },
+            "input": { "path": "/synthetic/worktree" }
+          }
+        },
+        {
+          "type": "tool",
+          "tool": "edit",
+          "state": {
+            "status": "completed",
+            "time": { "start": 1700000007000, "end": 1700000008000 },
+            "input": { "filePath": "/synthetic/worktree/file_a" }
+          }
+        }
+      ]
+    },
+    {
+      "info": { "id": "msg_assistant_0002", "role": "assistant", "modelID": "synthetic-model" },
+      "tokens": {
+        "input": 106016,
+        "output": 10796,
+        "reasoning": 12602,
+        "cache": { "read": 3137792, "write": 0 }
+      },
+      "parts": [
+        {
+          "type": "tool",
+          "tool": "read",
+          "state": {
+            "status": "completed",
+            "time": { "start": 1700000009000, "end": 1700000010000 },
+            "input": { "filePath": "/synthetic/worktree/file_a", "offset": 0 }
+          }
+        }
+      ]
+    }
+  ]
+}

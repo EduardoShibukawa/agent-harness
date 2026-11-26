@@ -12,10 +12,10 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 # Add project root to path
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +26,7 @@ HKIT_BIN = Path(os.environ.get("HKIT_BIN", str(ROOT / "target" / "release" / "hk
 if not HKIT_BIN.is_file() and "HKIT_BIN" not in os.environ:
     HKIT_BIN = Path("hkit")  # fallback to PATH
 
-from harness.eval import EvalPipeline, RunMetrics
+from harness.eval import PASS_VERDICTS, EvalPipeline, RunMetrics, recompute_derived_metrics
 
 
 @dataclass
@@ -57,7 +57,11 @@ def resolve_sample_tasks(repo_root: Path | None = None, golden_dir: Path | None 
     base = repo_root or Path.cwd()
     custom = base / ".hkit" / "ab_tasks.txt"
     if custom.is_file():
-        lines = [ln.strip() for ln in custom.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        lines = [
+            ln.strip()
+            for ln in custom.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
         if lines:
             return lines
     if golden_dir and golden_dir.is_dir():
@@ -381,8 +385,8 @@ def run_single_task(
     if metrics is not None and metrics.tokens_total == 0 and (in_tok + out_tok) > 0:
         metrics.tokens_input = in_tok
         metrics.tokens_output = out_tok
-        metrics.tokens_total = in_tok + out_tok
         metrics.llm_calls = max(metrics.llm_calls, calls)
+        recompute_derived_metrics(metrics)
     return metrics
 
 
@@ -428,18 +432,14 @@ def run_ab_test(
         # Use golden trace as baseline
         baseline_agg = create_golden_baseline(golden_dir)
 
-    # Apply candidate changes to create modified spec/config
-    candidate_spec_modifier = build_spec_modifier(candidate)
-
     candidate_metrics_list = []
 
     # Run candidate on each task (sequential for now to respect single-slot)
     for i, task in enumerate(tasks):
-        modified_spec = candidate_spec_modifier(task)
         print(f"[ab_test] Running candidate task {i + 1}/{len(tasks)}: {task[:50]}...")
 
         metrics = run_single_task(
-            spec=modified_spec,
+            spec=task,
             agent=agent,
             model=model,
             worktree=worktree,
@@ -469,41 +469,36 @@ def run_ab_test(
 
 
 def average_metrics(metrics_list: list[RunMetrics]) -> RunMetrics | None:
-    """Average a list of RunMetrics into a single aggregate."""
+    """Average all ``RunMetrics`` fields generically, preserving new fields without loss."""
     if not metrics_list:
         return None
 
     n = len(metrics_list)
-    # Use first as base for non-numeric fields
     base = metrics_list[0]
+    hints = get_type_hints(RunMetrics)
+    # Identity/pair fields come from the base run; status/booleans are combined.
+    identity = {"trace_id", "started_at", "ended_at"}
+    aggregate: dict[str, Any] = {}
+    for field in fields(RunMetrics):
+        name = field.name
+        if name == "run_id":
+            aggregate[name] = f"avg_{base.run_id}"
+        elif name in identity:
+            aggregate[name] = getattr(base, name)
+        elif name == "status":
+            aggregate[name] = "PASS" if all(m.status in PASS_VERDICTS for m in metrics_list) else "MIXED"
+        elif hints.get(name) is bool:
+            aggregate[name] = all(bool(getattr(m, name)) for m in metrics_list)
+        elif hints.get(name) is int:
+            aggregate[name] = int(sum(int(getattr(m, name) or 0) for m in metrics_list) / n)
+        elif hints.get(name) is float:
+            aggregate[name] = sum(float(getattr(m, name) or 0) for m in metrics_list) / n
+        else:
+            # Optional numeric fields (float | None): average with None as 0.
+            aggregate[name] = sum(float(getattr(m, name) or 0) for m in metrics_list) / n
 
-    return RunMetrics(
-        run_id=f"avg_{base.run_id}",
-        trace_id=base.trace_id,
-        status="PASS" if all(m.status in {"PASS", "SUCCESS", "OK", "COMPLETED"} for m in metrics_list) else "MIXED",
-        duration_ms=int(sum(m.duration_ms for m in metrics_list) / n),
-        tool_calls_total=int(sum(m.tool_calls_total for m in metrics_list) / n),
-        tool_calls_failed=int(sum(m.tool_calls_failed for m in metrics_list) / n),
-        tool_call_success_rate=sum(m.tool_call_success_rate for m in metrics_list) / n,
-        hook_allows=int(sum(m.hook_allows for m in metrics_list) / n),
-        hook_denies=int(sum(m.hook_denies for m in metrics_list) / n),
-        deny_rate=sum(m.deny_rate for m in metrics_list) / n,
-        llm_calls=int(sum(m.llm_calls for m in metrics_list) / n),
-        tokens_input=int(sum(m.tokens_input for m in metrics_list) / n),
-        tokens_output=int(sum(m.tokens_output for m in metrics_list) / n),
-        tokens_total=int(sum(m.tokens_total for m in metrics_list) / n),
-        token_efficiency=sum(m.token_efficiency for m in metrics_list) / n,
-        latency_p50_ms=sum(m.latency_p50_ms for m in metrics_list) / n,
-        latency_p95_ms=sum(m.latency_p95_ms for m in metrics_list) / n,
-        latency_p99_ms=sum(m.latency_p99_ms for m in metrics_list) / n,
-        cost_cents=int(sum(m.cost_cents for m in metrics_list) / n),
-        cpu_avg_percent=sum(m.cpu_avg_percent or 0 for m in metrics_list) / n,
-        memory_peak_gb=sum(m.memory_peak_gb or 0 for m in metrics_list) / n,
-        gpu_peak_gb=sum(m.gpu_peak_gb or 0 for m in metrics_list) / n,
-        single_slot_valid=all(m.single_slot_valid for m in metrics_list),
-        started_at=base.started_at,
-        ended_at=base.ended_at,
-    )
+    result = RunMetrics(**aggregate)
+    return recompute_derived_metrics(result)
 
 
 def create_golden_baseline(golden_dir: Path) -> RunMetrics | None:
@@ -515,75 +510,34 @@ def create_golden_baseline(golden_dir: Path) -> RunMetrics | None:
                 with expected_path.open() as f:
                     expected = json.load(f)
 
-                return RunMetrics(
-                    run_id=f"golden_{golden_path.name}",
-                    trace_id="golden",
-                    status=expected.get("status", "PASS"),
-                    duration_ms=0,
-                    tool_calls_total=expected.get("tool_calls_total", 0),
-                    tool_calls_failed=0,
-                    tool_call_success_rate=1.0,
-                    hook_allows=0,
-                    hook_denies=expected.get("hook_denies", 0),
-                    deny_rate=0.0,
-                    llm_calls=expected.get("llm_calls", 0),
-                    tokens_input=expected.get("tokens_input", 0),
-                    tokens_output=expected.get("tokens_output", 0),
-                    tokens_total=expected.get("tokens_input", 0) + expected.get("tokens_output", 0),
-                    token_efficiency=expected.get("tokens_output", 0) / max(1, expected.get("tool_calls_total", 1)),
-                    latency_p50_ms=expected.get("latency_p50_ms", 0),
-                    latency_p95_ms=expected.get("latency_p95_ms", 0),
-                    latency_p99_ms=0.0,
-                    cost_cents=expected.get("cost_cents", 0),
-                    cpu_avg_percent=None,
-                    memory_peak_gb=None,
-                    gpu_peak_gb=None,
-                    single_slot_valid=expected.get("single_slot_valid", True),
-                    started_at="",
-                    ended_at="",
+                return recompute_derived_metrics(
+                    RunMetrics(
+                        run_id=f"golden_{golden_path.name}",
+                        trace_id="golden",
+                        status=expected.get("status", "PASS"),
+                        duration_ms=0,
+                        tool_calls_total=expected.get("tool_calls_total", 0),
+                        tool_calls_failed=0,
+                        tool_call_success_rate=1.0,
+                        hook_allows=0,
+                        hook_denies=expected.get("hook_denies", 0),
+                        deny_rate=0.0,
+                        llm_calls=expected.get("llm_calls", 0),
+                        tokens_input=expected.get("tokens_input", 0),
+                        tokens_output=expected.get("tokens_output", 0),
+                        latency_p50_ms=expected.get("latency_p50_ms", 0),
+                        latency_p95_ms=expected.get("latency_p95_ms", 0),
+                        latency_p99_ms=0.0,
+                        cost_cents=expected.get("cost_cents", 0),
+                        cpu_avg_percent=None,
+                        memory_peak_gb=None,
+                        gpu_peak_gb=None,
+                        single_slot_valid=expected.get("single_slot_valid", True),
+                        started_at="",
+                        ended_at="",
+                    )
                 )
     return None
-
-
-def build_spec_modifier(candidate: Any) -> callable:
-    """Build a function that modifies a task spec based on candidate changes."""
-    changes = candidate.changes if hasattr(candidate, "changes") else candidate.get("changes", {})
-    cand_type = candidate.type if hasattr(candidate, "type") else candidate.get("type", "prompt")
-
-    def modifier(base_spec: str) -> str:
-        if cand_type == "prompt":
-            # Prepend prompt additions to spec
-            additions = []
-            if "system_prompt_additions" in changes:
-                additions.append(changes["system_prompt_additions"])
-            if "tool_instructions" in changes:
-                additions.append(f"TOOL INSTRUCTIONS: {changes['tool_instructions']}")
-            if "few_shot_examples" in changes:
-                for ex in changes["few_shot_examples"]:
-                    additions.append(f"Example: {ex}")
-
-            if additions:
-                return "\n\n".join(additions) + "\n\n" + base_spec
-
-        elif cand_type == "config":
-            # Config changes don't modify spec directly (would need env vars or config file)
-            # For now, pass through
-            pass
-
-        elif cand_type == "strategy":
-            # Strategy changes could add constraints to spec
-            strategy_notes = []
-            if "max_tool_calls_per_turn" in changes:
-                strategy_notes.append(f"Limit tool calls per turn to {changes['max_tool_calls_per_turn']}")
-            if "context_window_limit" in changes:
-                strategy_notes.append(f"Keep context under {changes['context_window_limit']} tokens")
-
-            if strategy_notes:
-                return "STRATEGY CONSTRAINTS:\n" + "\n".join(strategy_notes) + "\n\n" + base_spec
-
-        return base_spec
-
-    return modifier
 
 
 def save_ab_test_result(result: ABTestResult, output_path: Path) -> None:
