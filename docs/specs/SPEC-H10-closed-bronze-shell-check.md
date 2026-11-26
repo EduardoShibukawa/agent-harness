@@ -8,7 +8,7 @@ tags: [spec, hooks, bronze, shell-policy, security]
 related:
   - docs/specs/SPEC-H09-bronze-reads-and-staged-commits.md
   - crates/hkit-core/src/bronze.rs
-updated: 2026-11-27T02:00:00Z
+updated: 2026-11-27T03:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: draft
@@ -16,12 +16,12 @@ acs:
   AC-1: "A segment that names a protected path (section 3.1) is HG-BRONZE-READONLY when it breaks the plain-segment rule, starts its head with a redirect, redirects output to a protected path, or runs an executable under a protected path; every case in section 2 is denied."
   AC-2: "A segment that names a protected path is allowed only when its head is on the read list (section 3.3) and its arguments fit that command's rule, with options recognized anywhere before --; every other head, including awk, rg, tar, cp, dd and wrappers such as /usr/bin/env, env -S, nice or timeout, is HG-BRONZE-READONLY with a hint to read with cat and pipe; each pipeline segment is judged on its own."
   AC-3: "INLINE_INTERPRETERS also lists eval, exec, source, dash, ksh, fish, csh, tcsh, ash, mksh, and a segment whose head is an interpreter and that names a protected path is HG-BRONZE-READONLY with the SPEC-H09 interpreter hint."
-  AC-4: "A git segment that names a protected path is allowed only for status, log, diff, show, rev-parse, ls-files, grep, describe, blame, add and commit, without --output or -o; every other subcommand (checkout, restore, rm, mv, clean, stash, reset, apply, archive, format-patch, bundle, init, clone, worktree, ...) is HG-BRONZE-READONLY; the existing check_git_segment rules still apply first."
+  AC-4: "A git segment that names a protected path is allowed only as a bare git head with no env prefix, globals limited to one -C <dir> and --no-pager, and a subcommand from status, log, diff, show, rev-parse, ls-files, grep, describe, blame, add, commit, or worktree list / worktree add --detach <non-protected target>, without the per-subcommand flags listed in section 3.5; every other form (-c, --git-dir, --work-tree, --attr-source, GIT_* prefixes, checkout, restore, rm, clean, archive, ...) is HG-BRONZE-READONLY; the existing check_git_segment rules still apply first."
 ---
 
 # SPEC-H10 — Closed Bronze Shell Check
 
-> **Baseline:** `main` @ `d4433e5` (SPEC-H09 merged; the Bronze check lives in `hkit-core/src/bronze.rs`). **Horizon:** V1. **Source:** split out of SPEC-H09 at the owner's request after four review rounds. **Reviews (Gemini, on the SPEC-H09 drafts that held this content):** r1 `ctx_67cdd9d8c1b7` FAIL 5 P0; r2 `ctx_313b4991268d` FAIL 4 P0; r3 `ctx_f026cb32f190` FAIL 5 P0 (threat model accepted); r4 `ctx_a6c8a600e809` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r4.md`), applied in this revision (r5).
+> **Baseline:** `main` @ `d4433e5` (SPEC-H09 merged; the Bronze check lives in `hkit-core/src/bronze.rs`). **Horizon:** V1. **Source:** split out of SPEC-H09 at the owner's request after four review rounds. **Reviews (Gemini, on the SPEC-H09 drafts that held this content):** r1 `ctx_67cdd9d8c1b7` FAIL 5 P0; r2 `ctx_313b4991268d` FAIL 4 P0; r3 `ctx_f026cb32f190` FAIL 5 P0 (threat model accepted); r4 `ctx_a6c8a600e809` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r4.md`), applied in r5; r5 `ctx_f49c02ced2a3` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r5.md`, all in git and lexing details), applied in this revision (r6).
 
 ## 1. Principle
 
@@ -38,7 +38,7 @@ The Bronze check is a deny list with holes. It returns early when no whole token
 - program text: `sed -n 'w B/x'`, `sed -n 'wdata/x' /tmp/a`, `sed -n '-e1p;wdata/x' /tmp/a`, `awk '{print > "B/x"}'`, `awk '{print > "opencode.db"}' /tmp/a`;
 - wrappers and shells: `env -S "rm B/a"`, `/usr/bin/env -S "rm opencode.db"`, `env -i bash -c "rm B/a"`, `nice sh -c "rm -rf data"`, `eval "rm B/a"`, `dash -c "rm B/a"`, `ksh -c "rm B/a"`;
 - listed reads that write or execute: `find B -fprint B/x`, `sqlite3 -readonly B/db ".output B/x"`, `rg --pre B/evil x /tmp/f`, `rg --hostname-bin B/evil x /tmp/f`, `file -bC B/x`, `sort B/in -o B/out`;
-- git without `-C`: `git diff --output=B/x`, `git archive -o B/x.tar HEAD`, `git format-patch -o B HEAD~1`, `git init B/new`, `git clone /tmp/r B/new`, `git checkout -- data/x`, `git restore data/x`, `git rm data/x`, `git clean -fd data/`.
+- git without `-C`: `git diff --output=B/x`, `git archive -o B/x.tar HEAD`, `git format-patch -o B HEAD~1`, `git init B/new`, `git clone /tmp/r B/new`, `git checkout -- data/x`, `git restore data/x`, `git rm data/x`, `git clean -fd data/`, `git grep -O'rm -f' x -- data/`, `git -c 'diff.external=rm -rf B/x' diff`, `GIT_EXTERNAL_DIFF='rm -rf B/x' git diff`, `git -c 'core.fsmonitor=...' status`, `git --git-dir B/.git --work-tree B add x` (space-separated values are skipped by `scan_git_globals` without setting the repo dir), `git -C r --attr-source status checkout -- data/f`.
 
 ## 3. Target Behavior
 
@@ -47,16 +47,16 @@ The Bronze check is a deny list with holes. It returns early when no whole token
 ### 3.1 Mention
 A **redirect operator** is, longest match first, `<<<`, `<<`, `>>`, `>|`, `>&`, `<>`, `>` or `<`, optionally preceded by digits `[0-9]+`. **Collapse** is a `bronze.rs` helper applied to a candidate before `path_hits_protected`: it removes `.` components and resolves `x/..` pairs lexically, keeps a leading `/`, and keeps leading `..` of a relative path (`/Users/s/foo/../Projetos/alti/x` gives `/Users/s/Projetos/alti/x`; `../x` stays `../x`). A segment names a protected path when any of these holds:
 - **a token candidate** hits `path_hits_protected` after collapse. The candidates of a token are: the token; the text after a leading redirect operator; the text after its first `=`; and, for a token that starts with `-` but not `--`, every suffix after a leading run of ASCII letters (`-cfB/x` gives `cfB/x`, `fB/x`, `B/x`);
-- **the raw segment** mentions it at a word boundary (`segment_mentions_protected`, the interpreter rule);
-- the head is `sed` and any token, option or not, contains the trimmed protected path anywhere (`wdata/x`, `-e1p;wdata/x`, `--expression=wdata/x`).
+- **the raw segment**, or the collapsed form of any token (collapse applied to the whole token text, so `w/Users/s/foo/../Projetos/alti/x` inside a program becomes `w/Users/s/Projetos/alti/x`), mentions it at a word boundary (`segment_mentions_protected`, the interpreter rule);
+- the head is `sed` and any collapsed token, option or not, contains the trimmed protected path anywhere (`wdata/x`, `-e1p;wdata/x`, `--expression=wdata/x`).
 
 No mention: the check returns `None`. **Known false denials:** a command off the read list whose words include a relative protected name (in alti, `pytest -k data`, `pytest -kdata`, `cargo test --features=data`, or `gh pr create --body "... data ..."`) is denied; pass long text through a file (`--body-file`). Heredoc bodies are split into one segment per line, so a heredoc line that mentions a protected path is denied too; write the text to a file first.
 
 ### 3.2 Deny
 When the segment names a protected path, in order:
-1. **Plain segment.** Lex the raw segment left to right with single quotes, double quotes and backslash escapes (a backslash outside single quotes makes the next character literal, including `$` and backtick inside double quotes). Deny when: a quote is left open or the segment ends with a backslash; outside single quotes there is an unescaped `$` or backtick; outside any quotes there is a `(`, `)`, `{` or `}`; outside any quotes there is a `#` at the start of the segment or after whitespace (a comment); outside any quotes there is an `&` that is not inside a token of the form `[0-9]*>&[0-9]+` or `[0-9]*>&-` (so `2>&1` passes); or an unquoted `<` or `>` appears anywhere except as the redirect operator at the start of its token (so `1>2>B` is denied). This denies `cat a & rm B`, `cat a>B/x`, `$(...)`, `$'...'`, `<(...)`, `>(...)`, `&>`, `{fd}>` and the `#`-quote trick.
+1. **Plain segment.** Lex the raw segment left to right into **lexer tokens** (each knows which of its characters were quoted) with single quotes, double quotes and backslash escapes (a backslash outside single quotes makes the next character literal, including `$` and backtick inside double quotes). Deny when: a quote is left open or the segment ends with a backslash; outside single quotes there is an unescaped `$` or backtick; outside any quotes there is a `(`, `)`, `{` or `}`; outside any quotes there is a `#` at the start of the segment or after whitespace (a comment); outside any quotes there is an `&` that is not inside a token of the form `[0-9]*>&[0-9]+` or `[0-9]*>&-` (so `2>&1` passes); or an unquoted `<` or `>` appears anywhere except as the redirect operator at the start of its token (so `1>2>B` is denied). This denies `cat a & rm B`, `cat a>B/x`, `$(...)`, `$'...'`, `<(...)`, `>(...)`, `&>`, `{fd}>` and the `#`-quote trick. Steps 2 and 3 use these lexer tokens, so a quoted `'>'` (as in `grep '>' B/a`) is an argument, not a redirect.
 2. **Redirect head.** The head token starts with a redirect operator (`>/tmp/cat rm ...`, `2>/tmp/ls rm ...`, `< /tmp/x rm ...`).
-3. **Redirect target.** An output redirect (any operator except `<`, `<<`, `<<<`) whose target, the rest of the token or the next token, hits a protected path after collapse.
+3. **Redirect target.** An output redirect (any operator except `<`, `<<`, `<<<`) whose target, the rest of the token if non-empty and otherwise the next token, hits a protected path after collapse.
 4. **Bronze executable.** The head token (`tokens[0]`, unstripped, collapsed) contains `/` and hits a protected path. This also covers `>|`, which the segmenter splits so that the target becomes the next segment's head.
 5. **git** goes to 3.5 (it reaches this step only after 1-4).
 6. **Interpreter head:** an `INLINE_INTERPRETERS` head is denied with the SPEC-H09 interpreter hint. A flag head (`env -S` resolves to `-S`) is simply not on the read list and is denied in 3.3.
@@ -77,17 +77,25 @@ Not on the list: `awk` (several ways for a program to write; downstream `cut B |
 `INLINE_INTERPRETERS` gains `eval`, `exec`, `source`, `dash`, `ksh`, `fish`, `csh`, `tcsh`, `ash`, `mksh`.
 
 ### 3.5 Read-only git
-`check_git_segment` keeps running first in `hooks.rs` and is not changed. In `check_protected_shell_mutation`, a `git` head that names a protected path (after 3.2 steps 1-4) is allowed only when its subcommand, found the same way `check_git_segment` finds it (skipping `-C`, `-c` and other globals), is one of `status`, `log`, `diff`, `show`, `rev-parse`, `ls-files`, `grep`, `describe`, `blame`, `add`, `commit`, and no token after the subcommand is `--output`, starts with `--output=`, is `-o`, or starts with `-o`. Every other subcommand is denied with: "Bronze is read-only: use a read-only git subcommand, or create a detached worktree outside Bronze." `add` and `commit` stay because they write only the index and history of the repo, never the Bronze files themselves.
+`check_git_segment` keeps running first in `hooks.rs` and is not changed. In `check_protected_shell_mutation`, a `git` head that names a protected path (after 3.2 steps 1-4) is allowed only when all of these hold; otherwise it is denied with: "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there."
+- **Bare head:** the first lexer token of the raw segment is exactly `git` (no `VAR=value` prefix such as `GIT_EXTERNAL_DIFF=...` or `GIT_EDITOR=...`, no `env`, no path).
+- **Globals:** the tokens between `git` and the subcommand are only `--no-pager` and at most one `-C <dir>`. Anything else (`-c`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--attr-source`, `--namespace`, `-C<dir>` attached, a second `-C`, ...) is denied. The subcommand is the first token after these globals.
+- **Subcommand and flags:**
+  - `status`, `rev-parse`, `ls-files`, `describe`, `blame`: any arguments.
+  - `log`, `diff`, `show`: no `--ext-diff`, `--output` or `--output=*`.
+  - `grep`: no `-O`, a token starting with `-O`, `--open-files-in-pager` or `--open-files-in-pager=*` (`-o`, only-matching, is fine).
+  - `add`, `commit`: any arguments. They write only the index and history of the repo, never the Bronze files themselves; `check_git_segment` already denies them when `-C` targets a Bronze repo.
+  - `worktree list`, and `worktree add --detach <target>` where `<target>` does not hit a protected path after collapse (the recovery path the hint names).
 
 ## 4. Leaf Tasks
 
 | ID | Scope (<= 5 files) | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|
-| **T01** | `crates/hkit-core/src/bronze.rs` (3.1, 3.2, 3.4, 3.5), `crates/hkit-core/src/bronze_tests.rs` (every section 2 case denied except the read-list ones) | AC-1, AC-3, AC-4 | — | `cargo test -p hkit-core` |
+| **T01** | `crates/hkit-core/src/bronze.rs` (3.1, 3.2, 3.4, 3.5), `crates/hkit-core/src/bronze_tests.rs` (every section 2 case denied except the "listed reads" bullet, which T02 covers) | AC-1, AC-3, AC-4 | — | `cargo test -p hkit-core` |
 | **T02** | `crates/hkit-core/src/bronze.rs` (3.3), `crates/hkit-core/src/bronze_tests.rs` | AC-2 | T01 | `cargo test -p hkit-core` |
 | **T03** | Coordinator: `docs/tasks/SPEC-H10/*`, this spec (`status: active`, log), `docs/INDEX.md`; rebuild and reinstall `hkit`; run section 6 | — | all | `hkit verify --layer contract`, `mise run test-all`, section 6 |
 
-T01 then T02 run in sequence (same files). If `bronze.rs` would pass 750 lines, T01 may add `crates/hkit-core/src/bronze_lex.rs` for the 3.1/3.2 lexing helpers (and `lib.rs` for `mod bronze_lex;`), still within 5 files.
+T01 then T02 run in sequence (same files). AC-1 is complete after T02, which adds the section 2 "listed reads" cases (`find`, `sqlite3`, `rg`, `file`, `sort`). If `bronze.rs` would pass 750 lines, T01 may add `crates/hkit-core/src/bronze_lex.rs` for the 3.1/3.2 lexing helpers (and `lib.rs` for `mod bronze_lex;`), still within 5 files.
 
 ## 5. Non-Goals
 
@@ -97,4 +105,4 @@ T01 then T02 run in sequence (same files). If `bronze.rs` would pass 750 lines, 
 
 ## 6. Verification (T03)
 
-With the rebuilt `hkit`, via `hkit hook pre` only: every section 2 case is HG-BRONZE-READONLY, the SPEC-H09 section 6 alti commands keep their SPEC-H09 outcome, and these reads still pass on alti: `grep -rn invoice data/`, `find data -name '*.csv'`, `file -b data/billing/invoices.csv`, `du -sh data`, `sed -n 1,5p data/billing/invoices.csv`, `sort -t, -k2 data/billing/invoices.csv`, `git log -- data/billing/invoices.csv`, `git diff data/`.
+With the rebuilt `hkit`, via `hkit hook pre` only: every section 2 case is HG-BRONZE-READONLY, the SPEC-H09 section 6 alti commands keep their SPEC-H09 outcome, and these reads still pass on alti: `grep -rn invoice data/`, `find data -name '*.csv'`, `file -b data/billing/invoices.csv`, `du -sh data`, `sed -n 1,5p data/billing/invoices.csv`, `sort -t, -k2 data/billing/invoices.csv`, `git log -- data/billing/invoices.csv`, `git diff data/`, `grep '>' data/billing/invoices.csv`, `git grep -o invoice -- data/`. **Accepted false denials** (hint works): `cat B/a # note`, `cat B/{a,b}.csv`, `grep x B/a &>/dev/null` (use `>/dev/null 2>&1`), `git -C B branch` / `tag`.
