@@ -1,5 +1,6 @@
 //! Sans-IO `harness.yaml` configuration parser and fail-closed validator.
 
+use crate::context_budget::{self, ContextBudget};
 use crate::{HookDecision, ModelPool};
 use serde::{Deserialize, Serialize};
 
@@ -187,7 +188,7 @@ pub struct ContractConfig {
 }
 
 /// Thin per-project portability contract matching `schemas/harness_config.schema.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HarnessConfig {
     pub version: u32,
@@ -218,6 +219,8 @@ pub struct HarnessConfig {
     pub self_improvement: serde_json::Value,
     #[serde(default)]
     pub contract: ContractConfig,
+    #[serde(default)]
+    pub context_budget: Option<ContextBudget>,
 }
 
 /// Parse a `harness.yaml` (YAML or JSON) string and fail closed on any invalid
@@ -243,6 +246,11 @@ pub fn parse_harness_config(raw: &str) -> Result<HarnessConfig, String> {
 pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
     if cfg.version != 1 {
         return invalid_cfg(format!("unsupported version {}, expected 1", cfg.version));
+    }
+    if let Some(b) = &cfg.context_budget {
+        if let Err(e) = context_budget::validate(b) {
+            return invalid_cfg(format!("context_budget: {e}"));
+        }
     }
     let name = cfg.project_name.trim();
     if name.is_empty() || name.len() > 100 {
@@ -579,6 +587,7 @@ self_improvement:
             routing_overrides: RoutingOverrides::default(),
             self_improvement: serde_json::Value::Null,
             contract: ContractConfig::default(),
+            context_budget: None,
         };
         let dec = validate_harness_config(&invalid_struct);
         assert_eq!(
