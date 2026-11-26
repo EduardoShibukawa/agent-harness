@@ -4,6 +4,7 @@ mod bots;
 mod cli;
 mod codeintel;
 mod config;
+mod contract;
 mod curate;
 mod hints;
 #[cfg(test)]
