@@ -183,6 +183,75 @@ fn finding(rule_id: &str, path: &str, message: impl Into<String>) -> ContractFin
     }
 }
 
+/// Only the exact `test(<T>): RED` subject qualifies as a RED commit.
+pub fn red_subject_task(subject: &str) -> Option<String> {
+    let task = subject.strip_prefix("test(")?.strip_suffix("): RED")?;
+    let bytes = task.as_bytes();
+    if bytes.first() != Some(&b'T')
+        || bytes.len() < 2
+        || !bytes[1..].iter().all(u8::is_ascii_alphanumeric)
+    {
+        return None;
+    }
+    Some(task.to_string())
+}
+
+/// A RED run is proven only by a failing exit plus an assertion marker.
+pub fn classify_red(
+    exit_code: i32,
+    output: &str,
+    markers: &[String],
+) -> Result<(), ContractFinding> {
+    if exit_code == 0 {
+        return Err(finding(
+            "HG-RED-UNPROVEN",
+            "<red>",
+            "RED run passed (exit 0)",
+        ));
+    }
+    if markers.is_empty() {
+        return Err(finding(
+            "HG-RED-UNPROVEN",
+            "<red>",
+            "pack has no red_assertion_markers",
+        ));
+    }
+    if markers
+        .iter()
+        .any(|marker| output.contains(marker.as_str()))
+    {
+        return Ok(());
+    }
+    Err(finding(
+        "HG-RED-UNPROVEN",
+        "<red>",
+        "RED run failed without an assertion marker (build or import error?)",
+    ))
+}
+
+/// The receipt-gate exception covers only a task's frozen test paths.
+pub fn red_commit_allowed(
+    subject: &str,
+    staged: &[String],
+    task_text_for: impl Fn(&str) -> Option<String>,
+) -> bool {
+    let Some(task) = red_subject_task(subject) else {
+        return false;
+    };
+    let Some(text) = task_text_for(&task) else {
+        return false;
+    };
+    let Some(front) = parse_frontmatter(&text) else {
+        return false;
+    };
+    let frozen = string_values(&front, "tests_frozen");
+    !frozen.is_empty()
+        && !staged.is_empty()
+        && staged
+            .iter()
+            .all(|path| frozen.iter().any(|allowed| allowed == path))
+}
+
 /// Resolve spec references and AC coverage across docs, tasks and tests.
 pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
     let mut out = Vec::new();

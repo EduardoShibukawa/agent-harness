@@ -256,6 +256,8 @@ pub struct LanguagePack {
     pub verify_commands: Vec<String>,
     pub symbol_prefixes: Vec<String>,
     pub suppression_markers: Vec<String>,
+    #[serde(default)]
+    pub red_assertion_markers: Vec<String>,
 }
 
 #[cfg(test)]
@@ -581,6 +583,7 @@ mod tests {
             verify_commands: vec!["cargo test".to_string()],
             symbol_prefixes: vec!["pub fn ".to_string()],
             suppression_markers: vec!["#[allow(".to_string()],
+            red_assertion_markers: vec!["panicked at".to_string()],
         };
         assert_eq!(validate_language_pack(&good).rule_id, "HG-PACK-OK");
         let bad = LanguagePack {

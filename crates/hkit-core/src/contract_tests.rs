@@ -396,3 +396,95 @@ fn real_spec_h06_self_contract_resolves() {
         "AC-UNCOVERED is expected before task coverage exists: {findings:?}"
     );
 }
+
+#[test]
+fn red_subject_task_matches_only_the_exact_shape() {
+    // SPEC-H06:AC-4 — lookalike subjects are ordinary commits, not RED commits.
+    for (subject, want) in [
+        ("test(T04): RED", Some("T04")),
+        ("test(T123Ab): RED", Some("T123Ab")),
+        ("test(T04):RED", None),
+        ("test(T04): red", None),
+        ("feat(T04): RED", None),
+        ("test(04): RED", None),
+        ("test(T): RED", None),
+        ("test(T04): RED extra", None),
+    ] {
+        assert_eq!(
+            red_subject_task(subject).as_deref(),
+            want,
+            "subject: {subject}"
+        );
+    }
+}
+
+#[test]
+fn classify_red_requires_failure_and_an_assertion_marker() {
+    // SPEC-H06:AC-4 — a build or import error without a marker is not RED proof.
+    let markers = vec!["panicked at".to_string(), "assertion".to_string()];
+    assert!(classify_red(
+        101,
+        "thread 'main' panicked at src/lib.rs:3\nassertion `left == right` failed",
+        &markers,
+    )
+    .is_ok());
+
+    for (exit, output, marks, message) in [
+        (
+            0,
+            "panicked at ... assertion failed",
+            markers.clone(),
+            "RED run passed (exit 0)",
+        ),
+        (
+            1,
+            "error[E0433]: failed to resolve: use of undeclared crate",
+            markers.clone(),
+            "RED run failed without an assertion marker (build or import error?)",
+        ),
+        (
+            101,
+            "panicked at ... assertion failed",
+            Vec::<String>::new(),
+            "pack has no red_assertion_markers",
+        ),
+    ] {
+        let got = classify_red(exit, output, &marks).err();
+        assert_eq!(
+            got.as_ref().map(|f| f.rule_id.as_str()),
+            Some("HG-RED-UNPROVEN")
+        );
+        assert_eq!(got.as_ref().map(|f| f.message.as_str()), Some(message));
+    }
+}
+
+#[test]
+fn red_commit_allowed_gates_staged_paths_to_frozen_tests() {
+    // SPEC-H06:AC-13 — the gate exempts only in-scope frozen test paths.
+    let brief = task_doc("SPEC-V", "AC-4");
+    let any_task = |_t: &str| Some(brief.clone());
+    let staged = vec!["src/contract_tests.rs".to_string()];
+
+    assert!(red_commit_allowed("test(T04): RED", &staged, any_task));
+    assert!(!red_commit_allowed(
+        "test(T04): RED",
+        &[
+            "src/contract_tests.rs".to_string(),
+            "src/contract.rs".to_string(),
+        ],
+        any_task,
+    ));
+    assert!(!red_commit_allowed("test(T04): RED", &[], any_task));
+
+    let no_brief = |_t: &str| None;
+    assert!(!red_commit_allowed("test(T04): RED", &staged, no_brief));
+    assert!(!red_commit_allowed("feat(T04): RED", &staged, any_task));
+
+    // SPEC-H06:AC-13 — an empty tests_frozen list can never authorize a commit.
+    let no_frozen = |_t: &str| Some("---\nspec: SPEC-V\ntests_frozen: []\n---\n".to_string());
+    assert!(!red_commit_allowed("test(T04): RED", &staged, no_frozen));
+
+    // The parsed task id reaches the brief lookup.
+    let only_t04 = |t: &str| (t == "T04").then(|| brief.clone());
+    assert!(!red_commit_allowed("test(T09): RED", &staged, only_t04));
+}
