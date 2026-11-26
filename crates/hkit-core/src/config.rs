@@ -70,6 +70,8 @@ pub struct SlopBudget {
     pub max_file_lines: u32,
     #[serde(default = "default_max_crates")]
     pub max_crates: u32,
+    #[serde(default)]
+    pub scan_roots: Vec<String>,
 }
 
 impl Default for SlopBudget {
@@ -78,6 +80,7 @@ impl Default for SlopBudget {
             claude_md_max_lines: default_claude_md_max_lines(),
             max_file_lines: default_max_file_lines(),
             max_crates: default_max_crates(),
+            scan_roots: Vec::new(),
         }
     }
 }
@@ -179,6 +182,8 @@ impl RoutingOverrides {
 pub struct ContractConfig {
     #[serde(default)]
     pub legacy: Vec<String>,
+    #[serde(default)]
+    pub vision: Option<String>,
 }
 
 /// Thin per-project portability contract matching `schemas/harness_config.schema.json`.
@@ -448,6 +453,33 @@ contract:
             .map_err(|e| format!("config without contract: {e:?}"))?;
         assert_eq!(cfg.contract, ContractConfig::default());
         assert!(cfg.contract.legacy.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn contract_vision_and_slop_scan_roots_parse_and_default() -> Result<(), String> {
+        let with_keys = r#"
+version: 1
+project_name: portability
+contract:
+  legacy: ["SPEC-H06"]
+  vision: docs/VISION.md
+slop_budget:
+  scan_roots: [altpay, common, etl, src, scripts, web/src]
+"#;
+        let cfg = parse_harness_config(with_keys)
+            .map_err(|e| format!("inline vision and scan_roots must parse: {e:?}"))?;
+        assert_eq!(cfg.contract.vision.as_deref(), Some("docs/VISION.md"));
+        assert_eq!(
+            cfg.slop_budget.scan_roots,
+            vec!["altpay", "common", "etl", "src", "scripts", "web/src"]
+        );
+
+        let without_keys = "version: 1\nproject_name: no-portability\n";
+        let cfg = parse_harness_config(without_keys)
+            .map_err(|e| format!("config without vision and scan_roots: {e:?}"))?;
+        assert_eq!(cfg.contract.vision, None);
+        assert!(cfg.slop_budget.scan_roots.is_empty());
         Ok(())
     }
 
