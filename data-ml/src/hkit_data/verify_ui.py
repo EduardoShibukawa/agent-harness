@@ -205,6 +205,35 @@ def pixel_diff(
     return metrics, findings
 
 
+DESIGN_HEADING_RE = re.compile(r"^##\s+(?:\d+[.)]\s*)?Design\s*$")
+DESIGN_FIELD_RE = re.compile(r"^-\s+\*\*([^*]+)\*\*:\s*(.*)$")
+DESIGN_FIELDS = ("identity", "palette", "typography", "mood", "dials")
+DESIGN_VALUE_LIMIT = 512
+
+
+def _extract_design(spec: Path) -> dict[str, str]:
+    """Read only the first '## [n.] Design' body; each field is bounded data, never code."""
+    try:
+        text = spec.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if DESIGN_HEADING_RE.match(line.strip())), None)
+    if start is None:
+        return {}
+    design: dict[str, str] = {}
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        match = DESIGN_FIELD_RE.match(line.strip())
+        if not match:
+            continue
+        field = match.group(1).strip().lower()
+        if field in DESIGN_FIELDS:
+            design[field] = match.group(2).strip()[:DESIGN_VALUE_LIMIT]
+    return design
+
+
 def _num(value: Any) -> float:
     try:
         return float(value)
@@ -274,7 +303,6 @@ def analyze_structure(snapshot: dict[str, Any]) -> tuple[list[dict[str, str]], d
             not href or href == "#" or str(href).lower().startswith("javascript:")
         ):
             dead_links.append(selector)
-            continue
         match = ANCHOR_RE.match(str(href)) if isinstance(href, str) else None
         if match and match.group(1) not in ids:
             dead_anchors.append(selector)
@@ -516,6 +544,7 @@ def verify_ui(
     snapshot: Path | None = None,
     before: Path | None = None,
     after: Path | None = None,
+    spec: Path | None = None,
     threshold: float = 0.01,
     judge: bool = False,
     offline: bool = False,
@@ -594,7 +623,9 @@ def verify_ui(
 
     ratio = float(metrics.get("diff_ratio") or 0.0)
     if judge or ratio > threshold:
-        request = build_visual_judge_request(contact_sheet, ratio, affected, failures)
+        request = build_visual_judge_request(
+            contact_sheet, ratio, affected, failures, design=_extract_design(spec) if spec else {}
+        )
         verdict = run_visual_judge(
             request, repo=repo, offline=offline, affected=affected, failures=failures
         )
@@ -634,6 +665,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--after", type=Path)
+    parser.add_argument("--spec", type=Path)
     parser.add_argument("--threshold", type=float, default=0.01)
     parser.add_argument("--judge", action="store_true")
     parser.add_argument("--offline", action="store_true")
@@ -647,6 +679,7 @@ def main(argv: list[str] | None = None) -> int:
         snapshot=args.snapshot,
         before=args.before,
         after=args.after,
+        spec=args.spec,
         threshold=args.threshold,
         judge=args.judge,
         offline=args.offline,
