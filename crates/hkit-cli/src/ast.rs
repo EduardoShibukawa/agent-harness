@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use hkit_core::comment::classify_comment;
 use hkit_core::{compose_router_prefix, normalize_route_key, RouteRole, RouteToken, SymbolSpan};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -249,4 +250,150 @@ fn clean_import(text: &str) -> Option<String> {
     let t = t.split([' ', '{']).next().unwrap_or(t);
     let t = t.trim_end_matches(':');
     (!t.is_empty()).then(|| t.to_string())
+}
+
+/// Count slop lines in the comments of one source file (AC-11 collection side).
+pub(crate) fn count_comment_slop(rel_path: &str, src: &str) -> u32 {
+    if is_test_path(rel_path) {
+        return 0;
+    }
+    let Some((d, lang, scm)) = dialect(rel_path) else {
+        return 0;
+    };
+    let Some(q) = QUERIES[d]
+        .get_or_init(|| Query::new(&lang, scm).ok())
+        .as_ref()
+    else {
+        return 0;
+    };
+    let mut parser = Parser::new();
+    if parser.set_language(&lang).is_err() {
+        return 0;
+    }
+    let Some(tree) = parser.parse(src, None) else {
+        return 0;
+    };
+    let cfg_test_at = if d == 0 {
+        src.find("#[cfg(test)]")
+    } else {
+        None
+    };
+    let bytes = src.as_bytes();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(q, tree.root_node(), bytes);
+    let mut count = 0u32;
+    while let Some(m) = matches.next() {
+        for cap in m.captures() {
+            if q.capture_names()[cap.index as usize] != "comment" {
+                continue;
+            }
+            if cfg_test_at.is_some_and(|at| cap.node.start_byte() >= at) {
+                continue;
+            }
+            let Ok(text) = cap.node.utf8_text(bytes) else {
+                continue;
+            };
+            count += slop_in_comment(text, d);
+        }
+    }
+    count
+}
+
+fn is_test_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.starts_with("tests/")
+        || path.contains("/tests/")
+        || name.ends_with("_tests.rs")
+        || name.starts_with("test_")
+}
+
+fn is_doc_comment(text: &str, d: usize) -> bool {
+    if d == 0 {
+        text.starts_with("///")
+            || text.starts_with("//!")
+            || text.starts_with("/**")
+            || text.starts_with("/*!")
+    } else {
+        (d == 2 || d == 3 || d == 4) && text.starts_with("/**")
+    }
+}
+
+fn slop_in_comment(text: &str, d: usize) -> u32 {
+    let t = text.trim();
+    if is_doc_comment(t, d) {
+        return 0;
+    }
+    if let Some(inner) = t
+        .strip_prefix("/*")
+        .and_then(|rest| rest.strip_suffix("*/"))
+    {
+        return inner
+            .lines()
+            .map(|line| {
+                let l = line.trim();
+                l.strip_prefix('*').unwrap_or(l).trim()
+            })
+            .filter(|line| classify_comment(line).is_some())
+            .count() as u32;
+    }
+    let body = t
+        .strip_prefix("//")
+        .or_else(|| t.strip_prefix('#'))
+        .unwrap_or(t);
+    u32::from(classify_comment(body.trim()).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_comment_slop;
+
+    // SPEC-H06:AC-11
+    #[test]
+    fn count_comment_slop_table() {
+        let cases: &[(&str, &str, u32)] = &[
+            (
+                "src/lib.rs",
+                "// ========================================\n// TODO: improve this\n// Stripe retries webhooks for 3 days; dedupe by event id.\npub fn alpha() {}\n",
+                2,
+            ),
+            (
+                "src/lib.rs",
+                "/// ===== doc =====\n//! ===== inner doc =====\n/** ===== outer block ===== */\n/*! ===== inner block ===== */\npub fn beta() {}\n",
+                0,
+            ),
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n// ========================================\nmod tests {}\n",
+                0,
+            ),
+            (
+                "src/lib.rs",
+                "// ========================================\n#[cfg(test)]\n// ========================================\nmod tests {}\n",
+                1,
+            ),
+            ("src/routes.py", "# ---- Routes ----\n", 1),
+            ("src/app.ts", "/** === doc block === */\n// 🚀 ship\n", 1),
+            ("src/foo_tests.rs", "// ========================================\n", 0),
+            ("src/test_helper.py", "# ---- Routes ----\n", 0),
+            ("src/foo.go", "// ========================================\n", 0),
+            (
+                "src/lib.rs",
+                "/*\n * ========================================\n * Stripe retries webhooks for 3 days; dedupe by event id.\n */\n",
+                1,
+            ),
+            (
+                "src/app.ts",
+                "/*\n * ========================================\n */\n",
+                1,
+            ),
+            ("tests/foo.rs", "// ========================================\n", 0),
+        ];
+        for (path, src, expected) in cases {
+            assert_eq!(
+                count_comment_slop(path, src),
+                *expected,
+                "slop for {path}: {src:?}"
+            );
+        }
+    }
 }

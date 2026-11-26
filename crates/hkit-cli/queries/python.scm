@@ -14,3 +14,4 @@
   arguments: (argument_list
     (keyword_argument name: (identifier) @kw value: (string) @pfxstr)))
 (string) @use
+(comment) @comment

@@ -6,3 +6,5 @@
 (mod_item name: (identifier) @nm) @sp
 (use_declaration) @imp
 (mod_item name: (identifier) @imp)
+(line_comment) @comment
+(block_comment) @comment
