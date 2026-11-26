@@ -2,95 +2,124 @@
 type: Spec
 id: SPEC-H08
 title: Hooks Gate Deliverables, Not Thinking
-description: Hooks must never block analysis, research, artifact writing or their own recovery; they gate commits and done reports. Also closes the SPEC-H07 dogfood gaps on ATR range and test-name citations, ratchet rebase on scope change, and test-file exclusion.
+description: Hooks must not block reading, building, research outside the repo, memory writes or their own recovery; they gate commits, worker_done and final stops. Each relaxation is a closed allowlist in the Sans-IO core. Also closes the SPEC-H07 dogfood and post-merge review gaps (ATR ranges and test names, ratchet scope, test-file exclusion, fail-open contract edges).
 rag_index: false
 tags: [spec, hooks, stop-gate, commit-gate, bronze, headless, config, contract, atr, ratchet, dogfood]
 related:
   - docs/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md
   - docs/specs/SPEC-H07-product-repo-portability-for-contracts.md
+  - crates/hkit-core/src/shell_policy.rs
+  - crates/hkit-core/src/hooks.rs
   - crates/hkit-cli/src/hook.rs
   - crates/hkit-cli/src/hook_state.rs
-  - crates/hkit-cli/src/loop_guard_state.rs
-  - crates/hkit-core/src/hooks.rs
-updated: 2026-11-26T14:00:00Z
+updated: 2026-11-26T16:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: draft
 surfaces: [cli]
 acs:
-  AC-1: "With an invalid or newer harness.yaml, read-only tools and the recovery commands (git read commands, cargo build/test/fmt/clippy, hkit doctor, hkit verify) are allowed; mutating tools are still denied with HG-CONFIG-INVALID."
-  AC-2: "HG-HEADLESS-NO-QUESTION fires only in a dispatched worker session; an interactive Orca chat with a human can ask questions."
-  AC-3: "Bronze protection under .claude/projects covers transcripts and subagent logs but not the agent memory directory (.claude/projects/*/memory/)."
-  AC-4: "When every dirty path is documentation (*.md outside the stack source roots, templates/, docs/), the stop and done gates accept a docs receipt from the contract layer alone, without running the code stacks."
-  AC-5: "A command `hkit verify ... && git commit ...` (verify first, joined by &&, no other segment) passes the commit pre-hook; the commit only runs if verify succeeds."
-  AC-6: "Writes outside the repository (scratchpad, /tmp, Orca chat scratch) never dirty the tree and never trigger the stop, done or commit gates."
-  AC-7: "Ranged gate citations count every gate in the range: `ATR-A01 through ATR-A07`, `ATR-A01..A07`, `ATR-A01..ATR-A07` and `ATR-T01-T04` expand to each ID with the same letters and digits in between."
-  AC-8: "A test function named test_atr_a02_<anything> (any case) cites ATR-A02."
-  AC-9: "The slop baseline records a scope hash; when scan_roots change, the ratchet re-ratifies instead of failing, and --update-ratchet writes the baseline even when the ratchet denies."
-  AC-10: "With configured scan_roots, *.test.ts, *.test.tsx, *.spec.ts and *.spec.tsx files are excluded like Python tests."
-  AC-11: "`hkit verify --ratchet --layer all` on a clean agent-harness tree passes: the root Python ruff format drift is fixed or excluded."
+  AC-1: "With an invalid or newer harness.yaml, the Bronze, secret-argv and sleep-poll checks still run; read-only tools and single-segment commands on the recovery allowlist (section 3.1) are allowed; anything else is denied with HG-CONFIG-INVALID."
+  AC-2: "HG-HEADLESS-NO-QUESTION fires only when the worker marker chosen by T00 is present; a session without it may ask questions."
+  AC-3: "Write and Edit to .claude/projects/<project>/memory/<file> are allowed when the path has no '..' component, does not end in .jsonl, and <project> is a single segment other than memory or subagents; shell commands and every other path under .claude/projects stay denied."
+  AC-4: "When every dirty path is on the docs allowlist (section 3.4), the stop and worker_done gates run the contract layer in-process and pass on its result; CLAUDE.md over its line budget fails; any other dirty path keeps the full receipt requirement."
+  AC-5: "The commit pre-hook accepts exactly `hkit verify [--diff] [--ratchet] [--layer all] && git commit <commit args>` with no other operator, no env prefix, no --help/--version/--repo and no git -C; every other form keeps today's gate."
+  AC-6: "A ranged citation ATR-<L><D> followed by ' through ', '..' or '-' and an end ID (optionally without the ATR- prefix or the letters) expands to every ID in between when the letters match, the digit width matches, start <= end and the span is at most 50; otherwise only the two literal IDs count."
+  AC-7: "A test function named test_atr_<letters><digits> followed by '_' or the end of the name (any case, letters non-empty) cites ATR-<LETTERS><DIGITS>."
+  AC-8: "The slop baseline records scope_hash (scan roots + pack extensions); a non-empty stored hash that differs from the current one re-ratifies the baseline instead of failing, the hard SlopBudget caps still apply, and SLOP_METRICS_VERSION goes to 4 so old baselines migrate once."
+  AC-9: "Test files are excluded the same way for built-in and configured slop roots, and the contract's test detection uses the same list: tests/ or __tests__/ components, test_*.py, *_test.py, *_tests.rs, *.test.{ts,tsx,js,jsx}, *.spec.{ts,tsx,js,jsx}."
+  AC-10: "An empty or whitespace-only contract.vision or slop_budget.scan_roots entry is HG-CONFIG-INVALID; the spec schema requires acs or atrs (anyOf) and atrs has minItems 1."
+  AC-11: "Fail-closed contract edges: a non-string status, an ATR whose frontmatter id differs from its file-name id, and an ATR document with zero gates are HG-DOC-CONTRACT-MISSING; a gate row written as |**ATR-K01**| (no spaces) still parses."
 ---
 
 # SPEC-H08 — Hooks Gate Deliverables, Not Thinking
 
-> **Baseline:** `EduardoShibukawa/spec-h07` @ `1073691` (PR #3). **Horizon:** V1. **Source:** blocks hit while building SPEC-H06/H07 and running the alti dogfood (2026-11-25/26).
+> **Baseline:** `main` @ `3922e44` (SPEC-H07 merged); `docs/INDEX.md` repair in PR #4. **Revision 2** after the Gemini review (FAIL, 7 P0 / 7 P1 / 4 P2), and folding in the post-merge SPEC-H07 review (FAIL, 1 P0 / 4 P1 / 3 P2). Both reports: `/tmp/spec-h08-review.md`, `/tmp/spec-h07-review.md`.
 
 ## 1. Principle
 
-A hook may stop an agent from **shipping** something unverified: a commit, a `worker_done`, a final stop with a dirty tree. It must not stop an agent from **thinking**: reading, searching, building, running tests, writing notes or research outside the repo, asking the human, or recovering from a broken config. Fail-closed applies at the delivery boundary, not at every tool call.
+A hook may stop an agent from **shipping** something unverified: a commit, a `worker_done`, or a final stop with a dirty tree. It must not stop an agent from **thinking**: reading, searching, building, running tests, writing notes or research outside the repo, saving memory, or recovering from a broken config. Every relaxation below is a closed allowlist implemented as a pure function in `hkit-core/src/shell_policy.rs`; anything not on a list keeps today's fail-closed behavior.
 
-## 2. Problems (evidence from this session)
+## 2. Problems (evidence)
 
 | # | Block | Where | Cause |
 |---|---|---|---|
-| P1 | A new `harness.yaml` key locked every shell command, even `git diff` and `cargo build`, until the binary was rebuilt (SPEC-H06 T03a). | `hkit-cli/src/hook.rs:593` | `evaluate_pre` denies any tool when the config does not parse. |
-| P2 | The coordinator could not ask the human a question in an Orca chat. | `hkit-cli/src/loop_guard_state.rs:287` | "Headless" is `ORCA_AGENT_SESSION_ID` set, which every Orca agent session has. |
-| P3 | Saving agent memory was blocked. | `hkit-core/src/lib.rs:48` | All of `.claude/projects` is Bronze, including `*/memory/`. |
-| P4 | Writing or editing a spec ended the turn with HG-STOP-NO-RECEIPT / STALE-TREE until a full `hkit verify --diff` ran. | stop gate | A docs-only dirty tree needs the same receipt as a code change. |
-| P5 | `hkit verify --diff && git commit ...` was denied with HG-COMMIT-STALE-TREE. | commit pre-hook | The hook judges the command before the verify inside it runs. |
-| P6 | Workers could not finish on a clean tree. | `hkit verify` on a clean tree | Every stack runs, and 22 root Python files already fail `ruff format --check` on `main`. |
-| D1 | alti cites gates as ranges; the contract counted 2 of 7 ATR-002 gates. | contract | Only literal tokens are read. |
-| D2 | alti names tests `test_atr_a02_*`; that is already a citation. | contract | Not recognized. |
-| D3 | Widening `scan_roots` failed the ratchet (suppressions 31 -> 38), and `--update-ratchet` would not write while it denied. | ratchet | Scope change is read as regression. |
-| D4 | `*.test.ts` / `*.spec.ts` inside configured roots count as product code. | `is_slop_scan_path` | Only Python test patterns are excluded. |
+| P1 | A new `harness.yaml` key locked every command, even `git diff` and `cargo build`, until the binary was rebuilt. | `hkit-cli/src/hook.rs:592-602` | `evaluate_pre` returns HG-CONFIG-INVALID before any other check. |
+| P2 | The coordinator could not ask the human a question. | `hkit-cli/src/loop_guard_state.rs:286-291` | "Headless" means `ORCA_AGENT_SESSION_ID` is set, and every Orca agent session sets it. |
+| P3 | Saving agent memory was blocked. | `hkit-core/src/lib.rs:48`, `harness.yaml:11`, matched by `hkit-core/src/shell_policy.rs:25-67` | `.claude/projects` is protected as a whole, including `*/memory/`. |
+| P4 | Editing a spec needed a full `hkit verify --diff` before the turn could end. | `hkit-core/src/hooks.rs:127-182`, `hkit-cli/src/hook_state.rs:345-411` | A docs-only dirty tree needs the same receipt as a code change. |
+| P5 | `hkit verify --diff && git commit ...` was denied. | `hkit-cli/src/hook_state.rs:531-567` | The pre-hook judges the command before the verify inside it runs. |
+| D1 | alti cites gates as ranges (`ATR-A01 through ATR-A07`, `ATR-T01..T04`). | `hkit-core/src/contract.rs:144-176` | Only literal tokens count. |
+| D2 | alti names tests `test_atr_a02_*`. | same | Not recognized. |
+| D3 | Widening `scan_roots` failed the ratchet (suppressions 31 -> 38). | `hkit-cli/src/verify.rs:145-154` | A scope change reads as a regression. |
+| R1 | `*.test.ts` / `*.spec.ts` inside configured roots count as product code; `is_test` misses `.test.tsx`, `.spec.*`. | `hkit-cli/src/verify.rs:196-205`, `hkit-cli/src/contract.rs:159-166` | Python-only patterns. |
+| R2 | `scan_roots: [""]` scans zero files and silently disables the ratchet; empty `vision` passes. | `hkit-core/src/config.rs:243-339` | The schema has `minLength: 1`, Rust does not validate. |
+| R3 | Non-string `status` is read as `active`; an ATR whose frontmatter `id` differs from its file name drops its gates; a zero-gate ATR passes. | `hkit-core/src/contract.rs:130-141,389` | Fail-open edges. |
+
+Cut from revision 1: the root `ruff format` drift (P6). `hkit verify` runs Python inside `data-ml/` (`hkit-cli/src/layers.rs:68`), which is already formatted, so it never blocked a worker. "`--update-ratchet` writes on Deny" is also cut: it was a two-step ratchet bypass.
 
 ## 3. Target Behavior
 
-- **P1:** on HG-CONFIG-INVALID, `evaluate_pre` still denies mutating tools, but allows read-only tools (Read, Grep, Glob, ...) and shell commands whose first token is `git` with a read subcommand (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `branch`), `cargo` (`build`, `test`, `fmt`, `clippy`, `run -p hkit-cli`), or `hkit` (`doctor`, `verify`). The hint names the rebuild path.
-- **P2:** a worker session is identified by a dispatch marker that only Orca workers carry. T00 probes which marker is reliable (candidate: the worker dispatch env or the structured worker terminal); interactive chats never match.
-- **P3:** Bronze under `.claude/projects` matches `*.jsonl` transcripts and `*/subagents/**`; `*/memory/**` is writable.
-- **P4:** when every dirty path is a `.md` file outside the configured stack roots, the stop and done gates run the contract layer in-process and accept its receipt (`layers_checked: ["contract"]`). Any non-doc change keeps today's full receipt requirement.
-- **P5:** the commit pre-hook allows exactly `hkit verify <args> && git commit <allowed commit args>` (one `&&`, no other operator); the `&&` makes the commit conditional on verify.
-- **P6:** apply `ruff format` to the 22 drifting root files, and exclude `specs/*.md` and `docs/**/*.md` from ruff's markdown formatting so prose code blocks never fail the Python stack.
-- **D1/D2:** citation parsing gains ranges (same letter prefix, numeric span, both endpoints inclusive, max span 50) and the `test_atr_<letters><digits>_` name form.
-- **D3:** `SlopMetrics` gains `scope_hash` (blake3 of sorted scan roots + pack extensions); a different scope re-ratifies like a metrics-version migration. `--update-ratchet` writes even on Deny (explicit owner action).
-- **D4:** configured-root exclusion adds `.test.ts`, `.test.tsx`, `.spec.ts`, `.spec.tsx`.
+### 3.1 Recovery allowlist (P1)
+On a config error, `evaluate_pre` first runs `evaluate_pre_tool_use` (Bronze, secret argv, sleep poll) with the built-in protected paths, then `shell_policy::recovery_allowed(input)`. That function allows only:
+- read-only tools with no command;
+- a single shell segment: no `|`, `;`, `&`, `&&`, `||`, `>`, `<`, `$(`, backticks, newline, parentheses, braces or `VAR=`/`env` prefix, whose argv is one of:
+  - `git status|diff|log|show|rev-parse|ls-files` with none of `-c`, `--output`, `--ext-diff`, `--exec-path`, `--git-dir`, `--work-tree`, `-C`; `git branch --show-current`;
+  - `cargo check|build|test`; `cargo fmt` only with `--check`; `cargo clippy` without `--fix` or `--allow-dirty`;
+  - `hkit doctor`.
+
+Everything else stays HG-CONFIG-INVALID. The hint names `hkit doctor --repo .` and rebuilding hkit. Accepted risk: `cargo build`/`test` run the repo's own build scripts and tests, which the agent cannot change while mutating tools are denied.
+
+### 3.2 Questions (P2)
+T00 compares the environment of an interactive Orca chat with a dispatched worker (env var names only). If one variable is present in every worker and absent in chats, HG-HEADLESS-NO-QUESTION keys on it. If none exists, the block keys on an explicit `HKIT_HEADLESS=1` that `hkit run worker-env` exports, and T00 records that Orca workers started without it may ask questions.
+
+### 3.3 Memory (P3)
+`shell_policy::is_agent_memory_path(path)` is true only for `<anything>/.claude/projects/<project>/memory` and paths below it, where the path has no `..` component, does not end in `.jsonl`, and `<project>` is one segment other than `memory` or `subagents`. `evaluate_pre_tool_use` skips HG-BRONZE-READONLY for `Write`/`Edit` targets that satisfy it. Shell commands, `ln`, and inline interpreters touching `.claude/projects` keep today's deny. `lib.rs:48` and `harness.yaml:11` stay unchanged.
+
+### 3.4 Docs-only stop (P4)
+`hook_state.rs` decides docs-only from `git status --porcelain` (renames: both paths; untracked dirs expanded). The allowlist is `docs/**/*.md`, `templates/**/*.md`, and the root files `README.md`, `ARCHITECTURE.md`, `CONVENTIONS.md`, `VISION_AND_MVP.md` and `CLAUDE.md`. Everything else, including `skills/`, `specs/` and anything under a stack root, is code. When docs-only, the stop and `worker_done` gates call `crate::contract::check_contract` in-process and pass when it passes, and `CLAUDE.md` must stay within `slop_budget.claude_md_max_lines`. `hooks.rs::evaluate_stop_gate` is unchanged.
+
+### 3.5 Verify-then-commit (P5)
+`shell_policy::is_verify_then_commit(cmd)` is true only for exactly two segments joined by one `&&`, no other operator or env prefix. Segment one is `hkit verify` with flags limited to `--diff`, `--ratchet` and `--layer all`. Segment two is a `git commit` that today's `red_commit_gate` grammar accepts for flags (`-m`/`--message`/`-F`/`--file`/`-q`), with no `-C`, `--git-dir` or `--no-verify`. `pre_receipt_gate` returns None for it.
+
+### 3.6 Citations (D1, D2, R3)
+ATR parsing moves from `contract.rs` to a new core module `atr.rs` (gate rows, doc id, citations), keeping `contract.rs` under budget. Grammar:
+- **Range:** `ATR-<L><D>` then ` through `, `..` or `-`, then `[ATR-][<L>]<D>`. Same letters, same digit width, start <= end, span <= 50: expand. Otherwise count only the literal IDs.
+- **Test name:** `test_atr_<letters><digits>` followed by `_` or the end of the identifier, case-insensitive, letters non-empty.
+- **Rows:** accept `|**ATR-K01**|` and `| **ATR-K01** |`.
+- **Fail-closed edges:** a doc id that differs from the file-name prefix, a zero-gate ATR, or a non-string `status` is HG-DOC-CONTRACT-MISSING.
+
+### 3.7 Ratchet scope and test files (D3, R1, R2)
+- `SlopMetrics.scope_hash` is blake3 of the sorted scan roots plus the pack extensions. When the stored hash is non-empty and differs, re-ratify. The hard `SlopBudget` caps still deny. `SLOP_METRICS_VERSION` 3 -> 4 handles old baselines once.
+- One test-file predicate, shared by `is_slop_scan_path` (built-in and configured roots) and the contract's `is_test`, covering the AC-9 list.
+- `validate_harness_config` rejects empty or whitespace `contract.vision` and `scan_roots` entries. The spec schema gets `anyOf` acs/atrs and `atrs.minItems: 1`, and the duplicate `additionalProperties` key is dropped.
 
 ## 4. Leaf Tasks
 
-| ID | Scope | ACs | Deps |
-|---|---|---|---|
-| **T00** | Probe (no code): find the env or process marker that distinguishes an Orca dispatched worker from an interactive Orca chat; record it in this spec | — | — |
-| **T01** | `crates/hkit-cli/src/hook.rs` (+ its tests): config-invalid allowlist | AC-1 | — |
-| **T02** | `crates/hkit-cli/src/loop_guard_state.rs` (+ tests): worker-only question block | AC-2 | T00 |
-| **T03** | `crates/hkit-core/src/hooks.rs`, `crates/hkit-core/src/lib.rs` (+ tests): Bronze memory carve-out | AC-3 | — |
-| **T04** | `crates/hkit-cli/src/hook_state.rs`, `crates/hkit-cli/src/hook_state_tests.rs`: docs-only receipt; verify-then-commit form; scratch-outside-repo regression test | AC-4, AC-5, AC-6 | T01 |
-| **T05** | `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs`: range and test-name citations | AC-7, AC-8 | — |
-| **T06** | `crates/hkit-core/src/lib.rs`, `crates/hkit-core/src/verify.rs`, `crates/hkit-cli/src/verify.rs`, `crates/hkit-cli/src/verify_tests.rs`: scope hash, update-ratchet on deny, TS test exclusion | AC-9, AC-10 | T03 |
-| **T07** | root Python files flagged by ruff, `pyproject.toml` (ruff excludes) | AC-11 | — |
-| **T08** | `docs/tasks/SPEC-H08/*`, `docs/INDEX.md`, this spec (`status: active`, log); rebuild and reinstall `hkit`; rerun the alti dogfood contract | — | all |
+| ID | Scope (<= 5 files) | ACs | Deps | Acceptance Check |
+|---|---|---|---|---|
+| **T00** | Probe, coordinator: env var names of this chat vs. a dispatched opencode worker and a Claude worker; record the decision in §3.2 | — | — | decision recorded |
+| **T01** | `crates/hkit-core/src/shell_policy.rs` (`recovery_allowed`, `is_agent_memory_path`, `is_verify_then_commit`), `crates/hkit-core/src/shell_policy_tests.rs` (new, `#[path]`), `crates/hkit-core/src/hooks.rs` (memory carve-out in `evaluate_pre_tool_use`) | AC-1, AC-3, AC-5 | — | `cargo test -p hkit-core shell_policy` |
+| **T02** | `crates/hkit-cli/src/hook.rs` (config-error path), `crates/hkit-cli/src/hook_tests.rs` | AC-1, AC-3 | T01 | `cargo test -p hkit-cli hook` |
+| **T03** | `crates/hkit-cli/src/hook_state.rs` (docs-only, verify-then-commit), `crates/hkit-cli/src/hook_state_tests.rs` | AC-4, AC-5 | T01 | `cargo test -p hkit-cli hook_state` |
+| **T04** | `crates/hkit-cli/src/loop_guard_state.rs`, `crates/hkit-cli/src/loop_guard_state_tests.rs` | AC-2 | T00 | `cargo test -p hkit-cli loop_guard` |
+| **T05** | `crates/hkit-core/src/atr.rs` (new), `crates/hkit-core/src/atr_tests.rs` (new; SPEC-H07 ATR tests move here from `contract_tests.rs`), `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs`, `crates/hkit-core/src/lib.rs` (`pub mod atr`) | AC-6, AC-7, AC-11 | — | `cargo test -p hkit-core` |
+| **T06** | `crates/hkit-core/src/lib.rs` (`scope_hash`, version 4), `crates/hkit-core/src/verify.rs` (ratchet), `crates/hkit-core/src/config.rs` (empty-value validation), `crates/hkit-cli/src/verify.rs` (shared test predicate, scope hash), `crates/hkit-cli/src/verify_tests.rs` | AC-8, AC-9, AC-10 | T05 | `cargo test --workspace` |
+| **T07** | `schemas/spec_contract.schema.json`, `data-ml/tests/test_contracts.py`, `crates/hkit-cli/src/contract.rs` (`is_test` uses the shared predicate), `crates/hkit-cli/src/contract_tests.rs` | AC-9, AC-10 | T06 | `cd data-ml && uv run pytest -q tests/test_contracts.py` + `cargo test -p hkit-cli contract` |
+| **T08** | Coordinator: `docs/tasks/SPEC-H08/*`, this spec (`status: active`, execution log), `docs/INDEX.md`, `CLAUDE.md` (module map: `atr`); rebuild and reinstall `hkit`; rerun the alti dogfood contract to measure ranges and test names | — | all | `hkit verify --layer contract`, `mise run test-all` |
 
-`hkit-core/src/contract_tests.rs` is at 744 lines: T05 must move the SPEC-H07 ATR tests into a new `contract_atr_tests.rs` before adding cases.
+Serial chains: `shell_policy.rs` is T01 only; core `lib.rs` T05 -> T06; CLI `verify.rs`/`contract.rs` T06 -> T07. Parallel waves: {T00, T01, T05}, then {T02, T03, T04, T06}, then {T07}, then {T08}. Every AC is cited by a test in a `*_tests.rs` or `data-ml/tests/` file, never in an inline `#[cfg(test)]` module, which the contract does not read.
 
 ## 5. Non-Goals
 
-- No relaxing of the commit, done or final-stop gates for code changes.
-- No change to Bronze protection of transcripts.
-- No UI snapshot producer or DESIGN.md work in alti (alti-side suggestions).
+- No relaxation of the commit, `worker_done` or final-stop gates for code changes.
+- No change to Bronze protection of transcripts or other `.claude/projects` content.
+- No `--update-ratchet` behavior change; an owner still removes the baseline file by hand.
+- No root `ruff format` cleanup (separate chore if wanted).
+- No alti-side work (UI snapshot producer, DESIGN.md fields, ATR-A04/A05 sub-case tests).
 
 ## 6. Design
 
-No new CLI flags. Hint texts stay one line and name the next command.
+No new CLI flags. Hints stay one line and name the next command.
 
 ```yaml probes
 - argv: ["hkit", "verify", "--help"]
