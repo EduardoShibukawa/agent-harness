@@ -21,33 +21,79 @@ fn ratchet_options() -> VerifyOptions {
 #[test]
 fn test_slop_scan_scope_excludes_tests_and_bronze_adjacent_trees() {
     let repo = Path::new("/repo");
-    let inside = [
-        "crates/hkit-cli/src/main.rs",
-        "data-ml/src/hkit_data/medallion.py",
-        "adapters/pi_extension.ts",
-        "src/copilot/app.py",
-        "harness/scripts/orchestrate.py",
+    let builtin_roots: &[String] = &[];
+    let builtin = [
+        ("crates/hkit-cli/src/main.rs", true),
+        ("data-ml/src/hkit_data/medallion.py", true),
+        ("adapters/pi_extension.ts", true),
+        ("src/copilot/app.py", true),
+        ("harness/scripts/orchestrate.py", true),
+        ("tests/unit/test_routing.py", false),
+        ("tests/integration/test_focused_workspace.py", false),
+        ("data-ml/tests/test_medallion.py", false),
+        ("harness/tests/test_orchestrate.py", false),
+        ("docs/reports/findings.md", false),
+        ("harness/eval.py", false),
     ];
-    let outside = [
-        "tests/unit/test_routing.py",
-        "tests/integration/test_focused_workspace.py",
-        "data-ml/tests/test_medallion.py",
-        "harness/tests/test_orchestrate.py",
-        "docs/reports/findings.md",
-        "harness/eval.py",
-    ];
-    for p in inside {
-        assert!(
-            is_slop_scan_path(repo, &repo.join(p)),
-            "expected in-scope: {p}"
+    for (p, expected) in builtin {
+        assert_eq!(
+            is_slop_scan_path(repo, &repo.join(p), builtin_roots),
+            expected,
+            "built-in roots: {p}"
         );
     }
-    for p in outside {
-        assert!(
-            !is_slop_scan_path(repo, &repo.join(p)),
-            "expected out-of-scope: {p}"
+
+    let configured_roots = [
+        "altpay".to_string(),
+        "common".to_string(),
+        "etl".to_string(),
+        "src".to_string(),
+        "scripts".to_string(),
+        "web/src".to_string(),
+    ];
+    let configured = [
+        ("altpay/client.py", true),
+        ("etl/stages.py", true),
+        ("web/src/app.ts", true),
+        ("web/e2e/x.spec.ts", false),
+        ("tests/unit/test_x.py", false),
+        ("altpay/tests/test_y.py", false),
+        ("crates/hkit-cli/src/main.rs", false),
+        ("web/srcx/app.ts", false),
+    ];
+    for (p, expected) in configured {
+        assert_eq!(
+            is_slop_scan_path(repo, &repo.join(p), &configured_roots),
+            expected,
+            "configured roots: {p}"
         );
     }
+}
+
+#[test]
+fn test_configured_scan_roots_count_comment_slop() {
+    let dir = temp_dir("scan-roots");
+    write_file(
+        &dir,
+        "harness.yaml",
+        "version: 1\nproject_name: rooted\nslop_budget:\n  scan_roots: [altpay]\n",
+    );
+    write_file(
+        &dir,
+        "altpay/x.py",
+        "# ========================================\nx = 1\n",
+    );
+    write_file(
+        &dir,
+        "web/e2e/x.ts",
+        "// ========================================\nexport const x = 1;\n",
+    );
+    let metrics = collect_slop_metrics(&dir, &[]);
+    assert_eq!(
+        metrics.comment_slop, 1,
+        "only the configured root contributes comment slop"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
