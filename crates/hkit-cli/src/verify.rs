@@ -150,7 +150,7 @@ fn check_slop_ratchet(
             .is_some_and(|b| b.metrics_version < SLOP_METRICS_VERSION);
     let should_write = baseline.is_none()
         || legacy_migration
-        || stale_tree
+        || (stale_tree && decision.decision == Decision::Allow)
         || (update_baseline && (!enforce || decision.decision == Decision::Allow));
     let mut log = String::new();
     if should_write {

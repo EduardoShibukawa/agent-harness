@@ -31,7 +31,7 @@ run = "bun test adapters/opencode_plugin.test.ts adapters/opencode_plugin_stop.t
 
 [tasks.test-harness]
 description = "Active harness eval, self-improvement and efficiency-ratchet contract tests"
-run = "uv run pytest harness/tests/test_eval_pipeline.py harness/tests/test_self_improve.py harness/tests/test_efficiency_eval.py -q"
+run = "uv run pytest harness/tests/test_eval_pipeline.py harness/tests/test_self_improve.py harness/tests/test_efficiency_eval.py harness/tests/test_harness_install.py harness/tests/test_harness_contract.py -q"
 
 [tasks.test-all]
 description = "Every test suite in this repo"

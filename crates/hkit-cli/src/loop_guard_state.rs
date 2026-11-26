@@ -10,11 +10,64 @@ use crate::{hook_state, rel};
 use chrono::Utc;
 use hkit_core::loop_guard::{LoopGuardStore, ReadSignature};
 use hkit_core::HookDecision;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
-#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct AwaitingAnswer {
+    awaiting: bool,
+    epoch_secs: u64,
+}
+
+fn awaiting_path(root: &Path, session_id: &str) -> PathBuf {
+    state_store::session_dir(root, session_id).join("awaiting_answer.json")
+}
+
+/// True when a shell segment invokes `orca orchestration ask` without `--wait`.
+pub(crate) fn is_orca_ask_command(cmd: &str) -> bool {
+    cmd.split([';', '|', '&']).any(|segment| {
+        let tokens: Vec<&str> = segment.split_whitespace().collect();
+        let orca = tokens.first().is_some_and(|t| {
+            let trimmed = t.trim_end_matches(['\'', '"']);
+            trimmed == "orca" || trimmed.ends_with("/orca")
+        });
+        orca && tokens.get(1) == Some(&"orchestration")
+            && tokens.get(2) == Some(&"ask")
+            && !tokens.contains(&"--wait")
+    })
+}
+
+/// Record (or clear) the marker that the turn ended after an `orca ... ask`.
+pub(crate) fn note_pre_command(root: &Path, session_id: &str, cmd: Option<&str>) {
+    let path = awaiting_path(root, session_id);
+    if cmd.is_some_and(is_orca_ask_command) {
+        let _ = with_locked_json_or_default::<AwaitingAnswer, ()>(&path, &mut |state| {
+            state.awaiting = true;
+            state.epoch_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+        });
+    } else {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Whether a recent pre-hook recorded an unanswered coordinator question.
+pub(crate) fn awaiting_answer(root: &Path, session_id: &str) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    serde_json::from_str::<AwaitingAnswer>(
+        &fs::read_to_string(awaiting_path(root, session_id)).unwrap_or_default(),
+    )
+    .is_ok_and(|state| state.awaiting && now.saturating_sub(state.epoch_secs) <= 3600)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoopShellMode {

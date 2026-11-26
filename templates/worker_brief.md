@@ -42,7 +42,13 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 - Exact verification command output + commit SHA (never `--no-verify`).
 - **NO AMEND:** use incremental fixup commits; amended SHAs invalidate the coordinator's merge gate.
 
-## 7. worker_result JSON example (copy this exact shape)
+## 7. Execution Rules (small-output models)
+- Edits <= ~120 lines per call; never rewrite an entire file.
+- Read files by line ranges; after compaction, re-read the task spec (`orca orchestration dispatch-show --task <task_id>` or the `--spec-file`) before continuing.
+- For coordinator questions use `orca orchestration ask` and end the turn.
+- The LAST action is always `orca orchestration send --type worker_done --outcome succeeded|failed`.
+
+## 8. worker_result JSON example (copy this exact shape)
 ```json
 {
   "schema_version": "worker_result/1",

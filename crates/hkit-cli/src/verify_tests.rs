@@ -141,6 +141,15 @@ fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression
         1,
         "stale tree WITH regression must still deny (fail-closed)"
     );
+    let raw = fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default();
+    let denied: SlopMetrics = serde_json::from_str(&raw).unwrap_or_default();
+    assert_eq!(denied.max_file_lines, rebased.max_file_lines);
+    assert_eq!(denied.tree_hash, rebased.tree_hash);
+    assert_eq!(
+        run_verify_with(ratchet_options(), &dir),
+        1,
+        "deny must persist on rerun"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
