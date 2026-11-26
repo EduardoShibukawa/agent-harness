@@ -140,7 +140,9 @@ Probes are one fenced block per Design section, info string `yaml probes`. Each 
 
 `expect: fail` with `json: true` requires exit ≠ 0 and one JSON document on stdout; stderr may be empty. `verify_cli.py` takes `--spec <path> --repo <dir> --out <file>` and runs only the probes in that spec.
 
-### 3.3 Contract Gates (`hkit verify --layer contract`, included in `all`)
+### 3.3 Contract Gates (`hkit verify --layer contract`, included in `all` from T12)
+
+The contract layer joins `--layer all` only in T12. Joining earlier would fail every `hkit verify --layer all`, because SPEC-H06 itself only passes once T12 writes its task briefs.
 
 | Rule | Fails when |
 |---|---|
@@ -248,7 +250,7 @@ Serial chains that share files: `hkit-core/src/lib.rs` T03b → T06a → T10; `h
 | **T10** | `crates/hkit-core/src/verify.rs` (`classify_comment`), `crates/hkit-core/src/comment_tests.rs` (new, via `#[path]`), `crates/hkit-core/src/lib.rs` (`comment_slop`, version 3) | AC-11 | T06a | `cargo test -p hkit-core` |
 | **T11a** | `crates/hkit-cli/src/ast.rs` (`collect_comments`), `crates/hkit-cli/queries/{rust,python,ts,js}.scm` | AC-11 | T10 | `cargo test -p hkit-cli ast` |
 | **T11b** | `crates/hkit-cli/src/verify.rs` (one call in `collect_slop_metrics`), `crates/hkit-cli/src/verify_tests.rs` (negative ratchet test) | AC-11 | T11a, T06b | `cargo test -p hkit-cli` + `cargo run -p hkit-cli -- verify --diff --ratchet --layer all` |
-| **T12** | `docs/INDEX.md`, `ARCHITECTURE.md`, `CLAUDE.md` (module map), this spec (§10 execution log); re-baseline `.storage/slop-baseline.json` (not committed) | AC-12 | T01, T06b, T06p, T08, T11b | `mise run test-all` + `mise run ci-gate` + `cargo run -p hkit-cli -- verify --layer contract` + `cargo run -p hkit-cli -- verify --layer cli --cli-spec docs/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md` |
+| **T12** | `docs/INDEX.md`, `ARCHITECTURE.md`, `CLAUDE.md` (module map), this spec (§10 execution log), `docs/tasks/SPEC-H06/T*.md` (frontmatter-only briefs generated from the §4 table), `crates/hkit-cli/src/layers.rs` (add Contract to `All`); re-baseline `.storage/slop-baseline.json` (not committed) | AC-12 | T01, T06b, T06p, T08, T11b | `mise run test-all` + `mise run ci-gate` + `cargo run -p hkit-cli -- verify --layer contract` + `cargo run -p hkit-cli -- verify --layer cli --cli-spec docs/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md` |
 
 Parallel waves: {T00, T01, T02, T07}, then {T03a, T08, T09}, {T03b}, {T04, T06a}, {T05, T06p, T10}, {T06b, T11a}, {T11b}, {T12}.
 
