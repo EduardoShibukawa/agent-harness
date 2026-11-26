@@ -251,6 +251,50 @@ fn verify_then_commit_rejects_bypasses() {
 }
 
 #[test]
+fn staged_verify_then_commit_accepts_leading_add_forms() {
+    // SPEC-H09:AC-3
+    for cmd in [
+        "git add a.rs && hkit verify --diff && git commit -m x",
+        "git add -A && hkit verify && git commit -m x",
+        "git add --all && hkit verify --diff --ratchet --layer all && git commit -q -m x",
+        "git add -u && hkit verify && git commit -m x",
+        "git add --update src/a.rs && hkit verify && git commit -m x",
+        "git add -- -weird.rs && hkit verify && git commit -m x",
+        "git add a.rs b.rs && hkit verify && git commit -F msg.txt",
+    ] {
+        assert!(is_verify_then_commit(cmd), "expected allow: {cmd}");
+    }
+}
+
+#[test]
+fn staged_verify_then_commit_rejects_add_bypasses() {
+    // SPEC-H09:AC-3
+    for cmd in [
+        "git add a.rs && git commit -m x",
+        "git add && hkit verify && git commit -m x",
+        "git add -- && hkit verify && git commit -m x",
+        "git add -f a.rs && hkit verify && git commit -m x",
+        "git add --force a.rs && hkit verify && git commit -m x",
+        "git add -Au && hkit verify && git commit -m x",
+        "git add -fA && hkit verify && git commit -m x",
+        "git add -p && hkit verify && git commit -m x",
+        "git add --chmod=+x a.rs && hkit verify && git commit -m x",
+        "git add -N a.rs && hkit verify && git commit -m x",
+        "/usr/bin/git add a.rs && hkit verify && git commit -m x",
+        "FOO=1 git add a.rs && hkit verify && git commit -m x",
+        "git -C /x add a.rs && hkit verify && git commit -m x",
+        "git add a.rs && hkit verify && git commit -m x && echo y",
+        "git add a.rs & hkit verify && git commit -m x",
+        "git add a.rs; hkit verify && git commit -m x",
+        "hkit verify && git add a.rs && git commit -m x",
+        "git add a.rs && hkit verify --help && git commit -m x",
+        "git add a.rs && hkit verify && git commit --no-verify -m x",
+    ] {
+        assert!(!is_verify_then_commit(cmd), "expected deny: {cmd:?}");
+    }
+}
+
+#[test]
 fn evaluate_pre_tool_use_memory_carve_out() {
     // SPEC-H08:AC-3
     let note = evaluate_pre_tool_use(&file(

@@ -293,6 +293,27 @@ fn docs_only_commit_passes_pre_receipt_gate() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn staged_verify_then_commit_passes_pre_receipt_gate_on_dirty_code_tree() {
+    // SPEC-H09:AC-3
+    let dir = git_repo("verify-commit-staged");
+    let _ = fs::write(dir.join("new.txt"), "dirty\n");
+    assert!(pre_receipt_gate(
+        &dir,
+        "git add new.txt && hkit verify --diff && git commit -m x"
+    )
+    .is_none());
+    assert_eq!(
+        pre_receipt_gate(
+            &dir,
+            "git add -f new.txt && hkit verify --diff && git commit -m x"
+        )
+        .map(|d| d.rule_id),
+        Some("HG-COMMIT-NO-RECEIPT".to_string())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // SPEC-H08:AC-5 — exactly verify-then-commit bypasses the commit receipt gate.
 #[test]
 fn verify_then_commit_passes_pre_receipt_gate_on_dirty_code_tree() {
