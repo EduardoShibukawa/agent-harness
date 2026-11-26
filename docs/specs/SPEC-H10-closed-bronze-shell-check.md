@@ -8,7 +8,7 @@ tags: [spec, hooks, bronze, shell-policy, security]
 related:
   - docs/specs/SPEC-H09-bronze-reads-and-staged-commits.md
   - crates/hkit-core/src/bronze.rs
-updated: 2026-11-27T04:00:00Z
+updated: 2026-11-27T05:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: draft
@@ -21,7 +21,7 @@ acs:
 
 # SPEC-H10 — Closed Bronze Shell Check
 
-> **Baseline:** `main` @ `d4433e5` (SPEC-H09 merged; the Bronze check lives in `hkit-core/src/bronze.rs`). **Horizon:** V1. **Source:** split out of SPEC-H09 at the owner's request after four review rounds. **Reviews (Gemini, on the SPEC-H09 drafts that held this content):** r1 `ctx_67cdd9d8c1b7` FAIL 5 P0; r2 `ctx_313b4991268d` FAIL 4 P0; r3 `ctx_f026cb32f190` FAIL 5 P0 (threat model accepted); r4 `ctx_a6c8a600e809` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r4.md`), applied in r5; r5 `ctx_f49c02ced2a3` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r5.md`, all in git and lexing details), applied in r6; r6 `ctx_33a18fd0cc73` FAIL 4 P0 / 1 P1 / 3 P2 (report `.storage/handoff/spec-h10-review-r6.md`: relative worktree target, `-C` with `..` on add/commit, `git grep -nO`, collapse popping a program prefix), applied in this revision (r7).
+> **Baseline:** `main` @ `d4433e5` (SPEC-H09 merged; the Bronze check lives in `hkit-core/src/bronze.rs`). **Horizon:** V1. **Source:** split out of SPEC-H09 at the owner's request after four review rounds. **Reviews (Gemini, on the SPEC-H09 drafts that held this content):** r1 `ctx_67cdd9d8c1b7` FAIL 5 P0; r2 `ctx_313b4991268d` FAIL 4 P0; r3 `ctx_f026cb32f190` FAIL 5 P0 (threat model accepted); r4 `ctx_a6c8a600e809` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r4.md`), applied in r5; r5 `ctx_f49c02ced2a3` FAIL 3 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r5.md`, all in git and lexing details), applied in r6; r6 `ctx_33a18fd0cc73` FAIL 4 P0 / 1 P1 / 3 P2 (report `.storage/handoff/spec-h10-review-r6.md`: relative worktree target, `-C` with `..` on add/commit, `git grep -nO`, collapse popping a program prefix), applied in r7; r7 `ctx_bdb1207fee58` FAIL 1 P0 / 0 P1 / 2 P2 (report `.storage/handoff/spec-h10-review-r7.md`: git long-option abbreviations such as `git grep --op=<cmd>`), applied in this revision (r8). At the owner's request, r8 goes to execution without another review round; the per-case tests and the review of the worker diff check it.
 
 ## 1. Principle
 
@@ -81,8 +81,9 @@ Not on the list: `awk` (several ways for a program to write; downstream `cut B |
 - **Bare head:** the first lexer token of the raw segment is exactly `git` (no `VAR=value` prefix such as `GIT_EXTERNAL_DIFF=...` or `GIT_EDITOR=...`, no `env`, no path).
 - **Globals:** the tokens between `git` and the subcommand are only `--no-pager` and at most one `-C <dir>`. Anything else (`-c`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--attr-source`, `--namespace`, `-C<dir>` attached, a second `-C`, ...) is denied. The subcommand is the first token after these globals.
 - **Bronze repo:** when the collapsed `-C <dir>` hits a protected path, `add` and `commit` are denied (`check_git_segment` compares `-C` without collapsing `..`).
-- **Subcommand and flags:**
-  - `status`, `rev-parse`, `ls-files`, `describe`, `blame`: any arguments.
+- **Subcommand and flags:** git accepts any unambiguous prefix of a long option, so a banned long option below also bans every token whose name (the part before `=`) is a prefix of it and is at least `--` plus one letter (`--op=cmd`, `--open-files-in-page`, `--textc`, `--ext-d`, `--out=x`); normal options such as `--oneline` are not prefixes of a banned name and pass.
+  - `status`, `rev-parse`, `ls-files`, `describe`: any arguments.
+  - `blame`: no `--textconv`.
   - `log`, `diff`, `show`: no `--ext-diff`, `--textconv`, `--output` or `--output=*`.
   - `grep`: no `--textconv`, `--open-files-in-pager` or `--open-files-in-pager=*`, and, before `--`, no token that starts with `-` but not `--` and contains `O` (so `-O`, `-Ocmd` and `-nOcmd` are denied; `-o`, only-matching, is fine; an attached value such as `-eOOPS` is falsely denied, write `-e OOPS`).
   - `add`, `commit`: any arguments, unless the Bronze repo rule above applies. They write only the index and history of the repo, never the Bronze files themselves.
