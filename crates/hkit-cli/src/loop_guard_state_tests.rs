@@ -200,15 +200,32 @@ fn trivial_single_file_grep_maps_to_full_read_signature() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H08:AC-2
 #[test]
-fn headless_question_tool_is_denied_only_when_orca_session_is_set() {
+fn headless_question_denied_only_in_dispatched_worker_sessions() {
     let q = json!({"tool_name": "question", "tool_input": {"questions": []}});
     assert!(headless_question_decision_for(Some(&q), false).is_none());
     let denied = headless_question_decision_for(Some(&q), true);
     assert!(denied.is_some());
     if let Some(d) = denied {
         assert_eq!(d.rule_id, "HG-HEADLESS-NO-QUESTION");
+        assert_eq!(
+            d.reason,
+            "interactive question prompts are disabled in dispatched Orca workers"
+        );
+        assert!(d
+            .remediation
+            .as_deref()
+            .is_some_and(|hint| hint.contains("orca orchestration ask")));
     }
+}
+
+#[test]
+fn worker_handle_prefix_rule() {
+    assert!(is_worker_handle(Some("structworker_ab12")));
+    assert!(!is_worker_handle(Some("term_1")));
+    assert!(!is_worker_handle(Some("")));
+    assert!(!is_worker_handle(None));
 }
 
 #[test]
