@@ -4,6 +4,10 @@ use crate::LayerArg;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn cite(spec: &str, ac: u32) -> String {
+    format!("{spec}:AC-{ac}")
+}
+
 const VISION: &str =
     "| Horizon | What Exists |\n| :--- | :--- |\n| **MVP-0** | first |\n| **V1** | second |\n";
 
@@ -59,7 +63,7 @@ fn valid_chain(dir: &Path, adr: &str) {
     write(
         dir,
         "tests/test_chain.rs",
-        "// SPEC-T:AC-1\nfn probe() {}\n",
+        &format!("// {}\nfn probe() {{}}\n", cite("SPEC-T", 1)),
     );
 }
 
