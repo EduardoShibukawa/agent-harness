@@ -160,3 +160,53 @@ def test_harness_config_accepts_contract_legacy() -> None:
     validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
     errors = list(validator.iter_errors(payload))
     assert not errors, [error.message for error in errors]
+
+
+BASE_SPEC = _frontmatter(SPEC_PATH)
+SPEC_ATRS_ONLY = {k: v for k, v in BASE_SPEC.items() if k != "acs"} | {"atrs": ["ATR-005"]}
+
+
+@pytest.mark.parametrize(
+    ("def_name", "payload"),
+    [
+        # A non-empty atrs list is a valid acceptance source without acs.
+        ("spec", SPEC_ATRS_ONLY),
+        # draft and active are the only valid status values.
+        ("spec", {**BASE_SPEC, "status": "draft"}),
+        ("spec", {**BASE_SPEC, "status": "active"}),
+        # Task acs accept ATR gate IDs alongside AC-n IDs.
+        ("task", {**SAMPLE_TASK, "acs": ["ATR-T01", "AC-2"]}),
+    ],
+    ids=["spec-atrs-only", "spec-status-draft", "spec-status-active", "task-atr-gate-id"],
+)
+def test_spec_h07_valid_payloads(def_name: str, payload: dict[str, Any]) -> None:
+    errors = list(_contract_validator(def_name).iter_errors(payload))
+    assert not errors, [error.message for error in errors]
+
+
+@pytest.mark.parametrize(
+    ("def_name", "payload"),
+    [
+        # Any status other than draft/active is rejected.
+        ("spec", {**BASE_SPEC, "status": "wip"}),
+        # An ATR document ID (digits only) is not a task gate ID.
+        ("task", {**SAMPLE_TASK, "acs": ["ATR-005"]}),
+    ],
+    ids=["spec-status-wip", "task-atr-doc-id"],
+)
+def test_spec_h07_invalid_payloads(def_name: str, payload: dict[str, Any]) -> None:
+    assert list(_contract_validator(def_name).iter_errors(payload)), "invalid payload accepted"
+
+
+def test_harness_config_accepts_vision_and_scan_roots() -> None:
+    # contract.vision names the horizon file.
+    # slop_budget.scan_roots replaces the built-in slop roots.
+    payload = {
+        "version": 1,
+        "project_name": "agent-harness",
+        "contract": {"legacy": ["SPEC-H01"], "vision": "docs/VISION.md"},
+        "slop_budget": {"scan_roots": ["altpay", "common", "etl", "src", "scripts", "web/src"]},
+    }
+    validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
+    errors = list(validator.iter_errors(payload))
+    assert not errors, [error.message for error in errors]
