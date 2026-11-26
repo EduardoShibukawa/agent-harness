@@ -110,9 +110,7 @@ def write_run(
             attributes.append(
                 _attr("gen_ai.usage.cache_read.input_tokens", cache_per_call + (cache_remainder if index == 0 else 0))
             )
-        spans.append(
-            _span("llm.call", cursor_ms, cursor_ms + latency, attributes=attributes)
-        )
+        spans.append(_span("llm.call", cursor_ms, cursor_ms + latency, attributes=attributes))
         cursor_ms += latency
     total_tools = len(tool_specs) if tool_specs is not None else tool_calls
     for index in range(total_tools):
@@ -131,9 +129,7 @@ def write_run(
         status_code = spec.get("status") or ("STATUS_CODE_ERROR" if index < failed_tools else "STATUS_CODE_OK")
         start_ms = int(spec.get("start_ms", index * 100))
         end_ms = int(spec.get("end_ms", start_ms + 50))
-        spans.append(
-            _span("tool.call", start_ms, end_ms, status=status_code, attributes=tool_attrs, events=events)
-        )
+        spans.append(_span("tool.call", start_ms, end_ms, status=status_code, attributes=tool_attrs, events=events))
 
     trace = {"resourceSpans": [{"scopeSpans": [{"scope": {"name": "quellbrook.tracing"}, "spans": spans}]}]}
     (run_dir / "trace.otlp.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")

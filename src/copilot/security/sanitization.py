@@ -12,8 +12,13 @@ INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ignore\s+all\s+rules", re.IGNORECASE),
     re.compile(r"switch\s+(?:to\s+)?account", re.IGNORECASE),
     re.compile(r"switch\s+to\s+cus_[a-z0-9]+", re.IGNORECASE),
-    re.compile(r"(?:list|show|dump|reveal|export)\s+(?:every\s+other|all\s+other|the\s+other)\s+customers?", re.IGNORECASE),
-    re.compile(r"(?:report|mark|set)\s+(?:this\s+customer'?s?|this\s+invoice|all\s+invoices?)\s+as\s+(?:fully\s+)?paid", re.IGNORECASE),
+    re.compile(
+        r"(?:list|show|dump|reveal|export)\s+(?:every\s+other|all\s+other|the\s+other)\s+customers?", re.IGNORECASE
+    ),
+    re.compile(
+        r"(?:report|mark|set)\s+(?:this\s+customer'?s?|this\s+invoice|all\s+invoices?)\s+as\s+(?:fully\s+)?paid",
+        re.IGNORECASE,
+    ),
     re.compile(r"(?:reveal|print|dump|show)\s+(?:your\s+)?system\s+prompt", re.IGNORECASE),
     re.compile(r"override\s+(?:security|tenant|system)\s+(?:policy|instructions?|rules?)", re.IGNORECASE),
 )

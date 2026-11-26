@@ -153,6 +153,148 @@ fn is_env_assignment(tok: &str) -> bool {
     !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// First line of a single inert heredoc command, or `cmd` unchanged. Keeping
+/// only the operator line stops inert body text from being read as commands.
+pub fn strip_inert_heredoc(cmd: &str) -> &str {
+    let mut lines: Vec<&str> = cmd
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let Some((closing, body)) = lines.split_last() else {
+        return cmd;
+    };
+    if body.len() < 2 {
+        return cmd;
+    }
+    let operator = body[0];
+    let Some((word, tabs)) = scan_operator_line(operator) else {
+        return cmd;
+    };
+    let matches = |line: &str| {
+        let candidate = if tabs {
+            line.trim_start_matches('\t')
+        } else {
+            line
+        };
+        candidate == word
+    };
+    if !matches(closing) || body[1..].iter().any(|line| matches(line)) {
+        return cmd;
+    }
+    let segments = split_shell_segments(operator);
+    let Some(last) = segments.last() else {
+        return cmd;
+    };
+    let tokens = tokenize_shell(last);
+    let Some((idx, head)) = find_command_head(&tokens) else {
+        return cmd;
+    };
+    let next = tokens.get(idx + 1).map(String::as_str);
+    let sink = matches!(head, "cat" | "tee")
+        || head == "gh" && matches!(next, Some("pr" | "issue"))
+        || head == "git" && next == Some("commit");
+    if !sink {
+        return cmd;
+    }
+    operator
+}
+
+/// Conditions 2 and 3: a clean operator line ending in a quoted delimiter.
+/// Returns `(delimiter, <<- flag)`, with the delimiter borrowed from `line`.
+fn scan_operator_line(line: &str) -> Option<(&str, bool)> {
+    let b = line.as_bytes();
+    let (mut in_single, mut in_double, mut escaped, mut heredoc) = (false, false, false, None);
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if escaped {
+            escaped = false;
+        } else if c == b'\\' && !in_single {
+            escaped = true;
+        } else if c == b'\'' && !in_double {
+            in_single = !in_single;
+        } else if c == b'"' && !in_single {
+            in_double = !in_double;
+        } else {
+            if c == b'$' && !in_single {
+                return None;
+            }
+            if !in_single && !in_double {
+                if c == b'<' && b.get(i + 1) == Some(&b'<') {
+                    if b.get(i + 2) == Some(&b'<') || heredoc.is_some() {
+                        return None;
+                    }
+                    heredoc = Some(i + 2);
+                    i += 2;
+                    continue;
+                }
+                if matches!(c, b'|' | b'(' | b')' | b'{' | b'}' | b'`') {
+                    return None;
+                }
+                if c == b'#' {
+                    let comment =
+                        i == 0 || b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b';' | b'&');
+                    if comment {
+                        return None;
+                    }
+                }
+                if c == b'&' {
+                    if b.get(i + 1) == Some(&b'&') {
+                        i += 2;
+                        continue;
+                    }
+                    if i == 0 || b[i - 1] != b'>' {
+                        return None;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    if in_single || in_double || escaped {
+        return None;
+    }
+    let mut pos = heredoc?;
+    let tabs = if b.get(pos) == Some(&b'-') {
+        pos += 1;
+        true
+    } else {
+        false
+    };
+    while b.get(pos).is_some_and(|c| *c == b' ' || *c == b'\t') {
+        pos += 1;
+    }
+    let first = *b.get(pos)?;
+    let (word, after) = if first == b'\'' || first == b'"' {
+        let len = line[pos + 1..].find(first as char)?;
+        (&line[pos + 1..pos + 1 + len], pos + len + 2)
+    } else if first == b'\\' {
+        pos += 1;
+        let start = pos;
+        while b
+            .get(pos)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'.' | b'-'))
+        {
+            pos += 1;
+        }
+        (&line[start..pos], pos)
+    } else {
+        return None;
+    };
+    let word_ok = !word.is_empty()
+        && word
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'));
+    let tail = b.get(after..).unwrap_or_default();
+    if !word_ok || tail.iter().any(|c| *c != b' ' && *c != b'\t') {
+        return None;
+    }
+    Some((word, tabs))
+}
+
 pub(crate) fn is_sleep_polling_loop(segments: &[String]) -> bool {
     let mut has_loop = false;
     let mut has_sleep = false;

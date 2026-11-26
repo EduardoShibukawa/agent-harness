@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-11-25T18:55:00Z
+updated: 2026-11-26T19:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -43,6 +43,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H08** | Hooks Gate Deliverables | [Hooks Gate Deliverables, Not Thinking](specs/SPEC-H08-hooks-gate-deliverables-not-thinking.md) | Implemented on EduardoShibukawa/spec-h08 |
 | **SPEC-H09** | Bronze Reads & Staged Commits | [Bronze Reads by Shell and Staged Verify-then-Commit](specs/SPEC-H09-bronze-reads-and-staged-commits.md) | Implemented on EduardoShibukawa/spec-h09 |
 | **SPEC-H10** | Closed Bronze Shell Check | [Closed Bronze Shell Check](specs/SPEC-H10-closed-bronze-shell-check.md) | Implemented on EduardoShibukawa/spec-h10 |
+| **SPEC-H11** | Fewer Bronze False Denials | [Fewer Bronze False Denials and Root Format Drift](specs/SPEC-H11-bronze-false-denials.md) | Implemented on EduardoShibukawa/spec-h11 |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

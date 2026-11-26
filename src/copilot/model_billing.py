@@ -47,7 +47,9 @@ class ModelTimeBilling:
     def release(self, hold_id: str) -> None:
         self._altpay.release_model_time(hold_id=hold_id)
 
-    def bill_simulated(self, model_calls: list[dict[str, Any]], seconds: float, customer_id: str, conversation_id: str) -> None:
+    def bill_simulated(
+        self, model_calls: list[dict[str, Any]], seconds: float, customer_id: str, conversation_id: str
+    ) -> None:
         """The chaos/latency hook's synthetic call, debited up front (a 402 propagates)."""
         usage = self._altpay.record_model_usage(
             elapsed_seconds=seconds,
@@ -55,5 +57,10 @@ class ModelTimeBilling:
             metadata={"conversation_id": conversation_id, "kind": "simulated"},
         )
         model_calls.append(
-            {"kind": "simulated", "seconds": round(seconds, 3), "blocks": usage["blocks"], "cost_cents": usage["cost_cents"]}
+            {
+                "kind": "simulated",
+                "seconds": round(seconds, 3),
+                "blocks": usage["blocks"],
+                "cost_cents": usage["cost_cents"],
+            }
         )

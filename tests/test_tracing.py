@@ -560,7 +560,9 @@ def test_ws3b_agent_run_continues_seeded_traceparent_and_carries_run_keys(
     monkeypatch.setenv("ORCA_AGENT", "pi")
     chat, _ = split
     res = chat.post(
-        "/chat", headers={"X-Customer-Id": BRINDLECOVE, "X-Request-Id": "req_ws3bseed0001"}, json={"message": BALANCE_QUESTION}
+        "/chat",
+        headers={"X-Customer-Id": BRINDLECOVE, "X-Request-Id": "req_ws3bseed0001"},
+        json={"message": BALANCE_QUESTION},
     )
     assert res.status_code == 200, res.text
     _, trace = _chat_turn(spans, "req_ws3bseed0001")
@@ -585,7 +587,11 @@ def test_ws3b_llm_call_span_records_token_usage(
     llm = client.app.state.collections_agent._llm
 
     def answer(*, messages: Any, tools: Any, timeout_seconds: Any) -> dict[str, Any]:
-        return {"content": "A short account summary.", "tool_calls": [], "usage": {"input_tokens": 11, "output_tokens": 7}}
+        return {
+            "content": "A short account summary.",
+            "tool_calls": [],
+            "usage": {"input_tokens": 11, "output_tokens": 7},
+        }
 
     monkeypatch.setattr(llm, "_call_openai", answer)
     res = client.post(
@@ -608,7 +614,9 @@ def test_ws3b_tool_calls_emit_hook_pre_and_hook_post_events(
     """Every executed tool gets one `tool.call` span with the WS1 circuit-breaker events, in order."""
     chat, _ = split
     res = chat.post(
-        "/chat", headers={"X-Customer-Id": BRINDLECOVE, "X-Request-Id": "req_ws3btool0001"}, json={"message": BALANCE_QUESTION}
+        "/chat",
+        headers={"X-Customer-Id": BRINDLECOVE, "X-Request-Id": "req_ws3btool0001"},
+        json={"message": BALANCE_QUESTION},
     )
     assert res.status_code == 200, res.text
     _, trace = _chat_turn(spans, "req_ws3btool0001")
@@ -649,7 +657,9 @@ def test_ws3b_turn_correlates_customer_and_draft_approval_id(
     assert attrs["conversation.id"] == "conv_ws3b"
     assert attrs["copilot.turn"] == "copilot.turn"
     # The same approval id rides the staging tool's span, and the staging write crossed the hop.
-    staged = [s for s in trace if s.name == tracing.AGENT_TOOL_SPAN and (s.attributes or {}).get("tool.kind") == "write.stage"]
+    staged = [
+        s for s in trace if s.name == tracing.AGENT_TOOL_SPAN and (s.attributes or {}).get("tool.kind") == "write.stage"
+    ]
     assert staged and all((s.attributes or {}).get("approval.id") == pending["approval_id"] for s in staged)
     assert any(_service(s) == tracing.SERVICE_TOOLBOX for s in trace)
     # The approval decision turn keeps the same correlation on its own span.
@@ -673,7 +683,9 @@ def test_ws3b_downstream_toolbox_calls_carry_the_active_trace_context(
     monkeypatch.setenv("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4737-00f067aa0ba902b8-01")
     chat, _ = split
     res = chat.post(
-        "/chat", headers={"X-Customer-Id": BRINDLECOVE, "X-Request-Id": "req_ws3bprop0001"}, json={"message": BALANCE_QUESTION}
+        "/chat",
+        headers={"X-Customer-Id": BRINDLECOVE, "X-Request-Id": "req_ws3bprop0001"},
+        json={"message": BALANCE_QUESTION},
     )
     assert res.status_code == 200, res.text
     root, trace = _chat_turn(spans, "req_ws3bprop0001")
@@ -706,10 +718,9 @@ def test_ws3b_agent_jsonl_sink_writes_service_spans(tmp_path: Path) -> None:
         (resource_spans,) = line["resourceSpans"]
         (scope_spans,) = resource_spans["scopeSpans"]
         (span,) = scope_spans["spans"]
-        service = {
-            attr["key"]: attr["value"].get("stringValue")
-            for attr in resource_spans["resource"]["attributes"]
-        }["service.name"]
+        service = {attr["key"]: attr["value"].get("stringValue") for attr in resource_spans["resource"]["attributes"]}[
+            "service.name"
+        ]
         assert service == tracing.AGENT_SERVICE
         assert set(span) >= {"traceId", "spanId", "name", "kind", "startTimeUnixNano", "endTimeUnixNano"}
     names = [line["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["name"] for line in lines]

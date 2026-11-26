@@ -177,9 +177,7 @@ def extract_failure_patterns(eval_report: dict[str, Any], top_n: int = 5) -> lis
     instrumentation signal cannot masquerade as a failure pattern.
     """
     runs = [
-        r
-        for r in eval_report.get("runs", [])
-        if r.get("status") not in PASS_VERDICTS and r.get("tokens_total", 0) > 0
+        r for r in eval_report.get("runs", []) if r.get("status") not in PASS_VERDICTS and r.get("tokens_total", 0) > 0
     ]
     if not runs:
         return []
