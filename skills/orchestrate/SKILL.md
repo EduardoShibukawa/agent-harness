@@ -31,6 +31,8 @@ hkit intel --impact --repo .
 ## 5. Dispatch with a worker brief
 - One brief per slice from `templates/worker_brief.md`.
 - Each worker emits a `worker_result` JSON validated against `schemas/worker_result.schema.json`.
+- For OpenCode, create the worktree first (`orca worktree create --base-branch main ...`) then dispatch with `worker-start --worktree name:<n> --agent opencode --model <id>` (OpenCode has no `new-child`); always pass `--base-branch main` explicitly.
+- For 8k-output models, slice the task into <= 3 files and remind the worker of `worker_done`.
 
 ## 6. Gate the merge
 ```
