@@ -4,14 +4,13 @@
 
 use crate::{config::load_harness_config, layers::LayerInputs, run_cmd_in};
 use hkit_core::contract::{
-    classify_red, evaluate_docs, evaluate_task_diff, parse_frontmatter, red_subject_task,
-    ContractFinding, ContractInputs,
+    classify_red, evaluate_docs, evaluate_task_diff, get_str, parse_frontmatter, red_subject_task,
+    string_values, ContractFinding, ContractInputs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use yaml_serde::Value;
 
 /// Collect repo data and run the pure contract gates; fail closed on bad I/O.
 pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) {
@@ -180,22 +179,6 @@ fn red_finding(message: impl Into<String>) -> ContractFinding {
     }
 }
 
-fn yaml_strings(value: &Value, key: &str) -> Vec<String> {
-    match value.get(key) {
-        Some(Value::String(s)) => vec![s.clone()],
-        Some(Value::Sequence(seq)) => seq
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn yaml_string(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
 fn git_log(repo: &Path, base: &str, findings: &mut Vec<ContractFinding>) -> Vec<(String, String)> {
     let range = format!("{base}..HEAD");
     let (ok, out) = run_cmd_in(repo, "git", &["log", "--format=%H%x09%s", &range]);
@@ -286,13 +269,11 @@ fn red_proof(
     let Some(front) = parse_frontmatter(task_text) else {
         return Vec::new();
     };
-    let (Some(task), Some(done_when)) = (
-        yaml_string(&front, "task"),
-        yaml_string(&front, "done_when"),
-    ) else {
+    let (Some(task), Some(done_when)) = (get_str(&front, "task"), get_str(&front, "done_when"))
+    else {
         return Vec::new();
     };
-    let frozen = yaml_strings(&front, "tests_frozen");
+    let frozen = string_values(&front, "tests_frozen");
     if frozen.is_empty() {
         return Vec::new();
     }

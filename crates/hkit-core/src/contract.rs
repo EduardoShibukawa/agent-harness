@@ -94,11 +94,13 @@ pub fn citations(test_text: &str) -> Vec<(String, String)> {
     found
 }
 
-fn get_str(value: &Value, key: &str) -> Option<String> {
+/// A frontmatter string field.
+pub fn get_str(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-fn string_values(value: &Value, key: &str) -> Vec<String> {
+/// A frontmatter field that may be one string or a list of strings.
+pub fn string_values(value: &Value, key: &str) -> Vec<String> {
     match value.get(key) {
         Some(Value::String(s)) => vec![s.clone()],
         Some(Value::Sequence(seq)) => seq

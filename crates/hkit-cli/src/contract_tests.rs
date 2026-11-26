@@ -403,6 +403,7 @@ fn red_commit_gate_rejects_compound_and_unlisted_forms() {
         "git commit -m \"test(T01): RED\" & git push",
         "git commit -m \"$(printf x)\"",
         "git commit -m `printf x`",
+        "git commit -m \"test(T01): RED\"\ngit add -A",
     ] {
         assert!(!red_commit_gate(&dir, cmd), "must deny: {cmd}");
     }
