@@ -91,6 +91,7 @@ class TestTrace:
         assert len(json.dumps(summary)) < 4096
 
 
+# SPEC-H06:AC-8
 class TestStructure:
     @pytest.mark.parametrize(
         ("elements", "expected_rules"),
@@ -356,6 +357,7 @@ class TestOfflineJudge:
         assert json.loads(target.read_text(encoding="utf-8"))["schema_version"] == "verify/2"
 
 
+# SPEC-H06:AC-9
 class TestJudgeDesignData:
     @pytest.mark.parametrize(
         ("heading", "expected"),

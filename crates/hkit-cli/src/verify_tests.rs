@@ -181,7 +181,7 @@ fn contract_only_repo(tag: &str) -> PathBuf {
     write_file(
         &dir,
         "tests/test_chain.rs",
-        "// SPEC-T:AC-1\nfn probe() {}\n",
+        &format!("// {}:AC-{}\nfn probe() {{}}\n", "SPEC-T", 1),
     );
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "init"]);
@@ -227,7 +227,7 @@ fn test_verify_all_layer_fails_closed_without_code_stack() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// SPEC-H06:AC-11
+// SPEC-H06:AC-11, SPEC-H06:AC-12
 #[test]
 fn test_comment_slop_increase_denies_ratchet() {
     let dir = temp_dir("ratchet-comment-slop");
