@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import pytest
+import yaml
 
 from hkit_data.verify_common import load_schema, validate_payload
 
@@ -93,3 +96,67 @@ def test_roles_contain_expected_pools() -> None:
         "architect",
     }
     assert expected <= pools
+
+
+CONTRACT_SCHEMA_PATH = REPO_ROOT / "schemas" / "spec_contract.schema.json"
+SPEC_PATH = REPO_ROOT / "docs" / "specs" / "SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md"
+SAMPLE_TASK = {
+    "spec": "SPEC-H06",
+    "task": "T02",
+    "acs": ["AC-5"],
+    "touch": ["schemas/spec_contract.schema.json"],
+    "tests_frozen": [],
+    "done_when": "cd data-ml && uv run pytest -q tests/test_contracts.py",
+}
+
+
+def _frontmatter(path: Path) -> dict[str, Any]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = lines.index("---")
+    end = lines.index("---", start + 1)
+    payload = yaml.safe_load("\n".join(lines[start + 1 : end]))
+    # `safe_load` resolves ISO timestamps to datetime objects; the contract sees the
+    # original scalar text, so restore the canonical string form before validating.
+    if isinstance(payload.get("updated"), datetime):
+        payload["updated"] = payload["updated"].isoformat().replace("+00:00", "Z")
+    return payload
+
+
+def _contract_validator(def_name: str) -> jsonschema.Draft202012Validator:
+    assert CONTRACT_SCHEMA_PATH.is_file(), f"missing {CONTRACT_SCHEMA_PATH}"
+    schema = load_schema("spec_contract.schema.json")
+    assert def_name in schema.get("$defs", {}), f"missing $defs.{def_name}"
+    return jsonschema.Draft202012Validator(schema["$defs"][def_name], schema)
+
+
+def test_spec_frontmatter_validates_against_contract_def() -> None:
+    errors = list(_contract_validator("spec").iter_errors(_frontmatter(SPEC_PATH)))
+    assert not errors, [error.message for error in errors]
+
+
+def test_sample_task_validates_against_contract_def() -> None:
+    errors = list(_contract_validator("task").iter_errors(SAMPLE_TASK))
+    assert not errors, [error.message for error in errors]
+
+
+@pytest.mark.parametrize(
+    ("def_name", "payload"),
+    [
+        ("task", {k: v for k, v in SAMPLE_TASK.items() if k != "touch"}),
+        ("spec", {**_frontmatter(SPEC_PATH), "acs": {"AC-x": "bad id"}}),
+    ],
+    ids=["task-missing-touch", "spec-bad-ac-key"],
+)
+def test_contract_defs_reject_invalid_payloads(def_name: str, payload: dict[str, Any]) -> None:
+    assert list(_contract_validator(def_name).iter_errors(payload)), "invalid payload accepted"
+
+
+def test_harness_config_accepts_contract_legacy() -> None:
+    payload = {
+        "version": 1,
+        "project_name": "agent-harness",
+        "contract": {"legacy": ["SPEC-H01"]},
+    }
+    validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
+    errors = list(validator.iter_errors(payload))
+    assert not errors, [error.message for error in errors]
