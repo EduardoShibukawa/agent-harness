@@ -26,6 +26,7 @@ acs:
   AC-7: "A CLI probe may carry env (a string map) that is added to the probe's environment."
   AC-8: "The SPEC-H06 dogfood worktree on alti passes verify --layer contract with one migrated spec, and its ratchet scans altpay/, common/, etl/, src/, scripts/ and web/src/."
   AC-9: "A spec with status: draft gets every contract check except HG-AC-UNCOVERED; status: active (the default) gets all of them; any other status value is HG-DOC-CONTRACT-MISSING."
+  AC-10: "A test citation of a spec listed in contract.legacy is ignored, not reported as HG-AC-ORPHAN."
 ---
 
 # SPEC-H07 — Product-Repo Portability for Contracts, RED Markers and the Slop Ratchet
@@ -42,6 +43,7 @@ The SPEC-H06 gates work on `alti`: 6 real CLI probes passed, a negative control 
 4. **TypeScript RED markers are wrong for vitest.** Real vitest output is `AssertionError: expected 1 to be 2` and `Error: todo`; the pack lists `expect(received)` and `error: todo`, so every TypeScript RED proof in `alti` would fail with HG-RED-UNPROVEN.
 5. **Probes cannot set environment variables**, so `alti` scripts need an `env PYTHONPATH=.` argv wrapper.
 6. **Writing a spec breaks verify for the whole repo.** Found while authoring this spec: once a new spec is tracked in a repo that has `docs/tasks/`, its ACs are HG-AC-UNCOVERED (no tests or briefs exist yet), so `--layer all` fails and the commit gate blocks every commit. The SPEC-H06 flow is spec first, tests later, but the contract demands the tests at the spec's first commit.
+7. **Citations of a legacy spec are orphans.** Found by the T06 worker: a test citing `SPEC-H07:AC-7` while SPEC-H07 is in `contract.legacy` is HG-AC-ORPHAN, because skipped specs register no ACs. Citations of a skipped spec must be ignored.
 
 ## 2. Target Behavior
 
@@ -75,7 +77,7 @@ Spec frontmatter gains `status: draft | active` (default `active`). A draft spec
 |---|---|---|---|---|
 | **T01** | `packs/typescript.json` | AC-6 | — | vitest throwaway run shows both markers (coordinator) + `cargo test --workspace` |
 | **T02** | `schemas/spec_contract.schema.json` (spec `atrs`, `status` enum draft/active; task `acs` pattern `^(AC-[0-9]+\|ATR-[A-Z]+[0-9]+)$`), `schemas/harness_config.schema.json` (`contract.vision`, `slop_budget.scan_roots`), `crates/hkit-core/src/config.rs` (`ContractConfig.vision: Option<String>`, `SlopBudget.scan_roots: Vec<String>`, both `#[serde(default)]`), `data-ml/tests/test_contracts.py` | AC-3, AC-4, AC-5 | — | `cargo test -p hkit-core config` + `cd data-ml && uv run pytest -q tests/test_contracts.py` |
-| **T03** | `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs` (`ContractInputs.atrs: Vec<(String, String)>`, gate parsing, citations, coverage, acceptance-source rule, `status: draft`) | AC-1, AC-2, AC-3, AC-9 | T02 | `cargo test -p hkit-core contract` |
+| **T03** | `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs` (`ContractInputs.atrs: Vec<(String, String)>`, gate parsing, citations, coverage, acceptance-source rule, `status: draft`, legacy citations ignored) | AC-1, AC-2, AC-3, AC-9, AC-10 | T02 | `cargo test -p hkit-core contract` |
 | **T04** | `crates/hkit-cli/src/contract.rs`, `crates/hkit-cli/src/contract_tests.rs` (read `docs/atrs/*.md` and `contract.vision`) | AC-1, AC-4 | T03 | `cargo test -p hkit-cli contract` |
 | **T05** | `crates/hkit-cli/src/verify.rs`, `crates/hkit-cli/src/verify_tests.rs` (`is_slop_scan_path` takes the configured roots) | AC-5 | T02 | `cargo test -p hkit-cli verify` |
 | **T06** | `data-ml/src/hkit_data/verify_cli.py`, `data-ml/tests/test_verify_cli.py` (probe `env`) | AC-7 | — | `cd data-ml && uv run pytest -q tests/test_verify_cli.py` |
