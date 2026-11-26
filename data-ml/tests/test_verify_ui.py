@@ -91,6 +91,150 @@ class TestTrace:
 
 
 class TestStructure:
+    @pytest.mark.parametrize(
+        ("elements", "expected_rule"),
+        [
+            (
+                [
+                    {
+                        "selector": "a#missing",
+                        "tag": "a",
+                        "href": "",
+                        "x": 10,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    }
+                ],
+                "HG-UI-DEAD-LINK",
+            ),
+            (
+                [
+                    {
+                        "selector": "a#js",
+                        "tag": "a",
+                        "href": "javascript:void(0)",
+                        "text": "click",
+                        "x": 10,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    }
+                ],
+                "HG-UI-DEAD-LINK",
+            ),
+            (
+                [
+                    {
+                        "selector": "a#jump",
+                        "tag": "a",
+                        "href": "#nowhere",
+                        "x": 10,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    }
+                ],
+                "HG-UI-DEAD-ANCHOR",
+            ),
+            (
+                [
+                    {
+                        "selector": "#hero",
+                        "tag": "section",
+                        "text": "Lorem ipsum dolor sit amet",
+                        "x": 10,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    }
+                ],
+                "HG-UI-PLACEHOLDER",
+            ),
+            (
+                [
+                    {
+                        "selector": "#legal",
+                        "tag": "p",
+                        "text": "Call JANE DOE at example.com",
+                        "x": 10,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    }
+                ],
+                "HG-UI-PLACEHOLDER",
+            ),
+            (
+                [
+                    {
+                        "selector": "#card",
+                        "tag": "p",
+                        "text": "TODO: refine this copy; TBD owner",
+                        "x": 10,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    },
+                    {
+                        "selector": "a#ok",
+                        "tag": "a",
+                        "href": "/docs",
+                        "x": 50,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    },
+                    {
+                        "selector": "#target",
+                        "id": "docs",
+                        "x": 90,
+                        "y": 10,
+                        "width": 20,
+                        "height": 10,
+                    },
+                ],
+                None,
+            ),
+        ],
+    )
+    def test_web_anti_slop_rules_fire_only_on_offending_elements(
+        self, elements: list[dict[str, Any]], expected_rule: str | None
+    ) -> None:
+        findings, metrics = analyze_structure(
+            {"viewport": {"width": 1280, "height": 800}, "elements": elements}
+        )
+        rule_ids = {item["rule_id"] for item in findings}
+
+        assert (expected_rule in rule_ids) if expected_rule else (rule_ids == set())
+        assert metrics["dead_links"] == int(expected_rule == "HG-UI-DEAD-LINK")
+        assert metrics["dead_anchors"] == int(expected_rule == "HG-UI-DEAD-ANCHOR")
+        assert metrics["placeholders"] == int(expected_rule == "HG-UI-PLACEHOLDER")
+
+    def test_legacy_snapshot_without_element_fields_keeps_pass_and_reports_info(
+        self, tmp_path: Path
+    ) -> None:
+        snapshot = tmp_path / "snapshot.json"
+        snapshot.write_text(
+            json.dumps(
+                {
+                    "viewport": {"width": 40, "height": 30},
+                    "elements": [{"selector": "#panel", "x": 8, "y": 8, "width": 20, "height": 12}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        report = verify_ui(repo=tmp_path, snapshot=snapshot)
+
+        assert report["verdict"] == "PASS"
+        info = [item for item in report["findings"] if item["rule_id"] == "HG-UI-FIELDS-MISSING"]
+        assert len(info) == 1
+        assert info[0]["severity"] == "info"
+        assert report["metrics"]["dead_links"] == 0
+        assert report["metrics"]["dead_anchors"] == 0
+        assert report["metrics"]["placeholders"] == 0
+
     def test_flags_errors_overflow_collision_and_axe(self) -> None:
         snapshot = {
             "viewport": {"width": 1280, "height": 800},
