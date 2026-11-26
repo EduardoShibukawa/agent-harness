@@ -25,7 +25,9 @@ EvaluationRuleEvaluatorAssignmentInput = importlib.import_module(
 CreateEvaluatorRequest_LlmAsJudge = importlib.import_module(
     "langfuse.api.evaluators.types.create_evaluator_request"
 ).CreateEvaluatorRequest_LlmAsJudge
-EvaluatorModelConfig = importlib.import_module("langfuse.api.evaluators.types.evaluator_model_config").EvaluatorModelConfig
+EvaluatorModelConfig = importlib.import_module(
+    "langfuse.api.evaluators.types.evaluator_model_config"
+).EvaluatorModelConfig
 UpdateLlmAsJudgeEvaluatorRequest = importlib.import_module(
     "langfuse.api.evaluators.types.update_llm_as_judge_evaluator_request"
 ).UpdateLlmAsJudgeEvaluatorRequest

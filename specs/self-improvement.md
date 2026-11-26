@@ -117,7 +117,7 @@ def diagnose_failure_patterns(eval_report: dict, top_n: int = 5) -> list[Failure
     """Identifica top-N padrões de falha no eval_report."""
     # Analisa:
     # - deny_rate alto → hooks muito restritivos / prompt confuso
-    # - tokens alto → prompt verboso / few-shot excessivo  
+    # - tokens alto → prompt verboso / few-shot excessivo
     # - latency alto → modelo lento / prompt complexo
     # - tool_call_success_rate baixo → tools mal definidas / args errados
     # - cost alto → modelo caro / tokens excessivos
@@ -130,25 +130,22 @@ def diagnose_failure_patterns(eval_report: dict, top_n: int = 5) -> list[Failure
 
 ```python
 def propose_candidates(
-    failure_patterns: list[FailurePattern],
-    current_config: dict,
-    golden_traces: list[dict],
-    model_client: LLMClient
+    failure_patterns: list[FailurePattern], current_config: dict, golden_traces: list[dict], model_client: LLMClient
 ) -> list[Candidate]:
     """Chama Nemotron 3 Ultra para gerar candidate prompts/configs."""
-    
+
     prompt = f"""
     Analise os padrões de falha e proponha melhorias:
-    
+
     Falhas detectadas:
     {failure_patterns}
-    
+
     Config atual:
     {current_config}
-    
+
     Golden traces (baseline de sucesso):
     {golden_traces}
-    
+
     Gere até 3 candidates JSON com:
     - id: unique identifier
     - type: "prompt" | "config" | "strategy"
@@ -162,11 +159,7 @@ def propose_candidates(
 
 ```python
 def run_ab_test(
-    candidate: Candidate,
-    baseline_spec: str,
-    sample_tasks: list[str],
-    runs_dir: Path,
-    max_parallel: int = 3
+    candidate: Candidate, baseline_spec: str, sample_tasks: list[str], runs_dir: Path, max_parallel: int = 3
 ) -> ABTestResult:
     """Roda candidate vs baseline nas sample tasks."""
     # Para cada task:
@@ -181,24 +174,22 @@ def run_ab_test(
 
 ```python
 def evaluate_promotion(
-    baseline_metrics: RunMetrics,
-    candidate_metrics: RunMetrics,
-    criteria: PromotionCriteria
+    baseline_metrics: RunMetrics, candidate_metrics: RunMetrics, criteria: PromotionCriteria
 ) -> PromotionDecision:
     """Aplica critérios configuráveis e decide promoção."""
-    
+
     success_rate_delta = candidate.success_rate - baseline.success_rate
     tokens_delta_pct = (candidate.tokens_total - baseline.tokens_total) / baseline.tokens_total * 100
     deny_rate_delta = candidate.deny_rate - baseline.deny_rate
     # ... outras métricas
-    
+
     promoted = (
         success_rate_delta >= criteria.min_success_rate_improvement_pct / 100
         and tokens_delta_pct <= criteria.max_tokens_regression_pct
         and deny_rate_delta <= criteria.max_deny_rate_regression_pct / 100
         # ...
     )
-    
+
     return PromotionDecision(promoted, reason, metrics_comparison)
 ```
 
@@ -235,8 +226,10 @@ self-improve-daemon: sync
 ```python
 @dataclass
 class FailurePattern:
-    pattern_type: str  # "high_deny_rate" | "high_tokens" | "high_latency" | "low_tool_success" | "high_cost" | "slot_violation"
-    severity: float    # 0.0 - 1.0
+    pattern_type: (
+        str  # "high_deny_rate" | "high_tokens" | "high_latency" | "low_tool_success" | "high_cost" | "slot_violation"
+    )
+    severity: float  # 0.0 - 1.0
     affected_run_ids: list[str]
     suggested_focus: str  # prompt area to improve
     metric_values: dict[str, float]  # actual values
@@ -246,10 +239,10 @@ class FailurePattern:
 ```python
 @dataclass
 class Candidate:
-    id: str                    # e.g., "cand_20241122_001"
-    type: str                  # "prompt" | "config" | "strategy"
+    id: str  # e.g., "cand_20241122_001"
+    type: str  # "prompt" | "config" | "strategy"
     description: str
-    changes: dict[str, Any]    # diff to apply
+    changes: dict[str, Any]  # diff to apply
     expected_improvement: dict[str, float]  # metric -> expected delta %
     created_at: str
     model_used: str
@@ -281,7 +274,7 @@ class PromotionDecision:
 ```python
 @dataclass
 class ImprovementLogEntry:
-    improvement_id: str        # e.g., "imp_20241122_001"
+    improvement_id: str  # e.g., "imp_20241122_001"
     candidate_id: str
     promoted: bool
     baseline_run_ids: list[str]

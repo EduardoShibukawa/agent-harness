@@ -32,8 +32,9 @@ class TurnInProgressError(StoreError):
 _KEY = "customer_id = ? AND conversation_id = ? AND client_request_id = ?"
 
 
-def claim(db: CopilotDatabase, *, customer_id: str, conversation_id: str, client_request_id: str,
-          message_sha256: str) -> dict[str, Any]:
+def claim(
+    db: CopilotDatabase, *, customer_id: str, conversation_id: str, client_request_id: str, message_sha256: str
+) -> dict[str, Any]:
     """{"status": "claimed"} for the caller that must run the turn, or {"status": "done" |
     "failed_after_effect", "response": ...} for a retry of a turn that already answered or acted.
 
@@ -55,7 +56,9 @@ def claim(db: CopilotDatabase, *, customer_id: str, conversation_id: str, client
             )
             return {"status": "claimed"}
         if row["message_sha256"] != message_sha256:
-            raise StoreError(409, "This client_request_id was already used for a different message in this conversation.")
+            raise StoreError(
+                409, "This client_request_id was already used for a different message in this conversation."
+            )
         if row["status"] in REPLAYABLE:
             return {"status": row["status"], "response": json.loads(row["response_json"] or "{}")}
         if now - float(row["claimed_at_epoch"]) < TURN_RECEIPT_LEASE_SECONDS:
@@ -64,15 +67,28 @@ def claim(db: CopilotDatabase, *, customer_id: str, conversation_id: str, client
         return {"status": "claimed"}
 
 
-def finish(db: CopilotDatabase, *, customer_id: str, conversation_id: str, client_request_id: str,
-           response: dict[str, Any], status: str = "done") -> None:
+def finish(
+    db: CopilotDatabase,
+    *,
+    customer_id: str,
+    conversation_id: str,
+    client_request_id: str,
+    response: dict[str, Any],
+    status: str = "done",
+) -> None:
     """Store the turn's response ('done', or 'failed_after_effect'), so a retry gets it back."""
     with db.immediate_transaction() as conn:
         conn.execute(
             f"UPDATE chat_turn_receipts SET status = ?, response_json = ?, completed_at_epoch = ? "
             f"WHERE {_KEY} AND status = 'in_progress'",
-            (status, json.dumps(response, ensure_ascii=False, default=str), time.time(),
-             customer_id, conversation_id, client_request_id),
+            (
+                status,
+                json.dumps(response, ensure_ascii=False, default=str),
+                time.time(),
+                customer_id,
+                conversation_id,
+                client_request_id,
+            ),
         )
 
 

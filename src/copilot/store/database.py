@@ -131,7 +131,12 @@ _ADDED_COLUMNS = (
 )
 
 TABLES = (
-    "conversations", "conversation_meta", "approval_events", "approval_attempts", "chat_turn_receipts", "state_meta",
+    "conversations",
+    "conversation_meta",
+    "approval_events",
+    "approval_attempts",
+    "chat_turn_receipts",
+    "state_meta",
 )
 
 

@@ -78,7 +78,9 @@ def append_turn(
         )
 
 
-def recent_messages(db: CopilotDatabase, customer_id: str, conversation_id: str, limit: int = 20) -> list[dict[str, Any]]:
+def recent_messages(
+    db: CopilotDatabase, customer_id: str, conversation_id: str, limit: int = 20
+) -> list[dict[str, Any]]:
     with db.read_connection() as conn:
         rows = conn.execute(
             """
@@ -95,14 +97,21 @@ def recent_messages(db: CopilotDatabase, customer_id: str, conversation_id: str,
 
 
 def list_conversations(
-    db: CopilotDatabase, customer_id: str, *, q: str = "", include_archived: bool = False,
-    limit: int = 50, offset: int = 0,
+    db: CopilotDatabase,
+    customer_id: str,
+    *,
+    q: str = "",
+    include_archived: bool = False,
+    limit: int = 50,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     """The account's conversation rail, built in SQL (never every message in Python)."""
     if not 1 <= limit <= HISTORY_MAX_LIMIT or not 0 <= offset <= SQLITE_MAX_INT:
         raise StoreError(422, "Invalid history pagination.")
     with db.read_connection() as conn:
-        conn.create_function("recoverable_id", 1, lambda value: bool(CONVERSATION_ID_RE.fullmatch(value)), deterministic=True)
+        conn.create_function(
+            "recoverable_id", 1, lambda value: bool(CONVERSATION_ID_RE.fullmatch(value)), deterministic=True
+        )
         conn.create_function("default_title", 1, conversation_title, deterministic=True)
         conn.create_function("preview", 1, preview_text, deterministic=True)
         conn.create_function("casefold", 1, str.casefold, deterministic=True)
@@ -138,32 +147,53 @@ def list_conversations(
             WHERE (:q = '' OR instr(casefold(title), :q) OR instr(casefold(last_message_preview), :q))
             ORDER BY last_message_at_utc DESC, last_id DESC LIMIT :limit OFFSET :offset
             """,
-            {"customer": customer_id, "include_archived": include_archived,
-             "q": q.strip().casefold(), "limit": limit, "offset": offset},
+            {
+                "customer": customer_id,
+                "include_archived": include_archived,
+                "q": q.strip().casefold(),
+                "limit": limit,
+                "offset": offset,
+            },
         ).fetchall()
     return [
-        {**dict(row), "archived": row["archived_at"] is not None,
-         "pending_approval": bool(row["pending_approval"]), "status": "archived" if row["archived_at"] else "active"}
+        {
+            **dict(row),
+            "archived": row["archived_at"] is not None,
+            "pending_approval": bool(row["pending_approval"]),
+            "status": "archived" if row["archived_at"] else "active",
+        }
         for row in rows
     ]
 
 
 def conversation_detail(
-    db: CopilotDatabase, customer_id: str, conversation_id: str, *, now_utc: str,
-    before_message_id: int | None = None, limit: int = 50, lease_seconds: float = APPROVAL_CLAIM_LEASE_SECONDS,
+    db: CopilotDatabase,
+    customer_id: str,
+    conversation_id: str,
+    *,
+    now_utc: str,
+    before_message_id: int | None = None,
+    limit: int = 50,
+    lease_seconds: float = APPROVAL_CLAIM_LEASE_SECONDS,
 ) -> dict[str, Any]:
-    if not 1 <= limit <= HISTORY_MAX_LIMIT or (before_message_id is not None and not 1 <= before_message_id <= SQLITE_MAX_INT):
+    if not 1 <= limit <= HISTORY_MAX_LIMIT or (
+        before_message_id is not None and not 1 <= before_message_id <= SQLITE_MAX_INT
+    ):
         raise StoreError(422, "Invalid history pagination.")
     key = (customer_id, conversation_id)
     # A single read snapshot keeps draft lifecycle and transcript consistent with one another.
     with db.read_connection() as conn:
         conn.execute("BEGIN")
         before = " AND message_id < ?" if before_message_id is not None else ""
-        messages = [dict(row) for row in conn.execute(
-            "SELECT * FROM conversations WHERE customer_id = ? AND conversation_id = ?" + before +
-            " ORDER BY message_id DESC LIMIT ?",
-            (*key, *((before_message_id,) if before else ()), limit + 1),
-        )]
+        messages = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM conversations WHERE customer_id = ? AND conversation_id = ?"
+                + before
+                + " ORDER BY message_id DESC LIMIT ?",
+                (*key, *((before_message_id,) if before else ()), limit + 1),
+            )
+        ]
         events = conn.execute(
             """
             SELECT approval_id, customer_id, conversation_id, event, payload_json, created_at_utc
@@ -179,19 +209,26 @@ def conversation_detail(
             """,
             key,
         ).fetchall()
-        if not messages and not events and not conn.execute(
-            "SELECT 1 FROM conversations WHERE customer_id = ? AND conversation_id = ? LIMIT 1", key,
-        ).fetchone():
+        if (
+            not messages
+            and not events
+            and not conn.execute(
+                "SELECT 1 FROM conversations WHERE customer_id = ? AND conversation_id = ? LIMIT 1",
+                key,
+            ).fetchone()
+        ):
             raise StoreError(404, "Conversation not found for this customer.")
         meta = conn.execute(
             "SELECT invoice_number, origin_tab, title, archived_at FROM conversation_meta "
-            "WHERE customer_id = ? AND conversation_id = ?", key,
+            "WHERE customer_id = ? AND conversation_id = ?",
+            key,
         ).fetchone()
         title = meta["title"] if meta else None
         if title is None:
             first = conn.execute(
                 "SELECT content FROM conversations WHERE customer_id = ? AND conversation_id = ? AND role = 'user' "
-                "ORDER BY message_id LIMIT 1", key,
+                "ORDER BY message_id LIMIT 1",
+                key,
             ).fetchone()
             title = conversation_title(first["content"] if first else None)
     archived_at = meta["archived_at"] if meta else None
@@ -223,18 +260,20 @@ def conversation_detail(
         )
         projections.append(proj)
         last_ev = last_event_by_id[aid]
-        approvals.append({
-            "approval_id": aid,
-            "status": last_ev["event"],
-            "state": proj["state"],
-            "title": proj["title"],
-            "cost_cents": proj["cost_cents"],
-            "cost_label": proj["cost_label"],
-            "summary": proj["summary"],
-            "created_at_utc": last_ev["created_at_utc"],
-            "last_error": proj["last_error"],
-            "attempt_count": proj["attempt_count"],
-        })
+        approvals.append(
+            {
+                "approval_id": aid,
+                "status": last_ev["event"],
+                "state": proj["state"],
+                "title": proj["title"],
+                "cost_cents": proj["cost_cents"],
+                "cost_label": proj["cost_label"],
+                "summary": proj["summary"],
+                "created_at_utc": last_ev["created_at_utc"],
+                "last_error": proj["last_error"],
+                "attempt_count": proj["attempt_count"],
+            }
+        )
         if term_row is None:
             raw_payload = json.loads(issued_row["payload_json"])
             open_drafts[aid] = raw_payload if proj["state"] == "open" else proj
@@ -256,8 +295,13 @@ def conversation_detail(
 
 
 def update_conversation_meta(
-    db: CopilotDatabase, customer_id: str, conversation_id: str, *, now_utc: str,
-    title: str | None = None, archived: bool | None = None,
+    db: CopilotDatabase,
+    customer_id: str,
+    conversation_id: str,
+    *,
+    now_utc: str,
+    title: str | None = None,
+    archived: bool | None = None,
 ) -> dict[str, Any]:
     if title is not None:
         try:
@@ -270,13 +314,20 @@ def update_conversation_meta(
     with db.immediate_transaction() as conn:
         first = conn.execute(
             "SELECT content FROM conversations WHERE customer_id = ? AND conversation_id = ? AND role = 'user' "
-            "ORDER BY message_id LIMIT 1", key,
+            "ORDER BY message_id LIMIT 1",
+            key,
         ).fetchone()
-        if not first and not conn.execute(
-            "SELECT 1 FROM conversations WHERE customer_id = ? AND conversation_id = ? LIMIT 1", key,
-        ).fetchone() and not conn.execute(
-            "SELECT 1 FROM approval_events WHERE customer_id = ? AND conversation_id = ? LIMIT 1", key,
-        ).fetchone():
+        if (
+            not first
+            and not conn.execute(
+                "SELECT 1 FROM conversations WHERE customer_id = ? AND conversation_id = ? LIMIT 1",
+                key,
+            ).fetchone()
+            and not conn.execute(
+                "SELECT 1 FROM approval_events WHERE customer_id = ? AND conversation_id = ? LIMIT 1",
+                key,
+            ).fetchone()
+        ):
             raise StoreError(404, "Conversation not found for this customer.")
         row = conn.execute(
             """
@@ -292,5 +343,6 @@ def update_conversation_meta(
         ).fetchone()
         return {
             "title": row["title"] or conversation_title(first["content"] if first else None),
-            "archived": row["archived_at"] is not None, "archived_at": row["archived_at"],
+            "archived": row["archived_at"] is not None,
+            "archived_at": row["archived_at"],
         }

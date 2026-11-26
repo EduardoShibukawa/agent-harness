@@ -44,22 +44,26 @@ from opentelemetry.sdk.resources import Resource, SERVICE_NAME
 from opentelemetry.semconv.resource import ResourceAttributes
 import os
 
+
 def init_otel(service_name: str = "agent.pi"):
-    resource = Resource.create({
-        ResourceAttributes.SERVICE_NAME: service_name,
-        "orca.worktree": os.getenv("ORCA_WORKSPACE_ID", "unknown"),
-        "orca.run_id": os.getenv("ORCA_RUN_ID", "unknown"),
-        "orca.agent": "pi",
-    })
-    
+    resource = Resource.create(
+        {
+            ResourceAttributes.SERVICE_NAME: service_name,
+            "orca.worktree": os.getenv("ORCA_WORKSPACE_ID", "unknown"),
+            "orca.run_id": os.getenv("ORCA_RUN_ID", "unknown"),
+            "orca.agent": "pi",
+        }
+    )
+
     provider = TracerProvider(resource=resource)
     exporter = OTLPSpanExporter(
         endpoint=os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4318/v1/traces")
     )
     provider.add_span_processor(BatchSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
-    
+
     return trace.get_tracer("pi-adapter", "0.1.0")
+
 
 tracer = init_otel()
 ```
@@ -73,6 +77,7 @@ from opentelemetry.propagate import extract, inject
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 import os
 
+
 def get_parent_context():
     """Extrai traceparent/tracestate do env para criar parent context."""
     carrier = {}
@@ -80,10 +85,11 @@ def get_parent_context():
         carrier["traceparent"] = traceparent
     if tracestate := os.getenv("TRACESTATE"):
         carrier["tracestate"] = tracestate
-    
+
     if carrier:
         return extract(carrier, getter=lambda c, k: c.get(k))
     return trace.set_span_in_context(trace.get_current_span())
+
 
 def inject_context(headers: dict):
     """Injeta trace context em headers para chamadas HTTP."""
@@ -98,9 +104,10 @@ from copilot.otel_context import get_parent_context, inject_context
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from opentelemetry.semconv.trace import SpanAttributes
 
+
 async def chat_with_otel(model: str, messages: list, **kwargs):
     parent_ctx = get_parent_context()
-    
+
     with tracer.start_as_current_span(
         "llm.call",
         context=parent_ctx,
@@ -111,25 +118,25 @@ async def chat_with_otel(model: str, messages: list, **kwargs):
             SpanAttributes.GEN_AI_OPERATION_NAME: "chat",
             SpanAttributes.GEN_AI_REQUEST_TEMPERATURE: kwargs.get("temperature", 0.1),
             SpanAttributes.GEN_AI_REQUEST_MAX_TOKENS: kwargs.get("max_tokens", 4096),
-        }
+        },
     ) as span:
         try:
             # Injeta context para chamadas HTTP downstream
             headers = {}
             inject_context(headers)
             kwargs["headers"] = {**kwargs.get("headers", {}), **headers}
-            
+
             # Chama LLM original
             response = await original_chat(model, messages, **kwargs)
-            
+
             # Token usage
             if hasattr(response, "usage"):
                 span.set_attribute(SpanAttributes.GEN_AI_USAGE_INPUT_TOKENS, response.usage.prompt_tokens)
                 span.set_attribute(SpanAttributes.GEN_AI_USAGE_OUTPUT_TOKENS, response.usage.completion_tokens)
-            
+
             span.set_attribute(SpanAttributes.GEN_AI_RESPONSE_FINISH_REASON, "stop")
             return response
-            
+
         except Exception as e:
             span.set_status(Status(StatusCode.ERROR, str(e)))
             raise
@@ -197,9 +204,10 @@ from copilot.otel_init import tracer
 from copilot.otel_context import get_parent_context
 from opentelemetry.trace import SpanKind
 
+
 async def chat_endpoint(request):
     parent_ctx = get_parent_context()
-    
+
     with tracer.start_as_current_span(
         "copilot.turn",
         context=parent_ctx,
@@ -207,7 +215,7 @@ async def chat_endpoint(request):
         attributes={
             "copilot.customer_id": request.headers.get("X-Customer-Id"),
             "copilot.turn_id": generate_turn_id(),
-        }
+        },
     ) as span:
         # Processa turn...
         # Tool calls filhos herdam contexto automaticamente

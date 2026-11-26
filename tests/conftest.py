@@ -287,8 +287,7 @@ def _poisoned_files() -> set[Path]:
 
 _POISONED = _poisoned_files()
 _POISONED_MODS = {
-    str(p.relative_to(_ROOT).with_suffix("")).replace("/", ".").replace(".__init__", "")
-    for p in _POISONED
+    str(p.relative_to(_ROOT).with_suffix("")).replace("/", ".").replace(".__init__", "") for p in _POISONED
 }
 
 
