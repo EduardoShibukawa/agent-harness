@@ -10,10 +10,10 @@ related:
   - docs/specs/SPEC-H10-closed-bronze-shell-check.md
   - crates/hkit-core/src/shell_policy.rs
   - crates/hkit-cli/src/hook_state.rs
-updated: 2026-11-26T23:30:00Z
+updated: 2026-11-27T01:00:00Z
 horizon: V1
 adrs: [ADR-H04]
-status: draft
+status: active
 acs:
   AC-1: "cut, tr, paste, nl, od, column, comm, cmp, diff, jq, md5, md5sum, shasum and sha256sum join the read-only commands that may name a protected path, under the same checks as cat; each pipeline segment is judged on its own, so cut <bronze> | awk ... | sort | uniq -c passes."
   AC-2: "An inline interpreter that references a protected path is still HG-BRONZE-READONLY, and the hint names the Read tool, piping a read-only command into the interpreter, and a script file outside the protected path."
@@ -75,3 +75,22 @@ Replay, against the alti dogfood worktree with the rebuilt `hkit` and via `hkit 
 - `head -3 data/billing/invoices.csv; cut -d, -f1-20 data/billing/invoices.csv | awk -F, '{print $5}' | sort | uniq -c`: allowed.
 - `python3 -c "open('data/billing/invoices.csv').read()"`: still denied, with the new hint.
 - `git add tests/integration/test_altpay_rules.py && hkit verify --diff && git commit -m x`: passes the pre-hook.
+
+## 7. Execution Log
+
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 1 | T01 | `opencode/hy4-flash-free` (the `cent-ai/qwen3.8-flash-free` daily pool was used up) |
+| 2 | T02, T03 in parallel | `opencode/hy4-flash-free` |
+| 3 | T04 (coordinator) | — |
+
+Spec reviews before execution: Gemini `gemini-4-hydrogen` r1 FAIL (5 P0), r2 FAIL (4 P0), r3 FAIL (5 P0), r4 FAIL (3 P0). Every P0 was a write hole in the existing Bronze check, not in this spec's changes; at the owner's request the hardening moved to SPEC-H10 (draft), and the remaining scope (split, safe read additions, hint, leading `git add`) was confirmed sound by r1-r4.
+
+Issues found during execution:
+
+- T01: the move was checked line by line against the removed code (only `//!` headers and imports differ); test count 337 -> 338.
+- T02, T03: no review fixes needed; test count 338 -> 346 after both merges (T02 +5, T03 +3).
+- The hook denied two coordinator heredocs (a commit message and a review brief) because a line mentioned a Bronze name: heredoc lines are split into segments. Workaround: write the text to a file. Tracked as a known false denial in SPEC-H10 section 3.1.
+- Section 6 replay on the alti dogfood worktree with the reinstalled `hkit` (`hkit hook pre` only): the pipeline is allowed; `python3 -c` is HG-BRONZE-READONLY with the new hint; on a tree made dirty by one temporary untracked file, `git add <file> && hkit verify --diff && git commit -m x` is allowed while `git commit -m x` and the `git add -f` form get HG-COMMIT-STALE-TREE; the file was removed and the tree is clean again. Checks: `cargo test --workspace` 346 passed, `mise run test-all` and `mise run ci-gate` exit 0, `hkit verify --layer contract` PASS.
+- The `HG-NO-SLEEP-POLL` hook also blocks Monitor until-loops, so the coordinator waited for worker mail instead of polling.
+
