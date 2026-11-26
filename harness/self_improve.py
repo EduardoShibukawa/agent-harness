@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import signal
 import sys
-import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +19,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from harness.diagnose import diagnose_failure_patterns, FailurePattern
 from harness.propose import propose_candidates, Candidate
 from harness.ab_test import run_ab_test, ABTestResult
 from harness.promote import (
@@ -31,14 +28,11 @@ from harness.promote import (
     PromotionCriteria,
     load_criteria_from_yaml,
 )
-from harness.eval import EvalPipeline
+from harness.eval import EvalPipeline, PASS_VERDICTS
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 
 DEFAULT_MODEL = "cent-ai/hy4-flash-free"
-DEFAULT_INTERVAL_MIN = 60
-DEFAULT_MAX_BACKOFF_MIN = 240
-DEFAULT_BACKOFF_MULTIPLIER = 2.0
 DEFAULT_MAX_CANDIDATES = 3
 DEFAULT_SAMPLE_TASKS = 5
 DEFAULT_MAX_PARALLEL = 3
@@ -56,9 +50,6 @@ HARNESS_YAML = ROOT / "harness.yaml"
 @dataclass
 class LoopConfig:
     model: str = DEFAULT_MODEL
-    interval_min: int = DEFAULT_INTERVAL_MIN
-    max_backoff_min: int = DEFAULT_MAX_BACKOFF_MIN
-    backoff_multiplier: float = DEFAULT_BACKOFF_MULTIPLIER
     max_candidates_per_cycle: int = DEFAULT_MAX_CANDIDATES
     sample_tasks: int = DEFAULT_SAMPLE_TASKS
     max_parallel_runs: int = DEFAULT_MAX_PARALLEL
@@ -75,22 +66,11 @@ class CycleResult:
     cycle_id: str
     started_at: str
     completed_at: str | None
-    failure_patterns: list[FailurePattern]
+    failure_patterns: list[dict[str, Any]]
     candidates_proposed: list[Candidate]
     ab_test_results: list[ABTestResult]
     promotions: list[PromotionDecision]
     error: str | None = None
-
-
-# ─── Global State ─────────────────────────────────────────────────────────────
-
-_shutdown = False
-
-
-def _signal_handler(signum: int, frame: Any) -> None:
-    global _shutdown
-    print(f"\n[self-improve] Received signal {signum}, shutting down gracefully...")
-    _shutdown = True
 
 
 # ─── Core Loop Functions ──────────────────────────────────────────────────────
@@ -190,6 +170,103 @@ def run_eval_pipeline(
     return report
 
 
+def extract_failure_patterns(eval_report: dict[str, Any], top_n: int = 5) -> list[dict[str, Any]]:
+    """Derive plain-dict failure patterns from telemetry-complete failing runs.
+
+    Zero-token runs are telemetry-incomplete and are skipped so a missing
+    instrumentation signal cannot masquerade as a failure pattern.
+    """
+    runs = [
+        r
+        for r in eval_report.get("runs", [])
+        if r.get("status") not in PASS_VERDICTS and r.get("tokens_total", 0) > 0
+    ]
+    if not runs:
+        return []
+
+    patterns: list[dict[str, Any]] = []
+
+    deny_runs = [r for r in runs if r.get("deny_rate", 0.0) > 0.10]
+    if deny_runs:
+        avg_deny = sum(r["deny_rate"] for r in deny_runs) / len(deny_runs)
+        patterns.append(
+            {
+                "pattern_type": "high_deny_rate",
+                "severity": min(avg_deny / 0.5, 1.0),
+                "affected_run_ids": [r["run_id"] for r in deny_runs],
+                "suggested_focus": "Simplify prompt instructions to reduce hook denials; clarify tool argument schemas",
+                "metric_values": {"avg_deny_rate": avg_deny},
+            }
+        )
+
+    token_runs = [r for r in runs if r.get("tokens_total", 0) > 0 and r.get("token_efficiency", 100.0) < 100.0]
+    if token_runs:
+        avg_eff = sum(r["token_efficiency"] for r in token_runs) / len(token_runs)
+        patterns.append(
+            {
+                "pattern_type": "high_tokens",
+                "severity": min((100.0 - avg_eff) / 100.0, 1.0),
+                "affected_run_ids": [r["run_id"] for r in token_runs],
+                "suggested_focus": "Reduce prompt verbosity; remove redundant few-shot examples; use concise tool descriptions",
+                "metric_values": {"avg_token_efficiency": avg_eff},
+            }
+        )
+
+    latency_runs = [r for r in runs if r.get("latency_p95_ms", 0.0) > 10000.0]
+    if latency_runs:
+        avg_lat = sum(r["latency_p95_ms"] for r in latency_runs) / len(latency_runs)
+        patterns.append(
+            {
+                "pattern_type": "high_latency",
+                "severity": min(avg_lat / 30000.0, 1.0),
+                "affected_run_ids": [r["run_id"] for r in latency_runs],
+                "suggested_focus": "Simplify prompt complexity; reduce context window; consider faster model tier",
+                "metric_values": {"avg_latency_p95_ms": avg_lat},
+            }
+        )
+
+    tool_fail_runs = [r for r in runs if r.get("tool_call_success_rate", 1.0) < 0.90]
+    if tool_fail_runs:
+        avg_success = sum(r["tool_call_success_rate"] for r in tool_fail_runs) / len(tool_fail_runs)
+        patterns.append(
+            {
+                "pattern_type": "low_tool_success",
+                "severity": 1.0 - avg_success,
+                "affected_run_ids": [r["run_id"] for r in tool_fail_runs],
+                "suggested_focus": "Improve tool argument validation in prompt; add examples of correct tool usage",
+                "metric_values": {"avg_tool_success_rate": avg_success},
+            }
+        )
+
+    cost_runs = [r for r in runs if r.get("cost_cents", 0) > 100.0]
+    if cost_runs:
+        avg_cost = sum(r["cost_cents"] for r in cost_runs) / len(cost_runs)
+        patterns.append(
+            {
+                "pattern_type": "high_cost",
+                "severity": min(avg_cost / 1000.0, 1.0),
+                "affected_run_ids": [r["run_id"] for r in cost_runs],
+                "suggested_focus": "Reduce token usage; switch to cheaper model; optimize prompt for efficiency",
+                "metric_values": {"avg_cost_cents": avg_cost},
+            }
+        )
+
+    slot_runs = [r for r in runs if not r.get("single_slot_valid", True)]
+    if slot_runs:
+        patterns.append(
+            {
+                "pattern_type": "slot_violation",
+                "severity": 1.0,
+                "affected_run_ids": [r["run_id"] for r in slot_runs],
+                "suggested_focus": "Optimize resource usage in agent; reduce parallel tool calls; limit context size",
+                "metric_values": {"affected_runs": len(slot_runs)},
+            }
+        )
+
+    patterns.sort(key=lambda p: p["severity"], reverse=True)
+    return patterns[:top_n]
+
+
 def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
     """Execute one complete self-improvement cycle."""
     cycle_id = f"cycle_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{cycle_num:03d}"
@@ -226,11 +303,14 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
 
         # Step 2: Diagnose failure patterns
         print("[self-improve] Step 2: Diagnosing failure patterns...")
-        failure_patterns = diagnose_failure_patterns(eval_report, top_n=config.max_candidates_per_cycle)
+        failure_patterns = extract_failure_patterns(eval_report, top_n=config.max_candidates_per_cycle)
         result.failure_patterns = failure_patterns
         print(f"[self-improve] Found {len(failure_patterns)} failure patterns:")
         for fp in failure_patterns:
-            print(f"  - {fp.pattern_type}: severity={fp.severity:.2f}, runs={fp.affected_run_ids}")
+            print(
+                f"  - {fp.get('pattern_type', 'unknown')}: "
+                f"severity={float(fp.get('severity', 0.0)):.2f}, runs={fp.get('affected_run_ids', [])}"
+            )
 
         if not failure_patterns:
             print("[self-improve] No failure patterns detected. Cycle complete.")
@@ -268,8 +348,6 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
             baseline_metrics = []
 
         for candidate in result.candidates_proposed:
-            if _shutdown:
-                break
             print(f"[self-improve] Testing candidate: {candidate.id}")
             ab_result = run_ab_test(
                 candidate=candidate,
@@ -329,7 +407,7 @@ def execute_cycle(config: LoopConfig, cycle_num: int) -> CycleResult:
 def render_pr_description(
     entry: dict[str, Any],
     ab_result: ABTestResult,
-    failure_patterns: list[FailurePattern] | None = None,
+    failure_patterns: list[dict[str, Any]] | None = None,
 ) -> str:
     """Render a complete human-reviewable PR summary for a promoted improvement."""
     b = ab_result.baseline_metrics
@@ -347,8 +425,11 @@ def render_pr_description(
     ]
     if failure_patterns:
         for fp in failure_patterns:
+            severity = float(fp.get("severity", 0.0))
+            run_ids = ", ".join(fp.get("affected_run_ids", []))
             lines.append(
-                f"- **{fp.pattern_type}** (severity `{fp.severity:.2f}`, runs `{', '.join(fp.affected_run_ids)}`): {fp.suggested_focus}"
+                f"- **{fp.get('pattern_type', 'unknown')}** (severity `{severity:.2f}`, runs `{run_ids}`): "
+                f"{fp.get('suggested_focus', '')}"
             )
     else:
         lines.append("- None recorded in cycle payload.")
@@ -380,8 +461,8 @@ def render_pr_description(
         [
             "",
             "## Rollback & Safety",
-            "- Active pointer written to `.storage/harness/improvements/active_candidate.json` (read by `hkit intel --jit`).",
-            "- No Bronze or source files were mutated. Rollback: `rm -f .storage/harness/improvements/active_candidate.json`.",
+            "- Promotion is recorded only as derived state in `improvements/`; no `active_candidate.json` pointer is written.",
+            "- No Bronze or source files were mutated. Rollback: remove the generated improvement record from `improvements/`.",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -392,7 +473,7 @@ def log_improvement(
     candidate: Candidate,
     ab_result: ABTestResult,
     decision: PromotionDecision,
-    failure_patterns: list[FailurePattern] | None = None,
+    failure_patterns: list[dict[str, Any]] | None = None,
 ) -> Path:
     """Log a promotion and write its human-reviewable PR brief to improvements/."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -427,78 +508,6 @@ def log_improvement(
     return out_path
 
 
-def run_daemon(config: LoopConfig) -> int:
-    """Run the self-improvement loop as a daemon."""
-    print(
-        f"[self-improve] Starting daemon mode (interval={config.interval_min}min, "
-        f"max_backoff={config.max_backoff_min}min)"
-    )
-    signal.signal(signal.SIGINT, _signal_handler)
-    signal.signal(signal.SIGTERM, _signal_handler)
-
-    cycle_num = 0
-    current_interval = config.interval_min
-    backoff_count = 0
-
-    while not _shutdown:
-        cycle_num += 1
-        cycle_start = time.time()
-
-        result = execute_cycle(config, cycle_num)
-
-        # Save cycle result
-        config.output_dir.mkdir(parents=True, exist_ok=True)
-        cycle_path = config.output_dir / f"{result.cycle_id}.json"
-        with cycle_path.open("w", encoding="utf-8") as f:
-            # Convert dataclasses to dict for JSON serialization
-            serializable = {
-                "cycle_id": result.cycle_id,
-                "started_at": result.started_at,
-                "completed_at": result.completed_at,
-                "failure_patterns": [asdict(fp) for fp in result.failure_patterns],
-                "candidates_proposed": [asdict(c) for c in result.candidates_proposed],
-                "ab_test_results": [
-                    {
-                        "candidate_id": abr.candidate_id,
-                        "baseline_metrics": asdict(abr.baseline_metrics) if abr.baseline_metrics else None,
-                        "candidate_metrics": asdict(abr.candidate_metrics) if abr.candidate_metrics else None,
-                        "tasks_tested": abr.tasks_tested,
-                        "promotion_decision": asdict(abr.promotion_decision) if abr.promotion_decision else None,
-                        "completed_at": abr.completed_at,
-                    }
-                    for abr in result.ab_test_results
-                ],
-                "promotions": [asdict(p) for p in result.promotions],
-                "error": result.error,
-            }
-            json.dump(serializable, f, indent=2, sort_keys=True)
-
-        # Adjust backoff based on results
-        if result.error or not result.promotions:
-            backoff_count += 1
-            current_interval = min(
-                config.interval_min * (config.backoff_multiplier**backoff_count),
-                config.max_backoff_min,
-            )
-            print(f"[self-improve] Backing off: next cycle in {current_interval} min (backoff #{backoff_count})")
-        else:
-            backoff_count = 0
-            current_interval = config.interval_min
-
-        # Sleep until next cycle
-        elapsed = time.time() - cycle_start
-        sleep_sec = max(0, current_interval * 60 - elapsed)
-        if sleep_sec > 0:
-            print(f"[self-improve] Sleeping {sleep_sec / 60:.1f} min until next cycle...")
-            for _ in range(int(sleep_sec)):
-                if _shutdown:
-                    break
-                time.sleep(1)
-
-    print("[self-improve] Daemon stopped.")
-    return 0
-
-
 def run_once(config: LoopConfig) -> int:
     """Run a single self-improvement cycle."""
     result = execute_cycle(config, 1)
@@ -511,7 +520,7 @@ def run_once(config: LoopConfig) -> int:
             "cycle_id": result.cycle_id,
             "started_at": result.started_at,
             "completed_at": result.completed_at,
-            "failure_patterns": [asdict(fp) for fp in result.failure_patterns],
+            "failure_patterns": result.failure_patterns,
             "candidates_proposed": [asdict(c) for c in result.candidates_proposed],
             "ab_test_results": [
                 {
@@ -539,26 +548,7 @@ def run_once(config: LoopConfig) -> int:
 def _build_parser(default_model: str = DEFAULT_MODEL) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Self-Improvement Loop for Agent Harness")
     parser.add_argument("--once", action="store_true", help="Run a single cycle and exit")
-    parser.add_argument("--daemon", action="store_true", help="Run continuously as a daemon")
     parser.add_argument("--model", default=default_model, help=f"LLM model to use (default: {default_model})")
-    parser.add_argument(
-        "--interval-min",
-        type=int,
-        default=DEFAULT_INTERVAL_MIN,
-        help=f"Cycle interval in minutes (default: {DEFAULT_INTERVAL_MIN})",
-    )
-    parser.add_argument(
-        "--max-backoff-min",
-        type=int,
-        default=DEFAULT_MAX_BACKOFF_MIN,
-        help=f"Max backoff in minutes (default: {DEFAULT_MAX_BACKOFF_MIN})",
-    )
-    parser.add_argument(
-        "--backoff-multiplier",
-        type=float,
-        default=DEFAULT_BACKOFF_MULTIPLIER,
-        help=f"Backoff multiplier (default: {DEFAULT_BACKOFF_MULTIPLIER})",
-    )
     parser.add_argument(
         "--max-candidates",
         type=int,
@@ -604,8 +594,8 @@ def main(argv: list[str] | None = None) -> int:
     # model; an explicit --model flag still wins.
     args = _build_parser(default_model=load_model_from_yaml(HARNESS_YAML)).parse_args(argv)
 
-    if not args.once and not args.daemon:
-        print("Error: must specify --once or --daemon", file=sys.stderr)
+    if not args.once:
+        print("Error: must specify --once", file=sys.stderr)
         return 1
 
     # Load promotion criteria from harness.yaml
@@ -613,9 +603,6 @@ def main(argv: list[str] | None = None) -> int:
 
     config = LoopConfig(
         model=args.model,
-        interval_min=args.interval_min,
-        max_backoff_min=args.max_backoff_min,
-        backoff_multiplier=args.backoff_multiplier,
         max_candidates_per_cycle=args.max_candidates,
         sample_tasks=args.sample_tasks,
         max_parallel_runs=args.max_parallel,
@@ -627,10 +614,7 @@ def main(argv: list[str] | None = None) -> int:
         golden_dir=args.golden_dir,
     )
 
-    if args.once:
-        return run_once(config)
-    else:
-        return run_daemon(config)
+    return run_once(config)
 
 
 if __name__ == "__main__":

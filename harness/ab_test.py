@@ -432,18 +432,14 @@ def run_ab_test(
         # Use golden trace as baseline
         baseline_agg = create_golden_baseline(golden_dir)
 
-    # Apply candidate changes to create modified spec/config
-    candidate_spec_modifier = build_spec_modifier(candidate)
-
     candidate_metrics_list = []
 
     # Run candidate on each task (sequential for now to respect single-slot)
     for i, task in enumerate(tasks):
-        modified_spec = candidate_spec_modifier(task)
         print(f"[ab_test] Running candidate task {i + 1}/{len(tasks)}: {task[:50]}...")
 
         metrics = run_single_task(
-            spec=modified_spec,
+            spec=task,
             agent=agent,
             model=model,
             worktree=worktree,
@@ -542,47 +538,6 @@ def create_golden_baseline(golden_dir: Path) -> RunMetrics | None:
                     )
                 )
     return None
-
-
-def build_spec_modifier(candidate: Any) -> callable:
-    """Build a function that modifies a task spec based on candidate changes."""
-    changes = candidate.changes if hasattr(candidate, "changes") else candidate.get("changes", {})
-    cand_type = candidate.type if hasattr(candidate, "type") else candidate.get("type", "prompt")
-
-    def modifier(base_spec: str) -> str:
-        if cand_type == "prompt":
-            # Prepend prompt additions to spec
-            additions = []
-            if "system_prompt_additions" in changes:
-                additions.append(changes["system_prompt_additions"])
-            if "tool_instructions" in changes:
-                additions.append(f"TOOL INSTRUCTIONS: {changes['tool_instructions']}")
-            if "few_shot_examples" in changes:
-                for ex in changes["few_shot_examples"]:
-                    additions.append(f"Example: {ex}")
-
-            if additions:
-                return "\n\n".join(additions) + "\n\n" + base_spec
-
-        elif cand_type == "config":
-            # Config changes don't modify spec directly (would need env vars or config file)
-            # For now, pass through
-            pass
-
-        elif cand_type == "strategy":
-            # Strategy changes could add constraints to spec
-            strategy_notes = []
-            if "max_tool_calls_per_turn" in changes:
-                strategy_notes.append(f"Limit tool calls per turn to {changes['max_tool_calls_per_turn']}")
-            if "context_window_limit" in changes:
-                strategy_notes.append(f"Keep context under {changes['context_window_limit']} tokens")
-
-            if strategy_notes:
-                return "STRATEGY CONSTRAINTS:\n" + "\n".join(strategy_notes) + "\n\n" + base_spec
-
-        return base_spec
-
-    return modifier
 
 
 def save_ab_test_result(result: ABTestResult, output_path: Path) -> None:

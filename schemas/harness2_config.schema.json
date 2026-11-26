@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/harness2_config.schema.json",
+  "title": "Harness2Config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "enabled": { "type": "boolean", "default": false },
+    "mode": { "type": "string", "enum": ["parallel", "sequential"] },
+    "k": { "type": "integer", "minimum": 1 },
+    "editable_surface": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "skills_agent_guidance",
+          "templates",
+          "routing_worker_patch",
+          "verify_rules_proposed"
+        ]
+      }
+    },
+    "always_on_max": { "type": "integer", "minimum": 1 },
+    "max_skill_lines": { "type": "integer", "minimum": 1 },
+    "max_cases_per_cycle": { "type": "integer", "minimum": 1 },
+    "max_tokens_per_cycle": { "type": "integer", "minimum": 1 },
+    "max_usd_per_cycle": { "type": "number", "minimum": 0 },
+    "probe_timeout_sec": { "type": "integer", "minimum": 1 },
+    "triggers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "top_n_pain": { "type": "integer", "minimum": 1 },
+        "min_pain_score": { "type": "number", "minimum": 0 },
+        "include_failed_dogfood": { "type": "boolean", "default": false }
+      }
+    },
+    "library": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "root": { "type": "string", "minLength": 1 },
+        "scope": {
+          "anyOf": [
+            { "type": "string", "enum": ["by_project"] },
+            { "type": "array", "items": { "type": "string", "enum": ["by_project"] } }
+          ]
+        },
+        "inject_in_propose": { "type": "boolean", "default": false }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "daily_mine": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "top_n_pain": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        },
+        "weekly_calibrate": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "cadence_days": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "landing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["report_only", "staging_branch", "draft_pr"] }
+      }
+    }
+  }
+}

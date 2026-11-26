@@ -85,6 +85,10 @@ run = "hkit intel --diff --jit --repo ."
 description = "hkit stop hook (continuation / telemetry check)"
 run = "hkit hook stop --repo ."
 
+[tasks.judge]
+description = "Run PR Scorecard & opt-in JEV/System-2 judge cascade (local advisory mode)"
+run = "uv run --project data-ml hkit-judge pr --repo ."
+
 [tasks."self-improve-once"]
 description = "Run one self-improvement cycle (eval -> diagnose -> propose -> A/B -> promote). Model is loaded from harness.yaml self_improvement.model"
 run = [

@@ -6,7 +6,7 @@
 2. **Functional Core, Imperative Shell (Sans-IO):** Deterministic policy, scoring, routing, LSP framing, ratchet, layer checks, and code-intel live in pure functions; I/O, CLI invocation, and DuckDB/Parquet stores live at thin boundaries.
 3. **Evidence-Driven Evolution:** Features enter only after real pain is measured in our own dogfooding (`agent-harness`) and benchmark corpus (`alti`).
 
-## 2. Current Physical Map (`Wave 8 — Closing Vision: Roles/Skills, Live L3, Bot Governance`)
+## 2. Current Physical Map (`Wave 8 + E1–E4: Roles/Skills, Live L3, Bot Governance, Judge/Harness2/Experience Library`)
 
 ```text
 ~/orca/agent-harness/
@@ -70,7 +70,10 @@
 │   ├── verify_report.schema.json          # `verify/2` unified layer report
 │   ├── visual_judge_verdict.schema.json   # L3 PASS|FAIL|SKIPPED_OFFLINE verdict
 │   ├── worker_result.schema.json          # Worker hand-off contract (`worker_result/1`)
-│   └── validation_verdict.schema.json     # Gate 0/1/2 validator verdict (`validation_verdict/1`)
+│   ├── validation_verdict.schema.json     # Gate 0/1/2 validator verdict (`validation_verdict/1`)
+│   ├── judge_config.schema.json           # E1 opt-in judge/JEV cascade config (`judge_config/1`)
+│   ├── pr_scorecard.schema.json           # E1 deterministic PR scorecard (`pr_scorecard/1`)
+│   └── harness2_config.schema.json        # E3 `hkit-harness2` recursion config (`harness2_config/1`)
 ├── templates/                # Worker brief (10-line Design Gate) & Validator rubric
 ├── data-ml/                  # Multi-project Python + uv + DuckDB Medallion & deterministic verifiers
 │   ├── pyproject.toml
@@ -83,14 +86,28 @@
 │   │   ├── verify_ui.py      # Playwright trace.zip extractor, L0/L1 invariants, stdlib PNG L2 diff
 │   │   ├── vision_judge.py   # L3 judge: `hkit route --pool vision_judge` + live `opencode run` (opt-in), fail-closed, SKIPPED_OFFLINE
 │   │   ├── verify_api.py     # OpenAPI breaking diff + OTel span secret/N+1/p95 budgets
-│   │   └── dream.py          # `hkit-dream` plugin: dream-loop/orchestrate/bootstrap/mine/eval + `--contract-version`
+│   │   ├── dream.py          # `hkit-dream` plugin: dream-loop/orchestrate/bootstrap/mine/eval + `--contract-version`
+│   │   ├── judge.py          # E1 Sans-IO PR scorecard: deterministic repo-only scoring (`hkit-judge`)
+│   │   ├── judge_cascade.py  # E1 opt-in JEV-as-a-Judge -> System-2 fail-closed escalation (CLI boundary)
+│   │   ├── surface.py        # E2 strict candidate surface: allowlist, path safety, tree helpers
+│   │   ├── evidence.py       # E2 untruncated secret-redacted `context/` evidence workspace (data, never instructions)
+│   │   ├── worktree_probe.py # E3 disposable detached-worktree Probe + tamper-lock verifier
+│   │   ├── recursion.py      # E3 `hkit-harness2`: Propose -> Probe -> Compose offline optimizer
+│   │   ├── library.py        # E4 project-scoped experience library with fail-closed evidence verification
+│   │   └── calibrate.py      # E4 periodic calibration: `daily-mine` / `weekly-calibrate` / landing
 │   └── tests/
 │       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
 └── .storage/                 # Gitignored derived artifacts (`receipts/`, `verify/runs/`, `verify-etl/`, `verify-ui/`, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `manifest.json`, Parquet, reports)
 ```
 
-## 3. Dependency DAG (`Wave 8`)
+**Retired surfaces (E1–E4):** `harness/hooks/` and `harness/diagnose.py` are removed; the
+`.storage/harness/improvements/active_candidate.json` pointer is gone. `hkit intel --jit`
+no longer reads that pointer, `promote.apply_candidate` returns its payload in memory
+without writing it, and `harness/self_improve.py` is single-shot (`--once`) with no
+hourly daemon loop. The consolidated documentation entry point is `docs/INDEX.md`.
+
+## 3. Dependency DAG (`Wave 8 + E1–E4`)
 
 ```mermaid
 flowchart TD
@@ -110,6 +127,12 @@ flowchart TD
     CLI --> VerifyCLI
     DreamPlugin["hkit-dream (Python/uv): dream-loop / orchestrate / bootstrap / mine / eval + --contract-version"] --> CLI
     CLI --> DreamPlugin
+    JudgeSchemas["judge_config / pr_scorecard.schema.json"] --> Judge["hkit-judge: `mise run judge` (repo-only scorecard + opt-in JEV/System-2 cascade)"]
+    Judge --> Reports[".storage/reports/ judge + PR scorecard artifacts"]
+    Harness2Schemas["harness2_config.schema.json"] --> Harness2["hkit-harness2: `uv run --project data-ml hkit-harness2` (Probe -> Compose)"]
+    SurfaceEvidence["surface.py + evidence.py (E2 candidate surface + redacted context/)"] --> Harness2
+    Library["library.py + calibrate.py (E4 experience library + periodic calibration)"] --> Harness2
+    Harness2 --> Storage
 ```
 
 ## 4. Boundary Rules
@@ -118,3 +141,5 @@ flowchart TD
 - **Zero Crate Bloat & Mandatory Formatting:** Strictly 2 Rust crates (`hkit-core`, `hkit-cli`, each `.rs <= 750L` formatted under `cargo fmt`) and cohesive Python modules (`150..=750L` formatted under `ruff format`).
 - **Bot Governance:** `hkit` never writes `~/.orca/bots/*`; drift is detected against `.storage/bots_baseline.json`, which only the owner refreshes with `hkit curate --approve-bots`.
 - **Storage & User-Shim Isolation:** Attached host configs, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `latest.json`/`history.jsonl` receipts, `manifest.json`, Parquet datasets, and machine-generated `.storage/reports/` remain untracked in `.storage/`. User-global shims (`hkit install-user`) preserve non-`hkit` keys (e.g., `"orca-status"`) and no-op in `< 6ms` when `harness.yaml` is absent.
+- **Judge & Harness2 Boundaries:** `hkit-judge` scoring stays deterministic/repo-only; every network or System-2 side effect lives in `judge_cascade.py` and is opt-in. `hkit-harness2` validates `harness2_config.schema.json`, writes only derived state under `.storage/`, and keeps all outward effects injected. `library.py` admits entries only after `run_id`/`receipt_hash`/metric claims are verified; calibration is opt-in and offline by default.
+- **No Active Pointer / No Daemon:** The retired `active_candidate.json` pointer is neither read by `hkit intel --jit` nor written by `promote.apply_candidate`; self-improvement is single-shot (`--once`) and never sleeps or installs a signal handler. Retired `harness/hooks/` and `harness/diagnose.py` must not be reintroduced.
