@@ -30,6 +30,10 @@ fn agy_payload(cwd: &Path, tool: &str, path: &str) -> Value {
 }
 
 fn pre(payload: &Value, host: HookHost) -> u8 {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let repo = Path::new(".");
     dispatch_pre((None, None, None), repo, host, true, Some(payload))
 }
@@ -103,6 +107,10 @@ fn test_agy_stop_continuation_only_for_no_tool_call_dirty_non_continuation() {
 
 #[test]
 fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_repo("opencode-filepath");
     let _ = fs::create_dir_all(dir.join("src"));
     let _ = fs::write(dir.join("src/mod.rs"), "pub fn alpha() -> u8 { 1 }\n");
@@ -182,6 +190,10 @@ fn test_payload_preview_allowlist_redacts_secrets() {
 
 #[test]
 fn test_compaction_post_resets_only_loop_guard() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_repo("compact");
     let _ = fs::create_dir_all(dir.join("src"));
     let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
