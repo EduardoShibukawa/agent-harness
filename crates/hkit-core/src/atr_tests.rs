@@ -250,3 +250,110 @@ fn legacy_spec_citations_are_ignored() {
         );
     }
 }
+
+// SPEC-H08:AC-6
+#[test]
+fn ranged_citations_expand_only_when_the_shape_matches() {
+    let a01 = gate("A", "01");
+    let a07 = gate("A", "07");
+    let a52 = gate("A", "52");
+    let a007 = gate("A", "007");
+    let b03 = gate("B", "03");
+    let t01 = gate("T", "01");
+    let t04 = gate("T", "04");
+    let short = |id: &str| id.trim_start_matches("ATR-").to_string();
+    let seven: Vec<String> = (1..=7).map(|n| gate("A", &format!("{n:02}"))).collect();
+    let four: Vec<String> = (1..=4).map(|n| gate("T", &format!("{n:02}"))).collect();
+    for (text, want) in [
+        (format!("// {a01} through {}\n", short(&a07)), seven.clone()),
+        (format!("// {a01}..{}\n", short(&a07)), seven.clone()),
+        (format!("// {a01}..{a07}\n"), seven),
+        (format!("// {t01}-{}\n", short(&t04)), four),
+        (format!("// {a01}..{}\n", short(&b03)), vec![a01.clone()]),
+        (format!("// {a07}..{}\n", short(&a01)), vec![a07.clone()]),
+        (format!("// {a01}..{}\n", short(&a007)), vec![a01.clone()]),
+        (format!("// {a01}..{}\n", short(&a52)), vec![a01]),
+    ] {
+        assert_eq!(gate_citations(&text), want, "text: {text}");
+    }
+}
+
+// SPEC-H08:AC-7
+#[test]
+fn test_name_citations_require_letters_after_the_prefix() {
+    let a02 = gate("A", "02");
+    let k10 = gate("K", "10");
+    let lower = format!("test_atr_{}{}", "a", "02");
+    let upper = format!("TEST_ATR_{}{}", "K", "10");
+    let digits_only = format!("test_atr_{}", "005");
+    let no_separator = format!("test_atr{}_a02", "x");
+    for (text, want) in [
+        (format!("fn {lower}_x() {{}}"), vec![a02]),
+        (format!("fn {upper}() {{}}"), vec![k10]),
+        (format!("fn {digits_only}_x() {{}}"), Vec::new()),
+        (format!("fn {no_separator}() {{}}"), Vec::new()),
+    ] {
+        assert_eq!(gate_citations(&text), want, "text: {text}");
+    }
+}
+
+// SPEC-H08:AC-11
+#[test]
+fn fail_closed_atr_and_status_edges() {
+    let atr005 = atr_id("005");
+    let atr009 = atr_id("009");
+    let k01 = gate("K", "01");
+    let good_path = format!("docs/atrs/{atr005}-gates.md");
+    for (name, path, doc, fragment) in [
+        (
+            "id mismatch",
+            format!("docs/atrs/{atr009}-gates.md"),
+            atr_doc(&atr005, &[k01.as_str()]),
+            "differs",
+        ),
+        (
+            "zero gates",
+            good_path.clone(),
+            atr_doc(&atr005, &[]),
+            "no gates",
+        ),
+    ] {
+        let mut inputs = ContractInputs::default();
+        inputs.atrs.push((path.clone(), doc));
+        let findings = evaluate_docs(&inputs);
+        assert!(
+            findings.iter().any(|f| {
+                f.rule_id == "HG-DOC-CONTRACT-MISSING"
+                    && f.path == path
+                    && f.message.contains(fragment)
+                    && !f.message.contains('\n')
+            }),
+            "{name}: {findings:?}"
+        );
+    }
+
+    let mut lines: Vec<String> = VALID.iter().map(|l| l.to_string()).collect();
+    lines.push("status: [draft]".to_string());
+    let findings = evaluate_docs(&spec_inputs(&lines));
+    assert!(
+        findings.iter().any(|f| {
+            f.rule_id == "HG-DOC-CONTRACT-MISSING"
+                && f.message.contains("status")
+                && !f.message.contains('\n')
+        }),
+        "{findings:?}"
+    );
+}
+
+// SPEC-H08:AC-11
+#[test]
+fn no_space_gate_row_parses() {
+    let k01 = gate("K", "01");
+    let atr001 = atr_id("001");
+    let path = format!("docs/atrs/{atr001}-gates.md");
+    let doc = format!("---\nid: {atr001}\n---\n| Gate |\n| --- |\n|**{k01}**|\n");
+    assert_eq!(atr_gates(&doc), vec![k01], "no-space row must parse");
+    let mut inputs = ContractInputs::default();
+    inputs.atrs.push((path, doc));
+    assert!(evaluate_docs(&inputs).is_empty(), "{inputs:?}");
+}

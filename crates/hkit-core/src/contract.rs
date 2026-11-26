@@ -1,6 +1,6 @@
 //! Sans-IO contract gates for the typed doc chain and task diffs.
 
-use crate::atr::{atr_doc_id, atr_gates, gate_citations};
+use crate::atr::{gate_citations, parse_atr_document};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value;
 
@@ -268,10 +268,12 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
     let mut all_atr_gates = BTreeSet::new();
 
     for (path, text) in &inputs.atrs {
-        let gates = atr_gates(text);
-        all_atr_gates.extend(gates.iter().cloned());
-        if let Some(id) = atr_doc_id(path, text) {
-            atr_gates_by_id.entry(id).or_default().extend(gates);
+        match parse_atr_document(path, text) {
+            Ok((id, gates)) => {
+                all_atr_gates.extend(gates.iter().cloned());
+                atr_gates_by_id.entry(id).or_default().extend(gates);
+            }
+            Err(message) => out.push(finding("HG-DOC-CONTRACT-MISSING", path, message)),
         }
     }
 
@@ -307,7 +309,16 @@ pub fn evaluate_docs(inputs: &ContractInputs) -> Vec<ContractFinding> {
             ));
             continue;
         };
-        let status = get_str(&front, "status").unwrap_or_else(|| "active".to_string());
+        let status_value = get_str(&front, "status");
+        if front.get("status").is_some() && status_value.is_none() {
+            out.push(finding(
+                "HG-DOC-CONTRACT-MISSING",
+                path,
+                "status must be a string",
+            ));
+            continue;
+        }
+        let status = status_value.unwrap_or_else(|| "active".to_string());
         if status != "draft" && status != "active" {
             out.push(finding(
                 "HG-DOC-CONTRACT-MISSING",
