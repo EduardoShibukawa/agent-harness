@@ -14,3 +14,4 @@
 (import_statement source: (string) @imp)
 (string) @use
 (template_string) @use
+(comment) @comment

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod comment;
 pub mod complexity;
 pub mod config;
 pub mod contract;
@@ -22,6 +23,7 @@ pub mod route;
 pub mod shell_policy;
 pub mod verify;
 
+pub use comment::*;
 pub use complexity::*;
 pub use config::*;
 pub use correlate::*;

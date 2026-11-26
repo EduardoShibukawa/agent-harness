@@ -226,3 +226,48 @@ fn test_verify_all_layer_fails_closed_without_code_stack() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H06:AC-11
+#[test]
+fn test_comment_slop_increase_denies_ratchet() {
+    let dir = temp_dir("ratchet-comment-slop");
+    let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let _ = fs::write(dir.join("packs/rust.json"), pack);
+    let _ = fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n",
+    );
+    let source = "fn main() {\n    let x = 1;\n}\n";
+    write_file(&dir, "src/main.rs", source);
+    assert_eq!(run_verify_with(ratchet_options(), &dir), 0);
+    let baseline_path = dir.join(".storage/slop-baseline.json");
+    let baseline_raw = fs::read_to_string(&baseline_path).unwrap_or_default();
+    let baseline: SlopMetrics = serde_json::from_str(&baseline_raw).unwrap_or_default();
+    assert_eq!(baseline.comment_slop, 0);
+
+    write_file(
+        &dir,
+        "src/main.rs",
+        "// ========================================\nfn main() {\n    let x = 1;\n}\n",
+    );
+    assert_eq!(
+        run_verify_with(ratchet_options(), &dir),
+        1,
+        "one added slop comment must fail the ratchet"
+    );
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(receipt["ratchet_status"], "FAIL");
+
+    let _ = fs::write(&baseline_path, &baseline_raw);
+    write_file(&dir, "src/main.rs", source);
+    assert_eq!(
+        run_verify_with(ratchet_options(), &dir),
+        0,
+        "the same repo without the new comment must pass"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

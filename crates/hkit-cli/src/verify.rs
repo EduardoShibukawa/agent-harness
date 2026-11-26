@@ -1,6 +1,7 @@
 //! Verify subcommand: stack detection, language packs, slop ratchet, layers, receipts.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::ast::count_comment_slop;
 use crate::hook::compute_working_tree_hash;
 pub(crate) use crate::layers::{check_layers, find_manifest_dir, LayerInputs};
 use crate::{
@@ -207,6 +208,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     }
     let mut suppression_count = 0u32;
     let mut max_file_lines = 0u32;
+    let mut comment_slop = 0u32;
     let mut max_function_lines = 0u32;
     let mut max_nesting_depth = 0u32;
     let mut sources: Vec<(String, String)> = Vec::new();
@@ -238,6 +240,8 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         let complexity = analyze_source_complexity(&path.to_string_lossy(), &src);
         max_function_lines = max_function_lines.max(complexity.max_function_lines);
         max_nesting_depth = max_nesting_depth.max(complexity.max_nesting_depth);
+        let rel = path.strip_prefix(repo).unwrap_or(&path);
+        comment_slop += count_comment_slop(&rel.to_string_lossy(), &src);
         sources.push((path.to_string_lossy().into_owned(), src));
     }
     let duplicate_blocks = count_duplicate_blocks(&sources, DUPLICATE_BLOCK_MIN_LINES);
@@ -261,7 +265,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         max_nesting_depth,
         duplicate_blocks,
         metrics_version: SLOP_METRICS_VERSION,
-        comment_slop: 0,
+        comment_slop,
         tree_hash,
     }
 }
