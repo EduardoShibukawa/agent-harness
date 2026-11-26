@@ -10,10 +10,10 @@ related:
   - docs/specs/SPEC-H14-context-budget-advisory.md
   - crates/hkit-cli/src/hook_state.rs
   - crates/hkit-cli/src/tool_spans.rs
-updated: 2026-11-27T01:00:00Z
+updated: 2026-11-27T02:00:00Z
 horizon: V1
 adrs: [ADR-H04]
-status: draft
+status: active
 acs:
   AC-1: "Tests do not write telemetry into the repo they run from: under `cargo test` the variables `HKIT_OTEL_JSONL`, `TRACEPARENT` and `TRACESTATE` are empty even when the calling agent session sets them (`.cargo/config.toml` `[env]` with `force = true`), and the data-ml live-hook test runs `hkit hook pre` with `--repo <tmp_path>`, `cwd=<tmp_path>` and those three variables removed, so its deny event lands in `<tmp_path>/.storage/harness/hook_events.jsonl` and the repo's own `.storage/harness/hook_events.jsonl` keeps its size."
   AC-2: "`worktree_removal_paths(cmd)` returns, for each `&&`/`||`/`;`/`|` segment of `cmd`, the path of `orca worktree rm` with `--worktree path:<p>` or `--worktree=path:<p>` (any other selector yields nothing) and of `git worktree remove [-f|--force]... <p>`; quoted paths are unquoted; anything else yields an empty list."
@@ -96,3 +96,10 @@ With the reinstalled `hkit`: (1) in this worktree, `git add <file> && hkit verif
 | :--- | :--- | :--- |
 | 1 | T01, T02, T03 | `opencode/hy4-flash-free` |
 | 2 | T04 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_2f2b8557528a`, `83d5a9d`): as specified; `cargo test --workspace` 380 passed after merge, pytest contracts + medallion 54 passed, no new `crates/hkit-cli/.storage`. Accepted flake risk: the moved pytest asserts the repo's own `hook_events.jsonl` keeps its size, so it fails if another agent acts in the same worktree while it runs.
+- T02 (`ctx_0c3414c7b04f`, `5f62fea`): as specified; probed with the worker's debug `hkit`, both `--worktree path:` spellings copy the file; 378 passed.
+- T03 (`ctx_e28ce402f542`, `95705e0`): review found that a repo in a subdirectory of its git toplevel hashed wrong paths from `git diff --name-only`; fix `ctx_9a9b22982eb9` (`b452264`) adds `--relative` and a `sub/` assertion (RED first); 379 passed; `hook_state.rs` 739 lines.
+- T04: stray `.storage/` trees under `crates/hkit-cli/`, `data-ml/`, `data-ml/src/hkit_data/` held only 11 `trace.otlp.json` files and were deleted; `hkit` rebuilt and reinstalled.

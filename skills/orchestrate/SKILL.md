@@ -32,6 +32,7 @@ hkit intel --impact --repo .
 - One brief per slice from `templates/worker_brief.md`.
 - Each worker emits a `worker_result` JSON validated against `schemas/worker_result.schema.json`.
 - For OpenCode, create the worktree first (`orca worktree create --base-branch main ...`) then dispatch with `worker-start --worktree name:<n> --agent opencode --model <id>` (OpenCode has no `new-child`); always pass `--base-branch main` explicitly.
+- Remove a child worktree with `orca worktree rm --worktree path:<p>` (or `git worktree remove <p>`): the PreToolUse hook then copies its `.storage/harness/hook_events.jsonl` to `.storage/harness/worker_events/<name>.jsonl` first; `name:`/`id:` selectors lose those events.
 - For 8k-output models, slice the task into <= 3 files and remind the worker that its last action is `orca orchestration send --type worker_done --outcome succeeded|failed`.
 
 ## 6. Gate the merge
