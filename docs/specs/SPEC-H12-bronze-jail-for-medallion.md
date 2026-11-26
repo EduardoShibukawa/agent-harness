@@ -21,7 +21,7 @@ acs:
 
 # SPEC-H12 — OS-Level Bronze Jail for the Medallion ETL
 
-> **Baseline:** `main` @ `5350fad` (SPEC-H11 merged). **Horizon:** V1. **Decision:** ADR-H05 (scope chosen by the owner: hkit's own Bronze readers only; agents stay under the hook). **Reviews (Gemini):** r1 `ctx_4e393a4e481e` FAIL 4 P0 / 4 P1 / 2 P2 (report `.storage/handoff/spec-h12-review-r1.md`: an output directory above a root re-allows it, the `.storage` carve-out, the marker trusting any outer sandbox and nested sandbox-exec exiting 71, symlinked database paths, untestable hard-coded boundaries, missing repo roots), applied in r2.
+> **Baseline:** `main` @ `5350fad` (SPEC-H11 merged). **Horizon:** V1. **Decision:** ADR-H05 (scope chosen by the owner: hkit's own Bronze readers only; agents stay under the hook). **Reviews (Gemini):** r1 `ctx_4e393a4e481e` FAIL 4 P0 / 4 P1 / 2 P2 (report `.storage/handoff/spec-h12-review-r1.md`: an output directory above a root re-allows it, the `.storage` carve-out, the marker trusting any outer sandbox and nested sandbox-exec exiting 71, symlinked database paths, untestable hard-coded boundaries, missing repo roots), applied in r2; r2 `ctx_8608dffb3435` FAIL 1 P0 / 1 P1 / 1 P2 (report `.storage/handoff/spec-h12-review-r2.md`: all r1 findings closed, 3.1-3.3 judged sound; an existing in-process `run_cli` test, `platform="darwin"` in two test calls, lazy `CDLL`, three phrasings), applied in r3, which goes to execution without another round (narrow findings, memory `spec-review-loop-cap`).
 
 ## 1. Principle
 
@@ -39,9 +39,9 @@ Probed on this machine (macOS 27.2, Python sqlite 3.53.1) with a profile `(allow
 A new module `data-ml/src/hkit_data/bronze_jail.py` (an OS boundary, so a new module is allowed) has `jail_roots(cfg: BronzeConfig) -> list[Path]`: the sorted, de-duplicated `Path(os.path.realpath(p))` of
 - `cfg.claude_projects_dir`, `cfg.agy_brain_dir`, `cfg.pi_sessions_dir`;
 - both `cfg.opencode_db_path.parent` and `Path(os.path.realpath(cfg.opencode_db_path)).parent` (a symlinked database keeps its real directory jailed);
-- the repo inputs the ETL reads: `cfg.feedback_ledger_path` (the file itself), `cfg.governance_dir`, and `cfg.alti_repo_dir / ".git"`; when that `.git` is a file `gitdir: X`, also `X` (resolved against `cfg.alti_repo_dir` when relative) and, when `X/commondir` exists, the directory it names (resolved against `X`);
+- the repo inputs the ETL reads: `cfg.feedback_ledger_path` (the file itself), `cfg.governance_dir`, and `cfg.alti_repo_dir / ".git"`; when that `.git` is a file whose stripped content starts with `gitdir:` (any other `.git` file adds nothing more), also `X` (the stripped rest of that line) (resolved against `cfg.alti_repo_dir` when relative) and, when `X/commondir` exists, the directory it names (resolved against `X`);
 - every absolute entry of `evidence.DEFAULT_PROTECTED_PATHS` and of `evidence._harness_protected_paths(cfg.alti_repo_dir)`;
-- every relative entry of `evidence._harness_protected_paths(cfg.alti_repo_dir)`, joined to `cfg.alti_repo_dir` (alti's `data/`); an entry whose normalized form is `.` or starts with `..` raises `ValueError`. The relative names in `DEFAULT_PROTECTED_PATHS` (`opencode.db`, `.claude/projects`, ...) are covered by the first two bullets.
+- every relative entry of `evidence._harness_protected_paths(cfg.alti_repo_dir)`, joined to `cfg.alti_repo_dir` (alti's `data/`); an entry whose `os.path.normpath` is `.` or whose first path component is `..` raises `ValueError` (`..foo` is a valid name). The relative names in `DEFAULT_PROTECTED_PATHS` (`opencode.db`, `.claude/projects`, ...) are covered by the first two bullets.
 Paths that do not exist are kept (a rule on a missing path is harmless and covers a path created later).
 
 ### 3.2 Profile
@@ -59,22 +59,22 @@ Later rules win in SBPL, so the two allows punch only those holes. It raises `Va
 `enter_jail(cfg: BronzeConfig, argv: list[str], *, sandbox_exec: Path = Path("/usr/bin/sandbox-exec"), platform: str = sys.platform, environ: Mapping[str, str] = os.environ) -> str` returns the jail state, or never returns. The keyword arguments are the OS boundary, so tests pass real values instead of patching:
 1. `platform != "darwin"`: print `HG-BRONZE-JAIL unavailable: sandbox-exec is macOS-only; running unjailed` to stderr and return `"unavailable"`.
 2. Build `profile = jail_profile(jail_roots(cfg), cfg.opencode_db_path, <out_dir of 3.2>)`; a `ValueError` exits 2. The **marker** is `sha256(profile)` in hex.
-3. `environ.get("HKIT_BRONZE_JAIL")` is set (this is the child): return `"sandbox-exec"` when it equals the marker and `sandbox_check(os.getpid(), None, 0) != 0`; otherwise exit 2 (a stale or foreign marker, or no sandbox).
+3. `"HKIT_BRONZE_JAIL" in environ`, even with an empty value (this is the child): return `"sandbox-exec"` when it equals the marker and `sandbox_check(os.getpid(), None, 0) != 0`; otherwise exit 2 (a stale or foreign marker, or no sandbox).
 4. Otherwise (the parent): exit 2 when `sandbox_exec` is not a file, or when `sandbox_check(os.getpid(), None, 0) != 0` (already inside some sandbox, where a nested `sandbox-exec` fails with exit 71); else `os.execve(sandbox_exec, ["sandbox-exec", "-p", profile, sys.executable, "-m", "hkit_data.medallion", *argv], {**environ, "HKIT_BRONZE_JAIL": marker})`, and an `OSError` from it exits 2.
-Every exit 2 prints one stderr line starting with `HG-BRONZE-JAIL` and the reason, then raises `SystemExit(2)`, before any ingestion. `sandbox_check` is called through `ctypes.CDLL("/usr/lib/libSystem.B.dylib")` with `restype = c_int`.
+Every exit 2 prints one stderr line starting with `HG-BRONZE-JAIL` and the reason, then raises `SystemExit(2)`, before any ingestion. `sandbox_check` is called through `ctypes.CDLL("/usr/lib/libSystem.B.dylib")` with `restype = c_int`, loaded lazily inside that helper (never at import time, so the module imports on Linux).
 
 ### 3.4 Wiring
 - `BronzeConfig` (`medallion.py`) gains `bronze_jail: str = "none"`, and the run manifest gains `"bronze_jail": cfg.bronze_jail`.
 - In `reporting.run_cli`, the `run` branch builds `cfg` as today, then calls `enter_jail(cfg, <the argv it parsed, sys.argv[1:] when None>)` and runs `run_medallion(dataclasses.replace(cfg, bronze_jail=state))`. No other subcommand changes. On macOS `enter_jail` replaces the process, so tests drive `run_cli(["run", ...])` only through `subprocess.run`; in-process tests call `run_medallion(cfg)` or the pure functions.
 
 ### 3.5 Tests (T01)
-Use real processes and temp directories, never the real Bronze: every subprocess run of `python -m hkit_data.medallion run` gets `env={**os.environ, "HOME": str(tmp_path)}` (minus any `HKIT_BRONZE_JAIL`) plus `--repo-dir`, `--out-dir` and `--hkit-storage` under `tmp_path`, so the default session stores resolve under `tmp_path`. The `sandbox-exec` tests carry `pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec is macOS-only")` (coordinator-approved for this OS boundary). The AC-3 case calls `enter_jail(..., platform="linux")`, the missing-binary case passes `sandbox_exec=tmp_path / "missing"`, and the foreign-marker case passes `environ={"HKIT_BRONZE_JAIL": "x"}`.
+Use real processes and temp directories, never the real Bronze: every subprocess run of `python -m hkit_data.medallion run` gets `env={**os.environ, "HOME": str(tmp_path)}` (minus any `HKIT_BRONZE_JAIL`) plus `--repo-dir`, `--out-dir` and `--hkit-storage` under `tmp_path`, so the default session stores resolve under `tmp_path`. The `sandbox-exec` tests carry `pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec is macOS-only")` (coordinator-approved for this OS boundary). The AC-3 case calls `enter_jail(..., platform="linux")`; the missing-binary case passes `platform="darwin", sandbox_exec=tmp_path / "missing", environ={}`, and the foreign-marker case passes `platform="darwin", environ={"HKIT_BRONZE_JAIL": "x"}` (both exit 2 before `sandbox_check`, so they run on any OS). The existing `data-ml/tests/test_wave7.py::test_cli_run_project_name_isolates` calls `run_cli(["run", ...])` in-process and reads the real `$HOME`; T01 changes it to `subprocess.run([sys.executable, "-m", "hkit_data.medallion", "run", ...], env=<as above>)` with its assertions unchanged.
 
 ## 4. Leaf Tasks
 
 | ID | Scope (<= 5 files) | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|
-| **T01** | `data-ml/src/hkit_data/bronze_jail.py` (new: 3.1-3.3), `data-ml/src/hkit_data/medallion.py` and `data-ml/src/hkit_data/reporting.py` (3.4, a few lines each), `data-ml/tests/test_bronze_jail.py` (new, per 3.5) | AC-1, AC-2, AC-3 | — | `cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q` |
+| **T01** | `data-ml/src/hkit_data/bronze_jail.py` (new: 3.1-3.3), `data-ml/src/hkit_data/medallion.py` and `data-ml/src/hkit_data/reporting.py` (3.4, a few lines each), `data-ml/tests/test_bronze_jail.py` (new, per 3.5), `data-ml/tests/test_wave7.py` (one test moves to a subprocess, 3.5) | AC-1, AC-2, AC-3 | — | `cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q` |
 | **T02** | Coordinator: `docs/tasks/SPEC-H12/*`, this spec (`status: active`, log), ADR-H05, `docs/INDEX.md`, `ARCHITECTURE.md` (Bronze immutability line), `CLAUDE.md` (data-ml module list); run section 6 | — | T01 | `hkit verify --layer contract`, `mise run test-all`, section 6 |
 
 ## 5. Non-Goals
