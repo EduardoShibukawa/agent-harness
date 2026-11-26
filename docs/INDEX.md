@@ -48,6 +48,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H12** | Bronze Jail (OS level) | [OS-Level Bronze Jail for the Medallion ETL](specs/SPEC-H12-bronze-jail-for-medallion.md) | Implemented on EduardoShibukawa/spec-h12 (macOS `sandbox-exec`) |
 | **SPEC-H13** | UI Layer Design Spec | [UI Layer Passes the Design Spec to the Visual Judge](specs/SPEC-H13-ui-layer-design-spec.md) | Implemented on EduardoShibukawa/spec-h13 (from the alti dogfood) |
 | **SPEC-H14** | Context-Budget Advisory | [Context-Budget Advisory on PostToolUse](specs/SPEC-H14-context-budget-advisory.md) | Implemented on EduardoShibukawa/spec-h14; off unless `harness.yaml` sets `context_budget` |
+| **SPEC-H15** | Dogfood Telemetry & Commit Flow | [Clean Test Telemetry, Kept Worker Events, Commit-Proof Receipts](specs/SPEC-H15-dogfood-telemetry-and-commit-flow.md) | Implemented on EduardoShibukawa/spec-h15 |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

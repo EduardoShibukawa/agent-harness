@@ -370,3 +370,104 @@ fn test_configured_protected_path_memory_carveout() {
     assert_eq!(rm.rule_id, "HG-BRONZE-READONLY", "{}", rm.reason);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H15:AC-3
+#[test]
+fn worker_events_copied_before_worktree_removal() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let parent = std::env::temp_dir().join(format!("hkit-wt-parent-{}", std::process::id()));
+    let child = std::env::temp_dir().join(format!("hkit-wt-child-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let _ = fs::remove_dir_all(&child);
+    let _ = fs::create_dir_all(&parent);
+    let _ = fs::create_dir_all(child.join(".storage/harness"));
+    let _ = fs::write(
+        parent.join("harness.yaml"),
+        "version: 1\nproject_name: wt\n",
+    );
+    let known = "{\"rule_id\":\"HG-TEST\",\"phase\":\"pre\"}\n";
+    let source = child.join(".storage/harness/hook_events.jsonl");
+    let _ = fs::write(&source, known);
+    let name = child
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("child");
+    let dest = parent
+        .join(".storage/harness/worker_events")
+        .join(format!("{name}.jsonl"));
+    let bash = |cmd: &str| {
+        json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-wt",
+            "cwd": parent.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": cmd}
+        })
+    };
+    let removal = format!(
+        "orca worktree rm --worktree path:{} --force",
+        child.display()
+    );
+    let payload = bash(&removal);
+    assert_eq!(
+        dispatch_pre(
+            (None, None, None),
+            &parent,
+            HookHost::Claude,
+            true,
+            Some(&payload)
+        ),
+        0
+    );
+    assert_eq!(fs::read_to_string(&dest).unwrap_or_default(), known);
+
+    let _ = fs::remove_file(&dest);
+    let named = format!("orca worktree rm --worktree name:{name} --force");
+    let payload = bash(&named);
+    assert_eq!(
+        dispatch_pre(
+            (None, None, None),
+            &parent,
+            HookHost::Claude,
+            true,
+            Some(&payload)
+        ),
+        0
+    );
+    assert!(!dest.exists(), "name: selector must not copy events");
+
+    let _ = fs::remove_file(&source);
+    let payload = bash(&removal);
+    assert_eq!(
+        dispatch_pre(
+            (None, None, None),
+            &parent,
+            HookHost::Claude,
+            true,
+            Some(&payload)
+        ),
+        0
+    );
+    assert!(!dest.exists(), "missing source must not copy events");
+
+    let _ = fs::write(&source, known);
+    let chained = format!("{removal} && git commit -n -m x");
+    let payload = bash(&chained);
+    assert_eq!(
+        dispatch_pre(
+            (None, None, None),
+            &parent,
+            HookHost::Claude,
+            true,
+            Some(&payload)
+        ),
+        2
+    );
+    assert!(!dest.exists(), "denied command must not copy events");
+
+    let _ = fs::remove_dir_all(&parent);
+    let _ = fs::remove_dir_all(&child);
+}

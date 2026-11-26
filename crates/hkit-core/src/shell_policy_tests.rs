@@ -418,3 +418,41 @@ fn inert_heredoc_shell_policy_deny() {
         );
     }
 }
+
+// SPEC-H15:AC-2
+#[test]
+fn worktree_removal_paths_table() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "orca worktree rm --worktree path:/tmp/child",
+            &["/tmp/child"],
+        ),
+        (
+            "orca worktree rm --worktree=path:/tmp/child",
+            &["/tmp/child"],
+        ),
+        (
+            "/usr/local/bin/orca worktree rm --worktree path:/tmp/child",
+            &["/tmp/child"],
+        ),
+        ("orca worktree rm --worktree name:child", &[]),
+        ("orca worktree rm --worktree id:child", &[]),
+        ("git worktree remove -f /tmp/child", &["/tmp/child"]),
+        ("git worktree remove --force /tmp/child", &["/tmp/child"]),
+        ("orca worktree rm --worktree 'path:/tmp/a b'", &["/tmp/a b"]),
+        ("git worktree remove -- /tmp/child", &["/tmp/child"]),
+        ("git -C /repo worktree remove child", &["/repo/child"]),
+        ("git worktree remove /abs/child", &["/abs/child"]),
+        (
+            "orca worktree rm --worktree path:/a && orca worktree rm --worktree path:/b",
+            &["/a", "/b"],
+        ),
+        ("orca worktree list", &[]),
+        ("git worktree add /tmp/child", &[]),
+    ];
+    for (cmd, want) in cases {
+        let got = crate::shell_policy::worktree_removal_paths(cmd);
+        let want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
+        assert_eq!(got, want, "{cmd}");
+    }
+}

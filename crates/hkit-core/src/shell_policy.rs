@@ -2,6 +2,7 @@
 //! detection, and sleep polling.
 
 use crate::HookDecision;
+use std::path::Path;
 
 pub use crate::allowlist::{is_agent_memory_path, is_verify_then_commit, recovery_allowed};
 pub use crate::bronze::INLINE_INTERPRETERS;
@@ -425,6 +426,67 @@ pub fn is_worker_done_success_command(cmd: &str) -> bool {
                     .any(|x| x.contains("worker_done") && x.contains("succeeded"))
                     || pair("--type", "worker_done") && pair("--outcome", "succeeded"))
         })
+    })
+}
+
+/// Worktree paths removed by `orca worktree rm --worktree path:<p>` or
+/// `git [globals] worktree remove <p>`, one entry per matching shell segment.
+pub fn worktree_removal_paths(cmd: &str) -> Vec<String> {
+    split_shell_segments(cmd)
+        .iter()
+        .filter_map(|seg| {
+            let tokens = tokenize_shell(seg);
+            let (idx, head) = find_command_head(&tokens)?;
+            let args = &tokens[idx + 1..];
+            match head {
+                "orca" => orca_removal_path(args),
+                "git" => git_removal_path(args),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn orca_removal_path(args: &[String]) -> Option<String> {
+    if args.first().map(String::as_str) != Some("worktree")
+        || args.get(1).map(String::as_str) != Some("rm")
+    {
+        return None;
+    }
+    let mut i = 2;
+    while i < args.len() {
+        let value = if let Some(v) = args[i].strip_prefix("--worktree=") {
+            Some(v)
+        } else if args[i] == "--worktree" {
+            i += 1;
+            args.get(i).map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(value) = value {
+            let path = value.strip_prefix("path:")?;
+            return (!path.is_empty()).then(|| path.to_string());
+        }
+        i += 1;
+    }
+    None
+}
+
+fn git_removal_path(args: &[String]) -> Option<String> {
+    let (dir, _, sub) = scan_git_globals(args);
+    let i = sub?;
+    if args[i] != "worktree" || args.get(i + 1).map(String::as_str) != Some("remove") {
+        return None;
+    }
+    let path = args[i + 2..]
+        .iter()
+        .find(|t| !matches!(t.as_str(), "-f" | "--force" | "--"))?;
+    if Path::new(path).is_absolute() {
+        return Some(path.clone());
+    }
+    Some(match dir {
+        Some(dir) => Path::new(&dir).join(path).to_string_lossy().into_owned(),
+        None => path.clone(),
     })
 }
 

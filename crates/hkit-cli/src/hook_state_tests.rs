@@ -422,3 +422,193 @@ fn context_budget_advisory_fires_once_per_crossing() {
     assert_eq!(fs::read(&big).unwrap_or_default(), before_big);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H15:AC-4
+#[test]
+fn tree_hash_binds_content_not_commits() {
+    use crate::verify::{run_verify_with, LayerInputs, VerifyOptions};
+    use crate::LayerArg;
+
+    let dir = git_repo_with(
+        "tree-hash",
+        &[
+            (
+                "harness.yaml",
+                "version: 1\nproject_name: tree-hash\nstacks: [rust]\nverify_commands:\n  rust:\n    - echo 1 passed format\n",
+            ),
+            (
+                "Cargo.toml",
+                "[package]\nname='fixture'\nversion='0.1.0'\n",
+            ),
+            ("src/a.rs", "pub fn alpha() -> u8 { 1 }\n"),
+            ("sub/b.rs", "pub fn beta() -> u8 { 1 }\n"),
+        ],
+    );
+    // This untracked file stays present for the whole flow.
+    let _ = fs::write(dir.join("untracked.txt"), "untracked\n");
+    let src = dir.join("src/a.rs");
+    let hash = || compute_working_tree_hash(&dir);
+    let base = hash();
+    assert!(base.starts_with("blake3:"), "{base}");
+
+    // Editing changes the hash; staging and committing that same content do not.
+    let _ = fs::write(&src, "pub fn alpha() -> u8 { 2 }\n");
+    let edited = hash();
+    assert_ne!(edited, base, "an edit must change the hash");
+    let (ok, out) = run_cmd_in(&dir, "git", &["add", "src/a.rs"]);
+    assert!(ok, "git add failed: {out}");
+    assert_eq!(hash(), edited, "git add must not change the content hash");
+    let (ok, out) = run_cmd_in(
+        &dir,
+        "git",
+        &[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "edit",
+        ],
+    );
+    assert!(ok, "git commit failed: {out}");
+    assert_eq!(
+        hash(),
+        edited,
+        "git commit must not change the content hash"
+    );
+
+    // A further edit, a deletion and a new untracked file each change the hash.
+    let _ = fs::write(&src, "pub fn alpha() -> u8 { 3 }\n");
+    assert_ne!(hash(), edited, "an edit must change the hash");
+    let (ok, out) = run_cmd_in(&dir, "git", &["checkout", "--", "src/a.rs"]);
+    assert!(ok, "git checkout failed: {out}");
+    assert_eq!(hash(), edited, "restoring content restores the hash");
+    let _ = fs::remove_file(&src);
+    assert_ne!(hash(), edited, "a deletion must change the hash");
+    let (ok, out) = run_cmd_in(&dir, "git", &["checkout", "--", "src/a.rs"]);
+    assert!(ok, "git checkout failed: {out}");
+    let extra = dir.join("new-untracked.txt");
+    let _ = fs::write(&extra, "new\n");
+    assert_ne!(hash(), edited, "a new untracked file must change the hash");
+    let _ = fs::remove_file(&extra);
+    assert_eq!(hash(), edited, "removing it restores the hash");
+
+    // A repo rooted below the git top level must still see edits to its files.
+    let sub_repo = dir.join("sub");
+    let sub_base = compute_working_tree_hash(&sub_repo);
+    let sub_file = dir.join("sub/b.rs");
+    let _ = fs::write(&sub_file, "pub fn beta() -> u8 { 2 }\n");
+    assert_ne!(
+        compute_working_tree_hash(&sub_repo),
+        sub_base,
+        "an edit in a subdirectory repo must change its hash"
+    );
+    let _ = fs::write(&sub_file, "pub fn beta() -> u8 { 1 }\n");
+
+    // Hashing writes no git object, even when the content must be re-hashed.
+    let object_count = |root: &Path| -> usize {
+        let mut count = 0;
+        let mut stack = vec![root.join(".git").join("objects")];
+        while let Some(folder) = stack.pop() {
+            let Ok(entries) = fs::read_dir(folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    stack.push(entry.path());
+                } else {
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    let objects_before = object_count(&dir);
+    let _ = hash();
+    assert_eq!(
+        object_count(&dir),
+        objects_before,
+        "hashing must not write git objects"
+    );
+
+    // A tracked symlink keeps its index entry, not its retargeted content.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = std::env::temp_dir().join(format!("hkit-thash-link-{}", std::process::id()));
+        let _ = fs::create_dir_all(&outside);
+        let _ = fs::write(outside.join("a"), "AAA\n");
+        let _ = fs::write(outside.join("b"), "BBB\n");
+        let link = dir.join("link");
+        assert!(symlink(outside.join("a"), &link).is_ok(), "symlink failed");
+        let (ok, out) = run_cmd_in(&dir, "git", &["add", "link"]);
+        assert!(ok, "git add link failed: {out}");
+        let (ok, out) = run_cmd_in(&dir, "git", &["commit", "-qm", "link", "--no-verify"]);
+        assert!(ok, "git commit link failed: {out}");
+        let with_link = hash();
+        let _ = fs::remove_file(&link);
+        assert!(symlink(outside.join("b"), &link).is_ok(), "retarget failed");
+        assert_eq!(
+            hash(),
+            with_link,
+            "a tracked symlink must keep its index entry"
+        );
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    // A non-git directory hashes the empty list without panicking.
+    let stamp = std::process::id();
+    let empty_a = std::env::temp_dir().join(format!("hkit-thash-empty-a-{stamp}"));
+    let empty_b = std::env::temp_dir().join(format!("hkit-thash-empty-b-{stamp}"));
+    let _ = fs::create_dir_all(&empty_a);
+    let _ = fs::create_dir_all(&empty_b);
+    let empty_hash = compute_working_tree_hash(&empty_a);
+    assert!(empty_hash.starts_with("blake3:"), "{empty_hash}");
+    assert_eq!(
+        compute_working_tree_hash(&empty_b),
+        empty_hash,
+        "two empty non-git dirs must hash equal"
+    );
+    let _ = fs::remove_dir_all(&empty_a);
+    let _ = fs::remove_dir_all(&empty_b);
+
+    // Full flow: verify a staged change while an untracked file remains, commit,
+    // then the scoped Stop gate accepts the receipt because content is unchanged.
+    let _ = fs::write(&src, "pub fn alpha() -> u8 { 4 }\n");
+    let (ok, out) = run_cmd_in(&dir, "git", &["add", "src/a.rs"]);
+    assert!(ok, "git add failed: {out}");
+    let opts = VerifyOptions {
+        diff: true,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    };
+    assert_eq!(run_verify_with(opts, &dir), 0, "verify must pass");
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(receipt["verdict"], "PASS");
+    let (ok, out) = run_cmd_in(
+        &dir,
+        "git",
+        &[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "verified",
+            "--no-verify",
+        ],
+    );
+    assert!(ok, "git commit failed: {out}");
+    assert!(is_working_tree_dirty(&dir), "untracked file must remain");
+    let norm = normalize_hook_payload(&json!({"session_id": "s1"}));
+    let decision = evaluate_stop_with_cap(&dir, Some(&norm), 3600);
+    assert_eq!(decision.rule_id, "HG-STOP-OK", "{}", decision.reason);
+    let _ = fs::remove_dir_all(&dir);
+}

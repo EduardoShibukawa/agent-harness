@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -325,3 +327,74 @@ def test_harness_config_context_budget(payload: dict[str, Any], accepted: bool) 
     validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
     errors = list(validator.iter_errors(payload))
     assert (not errors) is accepted, [error.message for error in errors]
+
+
+# SPEC-H15:AC-1
+def test_evidence_receipt_contract_and_live_hkit_hooks(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    schema = json.loads((repo_root / "schemas/evidence_receipt.schema.json").read_text("utf-8"))
+    validator = jsonschema.Draft202012Validator(schema)
+
+    receipt_path = repo_root / ".storage/receipts/latest.json"
+    if receipt_path.exists():
+        receipt = json.loads(receipt_path.read_text("utf-8"))
+        validator.validate(receipt)
+        bad_extra = {**receipt, "unexpected_field": True}
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate(bad_extra)
+        bad_hash = {**receipt, "working_tree_hash": "sha256:1234"}
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate(bad_hash)
+
+    repo_events = repo_root / ".storage/harness/hook_events.jsonl"
+    size_before = repo_events.stat().st_size if repo_events.exists() else 0
+
+    hkit_bin = repo_root / "target/release/hkit"
+    if hkit_bin.exists():
+        clean_env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in ("HKIT_OTEL_JSONL", "TRACEPARENT", "TRACESTATE")
+        }
+        allow = subprocess.run(
+            [
+                str(hkit_bin),
+                "hook",
+                "pre",
+                "--repo",
+                str(tmp_path),
+                "--tool",
+                "Bash",
+                "--cmd",
+                "git log -n 3",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=tmp_path,
+            env=clean_env,
+        )
+        assert allow.returncode == 0
+        deny = subprocess.run(
+            [
+                str(hkit_bin),
+                "hook",
+                "pre",
+                "--repo",
+                str(tmp_path),
+                "--tool",
+                "Bash",
+                "--cmd",
+                "git commit -n -m x",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=tmp_path,
+            env=clean_env,
+        )
+        assert deny.returncode == 2
+        events_file = tmp_path / ".storage/harness/hook_events.jsonl"
+        assert "HG-NO-VERIFY-BYPASS" in events_file.read_text("utf-8")
+        size_after = repo_events.stat().st_size if repo_events.exists() else 0
+        assert size_after == size_before

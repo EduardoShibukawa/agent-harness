@@ -6,7 +6,7 @@
 mod shell;
 
 use crate::state_store::{self, with_locked_json_or_default};
-use crate::{hook_state, rel};
+use crate::{canonical_repo, hook_state, rel};
 use chrono::Utc;
 use hkit_core::context_budget::ContextBudget;
 use hkit_core::loop_guard::{LoopGuardStore, ReadSignature};
@@ -56,6 +56,32 @@ pub(crate) fn note_pre_command(root: &Path, session_id: &str, cmd: Option<&str>)
         });
     } else {
         let _ = fs::remove_file(path);
+    }
+}
+
+/// Copy a removed worktree's hook events into the parent before the tool deletes them.
+pub(crate) fn harvest_worker_events(root: &Path, cmd: &str) {
+    let root = canonical_repo(root);
+    for raw in hkit_core::shell_policy::worktree_removal_paths(cmd) {
+        let path = Path::new(&raw);
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        };
+        if canonical_repo(&resolved) == root {
+            continue;
+        }
+        let source = resolved.join(".storage/harness/hook_events.jsonl");
+        if !fs::metadata(&source).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let Some(name) = resolved.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let dir = root.join(".storage/harness/worker_events");
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::copy(source, dir.join(format!("{name}.jsonl")));
     }
 }
 
