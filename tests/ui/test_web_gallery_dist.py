@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
-pytestmark = pytest.mark.skipif(not DIST.is_dir(), reason="web/dist not built (product web app not vendored in this repo)")
+pytestmark = pytest.mark.skipif(
+    not DIST.is_dir(), reason="web/dist not built (product web app not vendored in this repo)"
+)
 
 
 def test_design_system_gallery_route_is_absent_from_production_dist() -> None:

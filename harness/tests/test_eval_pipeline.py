@@ -527,9 +527,7 @@ def test_mutating_tools_parity_with_rust_hook_state() -> None:
     marker = "pub const MUTATING_TOOLS: &[&str] = &["
     start = hook_payload.index(marker) + len(marker)
     end = hook_payload.index("];", start)
-    body = "\n".join(
-        line for line in hook_payload[start:end].splitlines() if not line.strip().startswith("//")
-    )
+    body = "\n".join(line for line in hook_payload[start:end].splitlines() if not line.strip().startswith("//"))
     rust_tools = frozenset(part.strip().strip('"') for part in body.split(",") if '"' in part)
     assert rust_tools
     assert MUTATING_TOOLS == rust_tools

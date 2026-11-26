@@ -22,7 +22,9 @@ def test_review_21_makefile_run_stop_and_targets() -> None:
     assert run.index("preflight PORT=$(PORT)") < run.index("pipeline")
     assert "nohup" not in mk and "scripts/serve_detached.py" in run
     # stop and preflight only act on a PID that is verified to be this app
-    assert "src.main:app" in mk and "$(IS_OURS_FN)" in _target(mk, "stop") and "$(IS_OURS_FN)" in _target(mk, "preflight")
+    assert (
+        "src.main:app" in mk and "$(IS_OURS_FN)" in _target(mk, "stop") and "$(IS_OURS_FN)" in _target(mk, "preflight")
+    )
     # test-all covers every test file
     assert "$(VENV_PYTEST) -q tests/" in _target(mk, "test-all")
     # mise installs the pinned toolchain on first bootstrap, and uv is pinned
