@@ -20,7 +20,7 @@
     "schema_version": { "const": "verify/2" },
     "run_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{7,}$" },
     "git_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
-    "layer": { "type": "string", "enum": ["etl", "api", "ui", "all"] },
+    "layer": { "type": "string", "enum": ["etl", "api", "ui", "contract", "cli", "all"] },
     "verdict": { "type": "string", "enum": ["PASS", "FAIL", "SKIPPED_OFFLINE"] },
     "summary": { "type": "string", "minLength": 1, "maxLength": 4096 },
     "duration_ms": { "type": "integer", "minimum": 0 },

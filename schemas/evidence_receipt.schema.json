@@ -38,7 +38,7 @@
     "layers_checked": {
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string", "enum": ["all", "etl", "api", "ui"] }
+      "items": { "type": "string", "enum": ["all", "etl", "api", "ui", "contract", "cli"] }
     },
     "ratchet_status": { "type": "string", "enum": ["PASS", "FAIL", "SKIPPED"] },
     "timestamp_utc": {

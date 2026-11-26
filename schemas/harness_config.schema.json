@@ -133,6 +133,16 @@
     "self_improvement": {
       "type": "object",
       "description": "Opaque self-improvement loop settings owned by the Python pipeline."
+    },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "legacy": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
     }
   },
   "$defs": {
