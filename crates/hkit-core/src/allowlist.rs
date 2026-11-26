@@ -109,7 +109,8 @@ pub fn is_agent_memory_path(path: &str) -> bool {
     parts.get(i + 3) == Some(&"memory")
 }
 
-/// True only for `hkit verify ... && git commit ...` with no other operator.
+/// True only for `hkit verify ... && git commit ...`, optionally prefixed by a
+/// bare `git add ... &&`, with no other operator.
 pub fn is_verify_then_commit(cmd: &str) -> bool {
     if cmd.contains(|c: char| {
         matches!(
@@ -133,15 +134,46 @@ pub fn is_verify_then_commit(cmd: &str) -> bool {
             return false;
         }
     }
-    if operators != 1 {
+    if !(1..=2).contains(&operators) {
         return false;
     }
     let segments = split_shell_lists(cmd);
-    if segments.len() != 2 {
+    if segments.len() != operators + 1 {
         return false;
     }
-    verify_segment_allowed(&tokenize_shell(&segments[0]))
-        && commit_segment_allowed(&tokenize_shell(&segments[1]))
+    match &segments[..] {
+        [verify, commit] if operators == 1 => {
+            verify_segment_allowed(&tokenize_shell(verify))
+                && commit_segment_allowed(&tokenize_shell(commit))
+        }
+        [add, verify, commit] if operators == 2 => {
+            add_segment_allowed(&tokenize_shell(add))
+                && verify_segment_allowed(&tokenize_shell(verify))
+                && commit_segment_allowed(&tokenize_shell(commit))
+        }
+        _ => false,
+    }
+}
+
+fn add_segment_allowed(tokens: &[String]) -> bool {
+    if tokens.len() < 3 || tokens[0] != "git" || tokens[1] != "add" {
+        return false;
+    }
+    let mut paths_only = false;
+    let mut paths = 0;
+    for token in &tokens[2..] {
+        if paths_only {
+            paths += 1;
+        } else {
+            match token.as_str() {
+                "--" => paths_only = true,
+                "-A" | "--all" | "-u" | "--update" => {}
+                path if !path.starts_with('-') => {}
+                _ => return false,
+            }
+        }
+    }
+    !paths_only || paths > 0
 }
 
 fn verify_segment_allowed(tokens: &[String]) -> bool {
