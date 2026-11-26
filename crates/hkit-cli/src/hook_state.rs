@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::hook::{agy_json, deny_reason, emit_standard};
+use crate::run_cmd_in;
 use crate::state_store::{self, with_locked_json};
-use crate::{git_head_sha, run_cmd_in};
 use hkit_core::{
     normalize_hook_payload, update_circuit_breaker, Decision, HookDecision, HookState, HostKind,
     NormalizedHookPayload,
@@ -281,30 +281,86 @@ fn extract_post_failure_sig(val: &Value) -> Option<String> {
     })
 }
 
-/// Hash HEAD + status + diff + untracked files to detect any working-tree change.
+/// Hash the content git would commit with `git add -A`; HEAD is not an input.
 pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
-    let sha = git_head_sha(repo);
-    let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
-    let (_, diff) = run_cmd_in(repo, "git", &["diff", "HEAD"]);
-    let (_, untracked) = run_cmd_in(repo, "git", &["ls-files", "--others", "--exclude-standard"]);
-    let mut untracked_paths: Vec<&str> = untracked
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    untracked_paths.sort_unstable();
-    untracked_paths.dedup();
-    let mut hasher = blake3::Hasher::new();
-    for part in [&sha, &status, &diff] {
-        hasher.update(part.as_bytes());
-        hasher.update(b"\0");
-    }
-    for rel in untracked_paths {
-        hasher.update(rel.as_bytes());
-        hasher.update(b"\0");
-        if let Ok(bytes) = fs::read(repo.join(rel)) {
-            hasher.update(blake3::hash(&bytes).as_bytes());
+    let mut entries: std::collections::BTreeMap<String, (String, String)> =
+        std::collections::BTreeMap::new();
+    let (ok, index) = run_cmd_in(repo, "git", &["ls-files", "-s", "-z"]);
+    if ok {
+        for record in index.split('\0').filter(|s| !s.is_empty()) {
+            let Some((meta, path)) = record.split_once('\t') else {
+                continue;
+            };
+            let mut fields = meta.split_whitespace();
+            let (Some(mode), Some(blob)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            entries.insert(path.to_string(), (mode.to_string(), blob.to_string()));
         }
+    }
+
+    let mut changed: Vec<String> = Vec::new();
+    for args in [
+        vec!["diff", "--name-only", "-z"],
+        vec!["ls-files", "--others", "--exclude-standard", "-z"],
+    ] {
+        let (ok, out) = run_cmd_in(repo, "git", &args);
+        if ok {
+            changed.extend(
+                out.split('\0')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    changed.sort();
+    changed.dedup();
+
+    let mut to_hash: Vec<(String, String)> = Vec::new();
+    for rel in &changed {
+        match fs::symlink_metadata(repo.join(rel)) {
+            Ok(meta) if meta.is_file() => {
+                #[cfg(unix)]
+                let executable = {
+                    use std::os::unix::fs::PermissionsExt;
+                    meta.permissions().mode() & 0o111 != 0
+                };
+                #[cfg(not(unix))]
+                let executable = false;
+                let mode = if executable { "100755" } else { "100644" };
+                to_hash.push((rel.clone(), mode.to_string()));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                entries.remove(rel);
+            }
+            // Symlinks, directories and submodules keep their index entry.
+            _ => {}
+        }
+    }
+
+    // A failed chunk keeps those paths' index entries; never parse failed output.
+    for chunk in to_hash.chunks(256) {
+        let owned: Vec<String> = chunk.iter().map(|(path, _)| path.clone()).collect();
+        let args: Vec<&str> = std::iter::once("hash-object")
+            .chain(std::iter::once("--"))
+            .chain(owned.iter().map(String::as_str))
+            .collect();
+        let (ok, out) = run_cmd_in(repo, "git", &args);
+        if !ok {
+            continue;
+        }
+        for ((path, mode), blob) in chunk.iter().zip(out.lines()) {
+            entries.insert(path.clone(), (mode.clone(), blob.to_string()));
+        }
+    }
+
+    let mut hasher = blake3::Hasher::new();
+    for (path, (mode, blob)) in entries {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(mode.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(blob.as_bytes());
         hasher.update(b"\0");
     }
     format!("blake3:{}", hasher.finalize().to_hex())
