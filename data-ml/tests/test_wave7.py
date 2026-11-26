@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import duckdb
 
 from hkit_data.medallion import BronzeConfig, compute_table_checksum, run_medallion
-from hkit_data.reporting import run_cli
 
 _SECRET = "sk-live-secret9876543210"
 _BEARER = "Bearer tok_canary_abcdefgh123"
@@ -125,20 +127,27 @@ def test_cli_run_project_name_isolates(tmp_path: Path) -> None:
     out_dir = tmp_path / ".storage/medallion"
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()
-    assert (
-        run_cli(
-            [
-                "run",
-                "--project-name",
-                "agent-harness",
-                "--repo-dir",
-                str(repo_dir),
-                "--out-dir",
-                str(out_dir),
-            ]
-        )
-        == 0
+    env = {k: v for k, v in os.environ.items() if k != "HKIT_BRONZE_JAIL"}
+    env["HOME"] = str(tmp_path)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "hkit_data.medallion",
+            "run",
+            "--project-name",
+            "agent-harness",
+            "--repo-dir",
+            str(repo_dir),
+            "--out-dir",
+            str(out_dir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    assert proc.returncode == 0, proc.stderr
     root = out_dir / "projects" / "agent-harness"
     assert (root / "gold/session_signals.parquet").exists()
     assert (root / "manifest.json").exists()
