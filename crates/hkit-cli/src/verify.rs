@@ -405,6 +405,8 @@ fn reset_hook_state_on_pass(repo: &Path) {
 /// Main verify entry point carrying the full CLI option set (default `Normal` output).
 #[cfg(test)]
 pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
+    let guard = crate::tests::ENV_LOCK.lock();
+    let _guard = guard.unwrap_or_else(|e| e.into_inner());
     run_verify_with_mode(options, repo, OutputMode::Normal)
 }
 
