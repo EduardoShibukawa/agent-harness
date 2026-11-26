@@ -3,10 +3,14 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::{config::load_harness_config, layers::LayerInputs, run_cmd_in};
-use hkit_core::contract::{evaluate_docs, evaluate_task_diff, ContractFinding, ContractInputs};
-use std::collections::BTreeSet;
+use hkit_core::contract::{
+    classify_red, evaluate_docs, evaluate_task_diff, parse_frontmatter, red_subject_task,
+    ContractFinding, ContractInputs,
+};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Collect repo data and run the pure contract gates; fail closed on bad I/O.
 pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) {
@@ -46,7 +50,8 @@ pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) 
     if let Some(task) = &opts.task {
         if let Some(text) = read(repo, &task.to_string_lossy(), &mut findings) {
             let changed = changed(repo, opts, &mut findings);
-            findings.extend(evaluate_task_diff(&text, &changed, &[]));
+            let frozen_changed = red_proof(repo, opts, &text, &mut findings);
+            findings.extend(evaluate_task_diff(&text, &changed, &frozen_changed));
         }
     }
 
@@ -163,6 +168,271 @@ fn changed(repo: &Path, opts: &LayerInputs, findings: &mut Vec<ContractFinding>)
         );
     }
     paths.into_iter().collect()
+}
+
+fn red_finding(message: impl Into<String>) -> ContractFinding {
+    ContractFinding {
+        rule_id: "HG-RED-UNPROVEN".to_string(),
+        path: "<red>".to_string(),
+        message: message.into(),
+        skipped: false,
+    }
+}
+
+fn yaml_strings(value: &yaml_serde::Value, key: &str) -> Vec<String> {
+    match value.get(key) {
+        Some(yaml_serde::Value::String(s)) => vec![s.clone()],
+        Some(yaml_serde::Value::Sequence(seq)) => seq
+            .iter()
+            .filter_map(yaml_serde::Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn yaml_string(value: &yaml_serde::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(yaml_serde::Value::as_str)
+        .map(str::to_string)
+}
+
+fn git_log(repo: &Path, base: &str, findings: &mut Vec<ContractFinding>) -> Vec<(String, String)> {
+    let range = format!("{base}..HEAD");
+    let (ok, out) = run_cmd_in(repo, "git", &["log", "--format=%H%x09%s", &range]);
+    if !ok {
+        findings.push(io_error("<git>", "git log failed"));
+    }
+    out.lines()
+        .filter_map(|l| l.split_once('\t').map(|(a, b)| (a.into(), b.into())))
+        .collect()
+}
+
+fn git_files(repo: &Path, sha: &str, findings: &mut Vec<ContractFinding>) -> Vec<String> {
+    let (ok, out) = run_cmd_in(repo, "git", &["show", "--name-only", "--format=", sha]);
+    if !ok {
+        findings.push(io_error("<git>", "git show failed"));
+    }
+    out.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// Run `done_when` on the RED commit in a detached worktree sharing the build cache.
+/// Returns an empty string on success, else the finding message.
+fn run_red(repo: &Path, red_sha: &str, frozen: &[String], done_when: &str) -> String {
+    let packs = match crate::verify::load_active_packs(repo) {
+        Ok(packs) => packs,
+        Err(invalid) => return format!("invalid language packs: {}", invalid.join(", ")),
+    };
+    let ext = frozen
+        .first()
+        .and_then(|p| Path::new(p).extension())
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    let language = match ext {
+        "rs" => "rust",
+        "py" => "python",
+        "ts" | "tsx" => "typescript",
+        _ => "",
+    };
+    let markers = packs
+        .iter()
+        .find(|p| p.language == language)
+        .map(|p| p.red_assertion_markers.clone())
+        .unwrap_or_default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let prefix = &red_sha[..red_sha.len().min(8)];
+    let tmp = std::env::temp_dir().join(format!("hkit-red-{prefix}-{nonce}"));
+    let tmp_name = tmp.to_string_lossy();
+    let (added, out) = run_cmd_in(
+        repo,
+        "git",
+        &["worktree", "add", "--detach", &tmp_name, red_sha],
+    );
+    if !added {
+        let _ = fs::remove_dir_all(&tmp);
+        return format!("git worktree add failed: {out}");
+    }
+    let result = Command::new("sh")
+        .arg("-c")
+        .arg(done_when)
+        .current_dir(&tmp)
+        .env("CARGO_TARGET_DIR", repo.join("target"))
+        .output();
+    let (exit_code, output) = match result {
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            (out.status.code().unwrap_or(-1), text)
+        }
+        Err(err) => (-1, format!("failed to spawn sh: {err}")),
+    };
+    let _ = run_cmd_in(repo, "git", &["worktree", "remove", "--force", &tmp_name]);
+    match classify_red(exit_code, &output, &markers) {
+        Ok(()) => String::new(),
+        Err(f) => f.message,
+    }
+}
+
+/// Prove the task's RED commit and report frozen tests changed in its window.
+fn red_proof(
+    repo: &Path,
+    opts: &LayerInputs,
+    task_text: &str,
+    findings: &mut Vec<ContractFinding>,
+) -> Vec<String> {
+    let Some(front) = parse_frontmatter(task_text) else {
+        return Vec::new();
+    };
+    let (Some(task), Some(done_when)) = (
+        yaml_string(&front, "task"),
+        yaml_string(&front, "done_when"),
+    ) else {
+        return Vec::new();
+    };
+    let frozen = yaml_strings(&front, "tests_frozen");
+    if frozen.is_empty() {
+        return Vec::new();
+    }
+    let base = opts.contract_base.as_deref().unwrap_or("main");
+    let log = git_log(repo, base, findings);
+    let subject = format!("test({task}): RED");
+    let Some((red_sha, _)) = log.iter().find(|(_, s)| s == &subject) else {
+        findings.push(red_finding("no RED commit"));
+        return Vec::new();
+    };
+    let red_files = git_files(repo, red_sha, findings);
+    if red_files.is_empty() || red_files.iter().any(|p| !frozen.contains(p)) {
+        findings.push(red_finding(
+            "RED commit touches a path outside tests_frozen",
+        ));
+        return Vec::new();
+    }
+    let hash = blake3::hash(done_when.as_bytes()).to_hex();
+    let key = format!("{red_sha}:{hash}");
+    let cache_path = repo.join(".storage/red_proofs.json");
+    let mut cache: BTreeMap<String, String> = fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let message = if let Some(cached) = cache.get(&key) {
+        cached.clone()
+    } else {
+        let fresh = run_red(repo, red_sha, &frozen, &done_when);
+        cache.insert(key, fresh.clone());
+        let _ = fs::create_dir_all(cache_path.parent().unwrap_or(Path::new(".")));
+        if let Ok(json) = serde_json::to_string_pretty(&cache) {
+            let tmp = cache_path.with_extension("json.tmp");
+            let _ = fs::write(&tmp, json).and_then(|()| fs::rename(&tmp, &cache_path));
+        }
+        fresh
+    };
+    if !message.is_empty() {
+        findings.push(red_finding(message));
+    }
+    let Some(index) = log.iter().position(|(sha, _)| sha == red_sha) else {
+        return Vec::new();
+    };
+    let mut changed = Vec::new();
+    for (sha, next_subject) in log.iter().take(index).rev() {
+        if next_subject.starts_with("scaffold(")
+            || red_subject_task(next_subject).is_some_and(|other| other != task)
+        {
+            break;
+        }
+        for path in git_files(repo, sha, findings) {
+            if frozen.contains(&path) && !changed.contains(&path) {
+                changed.push(path);
+            }
+        }
+    }
+    changed
+}
+
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .next()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+}
+
+fn file_subject(repo: &Path, path: &str) -> Option<String> {
+    fs::read_to_string(repo.join(path))
+        .ok()
+        .and_then(|s| first_line(&s))
+}
+
+fn commit_subject(repo: &Path, args: &[String]) -> Option<String> {
+    for (i, arg) in args.iter().enumerate() {
+        if arg == "-F" || arg == "--file" {
+            return file_subject(repo, args.get(i + 1)?);
+        }
+        if arg == "-m" || arg == "--message" {
+            return args.get(i + 1).and_then(|s| first_line(s));
+        }
+        if let Some(msg) = arg
+            .strip_prefix("--file=")
+            .or_else(|| arg.strip_prefix("--message="))
+        {
+            return file_subject(repo, msg);
+        }
+        if let Some(msg) = arg.strip_prefix("-m").filter(|m| !m.is_empty()) {
+            let joined = std::iter::once(msg.to_string())
+                .chain(args[i + 1..].iter().cloned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            return first_line(&joined);
+        }
+        if let Some(path) = arg.strip_prefix("-F").filter(|p| !p.is_empty()) {
+            return file_subject(repo, path);
+        }
+    }
+    None
+}
+
+fn task_text_for(repo: &Path, task: &str) -> Option<String> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(repo.join("docs/tasks"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs.into_iter()
+        .find_map(|dir| fs::read_to_string(dir.join(format!("{task}.md"))).ok())
+}
+
+/// Narrow receipt-gate exception: a RED commit may stage only frozen test paths.
+pub(crate) fn red_commit_gate(repo: &Path, cmd: &str) -> bool {
+    let tokens = hkit_core::shell_policy::tokenize_shell(cmd);
+    let Some(pos) = tokens
+        .windows(2)
+        .position(|pair| pair[0] == "git" && pair[1] == "commit")
+    else {
+        return false;
+    };
+    let Some(subject) = commit_subject(repo, &tokens[pos + 2..]) else {
+        return false;
+    };
+    let (ok, staged_out) = run_cmd_in(repo, "git", &["diff", "--cached", "--name-only"]);
+    if !ok {
+        return false;
+    }
+    let staged: Vec<String> = staged_out
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.trim().to_string())
+        .collect();
+    hkit_core::contract::red_commit_allowed(&subject, &staged, |task| task_text_for(repo, task))
 }
 
 #[cfg(test)]

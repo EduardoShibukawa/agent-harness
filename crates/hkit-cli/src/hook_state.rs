@@ -537,6 +537,9 @@ pub(crate) fn pre_receipt_gate(repo: &Path, cmd: &str) -> Option<HookDecision> {
     } else {
         None
     }?;
+    if prefix == "HG-COMMIT" && crate::contract::red_commit_gate(repo, cmd) {
+        return None;
+    }
     if !is_working_tree_dirty(repo) {
         return None;
     }
