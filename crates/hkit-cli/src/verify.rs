@@ -177,26 +177,40 @@ fn check_slop_ratchet(
     (false, log)
 }
 
-/// Slop ratchet scope: product and harness sources only (crates, data-ml/src,
-/// adapters, src, harness). Tests and Bronze-adjacent trees are out of scope.
-pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path) -> bool {
+/// Slop ratchet scope: built-in product/harness sources or configured roots; tests are excluded.
+pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> bool {
     let Ok(rel) = path.strip_prefix(repo) else {
         return false;
     };
-    let mut comps = rel.components();
-    let Some(first) = comps.next().and_then(|c| c.as_os_str().to_str()) else {
-        return false;
-    };
-    match first {
-        "crates" | "adapters" | "src" => true,
-        "data-ml" => comps.next().and_then(|c| c.as_os_str().to_str()) == Some("src"),
-        "harness" => comps.next().and_then(|c| c.as_os_str().to_str()) == Some("scripts"),
-        _ => false,
+    let comps: Vec<_> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    if roots.is_empty() {
+        return matches!(
+            comps.first(),
+            Some(&"crates") | Some(&"adapters") | Some(&"src")
+        ) || comps.starts_with(&["data-ml", "src"])
+            || comps.starts_with(&["harness", "scripts"]);
     }
+    let rel_str = rel.to_string_lossy();
+    let name = rel_str.rsplit('/').next().unwrap_or(&rel_str);
+    if rel_str.starts_with("tests/")
+        || rel_str.contains("/tests/")
+        || name.starts_with("test_")
+        || name.ends_with("_tests.rs")
+    {
+        return false;
+    }
+    roots.iter().any(|r| !r.is_empty() && rel.starts_with(r))
 }
 
 /// Collect slop metrics, counting suppression markers defined by active packs.
 pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMetrics {
+    let roots = match crate::config::load_harness_config(repo) {
+        Ok(Some(cfg)) => cfg.slop_budget.scan_roots,
+        _ => Vec::new(),
+    };
     let claude_md_lines = fs::read_to_string(repo.join("CLAUDE.md"))
         .map(|s| s.lines().count() as u32)
         .unwrap_or(0);
@@ -215,7 +229,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     let mut max_nesting_depth = 0u32;
     let mut sources: Vec<(String, String)> = Vec::new();
     for path in collect_repo_source_files(repo) {
-        if !is_slop_scan_path(repo, &path) {
+        if !is_slop_scan_path(repo, &path, &roots) {
             continue;
         }
         let Ok(src) = fs::read_to_string(&path) else {
