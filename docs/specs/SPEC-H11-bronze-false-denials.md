@@ -15,13 +15,13 @@ adrs: [ADR-H04]
 status: draft
 acs:
   AC-1: "PreToolUse segments only the first line of a single inert heredoc command (section 3.1: one heredoc, its operator and quoted delimiter ending line 1, its exact closing line last, a clean operator line, and a last segment headed by cat, tee, `gh pr`, `gh issue` or `git commit`); every other command, including each section 2 and section 3.1 bypass case, is segmented unchanged as today."
-  AC-2: "For a segment that passes SPEC-H10 3.2 steps 1-4 and whose program (section 3.2) is pytest, vitest, cargo or gh, the values of that program's text flags (never a redirect token, never after `--`) are removed and the mention check is recomputed; when the reduced segment names no protected path, the Bronze check returns None; every other segment keeps today's behavior."
+  AC-2: "For a segment that passes SPEC-H10 3.2 steps 1-4 and whose program (section 3.2) is pytest, vitest, cargo, or gh followed by pr or issue, the values of that program's text flags (never a redirect token, never after `--`) are removed and the mention check is recomputed; when the reduced segment names no protected path, the Bronze check returns None; every other segment keeps today's behavior."
   AC-3: "`uv run ruff format --check .` exits 0 at the repo root, with a diff that only reformats (no hand edits), and `uv run ruff check .` plus the root pytest run keep their pre-change outcome."
 ---
 
 # SPEC-H11 — Fewer Bronze False Denials and Root Format Drift
 
-> **Baseline:** `main` @ `d70dc30` (SPEC-H10 merged). **Horizon:** V1. **Source:** SPEC-H10 section 3.1 "Known false denials" and the SPEC-H10 handoff open items. **Reviews (Gemini):** r1 `ctx_f8ddfb808703` FAIL 6 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h11-review-r1.md`: five heredoc bypasses through line continuation, an open quote, multi-line wrappers, comments and delimiter trimming; text-flag reduction eating a redirect), applied in r2 by narrowing 3.1 to a single heredoc command and moving 3.2 after the redirect steps.
+> **Baseline:** `main` @ `d70dc30` (SPEC-H10 merged). **Horizon:** V1. **Source:** SPEC-H10 section 3.1 "Known false denials" and the SPEC-H10 handoff open items. **Reviews (Gemini):** r1 `ctx_f8ddfb808703` FAIL 6 P0 / 3 P1 / 2 P2 (report `.storage/handoff/spec-h11-review-r1.md`: five heredoc bypasses through line continuation, an open quote, multi-line wrappers, comments and delimiter trimming; text-flag reduction eating a redirect), applied in r2 by narrowing 3.1 to a single heredoc command and moving 3.2 after the redirect steps; r2 `ctx_be1a72768b0b` FAIL 3 P0 / 1 P1 (report `.storage/handoff/spec-h11-review-r2.md`: all r1 findings closed; a single `&` and `$'...'` on line 1, `gh repo clone -u -b`, the cursor for back-to-back flags), applied in r3. The r2 P0s are narrow, so r3 goes to execution without another round (memory `spec-review-loop-cap`); the probe list and the review of the worker diffs check it.
 
 ## 1. Principle
 
@@ -40,7 +40,8 @@ These must stay denied: `rm -rf data`, `bash <<'EOF'` + `rm -rf data` + `EOF`, `
 - `cat # <<'EOF'` + `rm -rf B` + `EOF` (the operator is a comment);
 - `cat <<EOF` + `EOF ` (trailing space) + `cat <<'X'` + `EOF` + `rm -rf B` + `X` (bash does not trim a closing line);
 - `cat '<<' ; bash <<'EOF'` + `rm -rf B` + `EOF` (a quoted `<<` in another segment);
-- `pytest -k >B/x foo` and `cargo test -F 2>data/x` (a redirect right after a text flag).
+- `pytest -k >B/x foo` and `cargo test -F 2>data/x` (a redirect right after a text flag);
+- r2: `cat & bash <<'EOF'` + `rm -rf B` + `EOF` (single `&`), `cat $'\'' ; bash -s \' <<'EOF'` + `rm -rf B` + `EOF` (ANSI-C quote), `gh repo clone o/r -u -b B/x` (`-u` takes `-b` as its value), `gh pr create -t -b data/x` (`-b` is the title).
 
 Separately, `uv run ruff format --check .` at the root reports 22 files (17 `.py`, 5 `specs/*.md`) as unformatted.
 
@@ -51,7 +52,7 @@ A new `pub fn strip_inert_heredoc(cmd: &str) -> &str` in `shell_policy.rs` retur
 
 Split `cmd` on `\n` into lines, removing at most one trailing `\r` from each, and drop trailing empty lines. `cmd` is a single inert heredoc command when all of these hold; any doubt means "not inert", which keeps today's behavior:
 1. **Shape.** There are at least two lines. Line 1 is the **operator line**; the last line is the **closing line**; the lines between are the body. Nothing comes before the operator line or after the closing line, so no wrapper (`{`, `(`, `$(`, `if`, `while`, `} | bash`, `)`) can enclose the heredoc.
-2. **Clean operator line.** Scan line 1 left to right with single quotes, double quotes and backslash escapes (a backslash outside single quotes escapes the next character). It must end outside any quote and not with an escaping backslash (no open quote, no line continuation). Outside quotes and escapes it must contain exactly one `<<`, no `<<<`, and none of `|`, `(`, `)`, `{`, `}`, backtick, and no `#` at the start of the line or right after whitespace, `;` or `&` (a comment).
+2. **Clean operator line.** Scan line 1 left to right with single quotes, double quotes and backslash escapes (a backslash outside single quotes escapes the next character). It must end outside any quote and not with an escaping backslash (no open quote, no line continuation). Outside quotes and escapes it must contain exactly one `<<`, no `<<<`, and none of `|`, `(`, `)`, `{`, `}`, backtick, no `#` at the start of the line or right after whitespace, `;` or `&` (a comment), and no `&` that is neither part of `&&` nor right after `>` (a single `&` runs a background command that `split_shell_segments` does not split off: `cat & bash <<'EOF'`). Outside single quotes and escapes it must contain no `$` (so neither `$'...'`, whose `\'` this scanner cannot follow, nor any expansion).
 3. **Quoted delimiter ending the line.** Right after that `<<` comes an optional `-`, optional spaces or tabs, then the delimiter: `'W'`, `"W"` or `\W` with `W` matching `[A-Za-z0-9_.-]+` (quoted, so bash does not expand the body), then only optional spaces or tabs up to the end of the line. A bare `W` is not inert.
 4. **Exact closing line.** The closing line equals `W` exactly (for `<<-`, after removing leading tabs; never trimming spaces or trailing whitespace), and no body line equals `W` under the same comparison.
 5. **Text sink.** Split line 1 with `split_shell_segments` and take the **last** segment (the heredoc's, since the delimiter ends the line and there is no pipe). Its head (`tokenize_shell` + `find_command_head`) is `cat` or `tee`, or is `gh` with `pr` or `issue` as the next token, or is `git` with `commit` as the next token.
@@ -66,9 +67,9 @@ In `check_protected_shell_mutation`, right after SPEC-H10 3.2 step 4 (Bronze exe
 | `pytest` | `-k`, `-m` |
 | `vitest` | `-t`, `--testNamePattern` |
 | `cargo` | `-F`, `--features` |
-| `gh` | `-t`, `--title`, `-b`, `--body` |
+| `gh`, only when the next token is `pr` or `issue` | `-t`, `--title`, `-b`, `--body` |
 
-The scan window is the lexer tokens after the program up to, not including, the first token equal to `--` (or the end). Inside it, a **text value** is: the token right after a token equal to a text flag, when that next token is inside the window; a token that starts with a short text flag and is longer (`-kdata`); or a token that starts with a long text flag followed by `=` (`--body=...`). A lexer token with `unquoted_redirect(token).is_some()` is never a text value. Remove every text value, and recompute `names_protected` on the remaining lexer token texts, using those texts joined by single spaces as the raw segment. When that is false, return `None`. In every other case the check goes on exactly as in SPEC-H10. A non-plain segment is denied at step 1 before this point, so `gh pr create --body "$(rm -rf data)"` stays denied.
+The scan window is the lexer tokens after the program up to, not including, the first token equal to `--` (or the end). Walk the window left to right with a cursor `i`: when `window[i]` equals a text flag and `window[i + 1]` exists and is not a redirect, mark `window[i + 1]` as a **text value** and advance by two (the consumed value is never read as a flag, so in `-t -b data/x` the `-b` is the title and `data/x` stays); otherwise, when `window[i]` starts with a short text flag and is longer (`-kdata`) or starts with a long text flag followed by `=` (`--body=...`), mark it a text value; then advance by one. A lexer token with `unquoted_redirect(token).is_some()` is never a text value. Remove every text value, and recompute `names_protected` on the remaining lexer token texts, using those texts joined by single spaces as the raw segment. When that is false, return `None`. In every other case the check goes on exactly as in SPEC-H10. A non-plain segment is denied at step 1 before this point, so `gh pr create --body "$(rm -rf data)"` stays denied.
 
 ### 3.3 Root format drift
 Run `uv run ruff format .` at the repo root (ruff `>=0.17.6`, the root `pyproject.toml` pin) and commit the result as is. No hand edits; `data-ml/` is already clean and out of scope.
