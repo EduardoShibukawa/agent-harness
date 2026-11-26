@@ -28,6 +28,8 @@ pub(crate) struct LayerInputs {
     #[arg(long)]
     pub ui_after: Option<PathBuf>,
     #[arg(long)]
+    pub ui_spec: Option<PathBuf>,
+    #[arg(long)]
     pub judge: bool,
     #[arg(long)]
     pub offline: bool,
@@ -304,8 +306,8 @@ fn run_etl_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool
     ))
 }
 
-/// `verify_ui` dispatch, gated on any UI input artifact.
-fn run_ui_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool, String)> {
+/// Build `verify_ui` arguments, gated on any UI input artifact.
+fn ui_verifier_args(opts: &LayerInputs, cwd: &Path) -> Option<Vec<String>> {
     let inputs = [
         (opts.ui_trace.as_deref(), "--trace"),
         (opts.ui_snapshot.as_deref(), "--snapshot"),
@@ -321,12 +323,21 @@ fn run_ui_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool,
             push_path_arg(&mut args, flag, p, cwd);
         }
     }
+    if let Some(p) = opts.ui_spec.as_deref() {
+        push_path_arg(&mut args, "--spec", p, cwd);
+    }
     if opts.judge {
         args.push("--judge".to_string());
     }
     if opts.offline {
         args.push("--offline".to_string());
     }
+    Some(args)
+}
+
+/// `verify_ui` dispatch, gated on any UI input artifact.
+fn run_ui_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool, String)> {
+    let args = ui_verifier_args(opts, cwd)?;
     Some(run_python_verifier(
         repo,
         cwd,
@@ -426,3 +437,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "layers_tests.rs"]
+mod layers_tests;
