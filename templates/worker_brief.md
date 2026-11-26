@@ -35,9 +35,9 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 
 ## 7. Execution Rules (small-output models)
 - Edits <= ~120 lines per call; never rewrite an entire file.
-- Read files by line ranges; after compaction, re-read the task spec (`orca orchestration task-show` or the `--spec-file`) before continuing.
+- Read files by line ranges; after compaction, re-read the task spec (`orca orchestration dispatch-show --task <task_id>` or the `--spec-file`) before continuing.
 - For coordinator questions use `orca orchestration ask` and end the turn.
-- The LAST action is always `orca orchestration worker_done` (success or `--outcome failed`).
+- The LAST action is always `orca orchestration send --type worker_done --outcome succeeded|failed`.
 
 ## 8. worker_result JSON example (copy this exact shape)
 ```json
