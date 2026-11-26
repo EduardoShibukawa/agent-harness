@@ -1,3 +1,12 @@
+---
+spec: SPEC-<id>
+task: T<nn>
+acs: [AC-<n>]
+touch: ["<exact/path/allowed/to/change>"]
+tests_frozen: []
+done_when: "<exact verification command>"
+---
+
 # Worker Brief Template (`hkit`)
 
 ## 0. Trace Seed (dogfood gap #2 — faça isto primeiro)
@@ -13,7 +22,7 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 - **Deliverable & Acceptance Criteria:** `<exact schema/behavior/command checks>`
 
 ## 2. Ownership & Immutable Non-Goals
-- **Owns (disjoint):** `<exact paths allowed to change>`
+- **Owns (disjoint):** `<exact paths allowed to change>`. The `touch` key in the frontmatter is the machine-checked source of truth; this line is for human readers only.
 - **Non-Goals (FORBIDDEN):** `<explicit list of deferred features, crates, and read-only repos>`
 
 ## 3. Minimalism Budget
