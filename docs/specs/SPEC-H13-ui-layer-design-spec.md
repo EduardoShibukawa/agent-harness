@@ -12,7 +12,7 @@ related:
 updated: 2026-11-26T21:00:00Z
 horizon: V1
 adrs: [ADR-H04]
-status: draft
+status: active
 acs:
   AC-1: "`hkit verify --layer ui` accepts `--ui-spec <path>`; when the UI verifier runs (at least one of --ui-trace, --ui-snapshot, --ui-before, --ui-after), its argument list contains `--spec <path>` (resolved like the other path arguments), and without `--ui-spec` the argument list is unchanged."
 ---
@@ -39,7 +39,7 @@ SPEC-H06 3.5 made the visual judge compare against the spec's `## Design` fields
 
 | ID | Scope (<= 5 files) | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|
-| **T01** | `crates/hkit-cli/src/layers.rs` (field, `ui_verifier_args`, one test in its existing `mod tests` that starts with `// SPEC-H13:AC-1`, parses real argv through the clap parser that owns `LayerInputs`, and covers three cases: `--ui-spec` without a UI input gives `None`; a UI input without `--ui-spec` gives no `--spec`; a UI input with `--ui-spec` gives `--spec <resolved path>`) | AC-1 | — | `cargo test -p hkit-cli layers` |
+| **T01** | `crates/hkit-cli/src/layers.rs` (field, `ui_verifier_args`), `crates/hkit-cli/src/layers_tests.rs` (new: one test, since the contract reads citations only from `*_tests.rs`, that starts with `// SPEC-H13:AC-1`, parses real argv through the clap parser that owns `LayerInputs`, and covers three cases: `--ui-spec` without a UI input gives `None`; a UI input without `--ui-spec` gives no `--spec`; a UI input with `--ui-spec` gives `--spec <resolved path>`) | AC-1 | — | `cargo test -p hkit-cli layers` |
 | **T02** | Coordinator: `docs/tasks/SPEC-H13/*`, this spec (`status: active`, log), `docs/INDEX.md`; rebuild and reinstall `hkit`; run section 6 | — | T01 | `hkit verify --layer contract`, `mise run test-all` |
 
 ## 5. Non-Goals
@@ -55,3 +55,13 @@ SPEC-H06 3.5 made the visual judge compare against the spec's `## Design` fields
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
+| 1 | T01 | `opencode/hy4-flash-free` |
+| 2 | T02 (coordinator) | — |
+
+Spec review: one Gemini round shared with alti SPEC-008 (r1 `ctx_688bc17b4390`: WARN for this spec, 2 P2 applied before execution).
+
+Issues found during execution:
+
+- T01: the test builds a local clap parser that flattens `LayerInputs`, because the `Verify` subcommand's fields are private to `cli.rs`; it parses the same `#[arg]` definitions the CLI uses. `cargo test --workspace` 372 passed (was 371).
+- Section 6: the reinstalled `hkit verify --help` lists `--ui-spec`; `hkit verify --layer ui --ui-snapshot <fixture> --judge --offline` exits 0 with and without `--ui-spec <spec with a Design section>` (both PASS).
+- Coordinator spec mistake: T01 first put the AC-cited test in `layers.rs`'s inline `mod tests`, which the contract does not read (`is_test_path` needs `*_tests.rs`), so `HG-AC-UNCOVERED`; the worker moved it to `layers_tests.rs` in a second commit.
