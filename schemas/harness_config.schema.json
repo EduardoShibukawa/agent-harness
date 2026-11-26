@@ -77,6 +77,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        },
+        "scan_roots": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         }
       }
     },
@@ -141,7 +145,8 @@
         "legacy": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
-        }
+        },
+        "vision": { "type": "string", "minLength": 1 }
       }
     }
   },

@@ -6,7 +6,7 @@
     "spec": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "id", "title", "horizon", "acs"],
+      "required": ["type", "id", "title", "horizon"],
       "properties": {
         "type": { "type": "string", "minLength": 1 },
         "id": { "type": "string", "minLength": 1 },
@@ -31,6 +31,14 @@
           "propertyNames": { "pattern": "^AC-[0-9]+$" },
           "minProperties": 1,
           "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "atrs": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^ATR-[0-9]+$" }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "active"]
         }
       }
     },
@@ -43,7 +51,7 @@
         "task": { "type": "string", "minLength": 1 },
         "acs": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^AC-[0-9]+$" }
+          "items": { "type": "string", "pattern": "^(AC-[0-9]+|ATR-[A-Z]+[0-9]+)$" }
         },
         "touch": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "tests_frozen": { "type": "array", "items": { "type": "string", "minLength": 1 } },

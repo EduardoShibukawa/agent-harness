@@ -37,6 +37,14 @@ def _tui_code(text: str) -> str:
     )
 
 
+_TUI_ENV_CODE = (
+    "import os,sys,tty,termios; fd=sys.stdin.fileno(); old=termios.tcgetattr(fd); "
+    "tty.setraw(fd); "
+    "open(sys.argv[1],'w').write(os.environ['HKIT_PROBE_X']+'|'+os.environ['TERM']); "
+    "sys.stdout.flush(); sys.stdin.read(1); termios.tcsetattr(fd,termios.TCSADRAIN,old)"
+)
+
+
 def _run(directory: Path, probes: list[dict]) -> dict:
     report = verify_cli(spec=_spec(directory, probes), repo=directory)
     validate_payload("verify_report.schema.json", report)
@@ -106,6 +114,47 @@ def test_clean_commands_pass(tmp_path: Path, code: str, extra: dict) -> None:
     assert _rules(report) == set()
     assert report["verdict"] == "PASS"
     assert report["metrics"]["probes_failed"] == 0
+
+
+@pytest.mark.parametrize(
+    ("env", "expected_rules", "expected_verdict"),
+    [
+        ({"HKIT_PROBE_X": "42"}, set(), "PASS"),
+        (None, {"HG-CLI-EXIT"}, "FAIL"),
+        ([1, 2], {"HG-CLI-BAD-PROBE"}, "FAIL"),
+    ],
+)
+# SPEC-H07:AC-7
+def test_probe_env(
+    tmp_path: Path, env: object, expected_rules: set[str], expected_verdict: str
+) -> None:
+    probe: dict[str, object] = {
+        "argv": [sys.executable, "-c", "import os; print(os.environ['HKIT_PROBE_X'])"]
+    }
+    if env is not None:
+        probe["env"] = env
+    report = _run(tmp_path, [probe])
+
+    assert _rules(report) == expected_rules
+    assert report["verdict"] == expected_verdict
+    if "HG-CLI-BAD-PROBE" in expected_rules:
+        bad = next(item for item in report["findings"] if item["rule_id"] == "HG-CLI-BAD-PROBE")
+        assert "HKIT_PROBE_X" in bad["message"]
+        assert report["metrics"]["probes_failed"] == 1
+
+
+# SPEC-H07:AC-7
+def test_tui_probe_env_layers_over_term(tmp_path: Path) -> None:
+    out = tmp_path / "tui-env.txt"
+    probe = {
+        "argv": [sys.executable, "-c", _TUI_ENV_CODE, str(out)],
+        "tui": {"cols": 80, "rows": 24, "quit": "q"},
+        "env": {"HKIT_PROBE_X": "42"},
+    }
+    report = _run(tmp_path, [probe])
+
+    assert _rules(report) == set()
+    assert out.read_text(encoding="utf-8") == "42|xterm-256color"
 
 
 @pytest.mark.parametrize(
