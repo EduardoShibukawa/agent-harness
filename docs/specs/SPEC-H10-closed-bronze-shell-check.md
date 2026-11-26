@@ -8,10 +8,10 @@ tags: [spec, hooks, bronze, shell-policy, security]
 related:
   - docs/specs/SPEC-H09-bronze-reads-and-staged-commits.md
   - crates/hkit-core/src/bronze.rs
-updated: 2026-11-27T05:00:00Z
+updated: 2026-11-27T07:00:00Z
 horizon: V1
 adrs: [ADR-H04]
-status: draft
+status: active
 acs:
   AC-1: "A segment that names a protected path (section 3.1) is HG-BRONZE-READONLY when it breaks the plain-segment rule, starts its head with a redirect, redirects output to a protected path, or runs an executable under a protected path; every case in section 2 is denied."
   AC-2: "A segment that names a protected path is allowed only when its head is on the read list (section 3.3) and its arguments fit that command's rule, with options recognized anywhere before --; every other head, including awk, rg, tar, cp, dd and wrappers such as /usr/bin/env, env -S, nice or timeout, is HG-BRONZE-READONLY with a hint to read with cat and pipe; each pipeline segment is judged on its own."
@@ -108,3 +108,21 @@ T01 then T02 run in sequence (same files). AC-1 is complete after T02, which add
 ## 6. Verification (T03)
 
 With the rebuilt `hkit`, via `hkit hook pre` only: every section 2 case is HG-BRONZE-READONLY, the SPEC-H09 section 6 alti commands keep their SPEC-H09 outcome, and these reads still pass on alti: `grep -rn invoice data/`, `find data -name '*.csv'`, `file -b data/billing/invoices.csv`, `du -sh data`, `sed -n 1,5p data/billing/invoices.csv`, `sort -t, -k2 data/billing/invoices.csv`, `git log -- data/billing/invoices.csv`, `git diff data/`, `grep '>' data/billing/invoices.csv`, `git grep -o invoice -- data/`. **Accepted false denials** (hint works): `cat B/a # note`, `cat B/{a,b}.csv`, `grep x B/a &>/dev/null` (use `>/dev/null 2>&1`), `git -C B branch` / `tag`.
+
+## 7. Execution Log
+
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 1 | T01 (+ one review fix round) | `opencode/hy4-flash-free` |
+| 2 | T02 | `opencode/hy4-flash-free` |
+| 3 | T03 (coordinator) | — |
+
+Spec reviews before execution: eight Gemini `gemini-4-hydrogen` rounds (r1-r4 on SPEC-H09 drafts, r5-r8 here). The P0 count did not fall round by round, but the P0s narrowed (shell lexing, then git globals, then git option prefixes). r8 went to execution without another round, at the owner's request.
+
+Issues found during execution:
+
+- T01 review: the coordinator probed the worker's `target/debug/hkit` with `hkit hook pre` and found four bypasses, two of them classes: `$` and backticks inside double quotes passed the plain-segment rule, and a partly quoted redirect operator (`">">B/x`) passed while bash writes `B/x`. Also a missing command head failed open, and token suffixes did not start at `/`. All fixed in a second worker commit.
+- Spec fix during T01 review: the sed mention rule matched the protected name anywhere, which denied `sed -i` on repo files such as `tests/test_data_loader.py` in alti. It now needs `w` or `W` right before the path.
+- T02: one SPEC-H09 test asserted `sort data/a.csv` is denied; under 3.3 plain `sort` is a read, so the case moved out of that test.
+- Section 6: the alti dogfood worktree and its branch were removed outside this session, so section 6 ran against a scratch repo with alti's `harness.yaml` (from commit `233ef7e`). The coordinator's 40-case probe list (`.storage/handoff`, kept out of Git) passed on the merged build, reinstalled as `~/.local/bin/hkit`; on a dirty scratch tree the SPEC-H09 staged commit form still passes the pre-hook while `git commit -m x` and the `git add -f` form are denied. Checks: `cargo test --workspace` 366 passed, `mise run test-all` and `mise run ci-gate` exit 0, `hkit verify --layer contract` PASS.
+
