@@ -283,25 +283,27 @@ pub(crate) fn from_payload(repo: &Path, payload: Option<&Value>) -> Option<ReadS
     signatures_from_payload(repo, payload).into_iter().next()
 }
 
+fn is_worker_handle(value: Option<&str>) -> bool {
+    value.is_some_and(|s| s.starts_with("structworker_"))
+}
+
 pub(crate) fn headless_question_decision(payload: Option<&Value>) -> Option<HookDecision> {
-    let session_active = std::env::var("ORCA_AGENT_SESSION_ID")
-        .ok()
-        .is_some_and(|s| !s.trim().is_empty());
-    headless_question_decision_for(payload, session_active)
+    let worker_session = is_worker_handle(std::env::var("ORCA_TERMINAL_HANDLE").ok().as_deref());
+    headless_question_decision_for(payload, worker_session)
 }
 
 pub(crate) fn headless_question_decision_for(
     payload: Option<&Value>,
-    session_active: bool,
+    worker_session: bool,
 ) -> Option<HookDecision> {
-    if !session_active {
+    if !worker_session {
         return None;
     }
     let tool = hkit_core::normalize_hook_payload(payload?).tool_name;
     if hkit_core::is_question_tool(&tool) {
         return Some(HookDecision::deny(
             "HG-HEADLESS-NO-QUESTION",
-            "interactive question prompt is disabled in headless Orca sessions",
+            "interactive question prompts are disabled in dispatched Orca workers",
             "No human is available to answer interactive prompts. Use `orca orchestration ask` only for critical coordinator blockers; otherwise state your assumption and proceed.",
         ));
     }
