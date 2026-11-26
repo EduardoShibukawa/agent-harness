@@ -204,7 +204,9 @@ def test_each_model_call_is_billed_separately_and_skipped_when_unaffordable(tmp_
     agent._llm.complete_with_tools = fake_complete_with_tools
     headers = {"X-Customer-Id": "cus_iufrdrca"}
 
-    r = client.post("/chat", headers=headers, json={"message": "Give me the lowdown on this account.", "conversation_id": "bill"})
+    r = client.post(
+        "/chat", headers=headers, json={"message": "Give me the lowdown on this account.", "conversation_id": "bill"}
+    )
     assert r.status_code == 200
     body = r.json()
     # Jev (<1s) and the LLM (2s) are two calls -> two 15s blocks, not one block for the whole turn
@@ -217,7 +219,9 @@ def test_each_model_call_is_billed_separately_and_skipped_when_unaffordable(tmp_
     client.post("/altpay/budget/model-usage", json={"elapsed_seconds": (remaining - 100) / 50 * 15})
     assert client.get("/altpay/budget").json()["remaining_cents"] == 100
 
-    r2 = client.post("/chat", headers=headers, json={"message": "Give me the lowdown on this account.", "conversation_id": "bill"})
+    r2 = client.post(
+        "/chat", headers=headers, json={"message": "Give me the lowdown on this account.", "conversation_id": "bill"}
+    )
     assert r2.status_code == 200
     body2 = r2.json()
     assert len(llm_calls) == 1  # LLM skipped: its worst case no longer fits the budget

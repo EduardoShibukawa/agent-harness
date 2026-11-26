@@ -319,7 +319,13 @@ def test_evaluate_promotion_handles_pass_baseline_and_writes_pr_brief(tmp_path: 
     out = log_improvement(
         tmp_path,
         cand,
-        ABTestResult(candidate_id="cand_001", baseline_metrics=base, candidate_metrics=better, tasks_tested=["t1"], promotion_decision=dec),
+        ABTestResult(
+            candidate_id="cand_001",
+            baseline_metrics=base,
+            candidate_metrics=better,
+            tasks_tested=["t1"],
+            promotion_decision=dec,
+        ),
         dec,
         failure_patterns=[
             {
@@ -338,9 +344,11 @@ def test_evaluate_promotion_handles_pass_baseline_and_writes_pr_brief(tmp_path: 
 
 
 def test_ab_test_extracts_opencode_step_finish_tokens() -> None:
-    stream = '\n'.join([
-        '{"type":"step_start"}',
-        '{"type":"step_finish","part":{"tokens":{"input":120,"output":30}}}',
-        '{"type":"step_finish","part":{"tokens":{"input":80,"output":20}}}',
-    ])
+    stream = "\n".join(
+        [
+            '{"type":"step_start"}',
+            '{"type":"step_finish","part":{"tokens":{"input":120,"output":30}}}',
+            '{"type":"step_finish","part":{"tokens":{"input":80,"output":20}}}',
+        ]
+    )
     assert ab_test._extract_opencode_tokens(stream) == (2, 200, 50)

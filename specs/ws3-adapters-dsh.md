@@ -64,13 +64,16 @@ from opentelemetry.sdk.resources import Resource, SERVICE_NAME
 from opentelemetry.semconv.resource import ResourceAttributes
 from opentelemetry.propagate import inject
 
+
 def init_otel():
-    resource = Resource.create({
-        ResourceAttributes.SERVICE_NAME: "agent.dsh",
-        "orca.worktree": os.getenv("ORCA_WORKSPACE_ID", "unknown"),
-        "orca.run_id": os.getenv("ORCA_RUN_ID", "unknown"),
-        "orca.agent": "dsh",
-    })
+    resource = Resource.create(
+        {
+            ResourceAttributes.SERVICE_NAME: "agent.dsh",
+            "orca.worktree": os.getenv("ORCA_WORKSPACE_ID", "unknown"),
+            "orca.run_id": os.getenv("ORCA_RUN_ID", "unknown"),
+            "orca.agent": "dsh",
+        }
+    )
     provider = TracerProvider(resource=resource)
     exporter = OTLPSpanExporter(
         endpoint=os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4318/v1/traces")
@@ -79,11 +82,14 @@ def init_otel():
     trace.set_tracer_provider(provider)
     return trace.get_tracer("dsh-adapter", "0.1.0")
 
+
 tracer = init_otel()
+
 
 def inject_env(env: dict):
     """Injeta trace context no env para subprocess."""
     inject(env, setter=lambda e, k, v: e.__setitem__(k, v))
+
 
 def main():
     # Span root para a sessão dsh
@@ -96,22 +102,22 @@ def main():
             "orca.run_id": os.getenv("ORCA_RUN_ID", "unknown"),
             "gen_ai.system": "deepseek",
             "gen_ai.request.model": os.getenv("DSH_MODEL", "deepseek-chat"),
-        }
+        },
     ) as span:
         # Prepara env com trace context
         env = os.environ.copy()
         inject_env(env)
-        
+
         # Adiciona variáveis específicas do dsh
         env["DSH_MODEL"] = os.getenv("DSH_MODEL", "deepseek-chat")
-        
+
         # Lança dsh-tui
         cmd = ["dsh-tui", "."]
         if len(sys.argv) > 1:
             cmd.extend(sys.argv[1:])
-        
+
         span.add_event("dsh.launch", {"cmd": " ".join(cmd)})
-        
+
         try:
             # dsh-tui roda interativamente - usamos Popen
             proc = subprocess.Popen(cmd, env=env)
@@ -123,6 +129,7 @@ def main():
             span.record_exception(e)
             span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
             raise
+
 
 if __name__ == "__main__":
     main()

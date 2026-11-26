@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from typing import Optional, List
 from pathlib import Path
 
+
 @dataclass
 class PtopConfig:
     pid: int
@@ -61,10 +62,11 @@ class PtopConfig:
     probes: List[str] = None
     export: bool = True
     no_ebpf: bool = False
-    
+
     def __post_init__(self):
         if self.probes is None:
             self.probes = ["cpu", "memory", "heap"]
+
 
 @dataclass
 class ResourceProfile:
@@ -76,47 +78,51 @@ class ResourceProfile:
     single_slot_valid: bool
     raw_json: dict
 
+
 class PtopWrapper:
     def __init__(self, binary: str = "/tmp/ptop/ptop"):
         self.binary = binary
-    
+
     def capture(self, config: PtopConfig) -> ResourceProfile:
         """Executa ptop e retorna profile parseado."""
         cmd = [
             self.binary,
-            "--for", config.duration,
-            "--pid", str(config.pid),
-            "--probes", ",".join(config.probes),
+            "--for",
+            config.duration,
+            "--pid",
+            str(config.pid),
+            "--probes",
+            ",".join(config.probes),
         ]
         if config.export:
             cmd.append("--export")
         if config.no_ebpf:
             cmd.append("--no-ebpf")
-        
+
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        
+
         if result.returncode != 0:
             raise RuntimeError(f"ptop failed: {result.stderr}")
-        
+
         data = json.loads(result.stdout)
         return self._parse_profile(data)
-    
+
     def _parse_profile(self, data: dict) -> ResourceProfile:
         """Parseia JSON do ptop para ResourceProfile."""
         # ptop output structure varies by probes
         cpu = data.get("cpu", {})
         memory = data.get("memory", {})
         heap = data.get("heap", {})
-        
+
         cpu_percent = cpu.get("utilization_percent", 0.0)
         rss_bytes = memory.get("rss_bytes", 0)
         vss_bytes = memory.get("vss_bytes", 0)
         gpu_vram = data.get("gpu", {}).get("vram_bytes", 0)
         heap_alloc = heap.get("allocations_per_sec", 0.0)
-        
+
         rss_gb = rss_bytes / 1e9
         single_slot = rss_gb < 26.0  # teto MacBook M3 Max 48GB
-        
+
         return ResourceProfile(
             cpu_utilization_percent=cpu_percent,
             memory_rss_gb=rss_gb,
@@ -124,32 +130,35 @@ class PtopWrapper:
             gpu_vram_gb=gpu_vram / 1e9,
             heap_allocations_per_sec=heap_alloc,
             single_slot_valid=single_slot,
-            raw_json=data
+            raw_json=data,
         )
+
 
 def find_ollama_pids() -> List[int]:
     """Encontra PIDs do ollama server e modelos carregados."""
     import psutil
+
     pids = []
-    for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
         try:
-            if 'ollama' in proc.info['name'].lower():
-                pids.append(proc.info['pid'])
-            elif proc.info['cmdline'] and any('ollama' in c for c in proc.info['cmdline']):
-                pids.append(proc.info['pid'])
+            if "ollama" in proc.info["name"].lower():
+                pids.append(proc.info["pid"])
+            elif proc.info["cmdline"] and any("ollama" in c for c in proc.info["cmdline"]):
+                pids.append(proc.info["pid"])
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
     return pids
+
 
 def check_single_slot() -> tuple[bool, str]:
     """Valida se single-slot GPU está sendo respeitado."""
     pids = find_ollama_pids()
     if len(pids) > 1:
         return False, f"Múltiplos processos ollama detectados: {pids}"
-    
+
     if not pids:
         return True, "Nenhum modelo local rodando"
-    
+
     wrapper = PtopWrapper()
     try:
         profile = wrapper.capture(PtopConfig(pid=pids[0], duration="10s", probes=["memory"]))
@@ -159,15 +168,17 @@ def check_single_slot() -> tuple[bool, str]:
     except Exception as e:
         return False, f"Falha ao verificar: {e}"
 
+
 if __name__ == "__main__":
     import sys
+
     if len(sys.argv) < 2:
         print("Usage: ptop.py <pid> [duration]")
         sys.exit(1)
-    
+
     pid = int(sys.argv[1])
     duration = sys.argv[2] if len(sys.argv) > 2 else "30s"
-    
+
     wrapper = PtopWrapper()
     profile = wrapper.capture(PtopConfig(pid=pid, duration=duration))
     print(json.dumps(profile.__dict__, default=str))

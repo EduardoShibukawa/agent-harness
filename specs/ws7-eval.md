@@ -71,6 +71,7 @@ RUNS_DIR = Path(".storage/harness/runs")
 GOLDEN_DIR = Path("harness/golden")
 REPORT_DIR = Path(".storage/harness/eval_reports")
 
+
 @dataclass
 class RunMetrics:
     run_id: str
@@ -106,12 +107,13 @@ class RunMetrics:
     started_at: str
     ended_at: str
 
+
 class EvalPipeline:
     def __init__(self, runs_dir: Path = RUNS_DIR):
         self.runs_dir = runs_dir
         self.conn = duckdb.connect()
         self._setup_views()
-    
+
     def _setup_views(self):
         """Cria views DuckDB sobre traces OTLP JSON."""
         self.conn.execute("""
@@ -130,23 +132,23 @@ class EvalPipeline:
             CROSS JOIN UNNEST(rs.scopeSpans) as ss
             CROSS JOIN UNNEST(ss.spans) as span
         """)
-    
+
     def extract_metrics(self, run_id: str) -> Optional[RunMetrics]:
         """Extrai métricas de um run específico."""
         # Carrega verdict.json para info básica
         verdict_path = self.runs_dir / run_id / "verdict.json"
         if not verdict_path.exists():
             return None
-        
+
         with open(verdict_path) as f:
             verdict = json.load(f)
-        
+
         # Query DuckDB para métricas detalhadas
         metrics = self._query_metrics(run_id)
-        
+
         # Resource profile
         resource = self._load_resource_profile(run_id)
-        
+
         return RunMetrics(
             run_id=run_id,
             trace_id=verdict.get("trace_id", ""),
@@ -174,28 +176,35 @@ class EvalPipeline:
             started_at=verdict.get("started_at", ""),
             ended_at=verdict.get("ended_at", ""),
         )
-    
+
     def _query_metrics(self, run_id: str) -> Dict:
         """Query DuckDB para métricas do run."""
         # Tool calls
-        tool_calls = self.conn.execute("""
+        tool_calls = self.conn.execute(
+            """
             SELECT count(*) as total,
                    sum(CASE WHEN status_code = 2 THEN 1 ELSE 0 END) as failed
             FROM traces
             WHERE run_id = ? AND span_name = 'tool.call'
-        """, [run_id]).fetchone()
-        
+        """,
+            [run_id],
+        ).fetchone()
+
         # Hook events
-        hook_events = self.conn.execute("""
+        hook_events = self.conn.execute(
+            """
             SELECT 
                 json_extract(events, '$[*].name') as event_names,
                 json_extract(events, '$[*].attributes.hkit.decision') as decisions
             FROM traces
             WHERE run_id = ? AND span_name = 'tool.call'
-        """, [run_id]).fetchall()
-        
+        """,
+            [run_id],
+        ).fetchall()
+
         # LLM calls
-        llm_calls = self.conn.execute("""
+        llm_calls = self.conn.execute(
+            """
             SELECT count(*) as total,
                    sum(json_extract(attributes, '$.gen_ai.usage.input_tokens')) as tokens_in,
                    sum(json_extract(attributes, '$.gen_ai.usage.output_tokens')) as tokens_out,
@@ -203,21 +212,28 @@ class EvalPipeline:
             FROM traces
             WHERE run_id = ? AND span_name = 'llm.call'
             GROUP BY run_id
-        """, [run_id]).fetchone()
-        
+        """,
+            [run_id],
+        ).fetchone()
+
         # Latency percentis
-        latencies = self.conn.execute("""
+        latencies = self.conn.execute(
+            """
             SELECT (endTimeUnixNano - startTimeUnixNano) / 1e6 as latency_ms
             FROM traces
             WHERE run_id = ? AND span_name = 'llm.call'
-        """, [run_id]).fetchall()
-        
+        """,
+            [run_id],
+        ).fetchall()
+
         latencies_ms = [l[0] for l in latencies] if latencies else []
-        
+
         return {
             "tool_calls_total": tool_calls[0] if tool_calls else 0,
             "tool_calls_failed": tool_calls[1] if tool_calls else 0,
-            "tool_call_success_rate": 1.0 - (tool_calls[1] / tool_calls[0]) if tool_calls and tool_calls[0] > 0 else 1.0,
+            "tool_call_success_rate": 1.0 - (tool_calls[1] / tool_calls[0])
+            if tool_calls and tool_calls[0] > 0
+            else 1.0,
             "hook_allows": 0,  # computed from hook_events
             "hook_denies": 0,
             "deny_rate": 0.0,
@@ -227,17 +243,21 @@ class EvalPipeline:
             "tokens_total": (llm_calls[1] or 0) + (llm_calls[2] or 0) if llm_calls else 0,
             "token_efficiency": (llm_calls[2] or 0) / max(1, (tool_calls[0] or 0)) if llm_calls else 0.0,
             "latency_p50_ms": statistics.median(latencies_ms) if latencies_ms else 0.0,
-            "latency_p95_ms": statistics.quantiles(latencies_ms, n=20)[18] if len(latencies_ms) >= 20 else (max(latencies_ms) if latencies_ms else 0.0),
-            "latency_p99_ms": statistics.quantiles(latencies_ms, n=100)[98] if len(latencies_ms) >= 100 else (max(latencies_ms) if latencies_ms else 0.0),
+            "latency_p95_ms": statistics.quantiles(latencies_ms, n=20)[18]
+            if len(latencies_ms) >= 20
+            else (max(latencies_ms) if latencies_ms else 0.0),
+            "latency_p99_ms": statistics.quantiles(latencies_ms, n=100)[98]
+            if len(latencies_ms) >= 100
+            else (max(latencies_ms) if latencies_ms else 0.0),
         }
-    
+
     def _load_resource_profile(self, run_id: str) -> Optional[Dict]:
         path = self.runs_dir / run_id / "resource_profile.json"
         if path.exists():
             with open(path) as f:
                 return json.load(f)
         return None
-    
+
     def run_all(self) -> List[RunMetrics]:
         """Processa todos os runs."""
         results = []
@@ -247,16 +267,16 @@ class EvalPipeline:
                 if metrics:
                     results.append(metrics)
         return results
-    
+
     def compare_golden(self, metrics: RunMetrics, golden_name: str) -> Dict:
         """Compara métricas com golden trace."""
         golden_path = GOLDEN_DIR / golden_name / "expected_metrics.json"
         if not golden_path.exists():
             return {"status": "NO_GOLDEN", "diffs": {}}
-        
+
         with open(golden_path) as f:
             expected = json.load(f)
-        
+
         diffs = {}
         for key, expected_val in expected.items():
             actual_val = getattr(metrics, key, None)
@@ -266,19 +286,19 @@ class EvalPipeline:
                     diffs[key] = {"expected": expected_val, "actual": actual_val, "diff_pct": diff_pct}
                 elif actual_val != expected_val:
                     diffs[key] = {"expected": expected_val, "actual": actual_val, "diff": "mismatch"}
-        
+
         status = "PASS" if all(abs(d.get("diff_pct", 0)) < 10 for d in diffs.values()) else "FAIL"
         return {"status": status, "diffs": diffs}
-    
+
     def generate_report(self, all_metrics: List[RunMetrics]) -> Dict:
         """Gera relatório agregado."""
         if not all_metrics:
             return {"error": "No runs to evaluate"}
-        
+
         # Aggregates
         total_runs = len(all_metrics)
         passed = sum(1 for m in all_metrics if m.status == "PASS")
-        
+
         return {
             "summary": {
                 "total_runs": total_runs,
@@ -295,6 +315,7 @@ class EvalPipeline:
             "timestamp": datetime.utcnow().isoformat() + "Z",
         }
 
+
 def main():
     parser = argparse.ArgumentParser(description="Harness Eval Pipeline")
     parser.add_argument("--run-id", help="Avaliar run específico")
@@ -303,65 +324,66 @@ def main():
     parser.add_argument("--output", help="Arquivo de saída JSON")
     parser.add_argument("--report-md", help="Gerar relatório Markdown")
     args = parser.parse_args()
-    
+
     pipeline = EvalPipeline()
-    
+
     if args.run_id:
         metrics = pipeline.extract_metrics(args.run_id)
         if not metrics:
             print(f"Run {args.run_id} not found")
             return 1
-        
+
         result = {"metrics": asdict(metrics)}
         if args.golden:
             result["golden_comparison"] = pipeline.compare_golden(metrics, args.golden)
-        
+
         output = json.dumps(result, indent=2)
-    
+
     elif args.all:
         all_metrics = pipeline.run_all()
         result = pipeline.generate_report(all_metrics)
         output = json.dumps(result, indent=2)
-    
+
     else:
         parser.print_help()
         return 1
-    
+
     if args.output:
         Path(args.output).write_text(output)
     else:
         print(output)
-    
+
     if args.report_md:
         # Gera Markdown
         md = generate_markdown_report(json.loads(output))
         Path(args.report_md).write_text(md)
-    
+
     # CI Gate: falha se success_rate < threshold
     if args.all:
         report = json.loads(output)
         if report["summary"]["success_rate"] < 0.8:
             print("CI GATE FAILED: success_rate < 80%")
             return 1
-    
+
     return 0
+
 
 def generate_markdown_report(data: Dict) -> str:
     """Gera relatório Markdown."""
     if "summary" in data:
         s = data["summary"]
         md = f"""# Eval Report
-**Generated:** {data['timestamp']}
+**Generated:** {data["timestamp"]}
 
 ## Summary
-- **Total Runs:** {s['total_runs']}
-- **Passed:** {s['passed']} ({s['success_rate']:.1%})
-- **Failed:** {s['failed']}
-- **Avg Duration:** {s['avg_duration_ms']/1000:.1f}s
-- **Avg Tokens/Task:** {s['avg_tokens_per_task']:.0f}
-- **Avg Deny Rate:** {s['avg_deny_rate']:.1%}
-- **Avg Cost:** {s['avg_cost_cents']} cents
-- **Single-Slot Violations:** {s['single_slot_violations']}
+- **Total Runs:** {s["total_runs"]}
+- **Passed:** {s["passed"]} ({s["success_rate"]:.1%})
+- **Failed:** {s["failed"]}
+- **Avg Duration:** {s["avg_duration_ms"] / 1000:.1f}s
+- **Avg Tokens/Task:** {s["avg_tokens_per_task"]:.0f}
+- **Avg Deny Rate:** {s["avg_deny_rate"]:.1%}
+- **Avg Cost:** {s["avg_cost_cents"]} cents
+- **Single-Slot Violations:** {s["single_slot_violations"]}
 
 ## Runs
 | Run ID | Status | Duration | Tokens | Deny Rate | Cost | Single-Slot |
@@ -373,20 +395,23 @@ def generate_markdown_report(data: Dict) -> str:
     else:
         # Single run report
         m = data["metrics"]
-        md = f"""# Run Evaluation: {m['run_id']}
-**Status:** {m['status']}
-**Duration:** {m['duration_ms']}ms
-**Tokens:** {m['tokens_input']} in / {m['tokens_output']} out
-**Deny Rate:** {m['deny_rate']:.1%}
-**Cost:** {m['cost_cents']} cents
-**Single-Slot:** {'✅' if m['single_slot_valid'] else '❌'}
+        md = f"""# Run Evaluation: {m["run_id"]}
+**Status:** {m["status"]}
+**Duration:** {m["duration_ms"]}ms
+**Tokens:** {m["tokens_input"]} in / {m["tokens_output"]} out
+**Deny Rate:** {m["deny_rate"]:.1%}
+**Cost:** {m["cost_cents"]} cents
+**Single-Slot:** {"✅" if m["single_slot_valid"] else "❌"}
 """
         if "golden_comparison" in data:
             gc = data["golden_comparison"]
             md += f"\n## Golden Comparison: {gc['status']}\n"
             for key, diff in gc["diffs"].items():
-                md += f"- {key}: expected {diff['expected']}, actual {diff['actual']} ({diff.get('diff_pct', 'N/A')}%)\n"
+                md += (
+                    f"- {key}: expected {diff['expected']}, actual {diff['actual']} ({diff.get('diff_pct', 'N/A')}%)\n"
+                )
         return md
+
 
 if __name__ == "__main__":
     exit(main())

@@ -61,91 +61,185 @@ class CopilotStore:
         return {"lease_seconds": float(self.claim_lease_seconds)}
 
     # Conversations -------------------------------------------------------------------------------
-    def append_turn(self, *, customer_id: str, conversation_id: str, role: str, content: str,
-                    actions: list[dict[str, Any]] | None = None, blocks: dict[str, Any] | None = None,
-                    model_cost_cents: int = 0, elapsed_ms: int = 0, created_at_utc: str | None = None,
-                    invoice_number: str | None = None, origin_tab: str | None = None) -> None:
+    def append_turn(
+        self,
+        *,
+        customer_id: str,
+        conversation_id: str,
+        role: str,
+        content: str,
+        actions: list[dict[str, Any]] | None = None,
+        blocks: dict[str, Any] | None = None,
+        model_cost_cents: int = 0,
+        elapsed_ms: int = 0,
+        created_at_utc: str | None = None,
+        invoice_number: str | None = None,
+        origin_tab: str | None = None,
+    ) -> None:
         conversations.append_turn(
-            self.db, conversation_id=conversation_id, customer_id=customer_id, role=role, content=content,
-            actions=actions, blocks=blocks, model_cost_cents=model_cost_cents, elapsed_ms=elapsed_ms,
-            created_at_utc=created_at_utc or self.now_utc(), invoice_number=invoice_number, origin_tab=origin_tab,
+            self.db,
+            conversation_id=conversation_id,
+            customer_id=customer_id,
+            role=role,
+            content=content,
+            actions=actions,
+            blocks=blocks,
+            model_cost_cents=model_cost_cents,
+            elapsed_ms=elapsed_ms,
+            created_at_utc=created_at_utc or self.now_utc(),
+            invoice_number=invoice_number,
+            origin_tab=origin_tab,
         )
 
     def recent_messages(self, customer_id: str, conversation_id: str, limit: int = 20) -> list[dict[str, Any]]:
         return conversations.recent_messages(self.db, customer_id, conversation_id, limit)
 
-    def list_conversations(self, customer_id: str, *, q: str = "", include_archived: bool = False,
-                           limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-        return conversations.list_conversations(self.db, customer_id, q=q, include_archived=include_archived,
-                                                limit=limit, offset=offset)
+    def list_conversations(
+        self, customer_id: str, *, q: str = "", include_archived: bool = False, limit: int = 50, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        return conversations.list_conversations(
+            self.db, customer_id, q=q, include_archived=include_archived, limit=limit, offset=offset
+        )
 
-    def conversation_detail(self, customer_id: str, conversation_id: str, *, before_message_id: int | None = None,
-                            limit: int = 50) -> dict[str, Any]:
-        return conversations.conversation_detail(self.db, customer_id, conversation_id, now_utc=self.now_utc(),
-                                                 before_message_id=before_message_id, limit=limit, **self._lease())
+    def conversation_detail(
+        self, customer_id: str, conversation_id: str, *, before_message_id: int | None = None, limit: int = 50
+    ) -> dict[str, Any]:
+        return conversations.conversation_detail(
+            self.db,
+            customer_id,
+            conversation_id,
+            now_utc=self.now_utc(),
+            before_message_id=before_message_id,
+            limit=limit,
+            **self._lease(),
+        )
 
-    def update_conversation_meta(self, customer_id: str, conversation_id: str, *, title: str | None = None,
-                                 archived: bool | None = None) -> dict[str, Any]:
-        return conversations.update_conversation_meta(self.db, customer_id, conversation_id, now_utc=self.now_utc(),
-                                                      title=title, archived=archived)
+    def update_conversation_meta(
+        self, customer_id: str, conversation_id: str, *, title: str | None = None, archived: bool | None = None
+    ) -> dict[str, Any]:
+        return conversations.update_conversation_meta(
+            self.db, customer_id, conversation_id, now_utc=self.now_utc(), title=title, archived=archived
+        )
 
     # Approvals (issued -> consumed | rejected | superseded; claimed -> succeeded | failed) -----------
-    def issue_approval(self, *, customer_id: str, conversation_id: str, pending: dict[str, Any],
-                       at_utc: str | None = None) -> dict[str, Any]:
-        return approvals.issue(self.db, customer_id=customer_id, conversation_id=conversation_id, pending=pending,
-                               now_utc=at_utc or self.now_utc(), **self._lease())
+    def issue_approval(
+        self, *, customer_id: str, conversation_id: str, pending: dict[str, Any], at_utc: str | None = None
+    ) -> dict[str, Any]:
+        return approvals.issue(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            pending=pending,
+            now_utc=at_utc or self.now_utc(),
+            **self._lease(),
+        )
 
     def get_open_approval(self, customer_id: str, conversation_id: str) -> dict[str, Any] | None:
         return approvals.open_draft(self.db, customer_id, conversation_id, now_utc=self.now_utc(), **self._lease())
 
     def claim_approval(self, *, customer_id: str, conversation_id: str, approval_id: str) -> dict[str, Any]:
         """Atomically claim an open (or failed) server-issued draft for execution."""
-        return approvals.claim(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                               approval_id=approval_id, now_utc=self.now_utc(), **self._lease())
+        return approvals.claim(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            approval_id=approval_id,
+            now_utc=self.now_utc(),
+            **self._lease(),
+        )
 
     def retry_approval(self, *, customer_id: str, conversation_id: str, approval_id: str) -> dict[str, Any]:
         """Claim a failed (or lease-expired) draft again; its writes replay under the same idempotency key."""
-        return approvals.claim(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                               approval_id=approval_id, now_utc=self.now_utc(), retry_only=True, **self._lease())
+        return approvals.claim(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            approval_id=approval_id,
+            now_utc=self.now_utc(),
+            retry_only=True,
+            **self._lease(),
+        )
 
     def complete_approval(self, *, customer_id: str, conversation_id: str, approval_id: str) -> dict[str, Any]:
-        return approvals.complete(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                                  approval_id=approval_id, now_utc=self.now_utc(), **self._lease())
+        return approvals.complete(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            approval_id=approval_id,
+            now_utc=self.now_utc(),
+            **self._lease(),
+        )
 
     def fail_approval(self, *, customer_id: str, conversation_id: str, approval_id: str, error: str) -> dict[str, Any]:
-        return approvals.fail(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                              approval_id=approval_id, error=error, now_utc=self.now_utc(), **self._lease())
+        return approvals.fail(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            approval_id=approval_id,
+            error=error,
+            now_utc=self.now_utc(),
+            **self._lease(),
+        )
 
-    def resolve_approval(self, *, customer_id: str, conversation_id: str, approval_id: str, decision: str,
-                         at_utc: str | None = None) -> dict[str, Any]:
-        return approvals.resolve(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                                 approval_id=approval_id, decision=decision, now_utc=at_utc or self.now_utc(),
-                                 **self._lease())
+    def resolve_approval(
+        self, *, customer_id: str, conversation_id: str, approval_id: str, decision: str, at_utc: str | None = None
+    ) -> dict[str, Any]:
+        return approvals.resolve(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            approval_id=approval_id,
+            decision=decision,
+            now_utc=at_utc or self.now_utc(),
+            **self._lease(),
+        )
 
-    def list_approvals(self, customer_id: str, *, state: str = "recent", limit: int = 50,
-                       offset: int = 0) -> list[dict[str, Any]]:
-        return approvals.list_customer_approvals(self.db, customer_id, state=state, limit=limit, offset=offset,
-                                                 now_utc=self.now_utc(), **self._lease())
+    def list_approvals(
+        self, customer_id: str, *, state: str = "recent", limit: int = 50, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        return approvals.list_customer_approvals(
+            self.db, customer_id, state=state, limit=limit, offset=offset, now_utc=self.now_utc(), **self._lease()
+        )
 
     # Turn receipts -------------------------------------------------------------------------------
-    def claim_turn_receipt(self, *, customer_id: str, conversation_id: str, client_request_id: str,
-                           message_sha256: str) -> dict[str, Any]:
-        return receipts.claim(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                              client_request_id=client_request_id, message_sha256=message_sha256)
+    def claim_turn_receipt(
+        self, *, customer_id: str, conversation_id: str, client_request_id: str, message_sha256: str
+    ) -> dict[str, Any]:
+        return receipts.claim(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            client_request_id=client_request_id,
+            message_sha256=message_sha256,
+        )
 
-    def complete_turn_receipt(self, *, customer_id: str, conversation_id: str, client_request_id: str,
-                              response: dict[str, Any]) -> None:
-        receipts.finish(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                        client_request_id=client_request_id, response=response)
+    def complete_turn_receipt(
+        self, *, customer_id: str, conversation_id: str, client_request_id: str, response: dict[str, Any]
+    ) -> None:
+        receipts.finish(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            client_request_id=client_request_id,
+            response=response,
+        )
 
-    def fail_turn_receipt_after_effect(self, *, customer_id: str, conversation_id: str, client_request_id: str,
-                                       response: dict[str, Any]) -> None:
-        receipts.finish(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                        client_request_id=client_request_id, response=response, status="failed_after_effect")
+    def fail_turn_receipt_after_effect(
+        self, *, customer_id: str, conversation_id: str, client_request_id: str, response: dict[str, Any]
+    ) -> None:
+        receipts.finish(
+            self.db,
+            customer_id=customer_id,
+            conversation_id=conversation_id,
+            client_request_id=client_request_id,
+            response=response,
+            status="failed_after_effect",
+        )
 
     def release_turn_receipt(self, *, customer_id: str, conversation_id: str, client_request_id: str) -> None:
-        receipts.release(self.db, customer_id=customer_id, conversation_id=conversation_id,
-                         client_request_id=client_request_id)
+        receipts.release(
+            self.db, customer_id=customer_id, conversation_id=conversation_id, client_request_id=client_request_id
+        )
 
 
 __all__ = [
