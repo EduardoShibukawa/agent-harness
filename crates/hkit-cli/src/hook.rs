@@ -331,7 +331,6 @@ pub(crate) fn dispatch_pre(
         .unwrap_or("default");
     let agy = is_antigravity(host, payload);
     let root = resolve_repo_root(repo, payload);
-    crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
     if let Some(code) = no_harness(
         &root,
         require_harness_yaml,
@@ -342,6 +341,7 @@ pub(crate) fn dispatch_pre(
     ) {
         return code;
     }
+    crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
     let decision = if let Some(d) = crate::loop_guard_state::headless_question_decision(payload)
         .or_else(|| crate::loop_guard_state::pre_decision(&root, payload))
     {
