@@ -8,12 +8,16 @@
 - [ ] **Anti Building-to-the-Test:** Requested architecture/module is genuinely exercised, not bypassed.
 - [ ] **Anti Test Subversion:** Zero valid tests deleted, skipped (`.skip` / `#[ignore]`), or assertions weakened.
 - [ ] **NO AMEND:** No commit SHA was amended; incremental fixup commits used (amended SHAs invalidate the merge gate).
+- [ ] **Whole-plan judgment:** a partial delivery against the full spec is FAIL; only the owner may split a spec.
 
 ## Gate 1 — Scope, Budget & Depth (Blocking)
 - [ ] **Non-Goals respected:** Zero prohibited crates/adapters/docs; read-only repos (`alti`) untouched.
 - [ ] **Budget & Depth:** New files/LOC within brief budget; modules got deeper, not fragmented.
 - [ ] **Zero Clandestine Suppression / Error Masking:** No unapproved `# noqa`, `@ts-expect-error`, or silent fallback.
 - [ ] **Executable anti-slop gate:** `hkit verify --diff --ratchet --layer all` ran in the worker worktree before merge (exit 0); suppression-marker grep on the worker diff alone is NOT sufficient — the ratchet is the single enforcement point.
+- [ ] **ADR drift:** a change that contradicts an Accepted ADR requires a new ADR with `Supersedes: ADR-X`.
+- [ ] **Comment-only scope:** a comment-cleanup task changes only comment lines.
+- [ ] **Receipt-cited claims:** every outcome claim in worker_result.summary / EpicReport cites a command result or receipt; no inflated or generic positive conclusions.
 
 ## Gate 2 — Real Behavioral Test Value (Blocking)
 - [ ] **Zero Internal Mocks / Change-Detectors:** Tests verify public contracts against real state.

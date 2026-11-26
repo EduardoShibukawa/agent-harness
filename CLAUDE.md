@@ -5,7 +5,7 @@
 ## Repository Map
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
-- `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 12 anti-slop conventions
+- `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 13 anti-slop conventions
 - `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `hook_payload`, `shell_policy`, `loop_guard`, `intel`, `quota`, `route`, `verify`, `complexity`, `correlate`, `metrics`, `mise`, `otel`, `output`, `providers`, `<= 750L` formatted)
 - `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `user_adapters`, `state_store`, `tool_spans`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
