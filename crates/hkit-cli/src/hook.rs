@@ -363,7 +363,8 @@ pub(crate) fn dispatch_pre(
     };
     let decision = if decision.decision == Decision::Allow {
         receipt_cmd
-            .and_then(|text| crate::hook_state::pre_receipt_gate(&root, &text))
+            .as_deref()
+            .and_then(|text| crate::hook_state::pre_receipt_gate(&root, text))
             .map_or(decision, |gated| {
                 if gated.decision == Decision::Deny {
                     crate::hook_state::record_deny(&root, session_id);
@@ -394,6 +395,11 @@ pub(crate) fn dispatch_pre(
     };
     record_hook_event(&root, inputs, &decision, None);
     crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
+    if decision.decision == Decision::Allow {
+        if let Some(text) = receipt_cmd.as_deref() {
+            crate::loop_guard_state::harvest_worker_events(&root, text);
+        }
+    }
     crate::hook_state::emit_decision(&decision, host_kind(host, payload))
 }
 
