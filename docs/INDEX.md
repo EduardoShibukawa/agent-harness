@@ -41,6 +41,8 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H06** | SDLC & Anti-Slop Gates | [SDLC Doc Chain, Task Contracts & Anti-Slop Gates](specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md) | Implemented on EduardoShibukawa/ghostshark |
 | **SPEC-H07** | Product-Repo Portability | [Contracts, RED Markers & Slop Ratchet for Product Repos](specs/SPEC-H07-product-repo-portability-for-contracts.md) | Implemented (PR #3, from the alti dogfood) |
 | **SPEC-H08** | Hooks Gate Deliverables | [Hooks Gate Deliverables, Not Thinking](specs/SPEC-H08-hooks-gate-deliverables-not-thinking.md) | Implemented on EduardoShibukawa/spec-h08 |
+| **SPEC-H09** | Bronze Reads & Staged Commits | [Bronze Reads by Shell and Staged Verify-then-Commit](specs/SPEC-H09-bronze-reads-and-staged-commits.md) | Implemented on EduardoShibukawa/spec-h09 |
+| **SPEC-H10** | Closed Bronze Shell Check | [Closed Bronze Shell Check](specs/SPEC-H10-closed-bronze-shell-check.md) | Draft (r4 review findings to apply) |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod allowlist;
 pub mod atr;
+pub mod bronze;
 pub mod comment;
 pub mod complexity;
 pub mod config;
