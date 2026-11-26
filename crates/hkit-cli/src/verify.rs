@@ -147,7 +147,7 @@ fn check_slop_ratchet(
             .is_some_and(|b| b.metrics_version < SLOP_METRICS_VERSION);
     let should_write = baseline.is_none()
         || legacy_migration
-        || stale_tree
+        || (stale_tree && decision.decision == Decision::Allow)
         || (update_baseline && (!enforce || decision.decision == Decision::Allow));
     let mut log = String::new();
     if should_write {
@@ -733,6 +733,15 @@ mod tests {
             run_verify_with(ratchet_options(), &dir),
             1,
             "stale tree WITH regression must still deny (fail-closed)"
+        );
+        let raw = fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default();
+        let denied: SlopMetrics = serde_json::from_str(&raw).unwrap_or_default();
+        assert_eq!(denied.max_file_lines, rebased.max_file_lines);
+        assert_eq!(denied.tree_hash, rebased.tree_hash);
+        assert_eq!(
+            run_verify_with(ratchet_options(), &dir),
+            1,
+            "deny must persist on rerun"
         );
         let _ = fs::remove_dir_all(&dir);
     }
