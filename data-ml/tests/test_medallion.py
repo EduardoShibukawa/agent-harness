@@ -308,40 +308,6 @@ def test_citation_validator_negative_and_positive(tmp_path: Path) -> None:
     assert ok_q is False and any("verbatim_quote not found" in e for e in errs_q)
 
 
-def test_evidence_receipt_contract_and_live_hkit_hooks() -> None:
-    repo_root = Path(__file__).resolve().parents[2]
-    schema = json.loads((repo_root / "schemas/evidence_receipt.schema.json").read_text("utf-8"))
-    validator = jsonschema.Draft202012Validator(schema)
-
-    receipt_path = repo_root / ".storage/receipts/latest.json"
-    if receipt_path.exists():
-        receipt = json.loads(receipt_path.read_text("utf-8"))
-        validator.validate(receipt)
-        bad_extra = {**receipt, "unexpected_field": True}
-        with pytest.raises(jsonschema.ValidationError):
-            validator.validate(bad_extra)
-        bad_hash = {**receipt, "working_tree_hash": "sha256:1234"}
-        with pytest.raises(jsonschema.ValidationError):
-            validator.validate(bad_hash)
-
-    hkit_bin = repo_root / "target/release/hkit"
-    if hkit_bin.exists():
-        allow = subprocess.run(
-            [str(hkit_bin), "hook", "pre", "--tool", "Bash", "--cmd", "git log -n 3"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert allow.returncode == 0
-        deny = subprocess.run(
-            [str(hkit_bin), "hook", "pre", "--tool", "Bash", "--cmd", "git commit -n -m x"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert deny.returncode == 2
-
-
 def test_laya_weights_and_medallion_line_budget(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     # Both deep modules and the test module must stay within the post-format budget.

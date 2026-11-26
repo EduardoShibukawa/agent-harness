@@ -238,6 +238,18 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn clear_run_env() {
+    for key in [
+        "TRACEPARENT",
+        "TRACESTATE",
+        "ORCA_RUN_ID",
+        "ORCA_WORKSPACE_ID",
+        "ORCA_AGENT",
+    ] {
+        std::env::remove_var(key);
+    }
+}
+
 #[test]
 fn run_start_writes_meta_traceparent_and_otlp_file() {
     let _env = crate::tests::ENV_LOCK
@@ -268,6 +280,7 @@ fn run_start_writes_meta_traceparent_and_otlp_file() {
         .unwrap_or_default()
         .starts_with("00-"));
     assert!(output.join("trace.otlp.json").exists());
+    clear_run_env();
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -305,6 +318,7 @@ fn run_end_fails_closed_without_receipt() {
     assert_eq!(code, 1);
     let verdict = read_json(&run_dir.join("verdict.json"));
     assert_eq!(verdict["status"], "FAIL");
+    clear_run_env();
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -369,6 +383,9 @@ fn root_span_attrs_are_written_to_trace() -> Result<(), String> {
 
 #[test]
 fn worker_env_prints_valid_traceparent_format() {
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = temp_dir("worker_env");
     let output = dir.join("run_we");
     std::env::set_var("HKIT_PTOP_PIDS", "");
@@ -395,5 +412,6 @@ fn worker_env_prints_valid_traceparent_format() {
     assert_eq!(parts[2].len(), 16);
     assert!(parts[2].chars().all(|c| c.is_ascii_hexdigit()));
     assert_eq!(parts[3], "01");
+    clear_run_env();
     let _ = fs::remove_dir_all(&dir);
 }
