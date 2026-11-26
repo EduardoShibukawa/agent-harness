@@ -234,6 +234,8 @@ pub(crate) enum RunAction {
 pub(crate) enum HookHost {
     Auto,
     Standard,
+    Claude,
+    Codex,
     Antigravity,
 }
 

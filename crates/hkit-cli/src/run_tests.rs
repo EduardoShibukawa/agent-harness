@@ -240,6 +240,9 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn run_start_writes_meta_traceparent_and_otlp_file() {
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = temp_dir("start");
     let output = dir.join("run_it");
     std::env::set_var("HKIT_PTOP_PIDS", "");
@@ -270,6 +273,9 @@ fn run_start_writes_meta_traceparent_and_otlp_file() {
 
 #[test]
 fn run_end_fails_closed_without_receipt() {
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = temp_dir("end");
     let runs_root = dir.join("runs");
     let run_dir = runs_root.join("run_nor");
@@ -304,6 +310,9 @@ fn run_end_fails_closed_without_receipt() {
 
 #[test]
 fn local_worker_gate_blocks_run_start_but_cloud_proceeds() {
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = temp_dir("gate");
     // Two local model PIDs must fail a local (Qwen) worker before any cost.
     std::env::set_var("HKIT_PTOP_PIDS", "111,222");

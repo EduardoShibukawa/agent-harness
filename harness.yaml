@@ -26,7 +26,7 @@ verify_commands:
 verify_rules:
   - paths: ["adapters/**"]
     run:
-      - bun test adapters/opencode_plugin.test.ts adapters/opencode_plugin_stop.test.ts adapters/pi_extension.test.ts
+      - bun test adapters/
   - paths: ["harness/**"]
     run:
       - bun test harness/agent-catalogs/catalog.test.js
@@ -38,7 +38,7 @@ verify_rules:
 post_checks:
   - paths: ["adapters/**"]
     run:
-      - bun test adapters/opencode_plugin_stop.test.ts
+      - bun test adapters/
   - paths: ["harness/*.py", "harness/tests/**"]
     run:
       - uv run ruff check harness/

@@ -42,23 +42,17 @@ struct HintState {
 }
 
 fn tool_name(p: &Value) -> Option<String> {
-    let call = p.get("toolCall").and_then(|c| c.get("name"));
-    p.get("tool_name")
-        .or_else(|| p.get("tool"))
-        .or(call)
-        .and_then(Value::as_str)
-        .map(|s| s.to_ascii_lowercase())
+    let norm = hkit_core::normalize_hook_payload(p);
+    (!norm.tool_name.is_empty()).then_some(norm.tool_name)
 }
 
 fn session_key(p: &Value) -> String {
     let day = now_epoch_secs() / 86_400;
-    let explicit = p
-        .get("session_id")
-        .or_else(|| p.get("sessionId"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty());
-    if let Some(id) = explicit {
-        return id.to_string();
+    if let Some(id) = hkit_core::normalize_hook_payload(p)
+        .session_id
+        .filter(|s| !s.trim().is_empty())
+    {
+        return id;
     }
     let ppid = std::env::var("PPID").unwrap_or_else(|_| std::process::id().to_string());
     format!("{ppid}-{day}")
@@ -66,34 +60,33 @@ fn session_key(p: &Value) -> String {
 
 /// Claim one hint slot: max 6 hints (<= 2 search, reserving >= 4 for edits) and 1536 bytes/session/day.
 fn claim(repo: &Path, session: &str, key: &str, bytes: usize, is_search: bool) -> bool {
-    let path = repo.join(".storage/hint_warnings.json");
-    let raw = fs::read_to_string(&path).unwrap_or_default();
-    let mut state: HintState = serde_json::from_str(&raw).unwrap_or_default();
+    let path = crate::state_store::session_dir(repo, session).join("hints.json");
     let day = now_epoch_secs() / 86_400;
-    let slot = state.sessions.entry(session.to_string()).or_default();
-    if slot.day != day {
-        *slot = SessionState {
-            day,
-            ..SessionState::default()
-        };
-    }
-    if slot.count >= MAX_SESSION_HINTS
-        || (is_search && slot.search_count >= MAX_SEARCH_HINTS)
-        || slot.bytes.saturating_add(bytes) > MAX_SESSION_BYTES
-        || !slot.claims.insert(key.into())
-    {
-        return false;
-    }
-    slot.count += 1;
-    if is_search {
-        slot.search_count += 1;
-    }
-    slot.bytes += bytes;
-    if let (Some(parent), Ok(json)) = (path.parent(), serde_json::to_string(&state)) {
-        let _ = fs::create_dir_all(parent);
-        let _ = fs::write(&path, json);
-    }
-    true
+    let key = key.to_string();
+    let mut claim = |state: &mut HintState| {
+        let slot = state.sessions.entry(session.to_string()).or_default();
+        if slot.day != day {
+            *slot = SessionState {
+                day,
+                ..SessionState::default()
+            };
+        }
+        if slot.count >= MAX_SESSION_HINTS
+            || (is_search && slot.search_count >= MAX_SEARCH_HINTS)
+            || slot.bytes.saturating_add(bytes) > MAX_SESSION_BYTES
+            || !slot.claims.insert(key.clone())
+        {
+            return false;
+        }
+        slot.count += 1;
+        if is_search {
+            slot.search_count += 1;
+        }
+        slot.bytes += bytes;
+        true
+    };
+    crate::state_store::with_locked_json_or_default::<HintState, _>(&path, &mut claim)
+        .unwrap_or(false)
 }
 
 fn literal_run(pattern: &str) -> Option<String> {
@@ -136,19 +129,16 @@ fn search_lines(
     if tool == "glob" && files.len() > 3 {
         return Vec::new();
     }
-    let input = payload.get("tool_input");
-    let raw_target = input
-        .and_then(|i| i.get("path"))
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let norm = hkit_core::normalize_hook_payload(payload);
+    let raw_target = norm
+        .search_path
+        .as_deref()
+        .or(norm.target_path.as_deref())
         .unwrap_or("");
     if tool == "grep" && (raw_target.is_empty() || raw_target == ".") && files.len() > 25 {
         return Vec::new();
     }
-    let needle = input
-        .and_then(|i| i.get("pattern"))
-        .and_then(Value::as_str)
-        .and_then(literal_run);
+    let needle = norm.search_pattern.as_deref().and_then(literal_run);
     let mut ranked: Vec<(String, usize, Option<u32>)> = Vec::new();
     for file in files.iter().take(5) {
         let Ok(src) = fs::read_to_string(repo.join(file)) else {

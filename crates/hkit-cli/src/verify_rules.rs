@@ -244,11 +244,13 @@ fn format_post_check_failure(cmd: &str, raw: &str) -> String {
 
 /// Advisory PostToolUse path-scoped checks with per-file-hash debounce and bounded timeout.
 pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Option<String> {
-    let tool = crate::hook_state::extract_tool_name(payload)?;
-    if !crate::hook_state::is_mutating_tool(&tool) {
+    let norm = hkit_core::normalize_hook_payload(payload?);
+    if norm.tool_name.is_empty() || !hkit_core::is_mutating_tool(&norm.tool_name) {
         return None;
     }
-    let raw_path = crate::hook_state::extract_touched_path(payload)?;
+    let raw_path = norm
+        .target_path
+        .or_else(|| crate::hook_state::extract_touched_path(payload))?;
     let abs = if Path::new(&raw_path).is_absolute() {
         Path::new(&raw_path).to_path_buf()
     } else {

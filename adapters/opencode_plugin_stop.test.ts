@@ -4,7 +4,7 @@
  * path, and the `hkit.stop_unsatisfied` telemetry marker.
  * Run: bun test adapters/opencode_plugin_stop.test.ts
  */
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,6 +80,8 @@ beforeAll(() => {
 });
 
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+// Each test owns a fresh plugin load; clear the process-wide load-once marker.
+beforeEach(() => { delete (globalThis as Record<string, unknown>).__hkitOpenCodeLoaded; });
 
 describe("OpenCode stop-gate hardening", () => {
   it("deny enqueues a synthetic message tagged with the rule id", async () => {
@@ -153,5 +155,71 @@ describe("OpenCode stop-gate hardening", () => {
     await s.dispose();
     expect(stopCalls().length).toBe(1);
     expect(s.synthetics.length).toBe(0);
+  });
+
+  it("delta export resumes after idle without re-emitting the initial llm.call span", async () => {
+    process.env.FAKE_STOP_MODE = "";
+    clearLog();
+    const prevJsonl = process.env.HKIT_OTEL_JSONL;
+    const thisJsonl = join(tmp, "trace-resume.jsonl");
+    process.env.HKIT_OTEL_JSONL = thisJsonl;
+    type ExportedSpan = { name: string; endTimeUnixNano: string; attributes: { key: string; value: { intValue?: string } }[] };
+    const spansOf = (line: string): ExportedSpan[] =>
+      (JSON.parse(line) as { resourceSpans: { scopeSpans: { spans: ExportedSpan[] }[] }[] }).resourceSpans[0].scopeSpans[0].spans;
+    const intOf = (s: ExportedSpan, key: string) => s.attributes.find((a) => a.key === key)?.value.intValue;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      let resumeReady: (() => void) | null = null;
+      const canResume = new Promise<void>((resolve) => { resumeReady = resolve; });
+      let streamDoneResolve: (() => void) | null = null;
+      const streamDone = new Promise<void>((resolve) => { streamDoneResolve = resolve; });
+      const dispose = await mod.default.setup({
+        directory: REPO_ROOT,
+        event: { subscribe: async function* () {
+          yield { type: "message.updated", data: { info: { id: "msg_first", role: "assistant", modelID: "m", tokens: { input: 100, output: 10 } } } };
+          yield { type: "session.idle", data: { sessionID: ROOT_SID } };
+          await canResume;
+          yield { type: "message.updated", data: { info: { id: "msg_next", role: "assistant", modelID: "m", tokens: { input: 200, output: 20 } } } };
+          yield { type: "session.idle", data: { sessionID: ROOT_SID } };
+          streamDoneResolve?.();
+        } },
+      });
+      // Wait for the first idle to finish and write its export line.
+      for (let i = 0; i < 50; i++) {
+        try { if (readFileSync(thisJsonl, "utf8").trim().split("\n").length >= 1) break; } catch { /* not written yet */ }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      resumeReady?.();
+      await streamDone;
+      await dispose();
+      const lines = readFileSync(thisJsonl, "utf8").trim().split("\n");
+      expect(lines.length).toBe(2);
+      const first = spansOf(lines[0]);
+      expect(first.map((s) => s.name).sort()).toEqual(["agent.task", "llm.call"]);
+      expect(intOf(first.find((s) => s.name === "llm.call")!, "gen_ai.usage.input_tokens")).toBe("100");
+      const second = spansOf(lines[1]);
+      expect(second.some((s) => s.name === "agent.task")).toBe(true); // reopened root span
+      const resumedLlm = second.filter((s) => s.name === "llm.call");
+      expect(resumedLlm.length).toBe(1);
+      expect(intOf(resumedLlm[0], "gen_ai.usage.input_tokens")).toBe("200");
+      expect(second.some((s) => intOf(s, "gen_ai.usage.input_tokens") === "100")).toBe(false); // no duplicate
+      const firstRoot = first.find((s) => s.name === "agent.task")!;
+      const secondRoot = second.find((s) => s.name === "agent.task")!;
+      expect(BigInt(secondRoot.endTimeUnixNano) >= BigInt(firstRoot.endTimeUnixNano)).toBe(true);
+    } finally {
+      process.env.HKIT_OTEL_JSONL = prevJsonl;
+    }
+  });
+
+  it("load-once guard suppresses a duplicate plugin copy for the same directory", async () => {
+    const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+    const firstHooks = new Map<string, Handler>(), secondHooks = new Map<string, Handler>();
+    const register = (map: Map<string, Handler>) => (name: string, fn: Handler) => { map.set(name, fn); return {}; };
+    const first = await mod.default.setup({ directory: REPO_ROOT, tool: { hook: register(firstHooks) }, event: { subscribe: async function* () {} } });
+    const second = await mod.default.setup({ directory: REPO_ROOT, tool: { hook: register(secondHooks) }, event: { subscribe: async function* () {} } });
+    expect(firstHooks.size).toBe(2);
+    expect(secondHooks.size).toBe(0);
+    await first();
+    await second();
   });
 });

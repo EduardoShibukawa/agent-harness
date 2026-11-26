@@ -67,8 +67,10 @@ fn read_and_shell_tools_never_consume_edit_hint_slots() {
             "tool {tool} must not emit hints"
         );
         assert!(
-            !dir.join(".storage/hint_warnings.json").exists(),
-            "tool {tool} must not claim a slot in hint_warnings.json"
+            !crate::state_store::session_dir(&dir, "s1")
+                .join("hints.json")
+                .exists(),
+            "tool {tool} must not claim a hint slot"
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -123,14 +125,16 @@ fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
     git_run(&dir, &["add", "."]);
     git_run(&dir, &["commit", "-q", "-m", "mass migration"]);
 
-    // 1. Read & shell via run_hook_post must leave hint_warnings.json uncreated (0 slots).
+    // 1. Read & shell via run_hook_post must not claim a hint slot (0 slots).
     for tool in ["read", "view_file", "shell", "bash"] {
         let p = json!({"tool_name": tool, "session_id": "sess_e2e", "tool_input": {"filePath": "src/api.py"}});
         let (dec, hint) = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
         assert_eq!(dec.decision, hkit_core::Decision::Allow);
         assert!(hint.is_none());
     }
-    assert!(!dir.join(".storage/hint_warnings.json").exists());
+    assert!(!crate::state_store::session_dir(&dir, "sess_e2e")
+        .join("hints.json")
+        .exists());
 
     // 2. OpenCode v2 grep response emits H1 search hint with /v1/overdue and NO /v1/health.
     let abs_api = dir.join("src/api.py").display().to_string();
@@ -235,7 +239,10 @@ fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
         }
     }
     let state: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join(".storage/hint_warnings.json")).unwrap_or_default(),
+        &std::fs::read_to_string(
+            crate::state_store::session_dir(&dir, "sess_e2e").join("hints.json"),
+        )
+        .unwrap_or_default(),
     )
     .unwrap_or_default();
     let sess = &state["sessions"]["sess_e2e"];
@@ -269,30 +276,110 @@ fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `(event, matcher, command, timeout)` for every hook group in a Claude-format template.
+fn hook_groups(raw: &str, root: &str) -> Vec<(String, String, String, Option<u64>)> {
+    let parsed: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let mut out = Vec::new();
+    for (event, groups) in parsed[root].as_object().into_iter().flatten() {
+        for group in groups.as_array().into_iter().flatten() {
+            let matcher = group["matcher"].as_str().unwrap_or("").to_string();
+            for hook in group["hooks"].as_array().into_iter().flatten() {
+                out.push((
+                    event.clone(),
+                    matcher.clone(),
+                    hook["command"].as_str().unwrap_or("").to_string(),
+                    hook["timeout"].as_u64(),
+                ));
+            }
+        }
+    }
+    out
+}
+
 #[test]
-fn claude_settings_post_tool_use_contract() {
+fn claude_settings_template_contract() {
     let raw = include_str!("../../../adapters/claude_settings.json");
-    let parsed: Result<serde_json::Value, _> = serde_json::from_str(raw);
-    assert!(parsed.is_ok(), "claude_settings.json must be valid JSON");
-    let Ok(parsed) = parsed else {
-        return;
-    };
-    let entries = parsed["hooks"]["PostToolUse"].as_array();
-    assert!(entries.is_some(), "PostToolUse must be an array");
-    let Some(entries) = entries else {
-        return;
-    };
-    assert!(entries.iter().any(|entry| {
-        let matcher = entry["matcher"].as_str().unwrap_or("");
-        let has_tools = ["Bash", "Edit", "Write", "MultiEdit", "Grep", "Glob"]
+    let groups = hook_groups(raw, "hooks");
+    let tools = "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob";
+    let has = |event: &str, matcher: &str, cmd: &str, timeout: u64| {
+        groups
             .iter()
-            .all(|tool| matcher.split('|').any(|m| m == *tool));
-        let has_cmd = entry["hooks"].as_array().is_some_and(|hs| {
-            hs.iter()
-                .any(|h| h["command"].as_str() == Some("hkit hook post"))
-        });
-        has_tools && has_cmd
-    }));
+            .any(|(e, m, c, t)| e == event && m == matcher && c == cmd && *t == Some(timeout))
+    };
+    let pre = "hkit hook pre --host claude --require-harness-yaml";
+    let post = "hkit hook post --host claude --require-harness-yaml";
+    assert!(has("PreToolUse", tools, pre, 10));
+    assert!(has("PreToolUse", "AskUserQuestion", pre, 5));
+    assert!(has("PostToolUse", tools, post, 10));
+    assert!(has("PostToolUseFailure", tools, post, 10));
+    assert!(has("PostCompact", "", post, 5));
+    assert!(has("SessionStart", "compact", post, 5));
+    assert!(has(
+        "Stop",
+        "",
+        "hkit hook stop --host claude --require-harness-yaml",
+        15
+    ));
+    assert!(groups
+        .iter()
+        .all(|(_, _, c, _)| c.starts_with("hkit hook ") && c.contains("--require-harness-yaml")));
+}
+
+#[test]
+fn antigravity_hooks_template_contract() {
+    let raw = include_str!("../../../adapters/antigravity_hooks.json");
+    let parsed: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let hkit = &parsed["hkit"];
+    for (event, verb) in [
+        ("PreToolUse", "pre"),
+        ("PostToolUse", "post"),
+        ("SessionStart", "post"),
+        ("Stop", "stop"),
+    ] {
+        let want = format!("hkit hook {verb} --host antigravity --require-harness-yaml");
+        let entry = &hkit[event][0];
+        let cmd = entry["command"]
+            .as_str()
+            .or_else(|| entry["hooks"][0]["command"].as_str());
+        assert_eq!(cmd, Some(want.as_str()), "{event} command");
+    }
+}
+
+#[test]
+fn codex_hooks_template_is_frozen_and_schema_safe() {
+    let raw = include_str!("../../../adapters/codex_hooks.json");
+    let groups = hook_groups(raw, "hooks");
+    let want = [
+        (
+            "PreToolUse",
+            "",
+            "hkit hook pre --host codex --require-harness-yaml",
+        ),
+        (
+            "PostToolUse",
+            "",
+            "hkit hook post --host codex --require-harness-yaml",
+        ),
+        (
+            "PostCompact",
+            "",
+            "hkit hook post --host codex --require-harness-yaml",
+        ),
+        (
+            "Stop",
+            "",
+            "hkit hook stop --host codex --require-harness-yaml",
+        ),
+    ];
+    assert_eq!(groups.len(), want.len(), "Codex has no PostToolUseFailure");
+    for (event, matcher, cmd) in want {
+        assert!(
+            groups
+                .iter()
+                .any(|(e, m, c, _)| e == event && m == matcher && c == cmd),
+            "{event} frozen command drifted (invalidates Codex trusted_hash)"
+        );
+    }
 }
 
 #[test]

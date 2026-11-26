@@ -1,0 +1,267 @@
+use super::*;
+use hkit_core::{normalize_hook_payload, HookState};
+
+fn temp_repo(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hkit-hook-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let _ = run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: agy-dogfood\nprotected_paths:\n  - data/\n",
+    );
+    let _ = fs::write(dir.join("README.md"), "seed\n");
+    let _ = run_cmd_in(&dir, "git", &["add", "."]);
+    let _ = run_cmd_in(&dir, "git", &["commit", "-q", "-m", "seed"]);
+    dir
+}
+
+fn read_state(dir: &Path, session: &str) -> HookState {
+    let raw =
+        fs::read_to_string(crate::hook_state::hook_state_path(dir, session)).unwrap_or_default();
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn agy_payload(cwd: &Path, tool: &str, path: &str) -> Value {
+    json!({"hookEventName": "PreToolUse", "cwd": cwd.to_string_lossy(),
+        "toolCall": {"name": tool, "args": {"Path": path}}})
+}
+
+fn pre(payload: &Value, host: HookHost) -> u8 {
+    let repo = Path::new(".");
+    dispatch_pre((None, None, None), repo, host, true, Some(payload))
+}
+
+#[test]
+fn test_agy_pre_denies_protected_write_records_deny_and_allows_read() {
+    let dir = temp_repo("agy-pre");
+    let write = agy_payload(&dir, "write_file", "data/bronze.csv");
+    assert_eq!(pre(&write, HookHost::Auto), 0, "AGY must always exit 0");
+    let state = read_state(&dir, "default");
+    assert_eq!((state.total_denies, state.recent_denies), (1, 1));
+    assert_eq!(
+        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir), "deny")["decision"],
+        "deny"
+    );
+
+    let read = agy_payload(&dir, "read_file", "data/bronze.csv");
+    assert_eq!(pre(&read, HookHost::Auto), 0);
+    assert_eq!(
+        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir), "deny")["decision"],
+        "allow"
+    );
+    assert_eq!(
+        read_state(&dir, "default").total_denies,
+        1,
+        "read must not deny"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_agy_stop_continuation_only_for_no_tool_call_dirty_non_continuation() {
+    assert!(!should_agy_stop_continue("NO_TOOL_CALL", true, true));
+    assert!(!should_agy_stop_continue("USER_CANCELED", false, true));
+    assert!(!should_agy_stop_continue("NO_TOOL_CALL", false, false));
+    assert!(should_agy_stop_continue("NO_TOOL_CALL", false, true));
+
+    let dir = temp_repo("agy-stop");
+    let decide = |reason: &str, active: bool| {
+        let ev = json!({"terminationReason": reason, "continuationActive": active});
+        agy_stop_decision(&dir, Some(&normalize_hook_payload(&ev)), Some(&ev), 3600)
+    };
+    assert_eq!(decide("NO_TOOL_CALL", false).decision, Decision::Allow);
+    let _ = fs::write(dir.join("dirgy.txt"), "uncommitted\n");
+    assert_eq!(decide("NO_TOOL_CALL", true).decision, Decision::Allow);
+    assert_eq!(decide("USER_CANCELED", false).decision, Decision::Allow);
+    let dirty = decide("NO_TOOL_CALL", false);
+    assert_eq!(dirty.decision, Decision::Deny);
+    let out = agy_json(&dirty, "continue");
+    assert_eq!(out["decision"], "continue");
+    assert!(out["reason"].as_str().is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
+    let dir = temp_repo("opencode-filepath");
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(dir.join("src/mod.rs"), "pub fn alpha() -> u8 { 1 }\n");
+
+    let pre_blocked = json!({
+        "tool_name": "edit",
+        "tool_input": {"filePath": dir.join("data/bronze.csv").display().to_string()}
+    });
+    assert_eq!(
+        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir).decision,
+        Decision::Deny,
+        "OpenCode camelCase filePath must be enforced by HG-BRONZE-READONLY"
+    );
+
+    let post_payload = json!({
+        "tool_name": "edit",
+        "tool_input": {"filePath": "src/mod.rs"},
+        "error": null
+    });
+    assert_eq!(
+        dispatch_post(
+            None,
+            true,
+            &dir,
+            HookHost::Standard,
+            false,
+            Some(&post_payload)
+        ),
+        0
+    );
+    let jit = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+    assert!(
+        jit.contains("src/mod.rs"),
+        "jit_context must record filePath"
+    );
+    assert!(
+        jit.contains("pub fn alpha"),
+        "jit_context must extract symbols"
+    );
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        events.contains(r#""tool_name":"edit""#),
+        "hook_events must capture OpenCode tool_name: {events}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_payload_preview_allowlist_redacts_secrets() {
+    // Build credential-shaped tokens at runtime: literal secrets in source
+    // would trip the verify layer's own leak detector.
+    let token_a = ["ghp", "1234567890abcdef"].join("_");
+    let token_b = ["sk", "abcdef1234567890"].join("-");
+    let command = format!("echo SERVICE_TOKEN={token_a} && echo {token_b}");
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "s-preview",
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "tool_response": {"content": "private source text"},
+        "content": "private source text",
+        "output": "private source text"
+    });
+    let preview = payload_preview(Some(&payload)).unwrap_or_default();
+    for allowed in ["tool_name", "session_id", "event", "redacted_cmd"] {
+        assert!(preview.contains(allowed), "missing {allowed}: {preview}");
+    }
+    assert!(preview.contains("[REDACTED]"), "{preview}");
+    for forbidden in ["tool_response", "content", "output", &token_a, &token_b] {
+        assert!(
+            !preview.contains(forbidden),
+            "leaked {forbidden}: {preview}"
+        );
+    }
+}
+
+#[test]
+fn test_compaction_post_resets_only_loop_guard() {
+    let dir = temp_repo("compact");
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
+    let session = "s-compact";
+    crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        let guard = store.session_mut(session);
+        hkit_core::loop_guard::ensure_day(
+            guard,
+            &chrono::Utc::now().format("%Y-%m-%d").to_string(),
+        );
+        let sig = hkit_core::loop_guard::ReadSignature::new("read", "src/a.rs", None, None, None);
+        let _ = hkit_core::loop_guard::record_read_with_cycle(guard, &sig, true);
+    });
+    let before = crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        store
+            .session_mut(session)
+            .file_read_counts
+            .get("src/a.rs")
+            .copied()
+            .unwrap_or(0)
+    });
+    assert!(before > 0, "seed read must be recorded");
+
+    let payload = json!({"hook_event_name": "PostCompact", "session_id": session});
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Standard, false, Some(&payload)),
+        0
+    );
+    assert!(
+        !crate::hook_state::hook_state_path(&dir, session).exists(),
+        "compaction must not touch the circuit breaker"
+    );
+    assert!(
+        !crate::state_store::session_dir(&dir, session)
+            .join("hints.json")
+            .exists(),
+        "compaction must not claim hints"
+    );
+    let after = crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        store
+            .session_mut(session)
+            .file_read_counts
+            .get("src/a.rs")
+            .copied()
+            .unwrap_or(0)
+    });
+    assert_eq!(after, 0, "compaction must reset the session loop guard");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_breaker_is_session_scoped() {
+    let dir = temp_repo("breaker-scope");
+    crate::hook_state::record_deny(&dir, "s1");
+    assert_eq!(read_state(&dir, "s1").total_denies, 1);
+    assert_eq!(read_state(&dir, "s2").total_denies, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_stop_render_honors_host_schemas() {
+    let unsatisfied = HookDecision {
+        decision: Decision::Allow,
+        exit_code: 0,
+        rule_id: "HG-STOP-UNSATISFIED".to_string(),
+        reason: "stop gate retry cap exhausted".to_string(),
+        remediation: None,
+    };
+    let (claude, code) = crate::hook_state::stop_render(&unsatisfied, HostKind::Claude);
+    assert_eq!(code, 0);
+    let claude = claude.unwrap_or_default();
+    assert!(claude["systemMessage"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("HG-STOP-UNSATISFIED"));
+    assert!(claude.get("hookSpecificOutput").is_none());
+
+    let (codex, code) = crate::hook_state::stop_render(&unsatisfied, HostKind::Codex);
+    assert_eq!(code, 0);
+    let codex = codex.unwrap_or_default();
+    assert_eq!(codex["continue"], true);
+    assert!(codex["systemMessage"].is_string());
+    assert!(codex.get("rule_id").is_none() && codex.get("exit_code").is_none());
+
+    let deny = HookDecision::deny("HG-STOP-NO-RECEIPT", "no receipt", "fix");
+    let (claude_deny, code) = crate::hook_state::stop_render(&deny, HostKind::Claude);
+    assert_eq!(code, 2);
+    assert!(claude_deny.is_none());
+    let (codex_deny, code) = crate::hook_state::stop_render(&deny, HostKind::Codex);
+    assert_eq!(code, 2);
+    assert_eq!(codex_deny.unwrap_or_default()["decision"], "block");
+
+    let allow = HookDecision::allow("HG-STOP-OK", "ok");
+    assert_eq!(
+        crate::hook_state::stop_render(&allow, HostKind::Codex)
+            .0
+            .unwrap_or_default(),
+        json!({})
+    );
+}

@@ -5,12 +5,14 @@
 #[path = "loop_guard_shell.rs"]
 mod shell;
 
+use crate::state_store::{self, with_locked_json_or_default};
 use crate::{hook_state, rel};
 use chrono::Utc;
 use hkit_core::loop_guard::{LoopGuardStore, ReadSignature};
 use hkit_core::HookDecision;
 use serde_json::Value;
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,10 +37,37 @@ pub(crate) fn shell_mode() -> LoopShellMode {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn state_path(repo: &Path) -> PathBuf {
     repo.join(".storage/loop_guard.json")
 }
 
+/// Canonical shard path for a session's loop-guard store.
+fn shard_path(repo: &Path, session: &str) -> PathBuf {
+    state_store::session_dir(repo, session).join("loop_guard.json")
+}
+
+/// Apply a mutation to a session's loop-guard store under an exclusive lock.
+/// One-time migration splits any legacy monolithic `.storage/loop_guard.json`.
+pub(crate) fn with_session_store<R>(
+    repo: &Path,
+    session: &str,
+    mut f: impl FnMut(&mut LoopGuardStore) -> R,
+) -> R {
+    state_store::migrate_legacy_loop_guard(repo);
+    let path = shard_path(repo, session);
+    let result = with_locked_json_or_default::<LoopGuardStore, R>(&path, &mut f);
+    match result {
+        Ok(out) => out,
+        Err(_) => {
+            let mut fallback = LoopGuardStore::default();
+            f(&mut fallback)
+        }
+    }
+}
+
+/// Legacy aggregate loader retained for editable round-trip tests.
+#[cfg(test)]
 pub(crate) fn load(repo: &Path) -> LoopGuardStore {
     let path = state_path(repo);
     fs::read_to_string(&path)
@@ -47,6 +76,8 @@ pub(crate) fn load(repo: &Path) -> LoopGuardStore {
         .unwrap_or_default()
 }
 
+/// Legacy aggregate writer retained for editable round-trip tests.
+#[cfg(test)]
 pub(crate) fn save(repo: &Path, store: &LoopGuardStore) {
     let path = state_path(repo);
     if let Some(parent) = path.parent() {
@@ -59,32 +90,17 @@ pub(crate) fn save(repo: &Path, store: &LoopGuardStore) {
 
 pub(crate) fn session_key(payload: Option<&Value>) -> String {
     payload
-        .and_then(|v| v.get("session_id").or_else(|| v.get("sessionId")))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("default")
-        .to_string()
+        .map(hkit_core::normalize_hook_payload)
+        .and_then(|n| n.session_id)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "default".to_string())
 }
 
-/// Whether the post payload represents a context compaction.
+/// Whether the payload marks a *completed* context compaction.
 pub(crate) fn is_compaction(payload: Option<&Value>) -> bool {
     payload
-        .and_then(|v| v.get("compaction"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || payload
-            .and_then(|v| v.get("event"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| s == "session.compacted")
-}
-
-fn value_as_u64(value: Option<&Value>) -> Option<u64> {
-    value.and_then(Value::as_u64).or_else(|| {
-        value
-            .and_then(Value::as_i64)
-            .and_then(|n| u64::try_from(n).ok())
-    })
+        .map(hkit_core::normalize_hook_payload)
+        .is_some_and(|n| n.is_compaction())
 }
 
 fn tool_args(val: &Value) -> &Value {
@@ -128,29 +144,34 @@ pub(crate) fn mutated_paths_from_payload(repo: &Path, payload: Option<&Value>) -
     let Some(val) = payload else {
         return Vec::new();
     };
-    let Some(tool) = hook_state::extract_tool_name(Some(val)) else {
+    let norm = hkit_core::normalize_hook_payload(val);
+    let tool = norm.tool_name;
+    if tool.is_empty() {
         return Vec::new();
-    };
-    let args = tool_args(val);
-    if tool.eq_ignore_ascii_case("apply_patch") {
-        if let Some(patch_text) = args.get("patchText").and_then(Value::as_str) {
-            return parse_apply_patch_paths(repo, patch_text);
-        }
-        return Vec::new();
+    }
+    if tool == "apply_patch" {
+        return norm
+            .patch_text
+            .as_deref()
+            .map(|text| parse_apply_patch_paths(repo, text))
+            .unwrap_or_default();
     }
     if hook_state::is_mutating_tool(&tool) {
-        if let Some(raw) = hook_state::extract_touched_path(Some(val)) {
-            let norm = rel(repo, Path::new(raw.trim_start_matches("./")));
-            return if norm.is_empty() {
-                Vec::new()
-            } else {
-                vec![norm]
-            };
-        }
-        return Vec::new();
+        let Some(raw) = norm
+            .target_path
+            .or_else(|| hook_state::extract_touched_path(Some(val)))
+        else {
+            return Vec::new();
+        };
+        let clean = rel(repo, Path::new(raw.trim_start_matches("./")));
+        return if clean.is_empty() {
+            Vec::new()
+        } else {
+            vec![clean]
+        };
     }
     if is_shell_tool(&tool) {
-        return shell::analyze_shell_command(repo, args).mutations;
+        return shell::analyze_shell_command(repo, tool_args(val)).mutations;
     }
     Vec::new()
 }
@@ -162,22 +183,24 @@ pub(crate) fn signatures_from_payload(repo: &Path, payload: Option<&Value>) -> V
     let Some(val) = payload else {
         return Vec::new();
     };
-    let Some(tool) = hook_state::extract_tool_name(Some(val)) else {
+    let norm = hkit_core::normalize_hook_payload(val);
+    let tool = norm.tool_name.clone();
+    if tool.is_empty() {
         return Vec::new();
-    };
-    let args = tool_args(val);
+    }
     if is_shell_tool(&tool) {
         if shell_mode() == LoopShellMode::Off {
             return Vec::new();
         }
-        return shell::analyze_shell_command(repo, args).reads;
+        return shell::analyze_shell_command(repo, tool_args(val)).reads;
     }
     if !hkit_core::loop_guard::is_read_only_tool(&tool) {
         return Vec::new();
     }
-    let raw_path = hook_state::TOUCHED_PATH_KEYS
-        .iter()
-        .find_map(|key| args.get(*key).and_then(Value::as_str))
+    let raw_path = norm
+        .search_path
+        .or_else(|| norm.target_path.clone())
+        .or_else(|| hook_state::extract_touched_path(Some(val)))
         .unwrap_or_default();
     if raw_path.is_empty() {
         return Vec::new();
@@ -192,21 +215,7 @@ pub(crate) fn signatures_from_payload(repo: &Path, payload: Option<&Value>) -> V
     if !hkit_core::loop_guard::is_search_tool(&tool) && resolved.is_dir() {
         return Vec::new();
     }
-    let offset = value_as_u64(
-        args.get("offset")
-            .or_else(|| args.get("StartLine"))
-            .or_else(|| args.get("start_line")),
-    );
-    let limit = value_as_u64(
-        args.get("limit")
-            .or_else(|| args.get("EndLine"))
-            .or_else(|| args.get("end_line")),
-    );
-    let pattern = args
-        .get("pattern")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string);
+    let (offset, limit, pattern) = (norm.offset, norm.limit, norm.search_pattern);
     if hkit_core::loop_guard::is_search_tool(&tool)
         && pattern.as_deref().is_some_and(is_trivial_grep_pattern)
         && resolved.is_file()
@@ -235,11 +244,8 @@ pub(crate) fn headless_question_decision_for(
     if !session_active {
         return None;
     }
-    let tool = hook_state::extract_tool_name(payload)?;
-    if matches!(
-        tool.to_ascii_lowercase().as_str(),
-        "question" | "askuserquestion"
-    ) {
+    let tool = hkit_core::normalize_hook_payload(payload?).tool_name;
+    if hkit_core::is_question_tool(&tool) {
         return Some(HookDecision::deny(
             "HG-HEADLESS-NO-QUESTION",
             "interactive question prompt is disabled in headless Orca sessions",
@@ -250,7 +256,7 @@ pub(crate) fn headless_question_decision_for(
 }
 
 pub(crate) fn pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookDecision> {
-    let tool = hook_state::extract_tool_name(payload)?;
+    let tool = hkit_core::normalize_hook_payload(payload?).tool_name;
     if is_shell_tool(&tool) && shell_mode() != LoopShellMode::Deny {
         return None;
     }
@@ -259,33 +265,34 @@ pub(crate) fn pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookD
         return None;
     }
     let session = session_key(payload);
-    let mut store = load(root);
-    let state = store.session_mut(&session);
-    hkit_core::loop_guard::ensure_day(state, &Utc::now().format("%Y-%m-%d").to_string());
-    let blocked = sigs
-        .iter()
-        .find(|sig| hkit_core::loop_guard::should_deny(state, sig))?;
-    let prior = state
-        .file_read_counts
-        .get(&blocked.path)
-        .copied()
-        .or_else(|| {
-            state
-                .exact_counts
-                .get(&hkit_core::loop_guard::signature_key(blocked))
-                .copied()
-        })
-        .unwrap_or(2);
-    hkit_core::loop_guard::record_deny(state, blocked);
-    save(root, &store);
-    Some(HookDecision::deny(
-        hkit_core::loop_guard::LOOP_GUARD_RULE_ID,
-        format!(
-            "'{}' was already read {}x since your last edit or compaction",
-            blocked.path, prior
-        ),
-        "Read and shell cat/head/tail/sed share one budget. Read only the specific 1-based line range you still need, or proceed to editing.",
-    ))
+    with_session_store(root, &session, |store| {
+        let state = store.session_mut(&session);
+        hkit_core::loop_guard::ensure_day(state, &Utc::now().format("%Y-%m-%d").to_string());
+        let blocked = sigs
+            .iter()
+            .find(|sig| hkit_core::loop_guard::should_deny(state, sig))?;
+        let prior = state
+            .file_read_counts
+            .get(&blocked.path)
+            .copied()
+            .or_else(|| {
+                state
+                    .exact_counts
+                    .get(&hkit_core::loop_guard::signature_key(blocked))
+                    .copied()
+            })
+            .unwrap_or(2);
+        let path = blocked.path.clone();
+        hkit_core::loop_guard::record_deny(state, blocked);
+        Some(HookDecision::deny(
+            hkit_core::loop_guard::LOOP_GUARD_RULE_ID,
+            format!(
+                "'{}' was already read {}x since your last edit or compaction",
+                path, prior
+            ),
+            "Read and shell cat/head/tail/sed share one budget. Read only the specific 1-based line range you still need, or proceed to editing.",
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -306,21 +313,21 @@ pub(crate) fn record_post_excluding(
         return Vec::new();
     }
     let session = session_key(payload);
-    let mut store = load(root);
-    let guard = store.session_mut(&session);
-    hkit_core::loop_guard::ensure_day(guard, &Utc::now().format("%Y-%m-%d").to_string());
-    let mut warnings = Vec::new();
-    let multi = sigs.len() > 1;
-    for (idx, sig) in sigs.iter().enumerate() {
-        let push_cycle = !multi || idx + 1 == sigs.len();
-        for warn in hkit_core::loop_guard::record_read_with_cycle(guard, sig, push_cycle) {
-            if !warnings.contains(&warn) {
-                warnings.push(warn);
+    with_session_store(root, &session, |store| {
+        let guard = store.session_mut(&session);
+        hkit_core::loop_guard::ensure_day(guard, &Utc::now().format("%Y-%m-%d").to_string());
+        let mut warnings = Vec::new();
+        let multi = sigs.len() > 1;
+        for (idx, sig) in sigs.iter().enumerate() {
+            let push_cycle = !multi || idx + 1 == sigs.len();
+            for warn in hkit_core::loop_guard::record_read_with_cycle(guard, sig, push_cycle) {
+                if !warnings.contains(&warn) {
+                    warnings.push(warn);
+                }
             }
         }
-    }
-    save(root, &store);
-    warnings
+        warnings
+    })
 }
 
 #[cfg(test)]

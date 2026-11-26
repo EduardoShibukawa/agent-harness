@@ -24,15 +24,17 @@ function runHkit(args: string[], payload: unknown): HookResult {
     input: JSON.stringify(payload),
     stdio: ["pipe", "pipe", "pipe"],
   };
-  // Post hooks are advisory: never stall the Pi turn on a slow JIT refresh.
-  if (isPost) options.timeout = 3_000;
+  // A slow post JIT refresh must never stall the turn (3s); pre/stop stay fail-closed but bounded (5s).
+  options.timeout = isPost ? 3_000 : 5_000;
   let stdout = "";
   try {
     stdout = String(execFileSync(hkitBin, args, options) ?? "");
   } catch (err: unknown) {
-    if (isPost) return { block: false };
-    const stderr = (err as { stderr?: Buffer })?.stderr?.toString("utf8")?.trim();
-    return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit 2)` };
+    const e = err as { status?: number; stderr?: Buffer };
+    const stderr = e?.stderr?.toString("utf8")?.trim();
+    // A post timeout/spawn error fails open; a real non-zero exit (e.g. HG-CIRCUIT-BREAKER-3X) surfaces the deny.
+    if (isPost && typeof e?.status !== "number") return { block: false };
+    return { block: true, reason: stderr || `hkit ${args.join(" ")} denied (exit ${e?.status ?? 2})` };
   }
   if (!isPost || !stdout.trim()) return { block: false };
   try {
@@ -52,6 +54,11 @@ function contentText(content: unknown): string {
     .join("\n");
 }
 
+const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+const nonNeg = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+
 // --- WS3b: OpenTelemetry instrumentation -------------------------------------------------------
 // The Pi runtime does not ship @opentelemetry/api to extensions, so spans are emitted directly as
 // OTLP/HTTP JSON. Export and context extraction are strictly best-effort: a broken collector, a
@@ -61,7 +68,7 @@ type AttrValue = string | number | boolean | string[];
 type SpanEvent = { name: string; attributes: Record<string, AttrValue> };
 type Span = {
   name: string;
-  kind: number; // OTLP SpanKind: 1 = internal
+  kind: number; // OTLP SpanKind: 1 = internal, 3 = client
   traceId: string;
   spanId: string;
   parentSpanId: string;
@@ -103,14 +110,16 @@ function tracestateValue(key: string): string {
   return "";
 }
 
-function anyAttr(ev: Record<string, unknown>, names: string[]): string | undefined {
-  for (const name of names) {
-    const value = ev[name];
-    if (typeof value === "string" && value.trim()) return value;
-    if (typeof value === "number") return String(value);
+function genAiSystem(agent: string): string {
+  switch (agent) {
+    case "centai": return "centai";
+    case "qwen": return "ollama";
+    case "dsh": return "deepseek";
+    default: return "openai";
   }
-  return undefined;
 }
+
+type LlmExtraTokens = { reasoning?: number; cacheRead?: number; cacheWrite?: number };
 
 class PiTracer {
   private readonly traceId: string;
@@ -119,9 +128,14 @@ class PiTracer {
   private readonly tracestate: string;
   private readonly runRootSpanId: string;
   private readonly spans: Span[] = [];
-  private agentEnded = false;
+  // New spans and spans updated after an export are re-emitted on the next finish.
+  private readonly llmSpans = new Map<string, string>();
+  private readonly llmFinalized = new Set<string>();
+  private readonly dirty = new Set<string>();
   private readonly endpoint: string;
   private readonly jsonl: string | undefined;
+  private agentEnded = false;
+  private exportedSpanCount = 0;
 
   constructor() {
     const seed = parseTraceparent(process.env.TRACEPARENT);
@@ -129,17 +143,18 @@ class PiTracer {
     this.parentSpanId = seed?.spanId ?? "0000000000000000";
     this.flags = seed?.flags ?? 1;
     this.tracestate = tracestateWithAgent();
-    this.agentEnded = false;
     this.endpoint = (process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || "http://localhost:4318/v1/traces").trim();
     const jsonl = (process.env.HKIT_OTEL_JSONL || "").trim();
     this.jsonl = jsonl || undefined;
-    // The `agent.run` span is the turn root: one per Pi agent lifecycle, parented to the hkit seed.
-    this.runRootSpanId = this.start("agent.run", 1, this.parentSpanId, this.runAttributes());
+    // The `agent.task` span is the turn root (matches correlate.rs), parented to the hkit seed.
+    this.runRootSpanId = this.start("agent.task", 1, this.parentSpanId, this.runAttributes());
   }
 
   private runAttributes(): Record<string, AttrValue> {
+    const agent = (process.env.ORCA_AGENT || "pi").trim();
     const attrs: Record<string, AttrValue> = {
-      "orca.agent": (process.env.ORCA_AGENT || "pi").trim(),
+      "orca.agent": agent,
+      "gen_ai.system": genAiSystem(agent),
       "orca.run_id": (process.env.ORCA_RUN_ID || "").trim(),
       "orca.workspace_id": (process.env.ORCA_WORKSPACE_ID || "").trim(),
       "service.name": "agent.pi",
@@ -151,98 +166,77 @@ class PiTracer {
     return attrs;
   }
 
+  private markDirty(spanId: string): void { this.dirty.add(spanId); }
+
   private start(name: string, kind: number, parentSpanId: string, attributes: Record<string, AttrValue>): string {
     const spanId = hex(8);
+    const now = nowNanos();
     this.spans.push({
-      name,
-      kind,
-      traceId: this.traceId,
-      spanId,
-      parentSpanId,
-      startTimeUnixNano: nowNanos(),
-      endTimeUnixNano: nowNanos(),
-      attributes: { ...attributes },
-      events: [],
+      name, kind, traceId: this.traceId, spanId, parentSpanId,
+      startTimeUnixNano: now, endTimeUnixNano: now, attributes: { ...attributes }, events: [],
     });
+    this.markDirty(spanId);
     return spanId;
   }
 
-  private find(spanId: string): Span | undefined {
-    return this.spans.find((s) => s.spanId === spanId);
+  private find(spanId: string): Span | undefined { return this.spans.find((s) => s.spanId === spanId); }
+
+  // A new turn reopens the root so the next finish stamps a fresh end time.
+  resume(): void {
+    if (!this.agentEnded) return;
+    this.agentEnded = false;
+    const root = this.find(this.runRootSpanId);
+    if (root) { root.endTimeUnixNano = root.startTimeUnixNano; this.markDirty(root.spanId); }
   }
 
-  private add(spanId: string, event: SpanEvent): void {
-    this.find(spanId)?.events.push(event);
-  }
-
-  addDecision(spanId: string, decision: "allow" | "deny"): void {
-    this.add(spanId, { name: "hook.pre", attributes: { "hkit.decision": decision } });
-  }
-
-  private set(spanId: string, attributes: Record<string, AttrValue>): void {
-    const span = this.find(spanId);
-    if (span) Object.assign(span.attributes, attributes);
-  }
-
-  /** Begin a `tool.call` span for one Pi tool invocation; its id is remembered for the result hook. */
-  toolCall(ev: Record<string, unknown>): { spanId: string; decision: string } {
-    const tool = String(ev.toolName ?? "unknown");
-    const lower = tool.toLowerCase();
-    const args = (ev.input && typeof ev.input === "object" ? ev.input : {}) as Record<string, unknown>;
+  /** Create/update a `llm.call` span (metadata only, never prompt/completion content). */
+  llmUsage(responseId: string, model: string, input: number, output: number, extra?: LlmExtraTokens): void {
     const attrs: Record<string, AttrValue> = {
-      "code.function": tool,
-      "code.namespace": "agent.tools",
-      "hkit.phase": "pre",
-      "tool.error": "",
+      "gen_ai.system": genAiSystem((process.env.ORCA_AGENT || "pi").trim()),
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": input,
+      "gen_ai.usage.output_tokens": output,
     };
-    if (lower === "read" || lower === "view_file") {
-      attrs["hkit.read_mode"] =
-        (args.limit !== undefined && args.limit !== null) || (typeof args.offset === "number" && args.offset > 0)
-          ? "range"
-          : "full";
+    if (model && model !== "unknown") attrs["gen_ai.request.model"] = model;
+    if (extra?.reasoning !== undefined) attrs["gen_ai.usage.reasoning_tokens"] = extra.reasoning;
+    if (extra?.cacheRead !== undefined) attrs["gen_ai.usage.cache_read.input_tokens"] = extra.cacheRead;
+    if (extra?.cacheWrite !== undefined) attrs["gen_ai.usage.cache_creation.input_tokens"] = extra.cacheWrite;
+    const existing = this.llmSpans.get(responseId);
+    if (!existing) {
+      this.llmSpans.set(responseId, this.start("llm.call", 3, this.runRootSpanId, attrs));
+      return;
     }
-    const spanId = this.start("tool.call", 1, this.runRootSpanId, attrs);
-    for (const key of ["customer.id", "approval.id", "conversation.id", "turn.id"] as const) {
-      const value = anyAttr(ev, [key, key.replace(".", "_"), key.split(".")[1]]);
-      if (value) this.set(spanId, { [key]: value });
-    }
-    return { spanId, decision: "pending" };
+    const span = this.find(existing);
+    if (!span) return;
+    Object.assign(span.attributes, attrs);
+    span.endTimeUnixNano = nowNanos();
+    this.llmFinalized.delete(existing);
+    this.markDirty(existing);
   }
 
-  toolResult(spanId: string, ev: Record<string, unknown>, hint?: { claimed: boolean; delivered: boolean }): void {
-    const isError = Boolean(ev.isError);
-    this.set(spanId, {
-      "hkit.phase": "post",
-      "tool.error": isError ? String(ev.content ?? "tool error").slice(0, 200) : "",
-      ...(hint ? { "hkit.hint_claimed": String(hint.claimed), "hkit.hint_delivered": String(hint.delivered) } : {}),
-    });
-    this.add(spanId, {
-      name: "hook.post",
-      attributes: { "hkit.circuit_breaker": isError ? "recorded" : "reset" },
-    });
-    const span = this.find(spanId);
-    if (span) span.endTimeUnixNano = nowNanos();
+  finishLlmSpan(messageId: string): void {
+    const span = this.find(this.llmSpans.get(messageId) ?? "");
+    if (span) { span.endTimeUnixNano = nowNanos(); this.llmFinalized.add(span.spanId); this.markDirty(span.spanId); }
   }
 
-  /** End the turn root and export every span of this run, once. */
+  /** End the turn root and export spans added or updated since the previous finish, once. */
   finish(): void {
     if (this.agentEnded) return;
     this.agentEnded = true;
     const root = this.find(this.runRootSpanId);
-    if (root) root.endTimeUnixNano = nowNanos();
+    if (root) { root.endTimeUnixNano = nowNanos(); this.markDirty(root.spanId); }
+    for (const spanId of this.llmSpans.values()) {
+      if (this.llmFinalized.has(spanId)) continue;
+      const span = this.find(spanId);
+      if (span) { span.endTimeUnixNano = nowNanos(); this.llmFinalized.add(spanId); this.markDirty(spanId); }
+    }
     this.export();
   }
 
-  private payload(): string {
-    const spans = this.spans.map((s) => ({
-      name: s.name,
-      traceId: s.traceId,
-      spanId: s.spanId,
-      parentSpanId: s.parentSpanId,
-      kind: s.kind,
-      flags: this.flags,
-      startTimeUnixNano: s.startTimeUnixNano,
-      endTimeUnixNano: s.endTimeUnixNano,
+  private payload(include?: (span: Span) => boolean): string {
+    const spans = this.spans.filter((s) => !include || include(s)).map((s) => ({
+      name: s.name, traceId: s.traceId, spanId: s.spanId, parentSpanId: s.parentSpanId, kind: s.kind, flags: this.flags,
+      startTimeUnixNano: s.startTimeUnixNano, endTimeUnixNano: s.endTimeUnixNano,
       attributes: Object.entries(s.attributes).map(([key, value]) => ({
         key,
         value: Array.isArray(value) ? { arrayValue: { values: value.map((v) => ({ stringValue: v })) } }
@@ -251,32 +245,23 @@ class PiTracer {
           : { stringValue: value },
       })),
       events: s.events.map((e) => ({
-        name: e.name,
-        timeUnixNano: nowNanos(),
-        attributes: Object.entries(e.attributes).map(([key, value]) => ({
-          key,
-          value: { stringValue: String(value) },
-        })),
+        name: e.name, timeUnixNano: nowNanos(),
+        attributes: Object.entries(e.attributes).map(([key, value]) => ({ key, value: { stringValue: String(value) } })),
       })),
       status: { code: 0 },
     }));
-    const resourceAttrs = Object.entries(this.runAttributes()).map(([key, value]) => ({
-      key,
-      value: { stringValue: value },
-    }));
+    const resourceAttrs = Object.entries(this.runAttributes()).map(([key, value]) => ({ key, value: { stringValue: value } }));
     if (this.tracestate) resourceAttrs.push({ key: "w3c.tracestate", value: { stringValue: this.tracestate } });
     return JSON.stringify({
-      resourceSpans: [
-        {
-          resource: { attributes: resourceAttrs },
-          scopeSpans: [{ scope: { name: "agent.pi.ts" }, spans }],
-        },
-      ],
+      resourceSpans: [{ resource: { attributes: resourceAttrs }, scopeSpans: [{ scope: { name: "agent.pi.ts" }, spans }] }],
     });
   }
 
   private export(): void {
-    const body = this.payload();
+    const changed = new Set(this.dirty);
+    for (let i = this.exportedSpanCount; i < this.spans.length; i++) changed.add(this.spans[i]!.spanId);
+    if (!changed.size) return;
+    const body = this.payload((s) => changed.has(s.spanId));
     if (this.jsonl) {
       try {
         mkdirSync(dirname(this.jsonl), { recursive: true });
@@ -287,88 +272,128 @@ class PiTracer {
     }
     try {
       // Fire-and-forget: a dead collector must never block or fail the Pi turn.
-      void fetch(this.endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-      }).catch(() => undefined);
+      void fetch(this.endpoint, { method: "POST", headers: { "content-type": "application/json" }, body })
+        .catch(() => undefined);
     } catch {
       // Tracing is strictly best-effort.
     }
+    this.exportedSpanCount = this.spans.length;
+    this.dirty.clear();
   }
 }
 
-export default function hkitExtension(pi: {
-  on: (event: string, handler: (ev: Record<string, unknown>) => unknown) => void;
-}) {
+const HKIT_LOAD_GUARD = "__hkitPiLoaded";
+const HKIT_EXT_VERSION = "s3";
+/** Claim initialization once; a duplicate copy (repo-local vs user-level) is suppressed. */
+function claimLoad(): boolean {
+  const g = globalThis as typeof globalThis & { [HKIT_LOAD_GUARD]?: string };
+  if (g[HKIT_LOAD_GUARD] === HKIT_EXT_VERSION) return false;
+  g[HKIT_LOAD_GUARD] = HKIT_EXT_VERSION;
+  return true;
+}
+
+type PiContext = { sessionManager?: { getSessionId?: () => string | undefined } };
+type PiHandler = (ev: Record<string, unknown>, ctx?: PiContext) => unknown;
+
+export default function hkitExtension(pi: { on: (event: string, handler: PiHandler) => void }) {
+  if (!claimLoad()) return; // a second `.pi/extensions/hkit.ts` copy must not double-fire hooks.
   const root = findHarnessRoot(process.cwd());
   let tracer: PiTracer | null = null;
   if (root) {
-    try {
-      tracer = new PiTracer();
-    } catch {
-      tracer = null;
-    }
+    try { tracer = new PiTracer(); } catch { tracer = null; }
   }
-  const toolSpans = new Map<string, string>();
-  const hook = (phase: string, payload: unknown) => {
-    if (!root) return { block: false };
-    return runHkit(["hook", phase, "--repo", root, "--require-harness-yaml"], payload);
+  const sessionId = (ev: Record<string, unknown>, ctx?: PiContext): string | undefined =>
+    ctx?.sessionManager?.getSessionId?.()
+    ?? (typeof ev.session_id === "string" ? ev.session_id : undefined)
+    ?? (typeof ev.sessionId === "string" ? ev.sessionId : undefined);
+  const callId = (ev: Record<string, unknown>): string | undefined => {
+    const value = ev.toolCallId ?? ev.callID ?? asRecord(ev.toolCall)?.id;
+    return typeof value === "string" && value ? value : undefined;
   };
-  pi.on("tool_call", (ev) => {
-    const res = hook("pre", { tool_name: ev.toolName, tool_input: ev.input ?? {} });
-    try {
-      if (tracer) {
-        const started = tracer.toolCall(ev);
-        toolSpans.set(String(ev.toolName ?? "unknown"), started.spanId);
-        // The hook decision is available now; record it on hook.pre before the tool runs.
-        tracer.addDecision(started.spanId, res.block ? "deny" : "allow");
-      }
-    } catch {
-      // Never let telemetry change the hook outcome.
-    }
+  const hook = (phase: string, payload: unknown): HookResult =>
+    root ? runHkit(["hook", phase, "--repo", root, "--require-harness-yaml"], payload) : { block: false };
+
+  pi.on("turn_start", () => { try { tracer?.resume(); } catch { /* telemetry only */ } });
+
+  pi.on("tool_call", (ev, ctx) => {
+    const sid = sessionId(ev, ctx);
+    const cid = callId(ev);
+    const res = hook("pre", {
+      tool_name: ev.toolName,
+      tool_input: ev.input ?? {},
+      ...(sid ? { session_id: sid } : {}),
+      ...(cid ? { toolCallId: cid, tool_use_id: cid } : {}),
+    });
     return res.block ? { block: true, reason: res.reason } : undefined;
   });
-  pi.on("tool_result", (ev) => {
-    const sessionId = ev.session_id ?? ev.sessionId;
-    const postPayload: Record<string, unknown> = {
+
+  pi.on("tool_result", (ev, ctx) => {
+    const sid = sessionId(ev, ctx);
+    const cid = callId(ev);
+    const res = hook("post", {
       tool_name: ev.toolName,
       tool_input: ev.input ?? {},
       tool_response: contentText(ev.content ?? null).slice(0, 8192),
       is_error: Boolean(ev.isError),
       content: ev.content ?? null,
-    };
-    if (typeof sessionId === "string" && sessionId) postPayload.session_id = sessionId;
-    const res = hook("post", postPayload);
-    const claimed = Boolean(res.context);
-    const baseContent = Array.isArray(ev.content)
-      ? ev.content
-      : typeof ev.content === "string"
-        ? [{ type: "text", text: ev.content }]
-        : [];
-    const delivered = claimed;
-    try {
-      const tool = String(ev.toolName ?? "unknown");
-      const spanId = toolSpans.get(tool);
-      if (tracer && spanId) tracer.toolResult(spanId, ev, { claimed, delivered });
-      toolSpans.delete(tool);
-    } catch {
-      // Never let telemetry change the hook outcome.
-    }
+      ...(sid ? { session_id: sid } : {}),
+      ...(cid ? { toolCallId: cid, tool_use_id: cid } : {}),
+    });
+    if (res.block) return { block: true, reason: res.reason };
     if (res.context) {
+      const baseContent = Array.isArray(ev.content)
+        ? ev.content
+        : typeof ev.content === "string" ? [{ type: "text", text: ev.content }] : [];
+      return { content: [...baseContent, { type: "text", text: res.context }] };
+    }
+    return undefined;
+  });
+
+  pi.on("message_end", (ev) => {
+    try {
+      if (!tracer) return;
+      tracer.resume();
+      const msg = asRecord(ev.message);
+      if (msg?.role !== "assistant") return;
+      const usage = asRecord(msg.usage);
+      if (!usage || typeof usage.input !== "number" || typeof usage.output !== "number") return;
+      const id = String(msg.responseId ?? msg.id ?? "");
+      if (!id) return;
+      tracer.llmUsage(id, String(msg.model ?? "unknown"), usage.input, usage.output, {
+        reasoning: nonNeg(usage.reasoning), cacheRead: nonNeg(usage.cacheRead), cacheWrite: nonNeg(usage.cacheWrite),
+      });
+      tracer.finishLlmSpan(id);
+    } catch { /* Never let telemetry change the turn. */ }
+  });
+
+  pi.on("turn_end", (ev) => {
+    try {
+      const msg = asRecord(ev.message);
+      const id = String(msg?.responseId ?? msg?.id ?? "");
+      if (id) tracer?.finishLlmSpan(id);
+    } catch { /* Never let telemetry change the turn. */ }
+  });
+
+  pi.on("session_compact", (_ev, ctx) => {
+    const sid = ctx?.sessionManager?.getSessionId?.();
+    hook("post", { event: "session.compacted", compaction: true, session_id: sid });
+  });
+
+  pi.on("agent_before_settle", (ev, ctx) => {
+    const res = hook("stop", { session_id: ctx?.sessionManager?.getSessionId?.(), require_dirty: true });
+    if (res.block) {
       return {
-        content: [...baseContent, { type: "text", text: res.context }],
+        entries: [
+          ...(Array.isArray(ev.entries) ? ev.entries : []),
+          { type: "custom_message", customType: "hkit-stop-gate", content: res.reason, display: false },
+        ],
+        continue: true,
       };
     }
-    return res.block ? { block: true, reason: res.reason } : undefined;
+    return undefined;
   });
-  pi.on("agent_end", () => {
-    try {
-      tracer?.finish();
-    } catch {
-      // Never let telemetry fail the turn.
-    }
-    const res = hook("stop", {});
-    if (res.block) throw new Error(res.reason);
+
+  pi.on("agent_settled", () => {
+    try { tracer?.finish(); } catch { /* Never let telemetry fail the turn. */ }
   });
 }
