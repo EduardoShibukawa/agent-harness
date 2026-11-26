@@ -17,6 +17,7 @@ const REDIRECT_HINT: &str =
     "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.";
 const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
 const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
+const READ_LIST_HINT: &str = "Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.";
 
 fn deny(reason: impl Into<String>, hint: &str) -> HookDecision {
     HookDecision::deny("HG-BRONZE-READONLY", reason, hint)
@@ -241,6 +242,237 @@ fn check_read_only_git(
     }
 }
 
+const NO_CONDITION_READS: &[&str] = &[
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "grep",
+    "wc",
+    "stat",
+    "test",
+    "[",
+    "echo",
+    "printf",
+    "du",
+    "cut",
+    "tr",
+    "paste",
+    "nl",
+    "od",
+    "column",
+    "comm",
+    "cmp",
+    "diff",
+    "jq",
+    "md5",
+    "md5sum",
+    "shasum",
+    "sha256sum",
+];
+
+#[derive(Clone, Copy)]
+struct ShortGrammar {
+    flags: &'static str,
+    value_flags: &'static str,
+}
+
+const SORT_GRAMMAR: ShortGrammar = ShortGrammar {
+    flags: "bcCdfghiMnrRsuVz",
+    value_flags: "kt",
+};
+const UNIQ_GRAMMAR: ShortGrammar = ShortGrammar {
+    flags: "cdiu",
+    value_flags: "fs",
+};
+const SED_GRAMMAR: ShortGrammar = ShortGrammar {
+    flags: "nEr",
+    value_flags: "",
+};
+
+/// Returns the positionals, or None when an option falls outside the grammar.
+fn short_positionals(args: &[String], grammar: ShortGrammar) -> Option<Vec<&str>> {
+    let mut positionals = Vec::new();
+    let mut after_double_dash = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if after_double_dash {
+            positionals.push(arg);
+        } else if arg == "--" {
+            after_double_dash = true;
+        } else if arg == "-" || !arg.starts_with('-') {
+            positionals.push(arg);
+        } else if arg.starts_with("--") {
+            return None;
+        } else {
+            let cluster = &arg[1..];
+            for (offset, ch) in cluster.char_indices() {
+                if grammar.value_flags.contains(ch) {
+                    if cluster[offset + ch.len_utf8()..].is_empty() {
+                        i += 1;
+                        if i == args.len() {
+                            return None;
+                        }
+                    }
+                    break;
+                }
+                if !grammar.flags.contains(ch) {
+                    return None;
+                }
+            }
+        }
+        i += 1;
+    }
+    Some(positionals)
+}
+
+fn file_allowed(args: &[String]) -> bool {
+    let mut before_double_dash = true;
+    for arg in args {
+        let arg = arg.as_str();
+        if arg == "--" {
+            before_double_dash = false;
+        } else if before_double_dash
+            && (arg == "--compile"
+                || arg.starts_with("--compile=")
+                || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('C')))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn find_allowed(args: &[String]) -> bool {
+    !args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "-delete"
+                | "-exec"
+                | "-execdir"
+                | "-ok"
+                | "-okdir"
+                | "-fprint"
+                | "-fprint0"
+                | "-fprintf"
+                | "-fls"
+        )
+    })
+}
+
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+}
+
+fn sed_address_ok(addr: &str) -> bool {
+    addr == "$"
+        || all_digits(addr)
+        || addr
+            .split_once(',')
+            .is_some_and(|(start, end)| all_digits(start) && (end == "$" || all_digits(end)))
+}
+
+fn sed_program_ok(program: &str) -> bool {
+    if let Some(n) = program.strip_suffix('q') {
+        if all_digits(n) {
+            return true;
+        }
+    }
+    if let Some(rest) = program.strip_prefix('/') {
+        return rest
+            .strip_suffix("/p")
+            .is_some_and(|pattern| !pattern.contains('/'));
+    }
+    program.strip_suffix('p').is_some_and(sed_address_ok)
+}
+
+const SQLITE_FLAGS: &[&str] = &[
+    "-readonly",
+    "-header",
+    "-csv",
+    "-json",
+    "-line",
+    "-column",
+    "-list",
+];
+const SQLITE_WRITE_WORDS: &[&str] = &[
+    "writefile",
+    "edit",
+    "load_extension",
+    "attach",
+    "vacuum",
+    "backup",
+];
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_write_word(sql: &str) -> bool {
+    let lower = sql.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    SQLITE_WRITE_WORDS.iter().any(|word| {
+        let needle = word.as_bytes();
+        bytes.windows(needle.len()).enumerate().any(|(i, window)| {
+            window == needle
+                && (i == 0 || !is_word_byte(bytes[i - 1]))
+                && (i + needle.len() == bytes.len() || !is_word_byte(bytes[i + needle.len()]))
+        })
+    })
+}
+
+fn sqlite3_sql_ok(sql: &str) -> bool {
+    if let Some(name) = sql.strip_prefix(".schema ") {
+        return name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.is_empty();
+    }
+    if sql == ".schema" || sql == ".tables" {
+        return true;
+    }
+    !sql.starts_with('.') && !contains_write_word(sql)
+}
+
+fn sqlite3_sql(args: &[String]) -> Option<&str> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut after_double_dash = false;
+    let mut readonly = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if after_double_dash {
+            positionals.push(arg);
+        } else if arg == "--" {
+            after_double_dash = true;
+        } else if arg == "-" || !arg.starts_with('-') {
+            positionals.push(arg);
+        } else if arg.starts_with("--") {
+            return None;
+        } else if arg == "-separator" {
+            i += 1;
+            if i == args.len() {
+                return None;
+            }
+        } else if SQLITE_FLAGS.contains(&arg) {
+            readonly |= arg == "-readonly";
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    if !readonly || positionals.len() != 2 {
+        return None;
+    }
+    let sql = positionals[1];
+    sqlite3_sql_ok(sql).then_some(sql)
+}
+
+fn read_list_deny(cmd_name: &str) -> HookDecision {
+    deny(
+        format!("blocked command '{cmd_name}' outside the Bronze read list"),
+        READ_LIST_HINT,
+    )
+}
+
 pub(crate) fn check_protected_shell_mutation(
     cmd_name: &str,
     raw_segment: &str,
@@ -338,26 +570,26 @@ pub(crate) fn check_protected_shell_mutation(
             INTERPRETER_HINT,
         ));
     }
-    let is_ro_cmd = match cmd_name {
-        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "wc" | "stat" | "file" | "test" | "["
-        | "cut" | "tr" | "paste" | "nl" | "od" | "column" | "comm" | "cmp" | "diff" | "jq"
-        | "md5" | "md5sum" | "shasum" | "sha256sum" => true,
-        "sed" => !tokens.iter().any(|t| t == "-i" || t.starts_with("-i")),
-        "find" => !tokens
-            .iter()
-            .any(|t| t == "-delete" || t == "-exec" || t == "-execdir"),
-        "sqlite3" => tokens
-            .iter()
-            .any(|t| t == "-readonly" || t.contains("mode=ro")),
-        _ => false,
+    let args: &[String] = tokens.split_first().map_or(&[], |(_, rest)| rest);
+    let allowed = if NO_CONDITION_READS.contains(&cmd_name) {
+        true
+    } else {
+        match cmd_name {
+            "file" => file_allowed(args),
+            "find" => find_allowed(args),
+            "sort" => short_positionals(args, SORT_GRAMMAR).is_some(),
+            "uniq" => short_positionals(args, UNIQ_GRAMMAR).is_some_and(|p| p.len() <= 1),
+            "sed" => short_positionals(args, SED_GRAMMAR)
+                .and_then(|p| p.first().copied())
+                .is_some_and(sed_program_ok),
+            "sqlite3" => sqlite3_sql(args).is_some(),
+            _ => false,
+        }
     };
-    if is_ro_cmd {
+    if allowed {
         None
     } else {
-        Some(deny(
-            format!("blocked potentially mutating command '{cmd_name}' on protected Bronze path"),
-            READ_ONLY_HINT,
-        ))
+        Some(read_list_deny(cmd_name))
     }
 }
 
