@@ -537,10 +537,22 @@ pub(crate) fn pre_receipt_gate(repo: &Path, cmd: &str) -> Option<HookDecision> {
     } else {
         None
     }?;
-    if !is_working_tree_dirty(repo) {
+    let target = (prefix == "HG-COMMIT")
+        .then(|| hkit_core::git_commit_target_dir(cmd))
+        .flatten()
+        .map(|d| {
+            if Path::new(&d).is_absolute() {
+                std::path::PathBuf::from(d)
+            } else {
+                repo.join(d)
+            }
+        })
+        .filter(|t| t.join("harness.yaml").exists())
+        .unwrap_or_else(|| repo.to_path_buf());
+    if !is_working_tree_dirty(&target) {
         return None;
     }
-    let mut decision = run_hook_stop(repo, 3600);
+    let mut decision = run_hook_stop(&target, 3600);
     if decision.decision == Decision::Deny {
         decision.rule_id = decision.rule_id.replacen("HG-STOP", prefix, 1);
         return Some(decision);
@@ -700,6 +712,21 @@ mod tests {
             Some("HG-COMMIT-NO-RECEIPT".to_string())
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pre_receipt_gate_follows_git_dash_c_target() {
+        let root = git_repo("pre-dashc-root");
+        let alt = git_repo("pre-dashc-alt");
+        let _ = fs::write(alt.join("harness.yaml"), "name: hkit\n");
+        let _ = fs::write(alt.join("new.txt"), "dirty\n");
+        let gated = pre_receipt_gate(&root, &format!("git -C {} commit -m 'wip'", alt.display()));
+        assert_eq!(
+            gated.map(|d| d.rule_id),
+            Some("HG-COMMIT-NO-RECEIPT".to_string())
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&alt);
     }
 
     #[test]

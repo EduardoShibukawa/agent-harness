@@ -34,6 +34,7 @@ pub use output::*;
 pub use providers::*;
 pub use quota::*;
 pub use route::*;
+pub use shell_policy::git_commit_target_dir;
 pub use verify::*;
 
 pub const MAX_FAIL_OUTPUT_BYTES: usize = 4096;
