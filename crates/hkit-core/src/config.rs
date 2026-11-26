@@ -248,6 +248,14 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
     if name.is_empty() || name.len() > 100 {
         return invalid_cfg("project_name must be 1..=100 non-whitespace chars".to_string());
     }
+    if cfg
+        .contract
+        .vision
+        .as_deref()
+        .is_some_and(|v| v.trim().is_empty())
+    {
+        return invalid_cfg("contract.vision must be non-empty when specified".to_string());
+    }
     if cfg.protected_paths.iter().any(|p| p.trim().is_empty()) {
         return invalid_cfg("protected_paths entries must be non-empty".to_string());
     }
@@ -293,6 +301,14 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
     }
     if cfg.slop_budget.max_crates > 100 {
         return invalid_cfg("slop_budget.max_crates must be in 0..=100".to_string());
+    }
+    if cfg
+        .slop_budget
+        .scan_roots
+        .iter()
+        .any(|r| r.trim().is_empty())
+    {
+        return invalid_cfg("slop_budget.scan_roots entries must be non-empty".to_string());
     }
     if !(1..=100).contains(&cfg.quota_threshold_pct) {
         return invalid_cfg(format!(

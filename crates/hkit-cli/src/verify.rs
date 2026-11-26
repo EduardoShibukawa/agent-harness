@@ -10,9 +10,9 @@ use crate::{
 };
 use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
-    evaluate_slop_ratchet_with_budget, is_stale_tree, validate_language_pack, Decision,
-    EvidenceReceipt, HookState, LanguagePack, OutputMode, SlopBudget, SlopMetrics,
-    SLOP_METRICS_VERSION,
+    evaluate_slop_ratchet_with_budget, is_scope_changed, is_stale_tree, is_test_path,
+    validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack, OutputMode,
+    SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -41,6 +41,15 @@ pub(crate) struct ActivePack {
     pub suppression_markers: Vec<String>,
     pub red_assertion_markers: Vec<String>,
 }
+
+/// Slop scan roots used when `harness.yaml` declares none.
+const BUILTIN_SLOP_ROOTS: &[&str] = &[
+    "adapters",
+    "crates",
+    "data-ml/src",
+    "harness/scripts",
+    "src",
+];
 
 /// Built-in pack fallback used when the repo has no `packs/` directory.
 const RUST_PACK: &str = include_str!("../../../packs/rust.json");
@@ -134,6 +143,10 @@ fn check_slop_ratchet(
         .flatten()
         .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok());
     let decision = evaluate_slop_ratchet_with_budget(&metrics, baseline.as_ref(), budget);
+    let scope_changed = is_scope_changed(baseline.as_ref(), &metrics);
+    // A scope change re-ratifies only when no hard cap denied; a hard-cap deny
+    // still leaves the old baseline untouched.
+    let rebase = scope_changed && decision.decision == Decision::Allow;
     // Stale-tree detection: the baseline's scanned sources changed. Regression
     // dominates staleness — a deny is still a deny; a clean stale tree is
     // re-ratified automatically so the baseline never silently ages out.
@@ -150,6 +163,7 @@ fn check_slop_ratchet(
             .is_some_and(|b| b.metrics_version < SLOP_METRICS_VERSION);
     let should_write = baseline.is_none()
         || legacy_migration
+        || rebase
         || (stale_tree && decision.decision == Decision::Allow)
         || (update_baseline && (!enforce || decision.decision == Decision::Allow));
     let mut log = String::new();
@@ -159,7 +173,9 @@ fn check_slop_ratchet(
             let _ = fs::write(&baseline_path, json);
         }
     }
-    if stale_tree && decision.decision == Decision::Allow {
+    if rebase {
+        log.push_str("\n[HG-RATCHET-REBASE] slop scan scope changed; baseline re-ratified\n");
+    } else if stale_tree && decision.decision == Decision::Allow {
         log.push_str(&format!(
             "\n[HG-RATCHET-REBASE] scanned sources changed (tree {}…); baseline re-ratified (no metric regressed).",
             &metrics.tree_hash[..16.min(metrics.tree_hash.len())]
@@ -182,27 +198,41 @@ pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> b
     let Ok(rel) = path.strip_prefix(repo) else {
         return false;
     };
-    let comps: Vec<_> = rel
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
-    if roots.is_empty() {
-        return matches!(
-            comps.first(),
-            Some(&"crates") | Some(&"adapters") | Some(&"src")
-        ) || comps.starts_with(&["data-ml", "src"])
-            || comps.starts_with(&["harness", "scripts"]);
-    }
-    let rel_str = rel.to_string_lossy();
-    let name = rel_str.rsplit('/').next().unwrap_or(&rel_str);
-    if rel_str.starts_with("tests/")
-        || rel_str.contains("/tests/")
-        || name.starts_with("test_")
-        || name.ends_with("_tests.rs")
-    {
+    if is_test_path(&rel.to_string_lossy()) {
         return false;
     }
-    roots.iter().any(|r| !r.is_empty() && rel.starts_with(r))
+    let effective: Vec<&str> = if roots.is_empty() {
+        BUILTIN_SLOP_ROOTS.to_vec()
+    } else {
+        roots.iter().map(String::as_str).collect()
+    };
+    effective
+        .iter()
+        .any(|r| !r.is_empty() && rel.starts_with(*r))
+}
+
+/// Deterministic hash of the effective roots plus the active packs' extensions,
+/// so a scope change can be told apart from a real metric regression.
+fn compute_scope_hash(roots: &[String], packs: &[ActivePack]) -> String {
+    let mut items: Vec<String> = if roots.is_empty() {
+        BUILTIN_SLOP_ROOTS
+            .iter()
+            .map(|r| (*r).to_string())
+            .collect()
+    } else {
+        roots.to_vec()
+    };
+    for pack in packs {
+        items.extend(pack.extensions.iter().cloned());
+    }
+    items.sort();
+    items.dedup();
+    let mut hasher = blake3::Hasher::new();
+    for item in items {
+        hasher.update(item.as_bytes());
+        hasher.update(b"\0");
+    }
+    hasher.finalize().to_hex().to_string()
 }
 
 /// Collect slop metrics, counting suppression markers defined by active packs.
@@ -283,6 +313,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         metrics_version: SLOP_METRICS_VERSION,
         comment_slop,
         tree_hash,
+        scope_hash: compute_scope_hash(&roots, packs),
     }
 }
 
