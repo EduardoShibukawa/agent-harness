@@ -39,6 +39,12 @@ pub(crate) struct LayerInputs {
     pub spans_baseline: Option<PathBuf>,
     #[arg(long)]
     pub spans_candidate: Option<PathBuf>,
+    #[arg(long)]
+    pub cli_spec: Option<PathBuf>,
+    #[arg(long)]
+    pub task: Option<PathBuf>,
+    #[arg(long)]
+    pub contract_base: Option<String>,
 }
 
 /// Directories never scanned for manifests.
@@ -80,6 +86,11 @@ pub(crate) fn check_layers(repo: &Path, layer: LayerArg, opts: &LayerInputs) -> 
     let mut ok = true;
     let mut logs = String::new();
     let cwd = std::env::current_dir().unwrap_or_else(|_| repo.to_path_buf());
+    if layer == LayerArg::Contract {
+        let (contract_ok, contract_log) = crate::contract::check_contract(repo, opts);
+        ok &= contract_ok;
+        logs.push_str(&contract_log);
+    }
     if matches!(layer, LayerArg::All | LayerArg::Etl) {
         let (etl_ok, etl_log) = check_etl_conservation(repo, layer);
         ok &= etl_ok;
@@ -140,6 +151,12 @@ pub(crate) fn check_layers(repo: &Path, layer: LayerArg, opts: &LayerInputs) -> 
                 ok &= py_ok;
                 logs.push_str(&py_log);
             }
+        }
+    }
+    if matches!(layer, LayerArg::Cli) || (layer == LayerArg::All && opts.cli_spec.is_some()) {
+        if let Some((py_ok, py_log)) = run_cli_verifier(repo, &cwd, opts) {
+            ok &= py_ok;
+            logs.push_str(&py_log);
         }
     }
     (ok, logs)
@@ -340,6 +357,19 @@ fn run_api_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool
         cwd,
         "hkit_data.verify_api",
         "cli-api.json",
+        args,
+    ))
+}
+
+/// `verify_cli` dispatch, gated on a spec with CLI probes.
+fn run_cli_verifier(repo: &Path, cwd: &Path, opts: &LayerInputs) -> Option<(bool, String)> {
+    let mut args = Vec::new();
+    push_path_arg(&mut args, "--spec", opts.cli_spec.as_deref()?, cwd);
+    Some(run_python_verifier(
+        repo,
+        cwd,
+        "hkit_data.verify_cli",
+        "cli-cli.json",
         args,
     ))
 }

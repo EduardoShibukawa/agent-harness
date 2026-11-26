@@ -1,5 +1,9 @@
 use super::*;
 
+fn cite(spec: &str, ac: u32) -> String {
+    format!("{spec}:AC-{ac}")
+}
+
 const VALID: &[&str] = &[
     "type: Spec",
     "id: SPEC-V",
@@ -97,8 +101,9 @@ fn parsers_extract_real_frontmatter_design_and_citations() {
     }
 
     // SPEC-H06:AC-2 — only fully qualified tokens count as citations.
-    let text = "fn probe() { /* SPEC-H06:AC-1, SPEC-V2:AC-12 */ }\n// bare AC-3 and SPEC-NOPE\n";
-    let got = citations(text);
+    let v2 = cite("SPEC-V2", 12);
+    let text = format!("fn probe() {{ /* SPEC-H06:AC-1, {v2} */ }}\n// bare AC-3 and SPEC-NOPE\n");
+    let got = citations(&text);
     assert_eq!(
         got,
         vec![
@@ -270,7 +275,7 @@ fn evaluate_docs_rules_and_clean_case() {
     let mut cited_only = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
     cited_only.tests.push((
         "crates/hkit-core/src/contract_tests.rs".into(),
-        "// SPEC-V:AC-1\nfn probe() {}".into(),
+        format!("// {}\nfn probe() {{}}", cite("SPEC-V", 1)),
     ));
     let findings = evaluate_docs(&cited_only);
     assert!(
@@ -301,7 +306,7 @@ fn evaluate_docs_rules_and_clean_case() {
     let mut orphan = base_inputs(vec![("docs/specs/SPEC-V.md", spec_doc(DESIGN_BODY, VALID))]);
     orphan.tests.push((
         "crates/hkit-core/src/contract_tests.rs".into(),
-        "fn probe() { /* SPEC-V:AC-9 */ }".into(),
+        format!("fn probe() {{ /* {} */ }}", cite("SPEC-V", 9)),
     ));
     check("orphan", &orphan, &["HG-AC-ORPHAN"], &[]);
 
@@ -313,7 +318,7 @@ fn evaluate_docs_rules_and_clean_case() {
     ));
     clean.tests.push((
         "crates/hkit-core/src/contract_tests.rs".into(),
-        "// SPEC-V:AC-1\nfn probe() {}".into(),
+        format!("// {}\nfn probe() {{}}", cite("SPEC-V", 1)),
     ));
     assert!(
         evaluate_docs(&clean).is_empty(),
