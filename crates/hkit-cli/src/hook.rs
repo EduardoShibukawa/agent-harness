@@ -331,6 +331,7 @@ pub(crate) fn dispatch_pre(
         .unwrap_or("default");
     let agy = is_antigravity(host, payload);
     let root = resolve_repo_root(repo, payload);
+    crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
     if let Some(code) = no_harness(
         &root,
         require_harness_yaml,
@@ -501,6 +502,11 @@ pub(crate) fn dispatch_stop(
     }
     let norm = payload.map(normalize_hook_payload);
     let hk = host_kind(host, payload);
+    let awaiting = norm
+        .as_ref()
+        .and_then(|n| n.session_id.as_deref())
+        .filter(|sid| !sid.trim().is_empty())
+        .is_some_and(|sid| crate::loop_guard_state::awaiting_answer(&root, sid));
     // Optional structural gate: fail closed on an unknown-field/invalid-status payload.
     if let Some(candidate) = validate_struct {
         let path = root.join(candidate); // Path::join replaces base for absolute candidates.
@@ -518,7 +524,12 @@ pub(crate) fn dispatch_stop(
             return crate::hook_state::emit_stop(&decision, hk);
         }
     }
-    let decision = if hk == HostKind::Agy {
+    let decision = if awaiting {
+        HookDecision::allow(
+            "HG-STOP-AWAITING-ANSWER",
+            "turn ended after `orca orchestration ask`; waiting for the coordinator reply",
+        )
+    } else if hk == HostKind::Agy {
         agy_stop_decision(&root, norm.as_ref(), payload, max_age_secs)
     } else {
         crate::hook_state::evaluate_stop_with_cap(&root, norm.as_ref(), max_age_secs)

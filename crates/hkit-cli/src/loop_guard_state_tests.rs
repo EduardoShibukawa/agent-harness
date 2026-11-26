@@ -8,6 +8,10 @@ fn repo(tag: &str) -> PathBuf {
     dir
 }
 
+fn awaiting_marker(repo: &Path, session: &str) -> PathBuf {
+    super::awaiting_path(repo, session)
+}
+
 fn read_payload(path: &str, offset: Option<u64>, session: Option<&str>) -> Value {
     let mut args = json!({"filePath": path});
     if let Some(off) = offset {
@@ -205,4 +209,29 @@ fn headless_question_tool_is_denied_only_when_orca_session_is_set() {
     if let Some(d) = denied {
         assert_eq!(d.rule_id, "HG-HEADLESS-NO-QUESTION");
     }
+}
+
+#[test]
+fn orca_ask_detection_ignores_wait_and_other_subcommands() {
+    let ask = "orca orchestration ask --to x --body y";
+    assert!(is_orca_ask_command(ask));
+    assert!(is_orca_ask_command(&format!("echo hi && {ask}")));
+    assert!(!is_orca_ask_command("orca orchestration ask --wait --to x"));
+    assert!(!is_orca_ask_command("orca orchestration send --to x"));
+    assert!(is_orca_ask_command(
+        "/Applications/Orca.app/Contents/Resources/bin/orca orchestration ask --to x"
+    ));
+}
+
+#[test]
+fn awaiting_marker_is_set_by_ask_and_cleared_by_next_command() {
+    let dir = repo("awaiting");
+    note_pre_command(&dir, "s1", Some("orca orchestration ask --to x --body y"));
+    assert!(awaiting_marker(&dir, "s1").exists());
+    assert!(awaiting_answer(&dir, "s1"));
+    assert!(!awaiting_answer(&dir, "other"));
+    note_pre_command(&dir, "s1", Some("git status"));
+    assert!(!awaiting_marker(&dir, "s1").exists());
+    assert!(!awaiting_answer(&dir, "s1"));
+    let _ = fs::remove_dir_all(&dir);
 }
