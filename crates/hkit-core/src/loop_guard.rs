@@ -158,6 +158,9 @@ pub struct LoopGuardState {
     /// emit the "Already ran identical ... reuse existing context" warning.
     #[serde(default)]
     pub post_compact_refresh: BTreeSet<String>,
+    /// Highest context-budget threshold already warned about in this session.
+    #[serde(default)]
+    pub context_warned: u8,
 }
 
 /// Clear day-scoped counters when the UTC day changes. Cumulative per-path
@@ -289,6 +292,7 @@ pub fn reset_session(state: &mut LoopGuardState) {
     state.recent.clear();
     state.block_counts.clear();
     state.file_read_counts.clear();
+    state.context_warned = 0;
 }
 
 #[cfg(test)]

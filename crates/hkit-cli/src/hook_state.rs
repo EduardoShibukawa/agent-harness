@@ -100,13 +100,13 @@ pub(crate) fn run_hook_post_for_session(
     // Loop guard: record successful reads/searches and surface advisory warnings
     // in the same PostToolUse `additionalContext` as hints. Warnings are NOT
     // generated through `hints::claim`, so they never consume hint slots.
+    let session = norm
+        .as_ref()
+        .and_then(|n| n.session_id.clone())
+        .unwrap_or_else(|| crate::loop_guard_state::session_key(payload));
     let mut loop_warnings: Vec<String> = Vec::new();
     if resolved_sig.is_none() {
         let tool = normalized_tool_name(norm.as_ref(), payload);
-        let session = norm
-            .as_ref()
-            .and_then(|n| n.session_id.clone())
-            .unwrap_or_else(|| crate::loop_guard_state::session_key(payload));
         if norm.as_ref().is_some_and(|n| n.is_compaction())
             || crate::loop_guard_state::is_compaction(payload)
         {
@@ -151,7 +151,28 @@ pub(crate) fn run_hook_post_for_session(
     } else {
         None
     };
-    for extra in loop_warnings.into_iter().chain(post_check) {
+    let context_line = if resolved_sig.is_none()
+        && !norm.as_ref().is_some_and(|n| n.is_compaction())
+    {
+        let budget = crate::config::load_harness_config(repo)
+            .ok()
+            .flatten()
+            .and_then(|cfg| cfg.context_budget);
+        let transcript = norm.as_ref().and_then(|n| n.transcript_path.as_deref());
+        match (budget, transcript) {
+            (Some(budget), Some(tp)) => {
+                crate::loop_guard_state::context_advisory(repo, &session, Path::new(tp), &budget)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    for extra in loop_warnings
+        .into_iter()
+        .chain(post_check)
+        .chain(context_line)
+    {
         if let Some(existing) = hint.as_mut() {
             existing.text = format!("{}\n{}", existing.text, extra);
         } else {

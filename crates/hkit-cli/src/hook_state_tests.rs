@@ -334,3 +334,91 @@ fn verify_then_commit_passes_pre_receipt_gate_on_dirty_code_tree() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H14:AC-4
+#[test]
+fn context_budget_advisory_fires_once_per_crossing() {
+    let cfg = "version: 1\nproject_name: cb\ncontext_budget:\n  tokens: 1000\n  warn_at: [0.5]\n";
+    let dir = git_repo_with("ctx-budget", &[("harness.yaml", cfg)]);
+    let transcript = dir.join("transcript.jsonl");
+    let assistant = r#"{"type":"assistant","message":{"model":"claude-opus-4","usage":{"input_tokens":200,"cache_read_input_tokens":400,"cache_creation_input_tokens":0}}}"#;
+    let _ = fs::write(&transcript, format!("{assistant}\n"));
+    let before = fs::read(&transcript).unwrap_or_default();
+    let payload = |session: &str, tp: Option<&Path>| {
+        let mut value = json!({
+            "hook_event_name": "PostToolUse",
+            "session_id": session,
+            "tool_name": "Read",
+            "tool_input": {"file_path": "src/a.rs"},
+            "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"}
+        });
+        if let Some(tp) = tp {
+            value["transcript_path"] = json!(tp.to_string_lossy());
+        }
+        value
+    };
+    let run = |session: &str, tp: Option<&Path>| {
+        let value = payload(session, tp);
+        let out = run_hook_post(&dir, None, true, Some(&value));
+        let text = out
+            .1
+            .as_ref()
+            .map(|hint| hint.text.clone())
+            .unwrap_or_default();
+        (out.0.decision, text)
+    };
+    let advisory = "context-budget";
+    let has_advisory = |text: &str| text.contains(advisory);
+
+    let (decision, text) = run("cb-main", Some(&transcript));
+    assert_eq!(decision, hkit_core::Decision::Allow);
+    assert!(has_advisory(&text), "first crossing: {text}");
+    assert!(text.contains("600"), "usage in advisory: {text}");
+
+    let (decision, text) = run("cb-main", Some(&transcript));
+    assert_eq!(decision, hkit_core::Decision::Allow);
+    assert!(!has_advisory(&text), "repeat must not warn: {text}");
+
+    let compact = json!({"hook_event_name": "PostCompact", "session_id": "cb-main"});
+    let _ = run_hook_post(&dir, None, true, Some(&compact));
+    let (_, text) = run("cb-main", Some(&transcript));
+    assert!(has_advisory(&text), "compaction reset warns again: {text}");
+
+    let (decision, text) = run("cb-no-path", None);
+    assert_eq!(decision, hkit_core::Decision::Allow);
+    assert!(!has_advisory(&text), "no transcript_path: {text}");
+    let missing = dir.join("missing-transcript.jsonl");
+    let (decision, text) = run("cb-missing", Some(&missing));
+    assert_eq!(decision, hkit_core::Decision::Allow);
+    assert!(!has_advisory(&text), "missing file: {text}");
+    let user_only = dir.join("transcript-user.jsonl");
+    let _ = fs::write(
+        &user_only,
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n",
+    );
+    let (decision, text) = run("cb-user", Some(&user_only));
+    assert_eq!(decision, hkit_core::Decision::Allow);
+    assert!(!has_advisory(&text), "no qualifying line: {text}");
+
+    let big = dir.join("transcript-tail.jsonl");
+    let big_body = format!(
+        "{assistant}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{}\"}}}}\n",
+        "x".repeat(300 * 1024)
+    );
+    let _ = fs::write(&big, big_body);
+    let before_big = fs::read(&big).unwrap_or_default();
+    let (_, text) = run("cb-tail", Some(&big));
+    assert!(has_advisory(&text), "2 MiB tail retry: {text}");
+
+    let _ = run("cb-order", None);
+    let (_, text) = run("cb-order", Some(&transcript));
+    assert!(text.contains("[hkit loop-guard]"), "loop warning: {text}");
+    assert!(has_advisory(&text), "advisory in same text: {text}");
+    let guard_at = text.find("[hkit loop-guard]").unwrap_or(usize::MAX);
+    let advisory_at = text.find(advisory).unwrap_or(usize::MAX);
+    assert!(guard_at < advisory_at, "advisory comes last: {text}");
+
+    assert_eq!(fs::read(&transcript).unwrap_or_default(), before);
+    assert_eq!(fs::read(&big).unwrap_or_default(), before_big);
+    let _ = fs::remove_dir_all(&dir);
+}
