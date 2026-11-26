@@ -1,12 +1,26 @@
 //! Bronze read-only shell check.
 
+use crate::bronze_lex::{collapse, lex_segment, redirect_op, token_suffixes, unquoted_redirect};
+use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
 
 /// Interpreter/runner command heads that can execute arbitrary inline code and
 /// must never be allowed to touch a protected Bronze path via an inline script.
 pub const INLINE_INTERPRETERS: &[&str] = &[
     "python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl", "uv", "deno", "bun", "pwsh",
+    "eval", "exec", "source", "dash", "ksh", "fish", "csh", "tcsh", "ash", "mksh",
 ];
+
+const READ_ONLY_HINT: &str =
+    "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.";
+const REDIRECT_HINT: &str =
+    "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.";
+const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
+const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
+
+fn deny(reason: impl Into<String>, hint: &str) -> HookDecision {
+    HookDecision::deny("HG-BRONZE-READONLY", reason, hint)
+}
 
 pub(crate) fn collect_protected_paths(extra: &[String]) -> Vec<String> {
     let mut paths: Vec<String> = DEFAULT_PROTECTED_PATHS
@@ -65,50 +79,241 @@ fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
     false
 }
 
+/// A protected path is named literally by a token, a raw segment, a collapsed
+/// token suffix, or (for sed) by a program fragment containing the path.
+pub(crate) fn names_protected(
+    cmd_name: &str,
+    raw_segment: &str,
+    tokens: &[String],
+    protected: &[String],
+) -> bool {
+    if protected
+        .iter()
+        .any(|p| segment_mentions_protected(raw_segment, p))
+    {
+        return true;
+    }
+    for token in tokens {
+        let mut candidates = vec![token.as_str()];
+        if let Some((_, rest)) = redirect_op(token) {
+            candidates.push(rest);
+        }
+        if let Some((_, rest)) = token.split_once('=') {
+            candidates.push(rest);
+        }
+        if token.starts_with('-') && !token.starts_with("--") {
+            let body = &token[1..];
+            let letters = body.len()
+                - body
+                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                    .len();
+            candidates.push(body);
+            for cut in 1..=letters {
+                candidates.push(&body[cut..]);
+            }
+        }
+        if candidates
+            .iter()
+            .any(|c| path_hits_protected(&collapse(c), protected))
+        {
+            return true;
+        }
+        for suffix in token_suffixes(token) {
+            let collapsed = collapse(suffix);
+            if protected
+                .iter()
+                .any(|p| segment_mentions_protected(&collapsed, p))
+            {
+                return true;
+            }
+            if cmd_name == "sed"
+                && protected.iter().any(|p| {
+                    let name = p.trim().trim_start_matches("./").trim_end_matches('/');
+                    !name.is_empty() && collapsed.contains(name)
+                })
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_banned_long_option(arg: &str, banned: &[&str]) -> bool {
+    let Some(name) = arg.strip_prefix("--") else {
+        return false;
+    };
+    let name = name.split('=').next().unwrap_or(name);
+    !name.is_empty() && banned.iter().any(|banned| banned.starts_with(name))
+}
+
+fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
+    match args.first().copied() {
+        Some("list") => args[1..].iter().all(|arg| *arg == "--porcelain"),
+        Some("add") => {
+            let Some(target) = args.get(2).copied() else {
+                return false;
+            };
+            args.get(1).copied() == Some("--detach")
+                && target.starts_with('/')
+                && !path_hits_protected(&collapse(target), protected)
+                && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
+                && args.len() <= 4
+        }
+        _ => false,
+    }
+}
+
+fn check_read_only_git(
+    cmd_name: &str,
+    tokens: &[crate::bronze_lex::LexToken],
+    cmd_idx: usize,
+    protected: &[String],
+) -> Option<HookDecision> {
+    let git_deny = || {
+        deny(
+            format!("blocked non-read-only git form in '{cmd_name}'"),
+            GIT_HINT,
+        )
+    };
+    let bare = tokens.first().is_some_and(|token| {
+        token.text == "git"
+            && token.quoted.first().is_none_or(|quoted| !quoted)
+            && token.escaped.first().is_none_or(|escaped| !escaped)
+    });
+    if !bare {
+        return Some(git_deny());
+    }
+    let (mut i, mut seen_c, mut bronze_repo) = (cmd_idx + 1, false, false);
+    let mut subcommand = None;
+    while let Some(token) = tokens.get(i) {
+        match token.text.as_str() {
+            "--no-pager" => i += 1,
+            "-C" => {
+                if seen_c {
+                    return Some(git_deny());
+                }
+                seen_c = true;
+                let Some(dir) = tokens.get(i + 1) else {
+                    return Some(git_deny());
+                };
+                bronze_repo = path_hits_protected(&collapse(&dir.text), protected);
+                i += 2;
+            }
+            arg if arg.starts_with('-') => return Some(git_deny()),
+            arg => {
+                subcommand = Some(arg);
+                i += 1;
+                break;
+            }
+        }
+    }
+    let Some(subcommand) = subcommand else {
+        return Some(git_deny());
+    };
+    if bronze_repo && matches!(subcommand, "add" | "commit") {
+        return Some(git_deny());
+    }
+    let rest: Vec<&str> = tokens[i..]
+        .iter()
+        .map(|token| token.text.as_str())
+        .collect();
+    let long_banned = |names: &[&str]| rest.iter().any(|arg| is_banned_long_option(arg, names));
+    let short_o = rest
+        .iter()
+        .take_while(|arg| **arg != "--")
+        .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'));
+    let allowed = match subcommand {
+        "status" | "rev-parse" | "ls-files" | "describe" => true,
+        "blame" => !long_banned(&["textconv"]),
+        "log" | "diff" | "show" => !long_banned(&["ext-diff", "textconv", "output"]),
+        "grep" => !long_banned(&["textconv", "open-files-in-pager"]) && !short_o,
+        "add" | "commit" => true,
+        "worktree" => git_worktree_allowed(&rest, protected),
+        _ => false,
+    };
+    if allowed {
+        None
+    } else {
+        Some(git_deny())
+    }
+}
+
 pub(crate) fn check_protected_shell_mutation(
     cmd_name: &str,
     raw_segment: &str,
     tokens: &[String],
     protected: &[String],
 ) -> Option<HookDecision> {
-    if INLINE_INTERPRETERS.contains(&cmd_name) {
-        let raw_hit = protected
-            .iter()
-            .any(|p| segment_mentions_protected(raw_segment, p));
-        let token_hit = tokens.iter().any(|t| path_hits_protected(t, protected));
-        if raw_hit || token_hit {
-            return Some(HookDecision::deny(
-                "HG-BRONZE-READONLY",
+    if !names_protected(cmd_name, raw_segment, tokens, protected) {
+        return None;
+    }
+    let lexed = lex_segment(raw_segment);
+    if !lexed.plain {
+        return Some(deny(
+            format!(
+                "blocked non-plain shell segment naming a protected Bronze path in '{cmd_name}'"
+            ),
+            READ_ONLY_HINT,
+        ));
+    }
+    let heads: Vec<String> = lexed
+        .tokens
+        .iter()
+        .map(|token| token.text.clone())
+        .collect();
+    let (cmd_idx, _) = find_command_head(&heads)?;
+    if lexed
+        .tokens
+        .iter()
+        .take(cmd_idx + 1)
+        .any(|token| unquoted_redirect(token).is_some())
+    {
+        return Some(deny(
+            format!(
+                "blocked redirect in shell head naming a protected Bronze path in '{cmd_name}'"
+            ),
+            READ_ONLY_HINT,
+        ));
+    }
+    for (i, token) in lexed.tokens.iter().enumerate() {
+        let Some((op, rest)) = unquoted_redirect(token) else {
+            continue;
+        };
+        if matches!(op, "<" | "<<" | "<<<") {
+            continue;
+        }
+        let target = if rest.is_empty() {
+            lexed.tokens.get(i + 1).map(|next| next.text.as_str())
+        } else {
+            Some(rest)
+        };
+        if target.is_some_and(|t| path_hits_protected(&collapse(t), protected)) {
+            return Some(deny(
                 format!(
-                    "blocked inline interpreter '{cmd_name}' referencing a protected Bronze path"
+                    "blocked shell output redirection to protected Bronze path in '{cmd_name}'"
                 ),
-                "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.",
+                REDIRECT_HINT,
             ));
         }
     }
-    let touches_protected = tokens.iter().any(|t| {
-        let candidate = t
-            .trim_start_matches('>')
-            .trim_start_matches('<')
-            .trim_matches(|c| c == '\'' || c == '"');
-        !candidate.is_empty() && path_hits_protected(candidate, protected)
-    });
-    if !touches_protected {
-        return None;
+    if let Some(head) = tokens.first() {
+        let collapsed = collapse(head);
+        if collapsed.contains('/') && path_hits_protected(&collapsed, protected) {
+            return Some(deny(
+                format!("blocked executable under a protected Bronze path in '{cmd_name}'"),
+                READ_ONLY_HINT,
+            ));
+        }
     }
     if cmd_name == "git" {
-        return None;
+        return check_read_only_git(cmd_name, &lexed.tokens, cmd_idx, protected);
     }
-    let has_redirect_to_protected = tokens.windows(2).any(|w| {
-        (w[0] == ">" || w[0] == ">>" || w[0] == ">|") && path_hits_protected(&w[1], protected)
-    }) || tokens
-        .iter()
-        .any(|t| t.starts_with('>') && path_hits_protected(t.trim_start_matches('>'), protected));
-    if has_redirect_to_protected {
+    if INLINE_INTERPRETERS.contains(&cmd_name) {
         return Some(HookDecision::deny(
             "HG-BRONZE-READONLY",
-            format!("blocked shell output redirection to protected Bronze path in '{cmd_name}'"),
-            "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.",
+            format!("blocked inline interpreter '{cmd_name}' referencing a protected Bronze path"),
+            INTERPRETER_HINT,
         ));
     }
     let is_ro_cmd = match cmd_name {
@@ -127,10 +332,9 @@ pub(crate) fn check_protected_shell_mutation(
     if is_ro_cmd {
         None
     } else {
-        Some(HookDecision::deny(
-            "HG-BRONZE-READONLY",
+        Some(deny(
             format!("blocked potentially mutating command '{cmd_name}' on protected Bronze path"),
-            "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.",
+            READ_ONLY_HINT,
         ))
     }
 }

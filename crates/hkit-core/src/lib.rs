@@ -7,6 +7,7 @@ use std::fmt;
 pub mod allowlist;
 pub mod atr;
 pub mod bronze;
+mod bronze_lex;
 pub mod comment;
 pub mod complexity;
 pub mod config;
