@@ -441,6 +441,7 @@ fn tree_hash_binds_content_not_commits() {
                 "[package]\nname='fixture'\nversion='0.1.0'\n",
             ),
             ("src/a.rs", "pub fn alpha() -> u8 { 1 }\n"),
+            ("sub/b.rs", "pub fn beta() -> u8 { 1 }\n"),
         ],
     );
     // This untracked file stays present for the whole flow.
@@ -492,6 +493,18 @@ fn tree_hash_binds_content_not_commits() {
     assert_ne!(hash(), edited, "a new untracked file must change the hash");
     let _ = fs::remove_file(&extra);
     assert_eq!(hash(), edited, "removing it restores the hash");
+
+    // A repo rooted below the git top level must still see edits to its files.
+    let sub_repo = dir.join("sub");
+    let sub_base = compute_working_tree_hash(&sub_repo);
+    let sub_file = dir.join("sub/b.rs");
+    let _ = fs::write(&sub_file, "pub fn beta() -> u8 { 2 }\n");
+    assert_ne!(
+        compute_working_tree_hash(&sub_repo),
+        sub_base,
+        "an edit in a subdirectory repo must change its hash"
+    );
+    let _ = fs::write(&sub_file, "pub fn beta() -> u8 { 1 }\n");
 
     // Hashing writes no git object, even when the content must be re-hashed.
     let object_count = |root: &Path| -> usize {

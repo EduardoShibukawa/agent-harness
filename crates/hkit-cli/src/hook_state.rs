@@ -301,7 +301,7 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
 
     let mut changed: Vec<String> = Vec::new();
     for args in [
-        vec!["diff", "--name-only", "-z"],
+        vec!["diff", "--relative", "--name-only", "-z"],
         vec!["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
         let (ok, out) = run_cmd_in(repo, "git", &args);
