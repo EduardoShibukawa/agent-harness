@@ -467,6 +467,11 @@ class TestJudgeDesignData:
         ):
             assert term in prompt
         assert "failure_modes" in prompt
+        assert (
+            "Report regressions in your own words; for anti-slop issues use these failure_modes:"
+            in prompt
+        )
+        assert "Use only these failure_modes" not in prompt
         assert "regression" in prompt.lower()
         assert "conformance" in prompt.lower()
         assert "Reply with ONLY a JSON object" in prompt

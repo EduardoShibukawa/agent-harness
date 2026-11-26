@@ -100,9 +100,8 @@ def _live_prompt(request: dict[str, Any]) -> str:
         [
             "Answer two things: (1) whether this is a regression, (2) conformance to the "
             "design direction above when one is shown.",
-            "Use only these failure_modes (the anti-slop checklist): "
-            + ", ".join(SLOP_FAILURE_MODES)
-            + ".",
+            "Report regressions in your own words; for anti-slop issues use these "
+            "failure_modes: " + ", ".join(SLOP_FAILURE_MODES) + ".",
         ]
     )
     lines.extend(
