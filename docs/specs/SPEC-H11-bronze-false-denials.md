@@ -72,7 +72,7 @@ Run `uv run ruff format .` at the repo root (ruff `>=0.17.6`, the root `pyprojec
 | **T01** | `crates/hkit-core/src/shell_policy.rs` (3.1), `crates/hkit-core/src/hooks.rs` (one call site), `crates/hkit-core/src/shell_policy_tests.rs` | AC-1 | — | `cargo test -p hkit-core` |
 | **T02** | `crates/hkit-core/src/bronze.rs` (3.2), `crates/hkit-core/src/bronze_tests.rs` | AC-2 | — | `cargo test -p hkit-core` |
 | **T03** | The files `uv run ruff format .` rewrites (22 today; tool output, so the 5-file limit does not apply) | AC-3 | — | `uv run ruff format --check . && uv run ruff check .` and root `uv run pytest -q` |
-| **T04** | Coordinator: `docs/tasks/SPEC-H11/*`, this spec (`status: active`, log), `docs/INDEX.md`; rebuild and reinstall `hkit`; run section 6; remove the merged SPEC-H09/H10 child worktrees | — | all | `hkit verify --layer contract`, `mise run test-all`, section 6 |
+| **T04** | Coordinator: `docs/tasks/SPEC-H11/*`, this spec (`status: active`, log), `docs/INDEX.md`; rebuild and reinstall `hkit`; run section 6; remove the merged SPEC-H09/H10 child worktrees; record in SPEC-H08 T00 that a Claude worker was probed (dispatch `ctx_9746a65a8ce7`: `structworker_` handle, AskUserQuestion denied) | — | all | `hkit verify --layer contract`, `mise run test-all`, section 6 |
 
 T01, T02 and T03 touch disjoint files and run in parallel.
 
