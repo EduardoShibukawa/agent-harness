@@ -57,6 +57,20 @@ def _read_probes(spec: Path) -> list[dict[str, Any]]:
     raise ValueError("no yaml probes block")
 
 
+def _probe_env(probe: dict[str, Any], *, tui: bool = False) -> dict[str, str]:
+    extra = probe.get("env", {})
+    if not isinstance(extra, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in extra.items()
+    ):
+        raise ValueError("env must be a mapping of strings to strings")
+    env = dict(os.environ)
+    env["NO_COLOR"] = "1"
+    if tui:
+        env["TERM"] = "xterm-256color"
+    env.update(extra)
+    return env
+
+
 def _cursor_violation(output: str, cols: int, rows: int) -> bool:
     row, col = 1, 1
     index = 0
@@ -130,13 +144,16 @@ def _read_pty(master: int, deadline: float, chunks: list[bytes]) -> None:
 
 
 def _run_tui(
-    probe: dict[str, Any], repo: Path, findings: list[dict[str, str]], location: str
+    probe: dict[str, Any],
+    repo: Path,
+    findings: list[dict[str, str]],
+    location: str,
+    env: dict[str, str],
 ) -> None:
     tui = probe["tui"]
     cols, rows = int(tui.get("cols", 80)), int(tui.get("rows", 24))
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1")
     chunks: list[bytes] = []
     try:
         child = subprocess.Popen(
@@ -176,11 +193,14 @@ def _run_tui(
 
 
 def _run_cli(
-    probe: dict[str, Any], repo: Path, findings: list[dict[str, str]], location: str
+    probe: dict[str, Any],
+    repo: Path,
+    findings: list[dict[str, str]],
+    location: str,
+    env: dict[str, str],
 ) -> None:
     expect = probe.get("expect", "ok")
     wants_json = bool(probe.get("json", False))
-    env = dict(os.environ, NO_COLOR="1")
     try:
         result = subprocess.run(
             list(probe["argv"]), cwd=repo, capture_output=True, timeout=PROBE_TIMEOUT, env=env
@@ -236,10 +256,16 @@ def verify_cli(*, spec: Path, repo: Path) -> dict[str, Any]:
             continue
         before = len(findings)
         location = " ".join(argv)
+        try:
+            env = _probe_env(probe, tui=bool(probe.get("tui")))
+        except ValueError as exc:
+            findings.append(finding("HG-CLI-BAD-PROBE", "error", f"{exc}: {location}", location))
+            failed += 1
+            continue
         if probe.get("tui"):
-            _run_tui(probe, repo, findings, location)
+            _run_tui(probe, repo, findings, location, env)
         else:
-            _run_cli(probe, repo, findings, location)
+            _run_cli(probe, repo, findings, location, env)
         failed += len(findings) > before
     metrics = {"probes_run": len(probes), "probes_failed": failed}
     return build_report(
