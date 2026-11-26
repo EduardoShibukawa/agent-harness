@@ -173,6 +173,14 @@ impl RoutingOverrides {
     }
 }
 
+/// Spec IDs or repo-relative globs exempted by the typed doc chain.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractConfig {
+    #[serde(default)]
+    pub legacy: Vec<String>,
+}
+
 /// Thin per-project portability contract matching `schemas/harness_config.schema.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -203,6 +211,8 @@ pub struct HarnessConfig {
     /// while the Python side owns the schema for this extension block.
     #[serde(default)]
     pub self_improvement: serde_json::Value,
+    #[serde(default)]
+    pub contract: ContractConfig,
 }
 
 /// Parse a `harness.yaml` (YAML or JSON) string and fail closed on any invalid
@@ -422,6 +432,26 @@ routing_overrides:
     }
 
     #[test]
+    fn contract_legacy_parses_inline_and_defaults_to_empty_when_absent() -> Result<(), String> {
+        let with_contract = r#"
+version: 1
+project_name: contract-inline
+contract:
+  legacy: ["SPEC-H01", "specs/*.md"]
+"#;
+        let cfg = parse_harness_config(with_contract)
+            .map_err(|e| format!("inline contract must parse: {e:?}"))?;
+        assert_eq!(cfg.contract.legacy, vec!["SPEC-H01", "specs/*.md"]);
+
+        let without_contract = "version: 1\nproject_name: no-contract\n";
+        let cfg = parse_harness_config(without_contract)
+            .map_err(|e| format!("config without contract: {e:?}"))?;
+        assert_eq!(cfg.contract, ContractConfig::default());
+        assert!(cfg.contract.legacy.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn test_dream_loop_pools_and_self_improvement_extension_parse() -> Result<(), String> {
         let raw = r#"
 version: 1
@@ -500,6 +530,7 @@ self_improvement:
             quota_threshold_pct: 90,
             routing_overrides: RoutingOverrides::default(),
             self_improvement: serde_json::Value::Null,
+            contract: ContractConfig::default(),
         };
         let dec = validate_harness_config(&invalid_struct);
         assert_eq!(
