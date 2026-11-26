@@ -324,6 +324,8 @@ pub(crate) enum LayerArg {
     Etl,
     Api,
     Ui,
+    Contract,
+    Cli,
 }
 
 impl LayerArg {
@@ -333,6 +335,8 @@ impl LayerArg {
             Self::Etl => "etl",
             Self::Api => "api",
             Self::Ui => "ui",
+            Self::Contract => "contract",
+            Self::Cli => "cli",
         }
     }
 }

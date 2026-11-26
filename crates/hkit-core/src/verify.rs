@@ -220,6 +220,16 @@ pub fn evaluate_slop_ratchet_with_budget(
                     "Extract the duplicated block into a shared helper or constant.",
                 );
             }
+            if current.comment_slop > base.comment_slop {
+                return HookDecision::deny(
+                    "HG-RATCHET-COMMENT-SLOP",
+                    format!(
+                        "comment_slop rose from {} to {}",
+                        base.comment_slop, current.comment_slop
+                    ),
+                    "Remove banner, step-narration, decorative emoji, vague TODO and end-marker comments.",
+                );
+            }
         }
     }
     HookDecision::allow("HG-RATCHET-OK", "anti-slop ratchet invariants satisfied")
@@ -541,6 +551,7 @@ mod tests {
             max_nesting_depth: 8,
             duplicate_blocks: 1,
             metrics_version: SLOP_METRICS_VERSION,
+            comment_slop: 0,
             tree_hash: String::new(),
         }
     }

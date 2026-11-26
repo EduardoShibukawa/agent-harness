@@ -1,6 +1,7 @@
 //! Verify subcommand: stack detection, language packs, slop ratchet, layers, receipts.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::ast::count_comment_slop;
 use crate::hook::compute_working_tree_hash;
 pub(crate) use crate::layers::{check_layers, find_manifest_dir, LayerInputs};
 use crate::{
@@ -38,6 +39,7 @@ pub(crate) struct ActivePack {
     pub extensions: HashSet<String>,
     pub verify_commands: Vec<String>,
     pub suppression_markers: Vec<String>,
+    pub red_assertion_markers: Vec<String>,
 }
 
 /// Built-in pack fallback used when the repo has no `packs/` directory.
@@ -89,6 +91,7 @@ pub(crate) fn load_active_packs(repo: &Path) -> Result<Vec<ActivePack>, Vec<Stri
                     extensions: p.extensions.into_iter().collect(),
                     verify_commands: p.verify_commands,
                     suppression_markers: p.suppression_markers,
+                    red_assertion_markers: p.red_assertion_markers,
                 });
             }
             _ => invalid.push(name),
@@ -207,6 +210,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     }
     let mut suppression_count = 0u32;
     let mut max_file_lines = 0u32;
+    let mut comment_slop = 0u32;
     let mut max_function_lines = 0u32;
     let mut max_nesting_depth = 0u32;
     let mut sources: Vec<(String, String)> = Vec::new();
@@ -238,6 +242,8 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         let complexity = analyze_source_complexity(&path.to_string_lossy(), &src);
         max_function_lines = max_function_lines.max(complexity.max_function_lines);
         max_nesting_depth = max_nesting_depth.max(complexity.max_nesting_depth);
+        let rel = path.strip_prefix(repo).unwrap_or(&path);
+        comment_slop += count_comment_slop(&rel.to_string_lossy(), &src);
         sources.push((path.to_string_lossy().into_owned(), src));
     }
     let duplicate_blocks = count_duplicate_blocks(&sources, DUPLICATE_BLOCK_MIN_LINES);
@@ -261,6 +267,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         max_nesting_depth,
         duplicate_blocks,
         metrics_version: SLOP_METRICS_VERSION,
+        comment_slop,
         tree_hash,
     }
 }
@@ -395,14 +402,17 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         };
         select_verify_rules(&c.verify_rules, &changed, diff_only)
     });
-    if stacks.is_empty() && rule_cmds.is_empty() {
+    // SPEC-H06:AC-6 — contract, and cli with an explicit spec, run without a code stack.
+    let stackless_layer =
+        layer == LayerArg::Contract || (layer == LayerArg::Cli && layers.cli_spec.is_some());
+    if !stackless_layer && stacks.is_empty() && rule_cmds.is_empty() {
         let msg = format!("no manifest in {}", repo_abs.display());
         crate::output::emit_early_fail(mode, "no-stack", &msg);
         return 1;
     }
     if diff_only {
         stacks = filter_stacks_for_diff(&repo_abs, &stacks);
-        if stacks.is_empty() && rule_cmds.is_empty() {
+        if !stackless_layer && stacks.is_empty() && rule_cmds.is_empty() {
             let msg = format!("no stack changed in {}", repo_abs.display());
             crate::output::emit_early_fail(mode, "no-stack", &msg);
             return 1;
@@ -513,7 +523,8 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     logs.push_str(&layer_log);
     all_ok &= layers_ok;
     let tests_run = total_passed + total_failed;
-    let passed = all_ok && tests_run > 0 && total_failed == 0;
+    // SPEC-H06:AC-6 — these layers have no stack tests to run, so zero is not a failure.
+    let passed = all_ok && (stackless_layer || tests_run > 0) && total_failed == 0;
     let verdict = if passed { "PASS" } else { "FAIL" };
     let git_sha = git_head_sha(&repo_abs);
     let tree_hash = compute_working_tree_hash(&repo_abs);
@@ -590,159 +601,5 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::LayerArg;
-
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hkit-verify-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::create_dir_all(&dir);
-        dir
-    }
-
-    fn ratchet_options() -> VerifyOptions {
-        VerifyOptions {
-            diff: false,
-            ratchet: true,
-            update_ratchet: false,
-            layer: LayerArg::All,
-            layers: LayerInputs::default(),
-        }
-    }
-
-    #[test]
-    fn test_slop_scan_scope_excludes_tests_and_bronze_adjacent_trees() {
-        let repo = Path::new("/repo");
-        let inside = [
-            "crates/hkit-cli/src/main.rs",
-            "data-ml/src/hkit_data/medallion.py",
-            "adapters/pi_extension.ts",
-            "src/copilot/app.py",
-            "harness/scripts/orchestrate.py",
-        ];
-        let outside = [
-            "tests/unit/test_routing.py",
-            "tests/integration/test_focused_workspace.py",
-            "data-ml/tests/test_medallion.py",
-            "harness/tests/test_orchestrate.py",
-            "docs/reports/findings.md",
-            "harness/eval.py",
-        ];
-        for p in inside {
-            assert!(
-                is_slop_scan_path(repo, &repo.join(p)),
-                "expected in-scope: {p}"
-            );
-        }
-        for p in outside {
-            assert!(
-                !is_slop_scan_path(repo, &repo.join(p)),
-                "expected out-of-scope: {p}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_ratchet_baseline_migration_and_second_run_denies_regression() {
-        let dir = temp_dir("ratchet");
-        // Pack emits one synthetic passing test and self-identifies as formatting
-        // so the CLI skips an unrelated `cargo fmt` check in this temp repo.
-        let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
-        let _ = fs::create_dir_all(dir.join("packs"));
-        let _ = fs::write(dir.join("packs/rust.json"), pack);
-        let _ = fs::write(
-            dir.join("Cargo.toml"),
-            "[package]\nname='fixture'\nversion='0.1.0'\n",
-        );
-        let _ = fs::create_dir_all(dir.join("src"));
-        let _ = fs::write(dir.join("src/main.rs"), "fn main() {\n    let x = 1;\n}\n");
-
-        assert_eq!(
-            run_verify_with(ratchet_options(), &dir),
-            0,
-            "first run must establish a passing v2 baseline"
-        );
-        let raw = fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default();
-        let baseline: SlopMetrics = serde_json::from_str(&raw).unwrap_or_default();
-        assert_eq!(baseline.metrics_version, SLOP_METRICS_VERSION);
-        let baseline_function_lines = baseline.max_function_lines;
-
-        // Plant a function far larger than the ratified baseline.
-        let mut giant = String::from("fn giant() {\n");
-        for _ in 0..(baseline_function_lines + 60) {
-            giant.push_str("    let value = 1;\n");
-        }
-        giant.push_str("}\n");
-        let _ = fs::write(dir.join("src/main.rs"), giant);
-        assert_eq!(
-            run_verify_with(ratchet_options(), &dir),
-            1,
-            "second run with a giant function must exit 1 (fail-closed)"
-        );
-        let receipt: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
-        )
-        .unwrap_or_default();
-        assert_eq!(receipt["verdict"], "FAIL");
-        assert_eq!(receipt["ratchet_status"], "FAIL");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression() {
-        let dir = temp_dir("ratchet-rebase");
-        let pack = r##"{"language":"rust","extensions":[".rs"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["fn "],"suppression_markers":["#[allow("]}"##;
-        let _ = fs::create_dir_all(dir.join("packs"));
-        let _ = fs::write(dir.join("packs/rust.json"), pack);
-        let _ = fs::write(
-            dir.join("Cargo.toml"),
-            "[package]\nname='fixture'\nversion='0.1.0'\n",
-        );
-        let _ = fs::create_dir_all(dir.join("src"));
-        let _ = fs::write(dir.join("src/main.rs"), "fn main() {\n    let x = 1;\n}\n");
-        assert_eq!(run_verify_with(ratchet_options(), &dir), 0);
-        let original: SlopMetrics = serde_json::from_str(
-            &fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default(),
-        )
-        .unwrap_or_default();
-        assert!(!original.tree_hash.is_empty());
-
-        // Stale tree, no metric regression (new file shorter than the max file):
-        // the baseline must re-ratify automatically instead of silently aging.
-        let _ = fs::write(dir.join("src/lib.rs"), "fn helper() {\n    let y = 2;\n}\n");
-        assert_eq!(
-            run_verify_with(ratchet_options(), &dir),
-            0,
-            "stale tree without regression must rebase (exit 0)"
-        );
-        let rebased: SlopMetrics = serde_json::from_str(
-            &fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default(),
-        )
-        .unwrap_or_default();
-        assert_ne!(rebased.tree_hash, original.tree_hash);
-
-        // Regression dominates staleness: exceed the baseline file-lines budget.
-        let mut giant = String::from("fn giant() {\n");
-        for _ in 0..(rebased.max_file_lines + 60) {
-            giant.push_str("    let value = 1;\n");
-        }
-        giant.push_str("}\n");
-        let _ = fs::write(dir.join("src/main.rs"), giant);
-        assert_eq!(
-            run_verify_with(ratchet_options(), &dir),
-            1,
-            "stale tree WITH regression must still deny (fail-closed)"
-        );
-        let raw = fs::read_to_string(dir.join(".storage/slop-baseline.json")).unwrap_or_default();
-        let denied: SlopMetrics = serde_json::from_str(&raw).unwrap_or_default();
-        assert_eq!(denied.max_file_lines, rebased.max_file_lines);
-        assert_eq!(denied.tree_hash, rebased.tree_hash);
-        assert_eq!(
-            run_verify_with(ratchet_options(), &dir),
-            1,
-            "deny must persist on rerun"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "verify_tests.rs"]
+mod tests;

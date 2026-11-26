@@ -4,8 +4,10 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod comment;
 pub mod complexity;
 pub mod config;
+pub mod contract;
 pub mod correlate;
 pub mod hook_payload;
 pub mod hooks;
@@ -21,6 +23,7 @@ pub mod route;
 pub mod shell_policy;
 pub mod verify;
 
+pub use comment::*;
 pub use complexity::*;
 pub use config::*;
 pub use correlate::*;
@@ -115,7 +118,7 @@ pub struct EvidenceReceipt {
 
 /// Current metrics schema version. Baselines below this version are legacy and
 /// are not held to the newer structural complexity metrics.
-pub const SLOP_METRICS_VERSION: u32 = 2;
+pub const SLOP_METRICS_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlopMetrics {
@@ -129,6 +132,8 @@ pub struct SlopMetrics {
     pub max_nesting_depth: u32,
     #[serde(default)]
     pub duplicate_blocks: u32,
+    #[serde(default)]
+    pub comment_slop: u32,
     #[serde(default)]
     pub metrics_version: u32,
     #[serde(default)]
@@ -256,6 +261,8 @@ pub struct LanguagePack {
     pub verify_commands: Vec<String>,
     pub symbol_prefixes: Vec<String>,
     pub suppression_markers: Vec<String>,
+    #[serde(default)]
+    pub red_assertion_markers: Vec<String>,
 }
 
 #[cfg(test)]
@@ -581,6 +588,7 @@ mod tests {
             verify_commands: vec!["cargo test".to_string()],
             symbol_prefixes: vec!["pub fn ".to_string()],
             suppression_markers: vec!["#[allow(".to_string()],
+            red_assertion_markers: vec!["panicked at".to_string()],
         };
         assert_eq!(validate_language_pack(&good).rule_id, "HG-PACK-OK");
         let bad = LanguagePack {

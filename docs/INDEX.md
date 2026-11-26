@@ -38,6 +38,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H03** | **E3** · Degrau 2 (`Propose -> Probe -> Compose`) | [Offline Recursive Harness Optimization](specs/SPEC-H03-recursive-propose-probe-compose.md) | Off unless `.hkit/harness2.yaml` enables; disposable worktrees |
 | **SPEC-H04** | **E4** · Degrau 2 (`Library` + Weekly Cadence) | [Experience Library & Periodic Calibration Job](specs/SPEC-H04-experience-library-and-periodic-calibration.md) | Off by default; `report_only` default, `draft_pr` opt-in |
 | **SPEC-H05** | Parity & State Hardening | [Multi-Agent Parity, Sharded Locked State & Rust Tool Spans](specs/SPEC-H05-multi-agent-parity-and-state-hardening.md) | Drafted (`main` @ `f2dc391`, audited by Opus 5.5) |
+| **SPEC-H06** | SDLC & Anti-Slop Gates | [SDLC Doc Chain, Task Contracts & Anti-Slop Gates](specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md) | Implemented on EduardoShibukawa/ghostshark |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

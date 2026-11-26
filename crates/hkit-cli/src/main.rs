@@ -4,6 +4,7 @@ mod bots;
 mod cli;
 mod codeintel;
 mod config;
+mod contract;
 mod curate;
 mod hints;
 #[cfg(test)]
@@ -496,6 +497,7 @@ mod tests {
                 "// @ts-ignore".to_string(),
                 "// @ts-expect-error".to_string(),
             ],
+            red_assertion_markers: Vec::new(),
         }
     }
 
@@ -554,6 +556,7 @@ mod tests {
             verify_commands: vec![],
             symbol_prefixes: vec!["export ".to_string()],
             suppression_markers: vec!["// @ts-ignore".to_string()],
+            red_assertion_markers: Vec::new(),
         };
         assert_eq!(validate_language_pack(&invalid).decision, Decision::Deny);
         let _ = fs::write(
@@ -667,6 +670,7 @@ mod tests {
             verify_commands: vec!["echo 1 passed format".to_string()],
             symbol_prefixes: vec!["def ".to_string()],
             suppression_markers: vec!["# noqa".to_string()],
+            red_assertion_markers: Vec::new(),
         };
         let _ = fs::write(
             dir.join("packs/python.json"),

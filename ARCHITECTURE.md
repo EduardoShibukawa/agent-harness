@@ -25,6 +25,8 @@
 │   │   ├── quota.rs          # Live Orca `rateLimits` snapshot, `--exclude-family`, `--free-only`/`--runtime` filters
 │   │   ├── route.rs          # Pool routing, unverified PAYG guard, escalate_only Laya, curation hotspots
 │   │   ├── verify.rs         # Output cap, budget-aware anti-slop ratchet, ETL/UI-API layers, symbols, packs
+│   │   ├── contract.rs       # Pure doc-chain, AC-coverage, RED-proof and task-diff contract gates
+│   │   ├── comment.rs        # Pure comment-slop classifier feeding the ratchet
 │   │   └── output.rs         # Output modes, compact failure signals, hints, `DREAM_CONTRACT_MAJOR`
 │   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 750L per file formatted)
 │       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
@@ -33,6 +35,7 @@
 │       ├── intel.rs          # Static symbols, fast subproject `ruff` diagnostics, co-change hotspots, JIT delta
 │       ├── verify.rs         # `harness.yaml` + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
+│       ├── contract.rs       # Contract I/O shell: git/file collection, RED worktree proof, commit-gate exception
 │       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
 │       ├── curate.rs         # `curate --digest` curator digest (+ <= 1 KB Bots section)
 │       ├── codeintel.rs      # `intel --refs/--impact/--rename`, v2 blake3 cache, route edges + git co-change
@@ -86,6 +89,7 @@
 │   │   ├── verify_ui.py      # Playwright trace.zip extractor, L0/L1 invariants, stdlib PNG L2 diff
 │   │   ├── vision_judge.py   # L3 judge: `hkit route --pool vision_judge` + live `opencode run` (opt-in), fail-closed, SKIPPED_OFFLINE
 │   │   ├── verify_api.py     # OpenAPI breaking diff + OTel span secret/N+1/p95 budgets
+│   │   ├── verify_cli.py     # `--layer cli`: probe runner (help/JSON/ANSI/emoji/pty width/quit)
 │   │   ├── dream.py          # `hkit-dream` plugin: dream-loop/orchestrate/bootstrap/mine/eval + `--contract-version`
 │   │   ├── judge.py          # E1 Sans-IO PR scorecard: deterministic repo-only scoring (`hkit-judge`)
 │   │   ├── judge_cascade.py  # E1 opt-in JEV-as-a-Judge -> System-2 fail-closed escalation (CLI boundary)
@@ -116,6 +120,8 @@ flowchart TD
     Schemas --> Core["crates/hkit-core (Sans-IO Rust)"]
     HarnessYAML["harness.yaml + packs/*.json"] --> CLI["crates/hkit-cli (`hkit` on PATH)"]
     Core --> CLI
+    CoreContract["hkit-core/src/contract.rs + comment.rs (pure contract / comment-slop gates)"] --> CLIContract["hkit-cli/src/contract.rs (git/file I/O, RED worktree, commit gate)"]
+    CLIContract --> CLI
     Orca["orca account list --json"] --> CLI
     Bots["~/.orca/bots/*/SOUL.md (READ-ONLY)"] --> CLI
     Adapters["adapters/ (antigravity, claude, opencode, pi <= 50 LOC)"] --> CLI
@@ -125,6 +131,8 @@ flowchart TD
     Gold --> CLI
     VerifyCLI["hkit-verify-etl / -ui / -api (`verify/2`)"] --> Runs[".storage/verify/runs/<run_id>.json"]
     CLI --> VerifyCLI
+    CLI --> VerifyCli["hkit-verify-cli (`verify_cli.py`, dispatched by --layer cli)"]
+    VerifyCli --> Runs
     DreamPlugin["hkit-dream (Python/uv): dream-loop / orchestrate / bootstrap / mine / eval + --contract-version"] --> CLI
     CLI --> DreamPlugin
     JudgeSchemas["judge_config / pr_scorecard.schema.json"] --> Judge["hkit-judge: `mise run judge` (repo-only scorecard + opt-in JEV/System-2 cascade)"]

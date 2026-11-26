@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/spec_contract.schema.json",
+  "title": "SpecContract",
+  "$defs": {
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "title", "horizon", "acs"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "rag_index": { "type": "boolean" },
+        "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "related": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "updated": { "type": "string", "minLength": 1 },
+        "horizon": { "type": "string", "minLength": 1 },
+        "prd": { "type": "string", "minLength": 1 },
+        "trd": { "type": "string", "minLength": 1 },
+        "adrs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "design_base": { "type": "string", "minLength": 1 },
+        "surfaces": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["web", "cli", "tui"] }
+        },
+        "acs": {
+          "type": "object",
+          "additionalProperties": false,
+          "propertyNames": { "pattern": "^AC-[0-9]+$" },
+          "minProperties": 1,
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spec", "task", "acs", "touch", "tests_frozen", "done_when"],
+      "properties": {
+        "spec": { "type": "string", "minLength": 1 },
+        "task": { "type": "string", "minLength": 1 },
+        "acs": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^AC-[0-9]+$" }
+        },
+        "touch": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "tests_frozen": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "done_when": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

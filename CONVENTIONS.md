@@ -13,7 +13,7 @@
 9. **Single-Branch Rule:** Add a test case only when production code genuinely branches on that distinction. Prefer 1 parameterized/property test over 10 repetitive examples.
 10. **No Test Bloat:** Never write tests for getters/setters, trivial structs, compiler/type-checker guarantees, library defaults (`serde`/`pydantic`), or tautologies (`assert res is not None`).
 
-## Part B — The 12 Anti-Slop Operational Conventions & Mechanical Gates
+## Part B — The 13 Anti-Slop Operational Conventions & Mechanical Gates
 
 1. **Functional Core, Imperative Shell (Sans-IO):** Decision logic is pure and synchronous; I/O stays at CLI/boundary shells. *[gate: design review + property/determinism tests]*
 2. **One Contract, One Source of Truth:** `schemas/*.schema.json` governs all Rust/Python/TS payloads with strict unknown-field rejection (`additionalProperties: false`). *[gate: `jsonschema` validation]*
@@ -27,3 +27,4 @@
 10. **Zero Doc-Sprawl & Prose Budget:** `CLAUDE.md` stays `<= 80` lines; no stray `.md` files outside `docs/`, `templates/`, and `skills/*/SKILL.md`. *[gate: `wc -l CLAUDE.md` + diff check]*
 11. **Bronze Read-Only & Secret Hygiene:** External Bronze sources (`alti`, `opencode.db`, `~/.claude/`) are strictly read-only; secrets/PII are redacted before writing Silver, Gold, or `quarantine`. *[gate: canary test + `git status`]*
 12. **Evidence-Based Self-Improvement:** Rules or refactors enter only from verified data and are evaluated via hierarchical `TaskReport` / `EpicReport` scorecards. *[gate: `EpicReport` receipts]*
+13. **Comment & Prose Hygiene:** Comments explain why, not what; one line, two only when the second carries a new fact ("value is not length"); no banners, step narration, decorative emoji, vague TODOs or end markers; outcome claims in reports cite a receipt. *[gate: comment_slop ratchet + Gate 1 rubric]*

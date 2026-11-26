@@ -3,5 +3,6 @@
   "extensions": [".py"],
   "verify_commands": ["uv run ruff format --check .", "uv run ruff check .", "uv run pytest -q"],
   "symbol_prefixes": ["def", "async def", "class"],
-  "suppression_markers": ["# noqa", "# type: ignore"]
+  "suppression_markers": ["# noqa", "# type: ignore"],
+  "red_assertion_markers": ["AssertionError", "NotImplementedError", "E       assert"]
 }
