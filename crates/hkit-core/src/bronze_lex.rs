@@ -73,19 +73,17 @@ fn fd_redirect(text: &str) -> bool {
 
 fn tokens_are_plain(tokens: &[LexToken]) -> bool {
     tokens.iter().all(|token| {
-        let op_len = redirect_op(&token.text).map(|(_, rest)| token.text.len() - rest.len());
+        let op_len = unquoted_redirect(token).map(|(_, rest)| token.text.len() - rest.len());
         token
             .text
             .chars()
             .zip(token.quoted.iter().copied())
             .enumerate()
             .all(|(i, (ch, quoted))| {
-                if token.single[i] {
-                    return true;
-                }
                 let literal = !quoted && !token.escaped[i];
                 match ch {
-                    '$' | '`' | '(' | ')' | '{' | '}' if literal => false,
+                    '$' | '`' if !token.single[i] && !token.escaped[i] => false,
+                    '(' | ')' | '{' | '}' if literal => false,
                     '#' if literal && i == 0 => false,
                     '&' if literal && !fd_redirect(&token.text) => false,
                     '<' | '>' if literal && op_len.is_none_or(|n| i >= n) => false,
@@ -143,6 +141,9 @@ pub(crate) fn collapse(path: &str) -> String {
 pub(crate) fn token_suffixes(token: &str) -> Vec<&str> {
     let mut suffixes = vec![token];
     for (byte, ch) in token.char_indices() {
+        if ch == '/' {
+            suffixes.push(&token[byte..]);
+        }
         if !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-') {
             let next = byte + ch.len_utf8();
             if next < token.len() {

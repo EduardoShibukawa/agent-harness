@@ -80,7 +80,7 @@ fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
 }
 
 /// A protected path is named literally by a token, a raw segment, a collapsed
-/// token suffix, or (for sed) by a program fragment containing the path.
+/// token suffix, or (for sed) by a `w`/`W` command over the path.
 pub(crate) fn names_protected(
     cmd_name: &str,
     raw_segment: &str,
@@ -129,7 +129,9 @@ pub(crate) fn names_protected(
             if cmd_name == "sed"
                 && protected.iter().any(|p| {
                     let name = p.trim().trim_start_matches("./").trim_end_matches('/');
-                    !name.is_empty() && collapsed.contains(name)
+                    !name.is_empty()
+                        && (collapsed.contains(&format!("w{name}"))
+                            || collapsed.contains(&format!("W{name}")))
                 })
             {
                 return true;
@@ -262,7 +264,12 @@ pub(crate) fn check_protected_shell_mutation(
         .iter()
         .map(|token| token.text.clone())
         .collect();
-    let (cmd_idx, _) = find_command_head(&heads)?;
+    let Some((cmd_idx, _)) = find_command_head(&heads) else {
+        return Some(deny(
+            "blocked shell segment naming a protected Bronze path with no command head",
+            READ_ONLY_HINT,
+        ));
+    };
     if lexed
         .tokens
         .iter()
@@ -277,6 +284,21 @@ pub(crate) fn check_protected_shell_mutation(
         ));
     }
     for (i, token) in lexed.tokens.iter().enumerate() {
+        if let Some((_, rest)) = redirect_op(&token.text) {
+            let prefix = token.text.len() - rest.len();
+            if !rest.is_empty()
+                && unquoted_redirect(token).is_none()
+                && (0..prefix).any(|i| token.quoted[i] || token.escaped[i])
+                && path_hits_protected(&collapse(rest), protected)
+            {
+                return Some(deny(
+                    format!(
+                        "blocked quoted redirect target to protected Bronze path in '{cmd_name}'"
+                    ),
+                    REDIRECT_HINT,
+                ));
+            }
+        }
         let Some((op, rest)) = unquoted_redirect(token) else {
             continue;
         };

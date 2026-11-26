@@ -317,9 +317,88 @@ fn h10_collapse_examples() {
 fn h10_token_suffixes_examples() {
     // SPEC-H10:AC-1
     use crate::bronze_lex::token_suffixes;
-    assert_eq!(token_suffixes("a/b"), ["a/b", "b"]);
+    assert_eq!(token_suffixes("a/b"), ["a/b", "/b", "b"]);
     assert_eq!(
         token_suffixes("-e1p;wdata/x"),
-        ["-e1p;wdata/x", "wdata/x", "x"]
+        ["-e1p;wdata/x", "wdata/x", "/x", "x"]
     );
+}
+
+#[test]
+fn h10_double_quote_substitution_denied() {
+    // SPEC-H10:AC-1
+    for cmd in [
+        format!("cat \"$(rm -rf {B}/x)\""),
+        format!("cat \"`rm -rf {B}/x`\""),
+    ] {
+        deny_check(&cmd);
+    }
+    for cmd in ["grep '$' data/a.csv", "grep \"\\$x\" data/a.csv"] {
+        allow_check(cmd);
+    }
+}
+
+#[test]
+fn h10_partly_quoted_redirect_denied() {
+    // SPEC-H10:AC-1
+    for cmd in [
+        format!("cat {B}/a \">\">{B}/x"),
+        format!("cat {B}/a '>'{B}/x"),
+    ] {
+        deny_check(&cmd);
+    }
+    for cmd in [
+        "grep '>' data/a.csv",
+        "cat data/a.csv 2>&1",
+        "cat data/a.csv > /tmp/out.csv",
+    ] {
+        allow_check(cmd);
+    }
+}
+
+#[test]
+fn h10_token_suffixes_include_slash_start() {
+    // SPEC-H10:AC-1
+    use crate::bronze_lex::token_suffixes;
+    let suffixes = token_suffixes("1p;w/a/b");
+    assert!(suffixes.contains(&"/a/b"), "suffixes: {suffixes:?}");
+    assert!(suffixes.contains(&"a/b"), "suffixes: {suffixes:?}");
+}
+
+#[test]
+fn h10_no_command_head_fails_closed() {
+    // SPEC-H10:AC-1
+    let tokens = vec!["FOO=data/".to_string()];
+    let protected = crate::bronze::collect_protected_paths(&["data/".into()]);
+    let outcome = crate::bronze::check_protected_shell_mutation(
+        "FOO=data/",
+        "FOO=data/",
+        &tokens,
+        &protected,
+    );
+    assert!(
+        outcome
+            .as_ref()
+            .is_some_and(|d| d.decision == Decision::Deny && d.rule_id == "HG-BRONZE-READONLY"),
+        "outcome: {outcome:?}"
+    );
+}
+
+#[test]
+fn h10_sed_mention_requires_w_prefix() {
+    // SPEC-H10:AC-1
+    let protected = crate::bronze::collect_protected_paths(&["data/".into()]);
+    for cmd in [
+        "sed -n 'wdata/x' /tmp/a",
+        "sed -n '-e1p;wdata/x' /tmp/a",
+        "sed --expression=wdata/x /tmp/a",
+    ] {
+        let tokens = crate::tokenize_shell(cmd);
+        assert!(
+            crate::bronze::names_protected("sed", cmd, &tokens, &protected),
+            "mention missed: {cmd}"
+        );
+    }
+    allow_check("sed -i s/a/b/ tests/test_data_loader.py");
+    deny_check("sed -i s/a/b/ data/x");
 }
