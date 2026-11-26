@@ -161,14 +161,23 @@ fn test_harness_yaml_attach_preserve_doctor_and_protected_paths_hook() {
         1,
         "invalid harness.yaml must fail verify"
     );
+    // SPEC-H08:AC-1 — invalid config denies mutations but allows recovery commands.
     let deny_hook = hook::run_hook_pre(
-        Some("git status".to_string()),
+        Some("touch x".to_string()),
         Some("Bash".to_string()),
         None,
         &dir,
     );
     assert_eq!(deny_hook.rule_id, "HG-CONFIG-INVALID");
     assert_eq!(deny_hook.exit_code, 2);
+    let recovery_hook = hook::run_hook_pre(
+        Some("git status".to_string()),
+        Some("Bash".to_string()),
+        None,
+        &dir,
+    );
+    assert_eq!(recovery_hook.rule_id, "HG-CONFIG-RECOVERY");
+    assert_eq!(recovery_hook.decision, Decision::Allow);
 
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&home);
