@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
 import time
 import zipfile
@@ -224,8 +225,23 @@ def _overlap(a: dict[str, Any], b: dict[str, Any]) -> float:
     return w * h if w > 0 and h > 0 else 0.0
 
 
+PLACEHOLDER_WORDS = ("lorem ipsum", "john doe", "jane doe", "example.com")
+PLACEHOLDER_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(term) for term in PLACEHOLDER_WORDS) + r")\b", re.IGNORECASE
+)
+ANCHOR_RE = re.compile(r"^#(.+)$")
+
+
+def _placeholder(text: str) -> str | None:
+    match = PLACEHOLDER_RE.search(text)
+    return match.group(0) if match else None
+
+
 def analyze_structure(snapshot: dict[str, Any]) -> tuple[list[dict[str, str]], dict[str, Any]]:
-    """L0/L1 invariants: console/page errors, 5xx, overflow, AABB collisions, axe impact."""
+    """L0/L1 invariants: console/page errors, 5xx, overflow, AABB collisions, axe impact,
+    plus deterministic element anti-slop rules (HG-UI-DEAD-LINK, HG-UI-DEAD-ANCHOR,
+    HG-UI-PLACEHOLDER, HG-UI-FIELDS-MISSING).
+    """
     findings: list[dict[str, str]] = []
     console = snapshot.get("console_errors") or []
     page_errors = snapshot.get("page_errors") or []
@@ -244,7 +260,65 @@ def analyze_structure(snapshot: dict[str, Any]) -> tuple[list[dict[str, str]], d
         findings.append(
             finding("HG-UI-HTTP-5XX", "error", f"{len(bad)} HTTP 5xx responses", "network")
         )
-    rects = [_geom(e) for e in snapshot.get("elements") or [] if isinstance(e, dict)]
+    elements = [e for e in snapshot.get("elements") or [] if isinstance(e, dict)]
+    rects = [_geom(e) for e in elements]
+    ids = {str(e["id"]) for e in elements if e.get("id")}
+    dead_links, dead_anchors, placeholders = [], [], []
+    has_fields = False
+    for element in elements:
+        if any(key in element for key in ("tag", "href", "id", "text")):
+            has_fields = True
+        href = element.get("href")
+        selector = str(element.get("selector") or "?")
+        if element.get("tag") == "a" and (
+            not href or href == "#" or str(href).lower().startswith("javascript:")
+        ):
+            dead_links.append(selector)
+            continue
+        match = ANCHOR_RE.match(str(href)) if isinstance(href, str) else None
+        if match and match.group(1) not in ids:
+            dead_anchors.append(selector)
+        text = element.get("text")
+        if element.get("in_code") is not True and isinstance(text, str):
+            hit = _placeholder(text)
+            if hit:
+                placeholders.append(f"{selector}:{hit}")
+    if dead_links:
+        findings.append(
+            finding(
+                "HG-UI-DEAD-LINK",
+                "error",
+                f"{len(dead_links)} dead links: {dead_links[:5]}",
+                "navigation",
+            )
+        )
+    if dead_anchors:
+        findings.append(
+            finding(
+                "HG-UI-DEAD-ANCHOR",
+                "error",
+                f"{len(dead_anchors)} dead anchors: {dead_anchors[:5]}",
+                "navigation",
+            )
+        )
+    if placeholders:
+        findings.append(
+            finding(
+                "HG-UI-PLACEHOLDER",
+                "error",
+                f"{len(placeholders)} placeholders: {placeholders[:5]}",
+                "content",
+            )
+        )
+    if not has_fields:
+        findings.append(
+            finding(
+                "HG-UI-FIELDS-MISSING",
+                "info",
+                "snapshot elements lack tag/href/id/text; anti-slop rules not applicable",
+                "content",
+            )
+        )
     viewport = snapshot.get("viewport") or {}
     width = int(_num(viewport.get("width")))
     height = int(_num(viewport.get("height")))
@@ -296,6 +370,9 @@ def analyze_structure(snapshot: dict[str, Any]) -> tuple[list[dict[str, str]], d
         "overflow_count": len(overflow),
         "aabb_collisions": len(collisions),
         "axe_critical": len(critical),
+        "dead_links": len(dead_links),
+        "dead_anchors": len(dead_anchors),
+        "placeholders": len(placeholders),
         "spatial_map": json.dumps(spatial, separators=(",", ":")),
         "viewport_width": width,
         "viewport_height": height,
