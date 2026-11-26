@@ -257,3 +257,19 @@ fn test_run_init_generates_valid_harness_yaml_and_fails_closed_without_force() {
     assert_eq!(run_init(&dir, true), 0, "--force must overwrite");
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H15:AC-1
+#[test]
+fn cargo_test_env_has_no_agent_trace_sink() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    for key in ["HKIT_OTEL_JSONL", "TRACEPARENT", "TRACESTATE"] {
+        let value = std::env::var(key).unwrap_or_default();
+        assert!(
+            value.trim().is_empty(),
+            "{key} leaked into cargo test: {value}"
+        );
+    }
+}

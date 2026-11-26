@@ -1,0 +1,4 @@
+[env]
+HKIT_OTEL_JSONL = { value = "", force = true }
+TRACEPARENT = { value = "", force = true }
+TRACESTATE = { value = "", force = true }
