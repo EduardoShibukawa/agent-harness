@@ -5,6 +5,7 @@ fn temp_repo(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-post-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::create_dir_all(dir.join(".storage"));
+    let _ = fs::create_dir_all(dir.join("docs"));
     let _ = fs::create_dir_all(dir.join("src"));
     let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
     let _ = fs::write(dir.join(".storage/jit_context.json"), "seed");
@@ -52,8 +53,19 @@ fn jit_gate_covers_omitted_mutating_read_only_and_unknown_tools() {
 }
 
 fn git_repo(tag: &str) -> PathBuf {
+    git_repo_with(tag, &[])
+}
+
+fn git_repo_with(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = temp_repo(tag);
     assert!(is_working_tree_dirty(&dir), "non-git fixture must be dirty");
+    for (rel, text) in files {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, text);
+    }
     let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
     for args in [
         vec!["init", "-q"],
@@ -179,4 +191,125 @@ fn pre_command_extraction_covers_flag_and_payload_shapes() {
         Some("orca orchestration send")
     );
     assert!(extract_pre_command(None, None).is_none());
+}
+
+// SPEC-H08:AC-4 — every dirty path on the docs allowlist needs no code receipt.
+#[test]
+fn docs_only_change_passes_stop_without_receipt() {
+    let dir = git_repo("docs-stop");
+    let _ = fs::write(dir.join("docs/x.md"), "# x\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.decision, hkit_core::Decision::Allow);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-ONLY");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — one code path keeps the full receipt requirement.
+#[test]
+fn code_change_with_docs_still_requires_receipt() {
+    let dir = git_repo("docs-code");
+    let _ = fs::write(dir.join("docs/x.md"), "# x\n");
+    let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 2 }\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-NO-RECEIPT");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — a rename contributes both paths, so code-to-docs stays code.
+#[test]
+fn rename_from_code_to_docs_still_requires_receipt() {
+    let dir = git_repo("docs-rename");
+    let _ = fs::create_dir_all(dir.join("docs"));
+    let (ok, out) = run_cmd_in(&dir, "git", &["mv", "src/a.rs", "docs/x.md"]);
+    assert!(ok, "git mv failed: {out}");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-NO-RECEIPT");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — skills/ is code, even though SKILL.md is markdown.
+#[test]
+fn skill_doc_alone_is_not_docs_only() {
+    let dir = git_repo("docs-skill");
+    let _ = fs::create_dir_all(dir.join("skills/x"));
+    let _ = fs::write(dir.join("skills/x/SKILL.md"), "# skill\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-NO-RECEIPT");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — a dirty CLAUDE.md must stay inside the configured line budget.
+#[test]
+fn docs_only_claude_md_over_budget_is_denied() {
+    let cfg = "version: 1\nproject_name: t\nslop_budget:\n  claude_md_max_lines: 3\n";
+    let dir = git_repo_with("docs-budget", &[("harness.yaml", cfg)]);
+    let _ = fs::write(dir.join("CLAUDE.md"), "# a\n# b\n# c\n# d\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-CLAUDE-MD");
+    let _ = fs::write(dir.join("CLAUDE.md"), "# a\n# b\n# c\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-ONLY");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — an invalid config denies a docs-only stop.
+#[test]
+fn docs_only_invalid_config_is_denied() {
+    let dir = git_repo_with(
+        "docs-config",
+        &[("harness.yaml", "version: 9\nproject_name: t\n")],
+    );
+    let _ = fs::write(dir.join("docs/x.md"), "# x\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-CONFIG");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — docs/tasks/ opts the docs-only stop into the in-process contract.
+#[test]
+fn docs_only_contract_failure_is_denied() {
+    let spec = "---\nid: SPEC-DEMO\nstatus: active\nhorizon: V1\nacs:\n  - AC-1\nadrs:\n  - ADR-H99\n---\n# Demo\n";
+    let dir = git_repo_with(
+        "docs-contract",
+        &[
+            ("VISION_AND_MVP.md", "| **V1** | milestone |\n"),
+            ("docs/specs/demo.md", spec),
+            ("docs/tasks/.keep", "task marker\n"),
+        ],
+    );
+    let _ = fs::write(dir.join("docs/x.md"), "# x\n");
+    let d = run_hook_stop(&dir, 3600);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-CONTRACT");
+    assert!(d.reason.contains("ADR-H99"), "{}", d.reason);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-4 — the commit pre-hook shares run_hook_stop, so docs-only passes.
+#[test]
+fn docs_only_commit_passes_pre_receipt_gate() {
+    let dir = git_repo("docs-commit");
+    let _ = fs::write(dir.join("docs/x.md"), "# x\n");
+    assert!(pre_receipt_gate(&dir, "git commit -m x").is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H08:AC-5 — exactly verify-then-commit bypasses the commit receipt gate.
+#[test]
+fn verify_then_commit_passes_pre_receipt_gate_on_dirty_code_tree() {
+    let dir = git_repo("verify-commit");
+    let _ = fs::write(dir.join("new.txt"), "dirty\n");
+    for cmd in [
+        "hkit verify --diff && git commit -m x",
+        "hkit verify --diff --ratchet --layer all && git commit -m x",
+    ] {
+        assert!(pre_receipt_gate(&dir, cmd).is_none(), "{cmd}");
+    }
+    for cmd in ["hkit verify --help && git commit -m x", "git commit -m x"] {
+        assert_eq!(
+            pre_receipt_gate(&dir, cmd).map(|d| d.rule_id),
+            Some("HG-COMMIT-NO-RECEIPT".to_string()),
+            "{cmd}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
