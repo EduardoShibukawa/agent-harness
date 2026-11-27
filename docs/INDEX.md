@@ -54,6 +54,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H18** | alti Dogfood Findings | [Bronze Read-Only Git and Project Slop Budget](specs/SPEC-H18-alti-dogfood-findings.md) | Implemented on EduardoShibukawa/spec-h18 (from the alti dogfood) |
 | **SPEC-H19** | Laya Cold Start & Model Windows | [Laya Cold Start Stays Free and Context Budget per Model Window](specs/SPEC-H19-laya-cold-start-and-model-context-windows.md) | Implemented on EduardoShibukawa/spec-h19; windows from OpenCode or a built-in Claude/Gemini table |
 | **SPEC-H20** | Curate Project Scope & File Hotspots | [Curate Mines Its Own Project and Lists Only File Hotspots](specs/SPEC-H20-curate-project-scope-and-file-hotspots.md) | Implemented on EduardoShibukawa/spec-h20 (from the post-H19 alti dogfood) |
+| **SPEC-H21** | Retire alti Product Snapshot | [Retire the alti Product Snapshot (Subtraction)](specs/SPEC-H21-retire-alti-product-snapshot.md) | Implemented on EduardoShibukawa/spec-h21; `src/`, `common/`, product tests and alti-only harness scripts deleted |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

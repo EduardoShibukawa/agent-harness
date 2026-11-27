@@ -15,7 +15,7 @@ related:
 updated: 2026-11-27T12:00:00Z
 horizon: V1
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`git ls-files src common` is empty; every path in `git ls-files tests` is under `tests/fixtures/hooks/` or is `tests/fixtures/tui/demo.py`; `pyproject.toml` `[tool.pytest.ini_options] testpaths` is `[\"harness/tests\"]`, so root `uv run pytest -q` (the `harness.yaml` python verify command) runs `harness/tests` with more than 0 tests and no product-skip header; `mise.toml` has no `test-python` task and `test-all` still depends on `test`, `test-harness`, `test-data-ml`, `test-catalogs` and `test-adapters`."
   AC-2: "`harness/scripts/` has none of `statechart.py`, `run_langfuse_eval.py`, `setup_langfuse_evals.py`, `ui_smoke.py`, `ui_smoke_measure.py`, `ui_smoke_scenarios.py`, `verify.py`; `harness.mk`, `harness/harness.mk`, `harness/fixtures/` and `harness/tests/test_verify_ui_flag.py` do not exist; the validator brief `orchestrate_dispatch.py` writes names no deleted script."
@@ -93,5 +93,11 @@ T01 and T02 own disjoint files and run in parallel.
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01, T02 | pending |
+| 1 | T01, T02 | `opencode/hy4-flash-free` (first started on `cent-ai/hy4-flash-free`, which kept retrying "model temporarily unavailable"; both stopped before any edit) |
 | 2 | T03 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_592eaf7e68be`, `00b430e`): as specified; 212 files deleted (99 `src/`, 8 `common/`, 105 `tests/`), 21 fixtures kept; `uv lock` dropped the snapshot packages; RED `AssertionError: mise.toml must not declare test-python`; root `uv run pytest -q` 123 passed with no skip header.
+- T02 (`ctx_5605bf0dd63a`, `5e43e55`): as specified; 11 paths deleted (7 scripts, `test_verify_ui_flag.py`, both `harness.mk`, `harness/fixtures/`), the two `render_brief` strings replaced; RED `AssertionError: alti-only path still present: harness/scripts/statechart.py`; `harness/tests` 115 passed.
+- T03: after both merges root `uv run pytest -q` 116 passed. Section 5: (1) `git ls-files` 633 -> 413; (2) `hkit curate --digest --repo .` hotspots are hkit files only (`hook.rs` 749, `efficiency_eval.py` 748, `eval.py` 741, `tool_spans.rs` 739, `hook_state.rs` 738, all `allow`); (3) `mise run test-all` exit 0 (cargo 216 + 4 + 3 + 184, `test-harness` 116, data-ml 358, catalogs 11, adapters 37) and `mise run ci-gate` exit 0; (4) `hkit doctor --repo .` `ok`; `hkit verify --layer contract` PASS. `harness/README.md` rewritten for the current `harness/` (it still described the product-era Makefile and `hooks/`).

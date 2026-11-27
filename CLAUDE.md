@@ -28,7 +28,7 @@
 
 ## Verification Commands (`Wave 8`)
 ```bash
-mise run test-all        # cargo test + pytest (tests/) + data-ml + catalogs (bun)
+mise run test-all        # cargo test + pytest (harness/tests) + data-ml + catalogs + adapters (bun)
 mise run ci-gate         # eval pipeline + PASS/FAIL gate (mise run eval-pipeline)
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
@@ -37,4 +37,4 @@ uv run --project data-ml hkit-harness2 --repo . --dry-run   # E3 Prove->Compose 
 hkit doctor --repo . && hkit intel --diff --jit --repo . && hkit verify --diff --ratchet --layer all && hkit hook stop   # opt-in: --tier3 mutation
 ```
 
-Note: Python tests requiring the product packages (`altpay`, `etl`, `scripts/*`) are skipped with a printed reason — see `tests/conftest.py`.
+Note: the alti product snapshot (`src/`, `common/`, product `tests/`) is retired (SPEC-H21); `tests/fixtures/{hooks,tui}` are hkit test fixtures.
