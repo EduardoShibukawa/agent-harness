@@ -580,6 +580,7 @@ fn tree_hash_binds_content_not_commits() {
     assert!(ok, "git add failed: {out}");
     let opts = VerifyOptions {
         diff: true,
+        force: false,
         ratchet: false,
         update_ratchet: false,
         layer: LayerArg::All,

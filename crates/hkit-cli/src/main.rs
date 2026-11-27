@@ -34,6 +34,7 @@ mod tool_spans;
 mod user_adapters;
 mod util;
 mod verify;
+mod verify_cache;
 mod verify_rules;
 mod verify_span;
 
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
         Commands::Hook { phase } => hook::run_hook(phase),
         Commands::Verify {
             diff,
+            force,
             ratchet,
             update_ratchet,
             tier3,
@@ -84,6 +86,7 @@ fn main() -> ExitCode {
         } => run_verify(
             verify::VerifyOptions {
                 diff,
+                force,
                 ratchet,
                 update_ratchet,
                 layer,
@@ -479,6 +482,7 @@ mod tests {
     fn verify_options(layer: LayerArg) -> verify::VerifyOptions {
         verify::VerifyOptions {
             diff: false,
+            force: false,
             ratchet: false,
             update_ratchet: false,
             layer,
@@ -686,7 +690,9 @@ mod tests {
             "version: 1\nproject_name: history\nverify_commands:\n  python:\n    - echo 1 passed format\n",
         );
         for expected in [1, 2] {
-            let code = verify::run_verify_with(verify_options(LayerArg::Ui), &dir);
+            let mut options = verify_options(LayerArg::Ui);
+            options.force = true;
+            let code = verify::run_verify_with(options, &dir);
             assert_eq!(code, 0, "python fixture verify must pass");
             let history =
                 fs::read_to_string(dir.join(".storage/receipts/history.jsonl")).unwrap_or_default();
