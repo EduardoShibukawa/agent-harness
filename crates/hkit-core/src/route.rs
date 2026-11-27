@@ -96,9 +96,10 @@ impl Default for LayaWeights {
     }
 }
 
-/// Escalate-only on risk/criticality or insufficient samples; never downgrade terminal pools.
-/// When free cloud capacity exists (`discovered`/`quota`), worker pools are held so the
-/// caller can try the free cloud tier before paying for a bigger local model.
+/// Escalate-only on risk or criticality; fewer than 200 samples uses the default weights.
+/// Never downgrades terminal pools. When free cloud capacity exists (`discovered`/`quota`),
+/// worker pools are held so the caller can try the free cloud tier before paying for a bigger
+/// local model.
 pub fn evaluate_laya_escalation(
     current_pool: ModelPool,
     weights: &LayaWeights,
@@ -141,6 +142,7 @@ pub fn evaluate_laya_escalation_basic(
     )
 }
 
+/// Escalate-only on risk or criticality; fewer than 200 samples uses the default weights.
 fn evaluate_laya_escalation_inner(
     current_pool: ModelPool,
     weights: &LayaWeights,
@@ -150,14 +152,18 @@ fn evaluate_laya_escalation_inner(
     rework: u32,
     touches_critical: bool,
 ) -> LayaDecision {
+    let uncalibrated = weights.sample_size < 200;
+    let w = if uncalibrated {
+        LayaWeights::default()
+    } else {
+        weights.clone()
+    };
     let risk_score_bps = errors
-        .saturating_mul(weights.error_weight_bps)
-        .saturating_add(thrash.saturating_mul(weights.thrash_weight_bps))
-        .saturating_add(denies.saturating_mul(weights.deny_weight_bps))
-        .saturating_add(rework.saturating_mul(weights.rework_weight_bps));
-    let fallback_triggered = weights.sample_size < 200;
-    let should_escalate =
-        fallback_triggered || risk_score_bps >= weights.escalate_threshold_bps || touches_critical;
+        .saturating_mul(w.error_weight_bps)
+        .saturating_add(thrash.saturating_mul(w.thrash_weight_bps))
+        .saturating_add(denies.saturating_mul(w.deny_weight_bps))
+        .saturating_add(rework.saturating_mul(w.rework_weight_bps));
+    let should_escalate = risk_score_bps >= w.escalate_threshold_bps || touches_critical;
     let terminal = matches!(
         current_pool,
         ModelPool::FrontierReasoner | ModelPool::ArchReviewer | ModelPool::VisionJudge
@@ -184,9 +190,9 @@ fn evaluate_laya_escalation_inner(
         current_pool,
         recommended_pool,
         risk_score_bps,
-        escalate_threshold_bps: weights.escalate_threshold_bps,
+        escalate_threshold_bps: w.escalate_threshold_bps,
         escalated,
-        fallback_triggered,
+        fallback_triggered: uncalibrated,
         mode: "escalate_only".to_string(),
     }
 }
@@ -660,3 +666,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "route_laya_tests.rs"]
+mod route_laya_tests;
