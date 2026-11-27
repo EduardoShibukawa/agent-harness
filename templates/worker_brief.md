@@ -23,6 +23,7 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 
 ## 2. Ownership & Immutable Non-Goals
 - **Owns (disjoint):** `<exact paths allowed to change>`. The `touch` key in the frontmatter is the machine-checked source of truth; this line is for human readers only.
+- **RED commit:** the subject is exactly `test(<SPEC-ID> T<nn>): RED`, and it stages only `tests_frozen` paths (SPEC-H28).
 - **Non-Goals (FORBIDDEN):** `<explicit list of deferred features, crates, and read-only repos>`
 
 ## 3. Minimalism Budget

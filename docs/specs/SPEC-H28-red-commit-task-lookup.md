@@ -13,7 +13,7 @@ created: 2026-11-27T21:00:00Z
 updated: 2026-11-27T21:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`hkit_core::contract::red_subject_task` returns `Tnn` for `test(Tnn): RED`, as today. For `test(<SPEC> Tnn): RED` it returns `<SPEC>/Tnn`, where `<SPEC>` starts with `SPEC-`, is followed by at least one character, all of them ASCII alphanumerics or `-`, and is separated from `Tnn` by exactly one space. Every other shape returns `None`, including today's rejected ones, a trailing suffix such as `RED extra`, a `/` or `..` in `<SPEC>`, a bare `SPEC-`, and two spaces."
   AC-2: "`red_commit_allowed(subject, staged, task_texts_for: impl Fn(&str) -> Vec<String>)` is true only when `staged` is non-empty and **at least one** returned task text has a non-empty `tests_frozen` that contains every staged path. An empty result, or texts without frontmatter or without `tests_frozen`, gives false."
@@ -95,4 +95,31 @@ T01 and T02 touch disjoint files and run in parallel. **T01 dogfoods its own fix
 
 ## 6. Execution Log
 
-(empty)
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 1 | T01, T02 (parallel child worktrees `h28-t01`, `h28-t02`) | `opencode/hy4-flash-free` (the `cent-ai/deepseek-v4.1-flash-free` daily pool was still used up) |
+| 2 | T03 (coordinator) | — |
+
+Execution:
+
+- **T01** (`ctx_79dd843e0a93`, `73576d4`). RED, run without a RED commit as the brief said, because this bug blocks one:
+  - core `left: None, right: Some("SPEC-H26/T01")`;
+  - CLI `red_commit_gate(... 'test(T01): RED')` false, and `HG-RED-UNPROVEN: no RED commit` for the spec-scoped subject;
+  - `E0271` for the `Vec` closure.
+
+  `cargo test` passed 253+4+3+184. Line counts: core `contract.rs` 583, core `contract_tests.rs` 522, CLI `contract.rs` 452, CLI `contract_tests.rs` 645. AC-5 adds a spec-scoped test next to the bare-form happy path and does not replace it.
+- **T02** (`ctx_d5ed168e5d3f`, `9eb8c6e`). RED: the reason was `failed=1.FAILED tests/...`. `cargo test` passed 443. A new case asserts that with no failure lines the reason ends at the period.
+- **T03:**
+  - Both merged into `spec-h28` without conflicts (`c8bbadb`). `mise run install` gave `hkit 0.1.0 (c8bbadbe725e)`, `install.stale: false`.
+  - `mise run test-all` exited 0: cargo 254+4+3+184, harness 67, data-ml 365, adapters 38. `mise run ci-gate`, `hkit doctor` and `hkit verify --layer contract` passed. `pgrep 'opencode.real serve --service'` stayed empty.
+  - `templates/worker_brief.md` now names the RED subject.
+  - Live probe with the installed hkit, on a scratch repo where `SPEC-A/T01` freezes `src/a_tests.rs` and `SPEC-B/T01` freezes `src/b_tests.rs`, with only `src/b_tests.rs` staged:
+
+    | subject | result |
+    |---|---|
+    | `test(T01): RED` | exit 0 (allowed) |
+    | `test(SPEC-B T01): RED` | exit 0 (allowed) |
+    | `test(SPEC-A T01): RED` | exit 2 `HG-COMMIT-NO-RECEIPT` |
+    | `test(SPEC-B T01): RED` with non-frozen `src/lib.rs` also staged | exit 2 `HG-COMMIT-NO-RECEIPT` |
+
+  - The `probe_c2.sh` failing case now reads `failed=1. FAILED tests/test_x.py::test_y - boom`.
