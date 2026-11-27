@@ -61,7 +61,11 @@ fn is_shell_search(p: &Value) -> bool {
     for seg in policy::split_shell_segments(policy::strip_inert_heredoc(&cmd)) {
         let t = policy::tokenize_shell(&seg);
         let (i, head) = policy::find_command_head(&t).unwrap_or((0, ""));
-        if t[i + 1..].iter().any(|a| FLAGS.contains(&a.as_str())) {
+        if t.get(i + 1..)
+            .unwrap_or_default()
+            .iter()
+            .any(|a| FLAGS.contains(&a.as_str()))
+        {
             return false;
         }
         match (head, t.get(i + 1).map(String::as_str)) {
@@ -74,24 +78,63 @@ fn is_shell_search(p: &Value) -> bool {
 }
 
 fn unsafe_shell_ops(cmd: &str) -> bool {
-    let (mut single, mut double, mut esc) = (false, false, false);
+    let (mut single, mut double, mut esc, mut start) = (false, false, false, true);
     let mut it = cmd.chars().peekable();
     while let Some(c) = it.next() {
         if esc {
             esc = false;
-        } else if c == '\\' && !single {
+            start = false;
+            continue;
+        }
+        if c == '\\' && !single {
             esc = true;
-        } else if c == '\'' && !double {
+            start = false;
+            continue;
+        }
+        if c == '\'' && !double {
             single = !single;
-        } else if c == '"' && !single {
+            start = false;
+            continue;
+        }
+        if c == '"' && !single {
             double = !double;
-        } else if !single && !double {
-            match c {
-                '>' | '`' => return true,
-                '&' if it.next_if_eq(&'&').is_none() => return true,
-                '$' | '<' if it.peek() == Some(&'(') => return true,
-                _ => {}
+            start = false;
+            continue;
+        }
+        if single || double {
+            continue;
+        }
+        if c.is_whitespace() {
+            start = true;
+            continue;
+        }
+        if c == '2' && start && it.peek() == Some(&'>') {
+            let rest: String = it.clone().take(11).collect();
+            let skip = if rest.starts_with(">/dev/null") {
+                10
+            } else if rest.starts_with(">&1") {
+                3
+            } else {
+                0
+            };
+            let clean = match rest.chars().nth(skip) {
+                None => true,
+                Some(n) => n.is_whitespace() || matches!(n, '|' | ';'),
+            };
+            if skip > 0 && clean {
+                for _ in 0..skip {
+                    let _ = it.next();
+                }
+                start = false;
+                continue;
             }
+        }
+        start = false;
+        match c {
+            '>' | '`' => return true,
+            '&' if it.next_if_eq(&'&').is_none() => return true,
+            '$' | '<' if it.peek() == Some(&'(') => return true,
+            _ => {}
         }
     }
     false

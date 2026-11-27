@@ -583,6 +583,8 @@ fn shell_search_guards_reject_unsafe_and_listing_commands() {
         "grep -l rusty src",
         "sed -n 1,5p src/rusty.py",
         "cat src/rusty.py && grep -n rusty src/rusty.py",
+        "grep -n rusty src 2>err.txt",
+        "grep -n rusty src &>out",
     ]
     .into_iter()
     .enumerate()
@@ -593,10 +595,24 @@ fn shell_search_guards_reject_unsafe_and_listing_commands() {
             "{cmd} must not hint"
         );
     }
-    let p = shell_search_payload("s-quoted", "rg -n \"-> Option<\" src", response);
+    let p = shell_search_payload("s-quoted", "rg -n \"-> Option<\" src", response.clone());
     let hint = crate::hints::build_post_hint(&dir, Some(&p), &[]);
     assert!(
         hint.as_ref().is_some_and(|h| h.kind == "search"),
         "quoted redirect-like pattern must search"
     );
+    for (idx, cmd) in [
+        "grep -rn rusty src 2>/dev/null | head -5",
+        "rg -n rusty src 2>&1",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = shell_search_payload(&format!("s-redir-{idx}"), cmd, response.clone());
+        let hint = crate::hints::build_post_hint(&dir, Some(&p), &[]);
+        assert!(
+            hint.as_ref().is_some_and(|h| h.kind == "search"),
+            "{cmd} must search"
+        );
+    }
 }
