@@ -23,7 +23,7 @@ acs:
 
 # SPEC-H21 — Retire the alti Product Snapshot (Subtraction)
 
-> **Baseline:** `main` @ `0eec617` (SPEC-H20 merged). **Horizon:** V1 (Subtraction-First, CLAUDE.md invariant 4). **Review (Gemini):** pending. **Source:** owner chose option 1 of the post-H20 list ("Merge e 1", 2026-11-27; nothing was left to merge: every branch is 0 commits ahead of `origin/main`).
+> **Baseline:** `main` @ `0eec617` (SPEC-H20 merged). **Horizon:** V1 (Subtraction-First, CLAUDE.md invariant 4). **Review (Gemini):** r1 `ctx_e8de17ed8bbf` FAIL, 1 P0 (`orchestrate_dispatch.py` cannot be imported alone: the AC-2 test loads `orchestrate.py`, as `test_orchestrate.py` does), 2 P1 (`ruff format --check` in T02's check; T03 doc lines `CLAUDE.md:31,40`, `PLAN_MASTER.md:311,320-321`, no `ARCHITECTURE.md` change), 3 P2 (the mise test also asserts `test-harness` and `test-all`; 105 `tests/` files and an exact `git rm` filter; `make sync` in the brief); report `.storage/handoff/spec-h21-review-r1.md`, all applied. Its simulation of T01+T02 on a copy passed (114 harness tests, ruff, `eval-pipeline`/`ci-gate`, `hook_payload`, `test_verify_cli`, bun). All narrow, so execution starts without an r2 (memory `spec-review-loop-cap`). **Source:** owner chose option 1 of the post-H20 list ("Merge e 1", 2026-11-27; nothing was left to merge: every branch is 0 commits ahead of `origin/main`).
 
 ## 1. Problem
 
@@ -35,7 +35,7 @@ Measured on `0eec617`:
 |---|---|---|---|
 | `src/` | 99 | alti copilot app (FastAPI, routing, UI JS/CSS, a 3003-line `train.csv`) | only `tests/` and the `harness/scripts` below |
 | `common/` | 8 | alti shared leaf (`tracing.py`, `money.py`, ...) | only `src/`, `tests/`, `ui_smoke_measure.py` |
-| `tests/` (except fixtures below) | 103 | alti product tests, `conftest.py` that skips 74 modules needing `altpay`/`etl`, `tests/fixtures/ui-contract/` (22 JSON, one 6808 lines) | `uv run pytest tests/`: 112 passed, 74 skipped; every passing test exercises `src/` (`test_ui_js` 35, `test_sanitize_property` 34, `test_blocks` 10, ...), none exercises hkit |
+| `tests/` (except fixtures below) | 105 | alti product tests, `conftest.py` that skips 74 modules needing `altpay`/`etl`, `tests/fixtures/ui-contract/` (22 JSON, one 6808 lines) | `uv run pytest tests/`: 112 passed, 74 skipped; every passing test exercises `src/` (`test_ui_js` 35, `test_sanitize_property` 34, `test_blocks` 10, ...), none exercises hkit |
 | `tests/fixtures/hooks/**` | 20 | host hook payloads | **kept**: `hkit-core/src/hook_payload.rs` `include_str!` |
 | `tests/fixtures/tui/demo.py` | 1 | TUI demo | **kept**: `data-ml/tests/test_verify_cli.py` |
 | `harness/scripts/{statechart,run_langfuse_eval,setup_langfuse_evals}.py` | 3 | alti verifiers | import `altpay` (never vendored) or `src.config`: already broken or break with `src/` gone |
@@ -49,31 +49,31 @@ Python dependencies used only by the snapshot (`pyproject.toml`): `fastapi`, `uv
 
 ### 2.1 Product snapshot (AC-1, T01)
 
-- `git rm -r src common`, and every tracked path under `tests/` except `tests/fixtures/hooks/**` and `tests/fixtures/tui/demo.py` (this includes `tests/__init__.py`, `tests/conftest.py`, `tests/WORKSPACE-SMOKE.md`, both CSVs and `tests/fixtures/ui-contract/`).
+- `git rm -r src common`, and every tracked path under `tests/` except `tests/fixtures/hooks/**` and `tests/fixtures/tui/demo.py` (this includes `tests/__init__.py`, `tests/conftest.py`, `tests/WORKSPACE-SMOKE.md`, both CSVs and `tests/fixtures/ui-contract/`). Never `git rm -r tests`; use exactly `git ls-files -z tests | grep -zvE '^(tests/fixtures/hooks/|tests/fixtures/tui/demo\.py$)' | xargs -0 git rm -q` (105 files).
 - `pyproject.toml`: `description` drops "and the vendored product snapshot it is tested against"; group `runtime` keeps only `pyyaml` and `duckdb` (same pins), with its comment rewritten for `harness/`; the `otel` group is deleted and removed from `default-groups`; `dev` drops `hypothesis`; `testpaths = ["harness/tests"]`; `markers` keeps none of the snapshot's markers (no remaining test uses one: `harness/tests` uses only `parametrize`/`skipif`), so the `markers` key is deleted. Then `uv lock` regenerates `uv.lock`.
 - `mise.toml`: delete `[tasks.test-python]`; `test-harness` runs `uv run pytest -q` (all of `harness/tests` through `testpaths`; today it runs 5 of its 10 files, and all 122 tests pass); `test-all` drops `test-python` from `depends`.
 - `harness.yaml` does not change: its python `uv run pytest -q` now collects `harness/tests` instead of 112 snapshot tests.
-- `harness/tests/test_harness_contract.py` `test_mise_toml_declares_tools_judge_and_no_silent_install`: drop `test-python` from the required tasks, and assert it is absent.
+- `harness/tests/test_harness_contract.py` `test_mise_toml_declares_tools_judge_and_no_silent_install`: drop `test-python` from the required tasks, and assert it is absent, `tasks["test-harness"]["run"] == "uv run pytest -q"` and `tasks["test-all"]["depends"] == ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters"]`.
 
 ### 2.2 Product-only harness scripts (AC-2, T02)
 
 - `git rm` the 7 scripts of section 1, `harness/tests/test_verify_ui_flag.py`, `harness.mk`, `harness/harness.mk`, `harness/fixtures/`.
-- `harness/scripts/orchestrate_dispatch.py` (about line 350, the "Behavioral evidence" item of the validator brief): replace the `verify.py --fast` / `--browser` and `statechart.py` mentions with `hkit verify --layer all`; the rest of the item is unchanged.
+- `harness/scripts/orchestrate_dispatch.py` (about line 350, the "Behavioral evidence" item of the validator brief): replace the `verify.py --fast` / `--browser` and `statechart.py` mentions with `hkit verify --layer all`; the rest of the item is unchanged. In the same function (about line 369) `run make sync before anything else` becomes `run uv sync before anything else` (no Makefile exists).
 
 ### 2.3 Tests
 
 One True Deletion test per AC, the pattern `harness/tests/test_harness_install.py::test_legacy_harness_hooks_retired` already uses (it guards a re-vendoring by a merge or a worker copying from alti, which would bring the 750-line hotspots and the dependency set back):
 
 - `# SPEC-H21:AC-1` in `harness/tests/test_harness_contract.py`: `git ls-files src common tests` (run with `cwd=ROOT`) returns only the kept fixture paths, and `tomllib` reads `testpaths == ["harness/tests"]`; the mise assertions extend the existing test (no new test for them).
-- `# SPEC-H21:AC-2` in `harness/tests/test_harness_install.py`: the deleted paths of 2.2 do not exist, and the text `orchestrate_dispatch.render_brief` returns for a validator worker (the branch that adds the "Independent Evaluator Obligations" section) contains neither `verify.py` nor `statechart.py` (call the function, do not grep the source file).
+- `# SPEC-H21:AC-2` in `harness/tests/test_harness_install.py`: the deleted paths of 2.2 do not exist, and the validator brief contains neither `verify.py`, `statechart.py` nor `make sync`. `orchestrate_dispatch.py` cannot be imported alone (it is `exec`-loaded by `orchestrate.py`; a direct load raises `NameError: argparse`): load `ROOT / "harness" / "scripts" / "orchestrate.py"` with `importlib.util.spec_from_file_location("orch", ...)` exactly as `harness/tests/test_orchestrate.py` (about line 321) does, and assert on `orch.render_brief({"name": "p"}, {"id": "v", "role": "validator"}, "w1")` (call the function, do not grep the source file).
 
 ## 3. Leaf Tasks
 
 | ID | Scope | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|
 | **T01** | Deletions of 2.1 (`src/`, `common/`, `tests/` except the kept fixtures); `pyproject.toml`, `uv.lock` (`uv lock`), `mise.toml`, `harness/tests/test_harness_contract.py` | AC-1 | — | `uv run pytest -q` (> 0 passed, 0 failed, no "test modules skipped" header) && `uv run ruff format --check . && uv run ruff check .` && `cargo test -p hkit-core hook_payload` && `cd data-ml && uv run pytest -q tests/test_verify_cli.py` && `git ls-files src common` empty |
-| **T02** | Deletions of 2.2; `harness/scripts/orchestrate_dispatch.py`, `harness/tests/test_harness_install.py` | AC-2 | — | `uv run pytest -q harness/tests/` && `uv run ruff check harness/` && `bun test harness/agent-catalogs/catalog.test.js` |
-| **T03** | Coordinator: `docs/tasks/SPEC-H21/*`, this spec (`status: active`, log), `docs/INDEX.md`, `CLAUDE.md` (the `tests/conftest.py` note), `ARCHITECTURE.md`, `PLAN_MASTER.md:321`, `harness/README.md` (the `harness.mk` row and the scripts list); section 5 | — | T01, T02 | `hkit verify --layer contract`, `mise run test-all`, `mise run ci-gate` |
+| **T02** | Deletions of 2.2; `harness/scripts/orchestrate_dispatch.py`, `harness/tests/test_harness_install.py` | AC-2 | — | `uv run pytest -q harness/tests/` && `uv run ruff format --check harness/ && uv run ruff check harness/` && `bun test harness/agent-catalogs/catalog.test.js` |
+| **T03** | Coordinator: `docs/tasks/SPEC-H21/*`, this spec (`status: active`, log), `docs/INDEX.md`, `CLAUDE.md:31,40` (the `pytest (tests/)` comment and the `tests/conftest.py` note), `PLAN_MASTER.md:311,320-321`, `harness/README.md` (drop the deleted `harness.mk` and script entries and the stale `make`/`hooks/` references); `ARCHITECTURE.md` names none of the deleted paths and does not change; section 5 | — | T01, T02 | `hkit verify --layer contract`, `mise run test-all`, `mise run ci-gate` |
 
 T01 and T02 own disjoint files and run in parallel.
 
