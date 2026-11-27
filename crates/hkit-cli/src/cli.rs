@@ -4,11 +4,20 @@
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use hkit_core::ModelPool;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+/// Commit the binary was built from, or `unknown` when unset at build time.
+pub(crate) const BUILD_SHA: &str = match option_env!("HKIT_BUILD_SHA") {
+    Some(s) if !s.is_empty() => s,
+    _ => "unknown",
+};
+static VERSION: LazyLock<String> =
+    LazyLock::new(|| format!("{} ({BUILD_SHA})", env!("CARGO_PKG_VERSION")));
 
 #[derive(Parser)]
 #[command(
     name = "hkit",
-    version,
+    version = VERSION.as_str(),
     about = "Thin imperative shell for agent-harness"
 )]
 pub(crate) struct Cli {

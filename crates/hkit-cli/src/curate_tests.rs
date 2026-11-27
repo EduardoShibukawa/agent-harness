@@ -4,20 +4,23 @@
 
 use super::*;
 
-/// Run the digest with `HKIT_DATA_ML_DIR` pinned to an empty temp dir so the
-/// compile-time harness fallback cannot spawn `uv`. Mirrors
+/// Run the digest with a no-tool PATH so neither `uv` nor an installed
+/// `hkit-medallion` can spawn. Mirrors
 /// `test_refresh_medallion_reports_existing_gold_without_data_ml`.
 fn digest_hotspots_without_data_ml(repo: &Path) -> Value {
     let _guard = crate::tests::ENV_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let old = std::env::var_os("HKIT_DATA_ML_DIR");
-    let empty =
-        std::env::temp_dir().join(format!("hkit-curate-empty-data-ml-{}", std::process::id()));
-    let _ = fs::create_dir_all(&empty);
-    std::env::set_var("HKIT_DATA_ML_DIR", &empty);
+    let old_path = std::env::var_os("PATH");
+    let old_dml = std::env::var_os("HKIT_DATA_ML_DIR");
+    std::env::set_var("PATH", "/usr/bin:/bin");
+    std::env::remove_var("HKIT_DATA_ML_DIR");
     let code = run_curate_digest(repo);
-    match old {
+    match old_path {
+        Some(v) => std::env::set_var("PATH", v),
+        None => std::env::remove_var("PATH"),
+    }
+    match old_dml {
         Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
         None => std::env::remove_var("HKIT_DATA_ML_DIR"),
     }
@@ -25,6 +28,69 @@ fn digest_hotspots_without_data_ml(repo: &Path) -> Value {
     assert_eq!(code, 0);
     let raw = fs::read_to_string(repo.join(".storage/curator_hotspots.json")).unwrap_or_default();
     serde_json::from_str(&raw).unwrap_or(Value::Null)
+}
+
+// SPEC-H24:AC-1
+#[test]
+fn data_ml_dir_without_source_returns_none() {
+    let dir = std::env::temp_dir().join(format!("hkit-curate-no-dml-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let old = std::env::var_os("HKIT_DATA_ML_DIR");
+    std::env::remove_var("HKIT_DATA_ML_DIR");
+    assert_eq!(crate::data_ml_dir(&dir), None);
+    match old {
+        Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
+        None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+    }
+    drop(_guard);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H24:AC-1
+#[test]
+fn refresh_medallion_uses_installed_hkit_medallion() {
+    let dir = std::env::temp_dir().join(format!("hkit-curate-installed-{}", std::process::id()));
+    let bin_dir = dir.join("bin");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&bin_dir);
+    let _ = fs::write(dir.join("harness.yaml"), "project_name: installed-proj\n");
+    let fake = bin_dir.join("hkit-medallion");
+    let argv_file = dir.join("argv.txt");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\n",
+        argv_file.display()
+    );
+    let _ = fs::write(&fake, script);
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(&fake, fs::Permissions::from_mode(0o755));
+
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let old_data = std::env::var_os("HKIT_DATA_ML_DIR");
+    let old_path = std::env::var_os("PATH");
+    std::env::remove_var("HKIT_DATA_ML_DIR");
+    std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin_dir.display()));
+    let status = refresh_medallion(&dir, "installed-proj");
+    match old_data {
+        Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
+        None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+    }
+    match old_path {
+        Some(v) => std::env::set_var("PATH", v),
+        None => std::env::remove_var("PATH"),
+    }
+    drop(_guard);
+
+    assert_eq!(status, "refreshed");
+    let recorded = fs::read_to_string(&argv_file).unwrap_or_default();
+    let argv: Vec<&str> = recorded.lines().collect();
+    assert_eq!(&argv[..2], &["run", "--project-name"], "argv: {argv:?}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 fn hotspot_rows(doc: &Value) -> &[Value] {

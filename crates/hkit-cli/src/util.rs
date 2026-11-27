@@ -71,27 +71,28 @@ pub(crate) fn canonical_repo(repo: &Path) -> PathBuf {
 
 /// Resolve the `data-ml` project directory (one containing `pyproject.toml`).
 ///
-/// Priority: `<repo>/data-ml`, then `HKIT_DATA_ML_DIR`, then the compile-time
-/// `CARGO_MANIFEST_DIR/../.. /data-ml` (the harness checkout). External `--repo`
-/// targets such as `alti` do not ship `data-ml`, so this lets `hkit curate`
-/// refresh Medallion from the harness source instead of skipping.
+/// Priority: `<repo>/data-ml`, then `HKIT_DATA_ML_DIR`. An explicit override
+/// without `pyproject.toml` is authoritative and resolves to `None`; no
+/// compile-time path is consulted, so an installed binary stays portable.
 pub(crate) fn data_ml_dir(repo: &Path) -> Option<PathBuf> {
     let local = repo.join("data-ml");
     if local.join("pyproject.toml").is_file() {
         return Some(local);
     }
-    // An explicit override is authoritative: if it has no pyproject, do not
-    // silently fall through to the compile-time harness checkout.
     if let Some(dir) = env::var_os("HKIT_DATA_ML_DIR") {
         let dir = PathBuf::from(dir);
         return dir.join("pyproject.toml").is_file().then_some(dir);
     }
-    option_env!("CARGO_MANIFEST_DIR")
-        .map(Path::new)
-        .and_then(|m| m.parent())
-        .and_then(|p| p.parent())
-        .map(|p| p.join("data-ml"))
-        .filter(|p| p.join("pyproject.toml").is_file())
+    None
+}
+
+/// Resolve a Python tool installed next to `hkit`, else on PATH.
+pub(crate) fn installed_py_tool(bin: &str) -> Option<PathBuf> {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(bin)))
+        .filter(|path| path.is_file());
+    sibling.or_else(|| crate::find_in_path(bin))
 }
 
 /// Truncate `s` to `max` bytes at a UTF-8 boundary, then append `suffix` if truncated.

@@ -27,18 +27,22 @@ fn test_doctor_dream_plugin_compatibility_and_absent_safe() {
     assert_eq!(absent["present"], false);
     assert!(!mismatch(&absent), "absent plugin must not warn");
 
-    // With no resolvable `data-ml`, `doctor` still succeeds (spec §6.5).
+    // With no resolvable `data-ml` or installed tool, `doctor` still succeeds.
     let repo = temp_dir("dream-absent-repo");
     let home = temp_dir("dream-absent-home");
-    let empty = repo.join("empty-data-ml");
-    let _ = fs::create_dir_all(&empty);
-    let old = std::env::var_os("HKIT_DATA_ML_DIR");
+    let old_path = std::env::var_os("PATH");
+    let old_dml = std::env::var_os("HKIT_DATA_ML_DIR");
     let _guard = crate::tests::ENV_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    std::env::set_var("HKIT_DATA_ML_DIR", &empty);
+    std::env::set_var("PATH", "/usr/bin:/bin");
+    std::env::remove_var("HKIT_DATA_ML_DIR");
     let code = run_doctor_with(&repo, Some(&home));
-    match old {
+    match old_path {
+        Some(value) => std::env::set_var("PATH", value),
+        None => std::env::remove_var("PATH"),
+    }
+    match old_dml {
         Some(value) => std::env::set_var("HKIT_DATA_ML_DIR", value),
         None => std::env::remove_var("HKIT_DATA_ML_DIR"),
     }
@@ -46,6 +50,79 @@ fn test_doctor_dream_plugin_compatibility_and_absent_safe() {
     assert_eq!(code, 0, "absent hkit-dream must not fail doctor");
     let _ = fs::remove_dir_all(&repo);
     let _ = fs::remove_dir_all(&home);
+}
+
+// SPEC-H24:AC-2
+#[test]
+fn doctor_install_reports_build_sha_and_data_ml_source() {
+    let repo = temp_dir("install-harness-repo");
+    let home = temp_dir("install-home");
+    let other = temp_dir("install-plain-repo");
+    let _ = fs::create_dir_all(repo.join("crates/hkit-cli"));
+    let _ = fs::create_dir_all(repo.join("data-ml"));
+    let _ = fs::write(
+        repo.join("crates/hkit-cli/Cargo.toml"),
+        "[package]\nname='hkit-cli'\n",
+    );
+    let _ = fs::write(
+        repo.join("data-ml/pyproject.toml"),
+        "[project]\nname='hkit-data'\n",
+    );
+    let _ = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status();
+    let _ = std::process::Command::new("git")
+        .args(["add", "."])
+        .current_dir(&repo)
+        .status();
+    let _ = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=hkit",
+            "-c",
+            "user.email=hkit@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ])
+        .current_dir(&repo)
+        .status();
+
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let old_path = std::env::var_os("PATH");
+    let old_dml = std::env::var_os("HKIT_DATA_ML_DIR");
+    std::env::set_var("PATH", "/usr/bin:/bin");
+    std::env::remove_var("HKIT_DATA_ML_DIR");
+    let install = doctor_install(&repo);
+    let code = run_doctor_with(&repo, Some(&home));
+    let plain = doctor_install(&other);
+    match old_path {
+        Some(v) => std::env::set_var("PATH", v),
+        None => std::env::remove_var("PATH"),
+    }
+    match old_dml {
+        Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
+        None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+    }
+    drop(_guard);
+
+    assert_eq!(code, 0, "install must not change doctor's exit code");
+    assert_eq!(install["data_ml_source"], "repo");
+    assert_eq!(install["build_sha"], crate::cli::BUILD_SHA);
+    if crate::cli::BUILD_SHA == "unknown" {
+        assert!(install["stale"].is_null());
+    } else {
+        assert!(install["stale"].is_boolean());
+    }
+    assert!(plain["data_ml_source"].is_null());
+    assert!(plain["stale"].is_null());
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&other);
 }
 
 #[test]
