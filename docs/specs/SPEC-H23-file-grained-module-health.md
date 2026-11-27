@@ -13,7 +13,7 @@ related:
 updated: 2026-11-27T18:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`build_module_health(silver, out_dir, repo_dir)` writes one row per (`module_key`, `source_type`) where `module_key` is a path tracked at `HEAD` of `repo_dir` (`git ls-files`) touched by a fix/revert commit whose Silver `git_commit` row is `git:<sha[:12]>`; `record_count` is the number of such commits touching the file and the sums/`token_tax_index` use the existing formulas over those commits. Rows from session sources (`opencode_session`, `claude_session`, `agy_session`, `pi_session`, `hkit_receipt`), files deleted at `HEAD`, and commits touching more than 25 files contribute no row. A `repo_dir` without `.git` yields an empty table with the same columns."
   AC-2: "After `run_medallion` on a config whose `alti_repo_dir` is a git repository with fix commits, every `module` in `gold/module_health_top.json` is a path printed by `git ls-files` in that repository, and the file validates against `schemas/gold_projections.schema.json` (unchanged)."
@@ -78,5 +78,10 @@ The only Silver source with a deterministic file link is `git_commit` (fix/rever
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01 | |
+| 1 | T01 | `opencode/hy4-flash-free` (`cent-ai/deepseek-v4.1-flash-free` first: daily free pool used up, stopped before any edit) |
 | 2 | T02 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_ce96a483fb17`, `5287ecb`): as specified; `_fix_commit_files` and `_tracked_files` shared helpers, `commit_files` deduplicated, `_MH_SQL` is a join; RED `E       assert False` (AC-2, whole file); `cd data-ml && uv run pytest -q` 359 passed; `reporting.py` 739 lines; cargo curate/route 7 + 3 passed. Diff review found nothing to fix.
+- T02: Section 5: (1) after `hkit curate --digest --repo .` (repo-local `data-ml`, so the new code), `module_health_top.json` rows that are files 0 -> 50 of 50; top 5 `adapters/opencode_plugin.ts` (index 130, 10 fixes), `adapters/opencode_plugin.test.ts` (104), `crates/hkit-cli/src/hook.rs` (104), `crates/hkit-cli/src/main.rs` (104), `crates/hkit-cli/src/hook_state.rs` (91); `.storage/curator_hotspots.json` entries with `pain_score > 0` 0 -> 5 of 5; (2) the digest `## Hotspots` now lists those five Gold files (four `deny` HG-CURATE-HOTSPOT, `hook_state.rs` `allow`) instead of the five largest files; (3) `mise run test-all` exit 0 (`test-harness` 58, cargo 216 + 4 + 3 + 184, data-ml 359) and `mise run ci-gate` exit 0; (4) `hkit doctor --repo .` `ok`; `hkit verify --layer contract` PASS. Note: a repo without its own `data-ml/` (alti) runs the medallion from the compile-time checkout, so it gets file-grained Gold once `main` (`/Users/shibuka/orca/agent-harness`) has this change.

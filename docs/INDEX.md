@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-11-27T05:40:00Z
+updated: 2026-11-27T19:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -56,6 +56,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H20** | Curate Project Scope & File Hotspots | [Curate Mines Its Own Project and Lists Only File Hotspots](specs/SPEC-H20-curate-project-scope-and-file-hotspots.md) | Implemented on EduardoShibukawa/spec-h20 (from the post-H19 alti dogfood) |
 | **SPEC-H21** | Retire alti Product Snapshot | [Retire the alti Product Snapshot (Subtraction)](specs/SPEC-H21-retire-alti-product-snapshot.md) | Implemented on EduardoShibukawa/spec-h21; `src/`, `common/`, product tests and alti-only harness scripts deleted |
 | **SPEC-H22** | Retire alti-era Delivery Harness | [Retire the alti-era Delivery Harness (Subtraction)](specs/SPEC-H22-retire-alti-delivery-harness.md) | Implemented on EduardoShibukawa/spec-h22; `harness/scripts`, `harness/skills`, `agent-settings.json`, `harness/governance` deleted |
+| **SPEC-H23** | File-Grained Module Health | [File-Grained Gold Module Health](specs/SPEC-H23-file-grained-module-health.md) | Implemented on EduardoShibukawa/spec-h23; Gold `module_health` keys on files touched by fix/revert commits |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
