@@ -28,18 +28,18 @@ pub(crate) fn record_deny(repo: &Path, session_id: &str) {
 
 /// PostToolUse hook: update the session's circuit breaker with the latest outcome.
 /// The session is derived from the normalized payload so every host shares one path.
+#[cfg(test)]
 pub(crate) fn run_hook_post(
     repo: &Path,
     failure_sig: Option<String>,
     ok: bool,
     payload: Option<&Value>,
 ) -> (HookDecision, Option<crate::hints::HintDelivery>) {
-    let session = payload
-        .map(normalize_hook_payload)
-        .and_then(|n| n.session_id)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "default".to_string());
-    run_hook_post_for_session(repo, &session, failure_sig, ok, payload)
+    let session = crate::loop_guard_state::session_key(payload);
+    let hk = payload
+        .map(|val| normalize_hook_payload(val).host)
+        .unwrap_or_default();
+    run_hook_post_for_session(repo, &session, failure_sig, ok, payload, hk)
 }
 
 /// Session-explicit variant used by the dispatcher after compaction handling.
@@ -49,6 +49,7 @@ pub(crate) fn run_hook_post_for_session(
     failure_sig: Option<String>,
     ok: bool,
     payload: Option<&Value>,
+    hk: HostKind,
 ) -> (HookDecision, Option<crate::hints::HintDelivery>) {
     let state_path = hook_state_path(repo, session_id);
     let norm = payload.map(normalize_hook_payload);
@@ -153,18 +154,16 @@ pub(crate) fn run_hook_post_for_session(
     };
     let context_line = if resolved_sig.is_none()
         && !norm.as_ref().is_some_and(|n| n.is_compaction())
+        && matches!(hk, HostKind::Standard | HostKind::Claude)
     {
-        let budget = crate::config::load_harness_config(repo)
-            .ok()
-            .flatten()
-            .and_then(|cfg| cfg.context_budget);
-        let transcript = norm.as_ref().and_then(|n| n.transcript_path.as_deref());
-        match (budget, transcript) {
-            (Some(budget), Some(tp)) => {
-                crate::loop_guard_state::context_advisory(repo, &session, Path::new(tp), &budget)
-            }
-            _ => None,
-        }
+        norm.as_ref().and_then(|n| {
+            crate::loop_guard_state::context_line(
+                repo,
+                &session,
+                n,
+                crate::loop_guard_state::ContextSlot::Agent,
+            )
+        })
     } else {
         None
     };

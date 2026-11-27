@@ -8,9 +8,8 @@ mod shell;
 use crate::state_store::{self, with_locked_json_or_default};
 use crate::{canonical_repo, hook_state, rel};
 use chrono::Utc;
-use hkit_core::context_budget::ContextBudget;
 use hkit_core::loop_guard::{LoopGuardStore, ReadSignature};
-use hkit_core::HookDecision;
+use hkit_core::{HookDecision, NormalizedHookPayload};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -177,38 +176,67 @@ pub(crate) fn session_key(payload: Option<&Value>) -> String {
         .unwrap_or_else(|| "default".to_string())
 }
 
-/// Advisory for a newly crossed context threshold. The host transcript is only
-/// opened read-only after `metadata` rules out a FIFO, and never written.
-pub(crate) fn context_advisory(
+/// Which persisted level a context advisory consumes: the agent's warning or
+/// the line shown to the owner at Stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContextSlot {
+    Agent,
+    Owner,
+}
+
+/// Advisory for a newly crossed context threshold, counted from the normalized
+/// payload's transcript or its direct token count, and delivered to `slot`.
+pub(crate) fn context_line(
     repo: &Path,
     session: &str,
-    transcript_path: &Path,
-    budget: &ContextBudget,
+    norm: &NormalizedHookPayload,
+    slot: ContextSlot,
 ) -> Option<String> {
+    let budget = crate::config::load_harness_config(repo)
+        .ok()
+        .flatten()?
+        .context_budget?;
+    let used = norm
+        .transcript_path
+        .as_deref()
+        .and_then(|raw| transcript_tokens(Path::new(raw)))
+        .or(norm.context_tokens)?;
+    with_session_store(repo, session, |store| {
+        let state = store.session_mut(session);
+        match slot {
+            ContextSlot::Agent => {
+                let (level, text) =
+                    hkit_core::context_budget::advise(&budget, used, state.context_warned)?;
+                state.context_warned = level;
+                Some(text)
+            }
+            ContextSlot::Owner => {
+                let (level, text) =
+                    hkit_core::context_budget::advise(&budget, used, state.context_shown)?;
+                state.context_shown = level;
+                Some(text)
+            }
+        }
+    })
+}
+
+/// The host transcript is only opened read-only after `metadata` rules out a
+/// FIFO, and never written.
+fn transcript_tokens(path: &Path) -> Option<u64> {
     const SMALL_TAIL: u64 = 256 * 1024;
     const LARGE_TAIL: u64 = 2 * 1024 * 1024;
-    let len = fs::metadata(transcript_path)
-        .ok()
-        .filter(|m| m.is_file())?
-        .len();
-    let small = read_tail(transcript_path, len, SMALL_TAIL);
-    let used = small
+    let len = fs::metadata(path).ok().filter(|m| m.is_file())?.len();
+    read_tail(path, len, SMALL_TAIL)
         .as_deref()
         .and_then(hkit_core::context_budget::latest_context_tokens)
         .or_else(|| {
             if len <= SMALL_TAIL {
                 return None;
             }
-            read_tail(transcript_path, len, LARGE_TAIL)
+            read_tail(path, len, LARGE_TAIL)
                 .as_deref()
                 .and_then(hkit_core::context_budget::latest_context_tokens)
-        })?;
-    with_session_store(repo, session, |store| {
-        let state = store.session_mut(session);
-        let (level, text) = hkit_core::context_budget::advise(budget, used, state.context_warned)?;
-        state.context_warned = level;
-        Some(text)
-    })
+        })
 }
 
 fn read_tail(path: &Path, len: u64, cap: u64) -> Option<String> {

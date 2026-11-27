@@ -471,3 +471,161 @@ fn worker_events_copied_before_worktree_removal() {
     let _ = fs::remove_dir_all(&parent);
     let _ = fs::remove_dir_all(&child);
 }
+
+// SPEC-H16:AC-4
+#[test]
+fn agy_pre_invocation_advisory() -> Result<(), String> {
+    assert_eq!(
+        agy_invocation_output(Some("x")),
+        json!({"injectSteps":[{"systemMessage":{"systemMessage":"x","metadata":{"user_markdown":"x"}}}]})
+    );
+    assert_eq!(agy_invocation_output(None), json!({}));
+
+    let cfg =
+        "version: 1\nproject_name: agy-pre\ncontext_budget:\n  tokens: 1000\n  warn_at: [0.5]\n";
+    let dir = config_repo("agy-pre-inv", cfg);
+    let outside = std::env::temp_dir().join(format!("hkit-agy-tx-{}", std::process::id()));
+    fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+    let transcript = outside.join("transcript.jsonl");
+    let planner = r#"{"type":"PLANNER_RESPONSE","input_tokens":400,"cache_read_tokens":200}"#;
+    fs::write(&transcript, format!("{planner}\n")).map_err(|e| e.to_string())?;
+    let before = fs::read(&transcript).map_err(|e| e.to_string())?;
+
+    let payload = json!({
+        "hookEventName": "PreInvocation",
+        "conversationId": "agy-pre-inv",
+        "transcriptPath": transcript.to_string_lossy(),
+        "cwd": dir.to_string_lossy()
+    });
+    let run = || {
+        dispatch_post(
+            None,
+            true,
+            &dir,
+            HookHost::Antigravity,
+            false,
+            Some(&payload),
+        )
+    };
+    let warned = || {
+        crate::loop_guard_state::with_session_store(&dir, "agy-pre-inv", |store| {
+            store.session_mut("agy-pre-inv").context_warned
+        })
+    };
+    assert_eq!(run(), 0);
+    assert_eq!(warned(), 1, "first crossing consumes a level");
+    assert_eq!(run(), 0);
+    assert_eq!(warned(), 1, "second call must not consume another level");
+
+    let no_transcript = json!({"hookEventName": "PreInvocation", "conversationId": "agy-pre-inv"});
+    assert_eq!(
+        dispatch_post(
+            None,
+            true,
+            &dir,
+            HookHost::Antigravity,
+            false,
+            Some(&no_transcript)
+        ),
+        0
+    );
+    assert_eq!(fs::read(&transcript).map_err(|e| e.to_string())?, before);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}
+
+// SPEC-H16:AC-5
+#[test]
+fn claude_stop_owner_context() -> Result<(), String> {
+    let dir = temp_repo("stop-owner");
+    let cfg =
+        "version: 1\nproject_name: stop-owner\ncontext_budget:\n  tokens: 1000\n  warn_at: [0.5]\n";
+    fs::write(dir.join("harness.yaml"), cfg).map_err(|e| e.to_string())?;
+    fs::write(dir.join(".gitignore"), ".storage/\n").map_err(|e| e.to_string())?;
+    let (ok, out) = run_cmd_in(&dir, "git", &["add", "."]);
+    assert!(ok, "git add failed: {out}");
+    let (ok, out) = run_cmd_in(&dir, "git", &["commit", "-q", "-m", "budget"]);
+    assert!(ok, "git commit failed: {out}");
+
+    // The transcript lives outside the repo so the Stop gate sees a clean tree.
+    let outside = std::env::temp_dir().join(format!("hkit-stop-tx-{}", std::process::id()));
+    fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+    let transcript = outside.join("transcript.jsonl");
+    let assistant = r#"{"type":"assistant","message":{"model":"claude-opus-4","usage":{"input_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"#;
+    fs::write(&transcript, format!("{assistant}\n")).map_err(|e| e.to_string())?;
+    let before = fs::read(&transcript).map_err(|e| e.to_string())?;
+    let payload = json!({
+        "hook_event_name": "Stop",
+        "session_id": "stop-owner",
+        "transcript_path": transcript.to_string_lossy()
+    });
+    let shown = |session: &str| -> u8 {
+        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+            store.session_mut(session).context_shown
+        })
+    };
+    let warned = |session: &str| -> u8 {
+        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+            store.session_mut(session).context_warned
+        })
+    };
+    let stop = || dispatch_stop(&dir, 3600, HookHost::Claude, false, None, Some(&payload));
+
+    assert_eq!(
+        stop(),
+        0,
+        "clean tree with a crossing prints the owner line"
+    );
+    assert_eq!(shown("stop-owner"), 1, "owner level crosses 0 -> 1");
+    assert_eq!(
+        warned("stop-owner"),
+        0,
+        "owner level is separate from agent"
+    );
+    assert_eq!(stop(), 0);
+    assert_eq!(
+        shown("stop-owner"),
+        1,
+        "repeat must not consume another level"
+    );
+    assert_eq!(warned("stop-owner"), 0);
+
+    fs::write(dir.join("dirty.txt"), "uncommitted\n").map_err(|e| e.to_string())?;
+    assert_eq!(stop(), 2, "a deny keeps exit 2");
+    assert_eq!(
+        shown("stop-owner"),
+        1,
+        "deny must not consume an owner level"
+    );
+    fs::remove_file(dir.join("dirty.txt")).map_err(|e| e.to_string())?;
+
+    let codex = json!({
+        "hook_event_name": "Stop",
+        "session_id": "stop-codex",
+        "transcript_path": transcript.to_string_lossy()
+    });
+    assert_eq!(
+        dispatch_stop(&dir, 3600, HookHost::Codex, false, None, Some(&codex)),
+        0
+    );
+    assert_eq!(
+        shown("stop-codex"),
+        0,
+        "other hosts never consume an owner level"
+    );
+
+    crate::loop_guard_state::with_session_store(&dir, "stop-owner", |store| {
+        hkit_core::loop_guard::reset_session(store.session_mut("stop-owner"));
+    });
+    assert_eq!(
+        shown("stop-owner"),
+        0,
+        "compaction reset clears the owner level"
+    );
+
+    assert_eq!(fs::read(&transcript).map_err(|e| e.to_string())?, before);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Hook subcommands, working-tree hashing, and receipt integrity checks.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::loop_guard_state::{self, ContextSlot};
 use crate::{agy_allow_json, canonical_repo, run_cmd_in, HookHost};
 use chrono::Utc;
 use hkit_core::{
@@ -412,6 +413,7 @@ pub(crate) fn dispatch_post(
     payload: Option<&Value>,
 ) -> u8 {
     let root = resolve_repo_root(repo, payload);
+    let hk = host_kind(host, payload);
     if let Some(code) = no_harness(
         &root,
         require_harness_yaml,
@@ -451,7 +453,28 @@ pub(crate) fn dispatch_post(
         println!("{}", json!({}));
         return 0;
     }
-    let (decision, hint) = crate::hook_state::run_hook_post(&root, failure_sig, ok, payload);
+    // PreInvocation fires before every model call: deliver the advisory through
+    // agy's injectSteps only, without recording a hook event or running the gate.
+    if hk == HostKind::Agy
+        && norm
+            .as_ref()
+            .is_some_and(|n| n.event == HookPhaseEvent::PreInvocation)
+    {
+        let session = loop_guard_state::session_key(payload);
+        let text = norm
+            .as_ref()
+            .and_then(|n| loop_guard_state::context_line(&root, &session, n, ContextSlot::Agent));
+        println!("{}", agy_invocation_output(text.as_deref()));
+        return 0;
+    }
+    let (decision, hint) = crate::hook_state::run_hook_post_for_session(
+        &root,
+        &loop_guard_state::session_key(payload),
+        failure_sig,
+        ok,
+        payload,
+        hk,
+    );
     let tool_name = norm.as_ref().filter(|n| !n.tool_name.is_empty()).map(|n| {
         n.raw_tool_name
             .clone()
@@ -473,7 +496,6 @@ pub(crate) fn dispatch_post(
         target_path,
     };
     record_hook_event(&root, inputs, &decision, hint_value);
-    let hk = host_kind(host, payload);
     crate::tool_spans::on_post(&root, norm.as_ref(), payload, hint.as_ref(), &decision, hk);
     let code = crate::hook_state::emit_decision(&decision, hk);
     if code == 0 && matches!(hk, HostKind::Standard | HostKind::Claude) {
@@ -542,6 +564,20 @@ pub(crate) fn dispatch_stop(
     };
     record_hook_event(&root, stop_inputs(host, payload), &decision, None);
     crate::tool_spans::on_stop(&root);
+    if hk == HostKind::Claude {
+        if let (Some(rendered), 0) = crate::hook_state::stop_render(&decision, hk) {
+            if rendered == json!({}) {
+                let session = loop_guard_state::session_key(payload);
+                let text = norm.as_ref().and_then(|n| {
+                    loop_guard_state::context_line(&root, &session, n, ContextSlot::Owner)
+                });
+                if let Some(text) = text {
+                    println!("{}", json!({"systemMessage": text}));
+                    return 0;
+                }
+            }
+        }
+    }
     if hk == HostKind::Agy {
         println!("{}", agy_json(&decision, "continue"));
         return 0;
@@ -682,6 +718,20 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
         protected_paths: Vec::new(),
+    }
+}
+
+/// Antigravity's PreInvocation envelope: inject the advisory into both the
+/// model message and the user-visible markdown, or emit an empty object.
+pub(crate) fn agy_invocation_output(text: Option<&str>) -> Value {
+    match text {
+        Some(text) => json!({
+            "injectSteps": [{"systemMessage": {
+                "systemMessage": text,
+                "metadata": {"user_markdown": text}
+            }}]
+        }),
+        None => json!({}),
     }
 }
 
