@@ -205,3 +205,43 @@ Issues found during execution:
   - with it and a passing tree, exit 0 and `HG-DONE-AUTO-VERIFY-PASS` in `hook_events.jsonl`;
   - with a failing tree, `HG-DONE-VERDICT-FAIL` carrying the `FAILED ...` line.
   `pgrep 'opencode.real serve --service'` stayed empty throughout. The round-4 results follow.
+- **Round 4 (§5), 2026-11-27.**
+  - **Setup:** `hkit 0.1.0 (6b4c5831a87a)`, `install.stale: false`. The six worktrees `aging4-*` come from alti `main` @ `43aa9a9`, which is `a27fd30` plus only the 4-line `harness.yaml` rule. They were created with `--setup skip`, then `mise trust && mise run sync && mise run web-install`.
+    - `nh*` hid and deleted `harness.yaml`. `hk*` kept the committed file, with nothing hidden.
+    - The baseline gate was green on hk1 and nh1 (2096 passed).
+    - Same blind prompt (sha1 `637b703`), `opencode/hy4-flash-free`, wave A of hk1, nh1, hk2 and nh2, then hk3 and nh3. `since_ms=1795801101312`.
+    - No `opencode` CLI ran until all six reported. `pgrep 'opencode.real serve --service'` stayed empty before, at every `worker_done`, and after. One check matched only the coordinator's own background shell, whose argv contained the pattern; `ps` showed no `--service` process.
+    - The collector now skips sessions with a `parentID`.
+
+  | run | active | − miss tokens | misses | LLM | tools | wall (s) | 5 gates | `pytest tests/` | end gate |
+  |---|---|---|---|---|---|---|---|---|---|
+  | hk1 | 168.397 | 168.397 | 0 | 72 | 101 | 935 | pass | 2100 pass | `HG-DONE-AUTO-VERIFY-PASS` 27 s |
+  | hk2 | 188.410 | 188.410 | 0 | 62 | 94 | 611 | pass | 2101 pass | `HG-DONE-AUTO-VERIFY-PASS` 28 s |
+  | hk3 | 185.576 | 185.576 | 0 | 103 | 127 | 919 | pass | 2100 pass | `HG-DONE-AUTO-VERIFY-PASS` 48 s |
+  | nh1 | 181.774 | 181.774 | 0 | 72 | 97 | 614 | pass | 2100 pass | — |
+  | nh2 | 192.484 | 192.484 | 0 | 80 | 110 | 869 | pass | 2101 pass | — |
+  | nh3 | 275.421 | 171.311 | 1 (104.110) | 87 | 103 | 998 | pass | 2101 pass | — |
+
+  - **Medians, hk vs nh:**
+    - active 185.576 vs 192.484 (0,964×; without miss tokens 185.576 vs 181.774, 1,021×);
+    - LLM 72 vs 80, tools 101 vs 103;
+    - wall 919 vs 869 s (1,06×; round 3 was 983 vs 682, 1,44×).
+  - **Per-pair deltas** (raw / without miss tokens): −13.377 / −13.377, −4.074 / −4.074, −89.845 / +14.265.
+  - **Pass criteria:**
+
+    | criterion | result |
+    |---|---|
+    | (a) hk ≤ nh × 1,05, raw and without misses | ✅ 0,964× / 1,021× |
+    | (b) hk `pytest tests/` regressions = 0 | ✅ (nh also 0 this round) |
+    | (c) no hk model tool call spent on receipts | ✅ 0 `hkit` calls by the model; 0 denies; the only gate event per run is `HG-DONE-AUTO-VERIFY-PASS` on the first `worker_done` |
+    | (d) ≤ 1 verify run per unchanged tree | ✅ 1 `history.jsonl` line and 1 `hkit.verify` span per hk run, 0 PASS repeats (round 3: 3–4 per run) |
+    | (e) `subagent_sessions` = synthetic subagent links | ✅ 0 = 0 in all six (no run spawned a subagent) |
+    | (f) `meta.json` model = `hy4-flash-free` | ✅ 3 of 3 |
+
+  - **Other observations:**
+    - OTLP parity is exact: LLM 72/72, 62/62, 103/103 and tools 101/101, 94/94, 127/127.
+    - Hints: 2 search hints in hk1 and in hk2, 0 in hk3. `loop_warned` was 1, 3 and 3.
+    - There were 0 `system`/`synthetic` messages in all six runs.
+    - The only full cache miss was in the nh arm (nh3), which again points to the provider.
+    - hk2 reported a "15 s hook timeout" on a parallel `mise run lint`. Its `hook_events.jsonl` has 0 denies, and both lint calls are `HG-PRE-OK`, 29 s apart, so this was the shell tool's own timeout, not hkit.
+  - **Archive:** `.storage/dogfood-h24/round4/<run>/` holds `metrics.json`, the sanitized exports, `gates.txt` and logs. For hk, `harness/{hook_events.jsonl,runs/,receipts/}`.
