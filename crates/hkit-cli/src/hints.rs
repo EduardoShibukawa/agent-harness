@@ -5,7 +5,6 @@
 
 use crate::{codeintel, now_epoch_secs, renameable};
 pub(crate) use hints_locations::match_locations;
-use hkit_core::shell_policy as policy;
 use hkit_core::{enclosing_span, hint_mode, render_post_hint, HintMode, RouteRole};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,8 +25,6 @@ pub(crate) struct HintDelivery {
 const MAX_SESSION_HINTS: u32 = 6;
 const MAX_SEARCH_HINTS: u32 = 2;
 const MAX_SESSION_BYTES: usize = 1536;
-#[rustfmt::skip]
-const FLAGS: &[&str] = &["--files", "-l", "-L", "--files-with-matches", "--files-without-match"];
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -47,97 +44,6 @@ struct HintState {
 fn tool_name(p: &Value) -> Option<String> {
     let norm = hkit_core::normalize_hook_payload(p);
     (!norm.tool_name.is_empty()).then_some(norm.tool_name)
-}
-
-fn is_shell_search(p: &Value) -> bool {
-    let (Some(name), Some(cmd)) = (tool_name(p), hkit_core::normalize_hook_payload(p).command)
-    else {
-        return false;
-    };
-    if name != "shell" || unsafe_shell_ops(&cmd) {
-        return false;
-    }
-    let mut found = false;
-    for seg in policy::split_shell_segments(policy::strip_inert_heredoc(&cmd)) {
-        let t = policy::tokenize_shell(&seg);
-        let (i, head) = policy::find_command_head(&t).unwrap_or((0, ""));
-        if t.get(i + 1..)
-            .unwrap_or_default()
-            .iter()
-            .any(|a| FLAGS.contains(&a.as_str()))
-        {
-            return false;
-        }
-        match (head, t.get(i + 1).map(String::as_str)) {
-            ("grep" | "egrep" | "rg", _) | ("git", Some("grep")) => found = true,
-            ("cd" | "head" | "tail" | "sort" | "uniq" | "wc", _) => {}
-            _ => return false,
-        }
-    }
-    found
-}
-
-fn unsafe_shell_ops(cmd: &str) -> bool {
-    let (mut single, mut double, mut esc, mut start) = (false, false, false, true);
-    let mut it = cmd.chars().peekable();
-    while let Some(c) = it.next() {
-        if esc {
-            esc = false;
-            start = false;
-            continue;
-        }
-        if c == '\\' && !single {
-            esc = true;
-            start = false;
-            continue;
-        }
-        if c == '\'' && !double {
-            single = !single;
-            start = false;
-            continue;
-        }
-        if c == '"' && !single {
-            double = !double;
-            start = false;
-            continue;
-        }
-        if single || double {
-            continue;
-        }
-        if c.is_whitespace() {
-            start = true;
-            continue;
-        }
-        if c == '2' && start && it.peek() == Some(&'>') {
-            let rest: String = it.clone().take(11).collect();
-            let skip = if rest.starts_with(">/dev/null") {
-                10
-            } else if rest.starts_with(">&1") {
-                3
-            } else {
-                0
-            };
-            let clean = match rest.chars().nth(skip) {
-                None => true,
-                Some(n) => n.is_whitespace() || matches!(n, '|' | ';'),
-            };
-            if skip > 0 && clean {
-                for _ in 0..skip {
-                    let _ = it.next();
-                }
-                start = false;
-                continue;
-            }
-        }
-        start = false;
-        match c {
-            '>' | '`' => return true,
-            '&' if it.next_if_eq(&'&').is_none() => return true,
-            '$' | '<' if it.peek() == Some(&'(') => return true,
-            _ => {}
-        }
-    }
-    false
 }
 
 fn session_key(p: &Value) -> String {
@@ -206,10 +112,10 @@ fn find_line(src: &str, needle: &str) -> Option<u32> {
         .map(|i| i as u32 + 1)
 }
 
-fn span_line(file: &str, span: &hkit_core::SymbolSpan, count: usize) -> String {
+fn span_line(file: &str, span: &hkit_core::SymbolSpan) -> String {
     format!(
-        "{}:{}-{} {} ({} lines)",
-        file, span.start_line, span.end_line, span.name, count
+        "{}:{}-{} {}",
+        file, span.start_line, span.end_line, span.name
     )
 }
 
@@ -220,11 +126,7 @@ fn search_lines(
     files: &[String],
 ) -> Vec<String> {
     let tool = tool_name(payload).unwrap_or_default();
-    let shell = tool == "shell";
     if tool == "glob" && files.len() > 3 {
-        return Vec::new();
-    }
-    if shell && files.len() > 25 {
         return Vec::new();
     }
     let norm = hkit_core::normalize_hook_payload(payload);
@@ -236,11 +138,7 @@ fn search_lines(
     if tool == "grep" && (raw_target.is_empty() || raw_target == ".") && files.len() > 25 {
         return Vec::new();
     }
-    let needle = norm
-        .search_pattern
-        .as_deref()
-        .and_then(literal_run)
-        .filter(|_| !shell);
+    let needle = norm.search_pattern.as_deref().and_then(literal_run);
     let mut ranked: Vec<(String, usize, Option<u32>)> = Vec::new();
     for file in files.iter().take(5) {
         let Ok(src) = fs::read_to_string(repo.join(file)) else {
@@ -261,16 +159,16 @@ fn search_lines(
     let paths: Vec<String> = ranked.iter().map(|r| r.0.clone()).collect();
     let facts = codeintel::cached_facts_for_paths(repo, &paths);
     let mut out = Vec::new();
-    for (file, count, line) in ranked {
+    for (file, _, line) in ranked {
         let Some(file_facts) = facts.get(&file) else {
             continue;
         };
         if tool == "glob" {
             for span in file_facts.spans.iter().take(3) {
-                out.push(span_line(&file, span, count));
+                out.push(span_line(&file, span));
             }
         } else if let Some(span) = line.and_then(|l| enclosing_span(&file_facts.spans, l)) {
-            out.push(span_line(&file, span, count));
+            out.push(span_line(&file, span));
         }
         if let Some(route) = file_facts
             .routes
@@ -406,7 +304,7 @@ pub(crate) fn build_post_hint(
     let search = matches!(
         tool.as_str(),
         "grep" | "glob" | "grep_search" | "find_by_name"
-    ) || is_shell_search(payload);
+    );
     let edit = crate::hook_state::is_mutating_tool(tool.as_str());
     if mode == HintMode::Off
         || (!search && !edit)
