@@ -293,39 +293,35 @@ fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, V
     (out, partner_paths)
 }
 
-/// True when one shell segment invokes a test runner by command head, never by substring.
-fn test_runner_segment(seg: &str) -> bool {
-    let tokens = tokenize_shell(seg);
-    let Some((idx, head)) = find_command_head(&tokens) else {
-        return false;
-    };
-    let rest = &tokens[idx + 1..];
-    let (runner, tail) = if head == "uv" && rest.first().is_some_and(|t| t == "run") {
-        let Some(runner) = rest.get(1) else {
+/// True when a shell command invokes a test runner by command head, never by substring.
+fn is_test_runner_command(cmd: &str) -> bool {
+    split_shell_lists(cmd).iter().any(|seg| {
+        let tokens = tokenize_shell(seg);
+        let Some((idx, head)) = find_command_head(&tokens) else {
             return false;
         };
-        (runner.as_str(), &rest[2..])
-    } else if head == "npx" || head == "bunx" {
-        let Some(runner) = rest.first() else {
-            return false;
+        let rest = &tokens[idx + 1..];
+        let (runner, tail) = if head == "uv" && rest.first().is_some_and(|t| t == "run") {
+            let Some(runner) = rest.get(1) else {
+                return false;
+            };
+            (runner.as_str(), &rest[2..])
+        } else if head == "npx" || head == "bunx" {
+            let Some(runner) = rest.first() else {
+                return false;
+            };
+            (runner.as_str(), &rest[1..])
+        } else {
+            (head, rest)
         };
-        (runner.as_str(), &rest[1..])
-    } else {
-        (head, rest)
-    };
-    let next = tail.first().map(String::as_str);
-    matches!(runner, "pytest" | "vitest")
-        || matches!(
-            (runner, next),
-            ("cargo" | "bun" | "npm" | "pnpm", Some("test"))
-        )
-        || runner == "mise" && next == Some("run") && tail.get(1).is_some_and(|t| t == "test")
-}
-
-fn has_test_runner(cmd: &str) -> bool {
-    split_shell_lists(cmd)
-        .iter()
-        .any(|seg| test_runner_segment(seg))
+        let next = tail.first().map(String::as_str);
+        matches!(runner, "pytest" | "vitest")
+            || matches!(
+                (runner, next),
+                ("cargo" | "bun" | "npm" | "pnpm", Some("test"))
+            )
+            || runner == "mise" && next == Some("run") && tail.get(1).is_some_and(|t| t == "test")
+    })
 }
 
 /// Build one bounded PostToolUse hint, or `None` when policy/throttle suppresses it.
@@ -341,7 +337,7 @@ pub(crate) fn build_post_hint(
     let cmd = (mode != HintMode::Off && tool == "shell")
         .then(|| crate::hook_state::extract_pre_command(None, Some(payload)))
         .flatten();
-    if cmd.as_deref().is_some_and(has_test_runner) {
+    if cmd.as_deref().is_some_and(is_test_runner_command) {
         let text = RECEIPT_REMINDER.to_string();
         let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
         if claim(repo, &session, "receipt-reminder", text.len(), false) {
