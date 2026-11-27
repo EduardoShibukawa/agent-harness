@@ -1,0 +1,88 @@
+---
+type: Spec
+id: SPEC-H28
+title: RED Commit Task Lookup Across Specs (and end-gate reason separator)
+description: "The `test(Tnn): RED` receipt-gate exception reads only the first `docs/tasks/*/Tnn.md` in sorted order, so it never matches a newer spec's task, and it blocked all four SPEC-H26 workers. The lookup now checks every candidate and accepts a spec-scoped subject. The end-gate FAIL reason also gets a separator before the failure lines."
+rag_index: false
+tags: [spec, contract, red-commit, receipts, end-gate]
+related:
+  - crates/hkit-core/src/contract.rs
+  - crates/hkit-cli/src/contract.rs
+  - crates/hkit-cli/src/end_gate.rs
+created: 2026-11-27T21:00:00Z
+updated: 2026-11-27T21:00:00Z
+horizon: V2
+adrs: []
+status: draft
+acs:
+  AC-1: "`hkit_core::contract::red_subject_task` returns `Tnn` for `test(Tnn): RED`, as today. For `test(<SPEC> Tnn): RED` it returns `<SPEC>/Tnn`, where `<SPEC>` starts with `SPEC-`, is followed only by ASCII alphanumerics and `-`, and is separated from `Tnn` by exactly one space. Every other shape returns `None`, including today's rejected ones, a trailing suffix such as `RED extra`, a `/` or `..` in `<SPEC>`, and two spaces."
+  AC-2: "`red_commit_allowed(subject, staged, task_texts_for: impl Fn(&str) -> Vec<String>)` is true only when `staged` is non-empty and **at least one** returned task text has a non-empty `tests_frozen` that contains every staged path. An empty result, or texts without frontmatter or without `tests_frozen`, gives false."
+  AC-3: "The CLI lookup (`crates/hkit-cli/src/contract.rs`, replacing `task_text_for`) returns, for `<SPEC>/Tnn`, the text of `docs/tasks/<SPEC>/Tnn.md` if that file exists, and nothing else. For a bare `Tnn` it returns the text of every `docs/tasks/*/Tnn.md`, in sorted directory order. Example: with `docs/tasks/SPEC-A/T01.md` freezing `a_tests.rs` and `docs/tasks/SPEC-B/T01.md` freezing `b_tests.rs`, staging only `b_tests.rs` allows `test(T01): RED` and `test(SPEC-B T01): RED`, and denies `test(SPEC-A T01): RED`."
+  AC-4: "On an auto-verify FAIL, the `end_gate.rs` deny reason is `<receipt reason ending in '.'> <failure lines joined by '; '>`, with exactly one space after the period, capped at 800 chars. Example: `... failed=1. FAILED tests/test_x.py::test_y - boom`."
+---
+
+# SPEC-H28 — RED Commit Task Lookup Across Specs
+
+> **Baseline:** `spec-h26` @ `3a00867` (stacked on PR #24; `end_gate.rs` exists only there). **Horizon:** V2. **Source:** the SPEC-H26 execution (§6 "RED commits blocked") and the round-4 report §7 (P1, P3). **Review (Gemini):** pending.
+
+## 0. Evidence
+
+1. **All four SPEC-H26 workers had their RED commit denied with `HG-COMMIT-NO-RECEIPT`.** Each matching `Tnn.md` sits in an older spec directory:
+   - T01 in `SPEC-H0x`;
+   - T02 in `SPEC-H06/T02.md`;
+   - T03 in `SPEC-H08/T03.md`;
+   - T04 in `SPEC-H06/T04.md`.
+
+   `crates/hkit-cli/src/contract.rs:397-407` `task_text_for` sorts `docs/tasks/*` and returns the first `Tnn.md` it finds, whose `tests_frozen` lists other files. The coordinator had to answer each worker's question (option a: skip RED, single `feat` commit). That cost 4 ask/reply round trips and lost the RED-commit evidence in git history.
+2. **The spec-scoped subject that the coordinator briefs used does not parse.** The briefs said `test(SPEC-H26 T0n): RED ...`, but `red_subject_task` (`crates/hkit-core/src/contract.rs:191-201`) accepts only `test(Tnn): RED`, exactly.
+3. **The FAIL reason runs the summary and the failure lines together.** A live probe gave `failed=1.FAILED tests/test_x.py::test_y - boom` (`end_gate.rs:185-188` pushes `.` and then the lines with no space).
+
+## 2. Target Behavior
+
+### 2.1 Core (AC-1, AC-2, T01: `crates/hkit-core/src/contract.rs`, `contract_tests.rs`)
+- `red_subject_task` (`:191-201`): strip `test(` and `): RED` as today.
+  - If the inner text has one space, split it into `<SPEC>` and `Tnn`, validate both (AC-1), and return `format!("{spec}/{task}")`.
+  - Otherwise, apply today's `Tnn` check.
+- `red_commit_allowed` (`:237-257`): change the closure to `Fn(&str) -> Vec<String>` and allow when `.iter().any(..)` text passes today's frozen check (AC-2).
+- `contract_tests.rs:406-424` and `:466-495`:
+  - add rows for the new shapes (`test(SPEC-H26 T01): RED` → `SPEC-H26/T01`; `test(SPEC-H26  T01): RED`, `test(SPEC-../x T01): RED`, `test(H26 T01): RED` → `None`);
+  - convert the closures to return `Vec`;
+  - add a two-candidate case where only the second covers `staged`.
+  - The new tests carry `// SPEC-H28:AC-1` and `// SPEC-H28:AC-2`.
+
+### 2.2 CLI lookup (AC-3, T01: `crates/hkit-cli/src/contract.rs`, `contract_tests.rs`)
+- Replace `task_text_for` (`:397-407`) with `task_texts_for(repo, key) -> Vec<String>`, as AC-3 says. `red_commit_gate` (`:433`) passes it.
+- Add `contract_tests.rs` `// SPEC-H28:AC-3`, which builds the two-spec fixture on the pattern of `red_fixture` (`:421`). It checks the three subjects from AC-3 with `red_commit_gate`, plus `pre_receipt_gate` for `test(T01): RED` (`None`, so allowed).
+
+### 2.3 End-gate reason (AC-4, T02: `crates/hkit-cli/src/end_gate.rs`, `end_gate_tests.rs`)
+- `end_gate.rs:185-188`: after the period, push one space and then `failure_lines(repo).join("; ")`.
+- `end_gate_tests.rs`: the existing FAIL test also asserts `reason.contains("failed=1. FAILED tests/test_x.py::test_y")` (`// SPEC-H28:AC-4`).
+
+### 2.4 Template (T03, coordinator: `templates/worker_brief.md`)
+- Add one line to the brief template saying RED commits use exactly `test(<SPEC-ID> T<nn>): RED` and stage only `tests_frozen` paths.
+
+## 3. Leaf Tasks
+
+| ID | Scope | ACs | Deps | Acceptance Check |
+|---|---|---|---|---|
+| **T01** | `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs`, `crates/hkit-cli/src/contract.rs`, `crates/hkit-cli/src/contract_tests.rs` | AC-1, AC-2, AC-3 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test` |
+| **T02** | `crates/hkit-cli/src/end_gate.rs`, `crates/hkit-cli/src/end_gate_tests.rs` | AC-4 | — | same as T01 |
+| **T03** | Coordinator: `templates/worker_brief.md`, this spec (log), `docs/INDEX.md`, `mise run install`, verification | — | T01, T02 | `mise run test-all`, `mise run ci-gate`, `hkit doctor --repo .`, `hkit verify --layer contract` |
+
+T01 and T02 touch disjoint files and run in parallel. **T01 dogfoods its own fix:** its worker cannot RED-commit until the fix lands, so it follows the SPEC-H26 option (a), one `feat` commit. T03 then proves AC-3 live, by RED-committing a frozen test with `test(SPEC-H28 T01): RED` in a throwaway branch.
+
+## 4. Non-Goals
+- No change to what a RED commit may stage (only `tests_frozen` paths), to `classify_red`, or to the `HG-COMMIT` receipt rule.
+- No renaming of existing task files or directories.
+- No change to the data-ml TUI probe flake (`test_tui_probe_env_layers_over_term`), which stays a separate investigation.
+
+## 5. Verification (T03)
+1. Merge T01 and T02, run `mise run install`, then the T03 checks.
+2. Live: in a scratch git repo laid out with `docs/tasks/SPEC-A/T01.md` and `docs/tasks/SPEC-B/T01.md`, check with the installed `hkit hook pre --cmd 'git commit -m "test(SPEC-B T01): RED"'`:
+   - it is allowed with only the frozen file staged;
+   - it is denied with a non-frozen file staged.
+3. Live: reuse the SPEC-H26 `probe_c2.sh` failing case. The reason now reads `failed=1. FAILED ...`.
+
+## 6. Execution Log
+
+(empty)

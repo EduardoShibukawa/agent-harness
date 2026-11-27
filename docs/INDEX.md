@@ -61,6 +61,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H25** | Dogfood Cost Regressions | [Dogfood Cost Regressions (hints, receipts, subagent metrics)](specs/SPEC-H25-dogfood-cost-regressions.md) | Implemented on EduardoShibukawa/spec-h25; edit hints off by default, one-time receipt reminder, subagent + cache-miss metrics, `--live` collector deleted, observed model in wrap `meta.json`, `--standalone` on every opencode CLI call |
 | **SPEC-H26** | End-of-Run Verify Gate | [End-of-Run Verify Gate (auto-verify, receipt cache, subagent links)](specs/SPEC-H26-end-of-run-verify-gate.md) | Implemented on spec-h26; worker_done/stop run `hkit verify --diff` on hosts that can wait (opencode), PASS-receipt cache, receipt reminder deleted, synthetic/`content` subagent links |
 | **SPEC-H27** | Claude LLM Spans & AGY trace_id | [Claude LLM Spans and Antigravity Hook trace_id](specs/SPEC-H27-claude-llm-spans-and-agy-trace-id.md) | Draft placeholder (carried from SPEC-H24 Non-Goals) |
+| **SPEC-H28** | RED Commit Task Lookup | [RED Commit Task Lookup Across Specs](specs/SPEC-H28-red-commit-task-lookup.md) | Draft on spec-h28 (stacked on spec-h26); RED exception checks every `docs/tasks/*/Tnn.md` and accepts `test(<SPEC> Tnn): RED`; end-gate FAIL reason separator |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
