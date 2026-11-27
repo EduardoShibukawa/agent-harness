@@ -12,10 +12,10 @@ related:
   - crates/hkit-cli/src/curate.rs
   - data-ml/src/hkit_data/judge.py
   - schemas/harness_config.schema.json
-updated: 2026-11-27T03:10:00Z
+updated: 2026-11-27T05:00:00Z
 horizon: V1
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`evaluate_pre_tool_use` allows, on a protected repo, `git -C <p> worktree list 2>&1`, `worktree list 2>/dev/null`, `worktree list --porcelain > /tmp/x`, `worktree list 2> /dev/null`, `branch`, `branch --list`, `branch -a`, `branch -r -v`, `branch --show-current`, `branch --list 'spec-*'`, `remote`, `remote -v`, `remote get-url origin`, `config --get remote.origin.url`, `config --get-all x`, `config --list`, `config --get --type=bool core.bare`, `count-objects -v`; and still denies with `HG-BRONZE-READONLY` `branch foo`, `branch -D foo`, `branch -m a b`, `branch -c a b`, `branch -a foo`, `branch --set-upstream-to=x`, `branch --edit-description`, `remote add x y`, `remote remove x`, `remote set-url x y`, `remote prune x`, `config user.name x`, `config --unset x`, `config --unse x`, `config --get x --add y`, `config --list --file=/tmp/x`, `config --list -zf /tmp/x`, `config --get x -f/tmp/y`, `worktree list > <p>/x`, `fetch`, `gc`."
   AC-2: "`hkit-judge pr` scores the `slop_and_budget_discipline` pillar 100 when the slop baseline is within the project's `harness.yaml` `slop_budget` (`max_file_lines`, `claude_md_max_lines`, new `max_suppressions`, defaults 750/80/0) and 0 otherwise; with `--base <sha>` the budget is read from `<sha>:harness.yaml`, so a PR cannot raise its own budget; with no `harness.yaml` the defaults apply and today's scores are unchanged."
@@ -96,5 +96,12 @@ With the reinstalled `hkit`: (1) `.storage/handoff/probe-h18.sh` gives 0 false d
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01, T02 | `cent-ai/deepseek-v4.1-flash-free` |
+| 1 | T01, T02 | `cent-ai/deepseek-v4.1-flash-free` (owner, 2026-11-27) |
 | 2 | T03 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_40aeec91ac3c`, `75b248a`): as specified; new `bronze_git.rs` (198 lines) declared with `#[path]` inside `bronze.rs` (673 -> 573 lines), one AC-1 table test in `bronze_tests.rs`. Probed with the worker's debug `hkit`: `probe-h10.sh`, `probe-h11.sh`, `probe-h17.sh` byte-identical to the installed `hkit`; `probe-h18.sh` 28/28 as expected (0 false denials, the 8 denials kept); an adversarial scratch probe (`config --file=`, `-f`, `--fi=`, `-e`, `--global`, `branch --list -D`, `remote -v add`, redirects into Bronze) is all denied.
+- T02 (`ctx_317bb50b60de`, `e9ad0c7`): as specified; `judge.py` `project_slop_budget(repo, base)` reads `<base>:harness.yaml` (defaults 750/80/0), `curate.rs` `de_slop_actions(metrics, budget)`, `SlopBudget.max_suppressions` (0..=10000) in `config.rs` and the schema.
+- Both worktrees were removed with one literal `orca worktree rm --worktree path:<p>` each.
+- T03: `hkit` rebuilt from `85f1dec` and reinstalled; section 5 passes with it, compared against a scratch release build of `80067f8`: (1) `probe-h10.sh`, `probe-h11.sh`, `probe-h17.sh` byte-identical; `probe-h18.sh` goes from 7 `FALSE-DENY` (section 0 counted 6; the `2>&1 | head` form is the seventh) to 0, the 8 denials unchanged; (2) `hkit-judge pr --repo <alti wt> --base 69548106ea69` still WARN 55.0/C (`suppression_count=31/0`); a scratch repo with alti's `harness.yaml` plus `max_suppressions: 31` and alti's slop baseline scores the pillar 100 (`31/31`), with and without `--base`, and 0 with `max_suppressions: 30`; nothing was written to the alti worktree; (3) `hkit doctor --repo <alti wt>` `ok`. `mise run test-all` (data-ml 357 passed), `mise run ci-gate` and `hkit verify --layer contract` pass.
