@@ -7,7 +7,7 @@
 //   2. no ORCA_AGENT_SESSION_ID (plain CLI)    -> exec real binary
 //   3. utility subcommand (models/help/...)    -> exec real binary
 //   4. no harness.yaml within 12 levels upward -> exec real binary
-//   5. otherwise -> hkit run wrap -- <real binary> <args>
+//   5. otherwise -> hkit run wrap --agent @AGENT_NAME@ -- <real binary> <args>
 // Install contract: the real binary lives at @REAL_PATH@.
 // The installer rewrites the shebang to a resolved bun path: `env bun` resolves
 // to a mise shim that fails outside a mise-pinned cwd, which would break the
@@ -69,7 +69,7 @@ async function main() {
   if (!harnessUpward()) return run([REAL, ...args])
   // Otherwise: birth the agent inside a traceable `hkit run wrap` session with compact CLI output by default.
   if (process.env.HKIT_COMPACT === undefined) process.env.HKIT_COMPACT = "1"
-  return run([HKIT, "run", "wrap", "--", REAL, ...args])
+  return run([HKIT, "run", "wrap", "--agent", "@AGENT_NAME@", "--", REAL, ...args])
 }
 
 await main()
