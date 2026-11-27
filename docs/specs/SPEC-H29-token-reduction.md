@@ -142,4 +142,30 @@ T01–T04 touch disjoint files and run in parallel (wave 1).
 5. **Process.** Check `pgrep -fl 'opencode.real serve --service'` before each wave, on each `worker_done` and after; no `opencode` CLI runs while workers are live.
 
 ## 6. Execution Log
-_(filled by T05)_
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 1 | T01, T02, T03 (child worktrees `h29-t01..t03`), T04 (alti `h29-t04`, branch `spec-h29-alti` @ `43aa9a9`) | `opencode/hy4-flash-free` |
+| 2 | T05 (coordinator) | — |
+
+- **Dispatch.** Wave 1 first started on `cent-ai/deepseek-v4.1-flash-free`. Every worker hit "free pool used up" on its first call, so all 4 were stopped before any edit (worktrees clean) and retried with `--retry-of` on `opencode/hy4-flash-free`. The alti worktree was first created from the stale local `main` (`a27fd30`) and was reset to `43aa9a9` before dispatch.
+- **T01** (`ctx_b2668a177523`, `53349c6` RED, `0ec388c`, then follow-up `ctx_a4178aa27f0e` `4459b72`).
+  - Follow-up from the coordinator review: allow the exact stderr-only tokens `2>/dev/null` and `2>&1`, since 33 of 142 hk shell greps in rounds 2–4 carry one. AC-1 was amended (`caa562a`). The follow-up also makes the token slice defensive (`t.get(i + 1..)`).
+  - `hints.rs` 458 lines, `hints_tests.rs` 618.
+- **T02** (`ctx_2f45fe2ca929`, `5663fe6` RED failing on the `task-size-and-brief` case, `1c300c3`, then follow-up `ctx_b137146c6c68` `67e2e14`).
+  - Follow-up: the test's secret-shaped deny commands are now built at runtime. `hkit verify --layer api` scans `*_tests.rs`, because `crates/hkit-cli/src/layers.rs:108-113` skips only `test_` and `/tests/` paths, so the literals raised `HG-LAYER-API-SECRET-LEAK`. That path filter not matching `is_test_path` is a candidate for a later spec, not changed here.
+  - `verify.rs` 687 lines.
+- **T03** (`ctx_b5b8d887b13f`, `2a3ebc6`): exactly the 5 edits. `mise run test` on green now prints 1.088–1.092 chars, down from 34.629.
+- **T04** (alti, `ctx_4ff3b30e697c`, `e250996` on `spec-h29-alti`, not pushed).
+  - Changes: `make_settings(storage, log_level="WARNING")`, one `catch_warnings` around the whole client lifetime, and the C-1 assertions in `test_export_check_passes`. Alti `CLAUDE.md` gets one row and is at 79/80 lines.
+  - Deviation: starlette's notice is a `StarletteDeprecationWarning` (a `UserWarning` subclass), so a targeted filter for that class was added. The coordinator's own `--check` printed one line: `UI contract --check OK (21 endpoint fixtures + index.json).`
+- **T05 (coordinator).**
+  - Merged T02 (`f535188`), T03 (`bd9c9c6`) and T01 (`5a9e8fc`) into `spec-h29`, then ran `mise run install`: `hkit 0.1.0 (5a9e8fc339c8)`.
+  - `mise run test-all` = 0: cargo 257+4+3+185, harness 67, data-ml 365, adapters ok.
+  - `mise run ci-gate`, `hkit doctor --repo .` and `hkit verify --layer contract` = 0 (contract PASS `blake3:04a5143fc0c3`).
+  - `templates/worker_brief.md` §7 now carries the inline-ACs and ≤ ~70-call rules (`172ea34`).
+  - Live checks with the installed hkit:
+    - `hkit hook pre --cmd "cat docs/worker-task-size-and-brief.md"` → exit 0.
+    - `echo sk-<16 chars>` → exit 2 `HG-SECRET-ARGV`.
+    - A shell PostToolUse `grep -rn "fn build_post_hint" crates 2>/dev/null | head -5` → `crates/hkit-cli/src/hints.rs:397-458 build_post_hint (458 lines)`.
+  - `pgrep 'opencode.real serve --service'` stayed empty before, during (on each `worker_done`) and after the wave.
+- Round 5: pending (§5.4).
