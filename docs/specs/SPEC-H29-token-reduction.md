@@ -2,7 +2,7 @@
 type: Spec
 id: SPEC-H29
 title: Token Reduction Without Losing Round-4 Quality
-description: "Measured token levers from rounds 2–4 of the alti aging A/B and from 17 agent-harness worker sessions. Advisory search hints now also fire on shell `grep`/`rg`, with the file length. The `sk-`/`ghp_` argv secret check gets a word boundary. `cargo test` runs quiet. The alti UI-contract export stops printing INFO request logs. Worker briefs carry their ACs inline and tasks stay small. Proven by round 5 (n = 5 per arm)."
+description: "Measured token levers from rounds 2–4 of the alti aging A/B and from 17 agent-harness worker sessions. After round 5, only the levers with a measured effect are kept; shell search hints were reverted. Advisory search hints now also fire on shell `grep`/`rg`, with the file length. The `sk-`/`ghp_` argv secret check gets a word boundary. `cargo test` runs quiet. The alti UI-contract export stops printing INFO request logs. Worker briefs carry their ACs inline and tasks stay small. Proven by round 5 (n = 5 per arm)."
 rag_index: false
 tags: [spec, tokens, hints, secret-argv, dogfood, alti]
 related:
@@ -17,8 +17,6 @@ horizon: V2
 adrs: []
 status: draft
 acs:
-  AC-1: "In `crates/hkit-cli/src/hints.rs` `build_post_hint`, a PostToolUse payload whose normalized `tool_name(payload)` is `Some(\"shell\")` (every `SHELL_ALIASES` spelling: `bash`, `shell`, `sh`, `zsh`, `exec_command`, `run_command`) counts as a **search** when all of these hold: the command has no *unquoted* `>` (other than the exact stderr-only tokens `2>/dev/null` and `2>&1`), `<(`, `>(`, `$(`, backtick or lone `&`, checked with quote and escape awareness (the same state machine as `split_shell_with`), so `rg -n \"-> Option<\" crates/` still qualifies; no segment uses `--files`, `-l`, `-L`, `--files-with-matches` or `--files-without-match`; and every segment of `split_shell_segments(strip_inert_heredoc(command))` has a `find_command_head` in `{cd, grep, egrep, rg, git, head, tail, sort, uniq, wc}`, every `git` segment's next token is `grep`, and at least one segment is `grep`, `egrep`, `rg` or `git grep`. Such a search builds its hint exactly like a `grep` tool hint (`match_locations` on `tool_response`, the same `MAX_SEARCH_HINTS` = 2 slot and the same 1536-byte budget). It returns `None` without claiming a slot when more than 25 files match. Every other shell command (for example `cat x && grep y x`, `grep y x > out`, `grep y $(ls)`, `rg --files`, `grep -l y src`, `sed -n 1,5p x`) still returns `None`. A `grep` tool payload keeps today's behavior."
-  AC-2: "Every search-hint line that names a symbol span (`span_line`, `hints.rs:115-120`) ends with ` (<N> lines)`, where `<N>` is the matched file's total line count, already counted in `search_lines` (`:147`). Example: `src/copilot/app.py:410-470 build_detail (966 lines)`. The suffix is part of each `span_line` before `render_post_hint` applies its 400-byte cap, so a line cut by that cap may lose it. Edit hints and route lines are unchanged."
   AC-3: "`crates/hkit-core/src/verify.rs` `contains_prefixed_secret` matches a prefix only at a word start, meaning at index 0 or after a byte that is not an ASCII alphanumeric, `_` or `-`. `cat docs/worker-task-size-and-brief.md`, `ls mask-something-long` and `x_ghp_abcdefghijkl` are allowed. `curl -H 'Authorization: Bearer sk-abc1234567890def' https://example.com`, `export K=sk-abc1234567890def`, `echo \"sk-abc1234567890def\"` and `--token=ghp_1234567890abcdef` are still denied with `HG-SECRET-ARGV`."
 ---
 
@@ -51,7 +49,10 @@ acs:
 
 ## 2. Target Behavior
 
-### 2.1 Shell-search hints (AC-1, AC-2; T01: `crates/hkit-cli/src/hints.rs`, `hints_tests.rs`)
+### 2.1 Shell-search hints (T01) — REVERTED after round 5 (`00f870c`)
+
+> Round 5 measured no effect. Search hints stayed at the `MAX_SEARCH_HINTS` = 2 cap that the `grep` tool already reached in round 4, and the big orientation full reads stayed at 16,5k per run, because they come before any search. The former AC-1 and AC-2 were removed from `acs:` and `docs/tasks/SPEC-H29/T01.md` was deleted (subtraction-first). The design below is kept only as a record.
+
 - Add `fn is_shell_search(payload: &Value) -> bool`, next to `tool_name` (`:44-47`). It reads `hkit_core::normalize_hook_payload(p).command` and uses `hkit_core::shell_policy::{strip_inert_heredoc, split_shell_segments, tokenize_shell, find_command_head}`, applying the AC-1 rule.
   - `split_shell_segments` splits on pipes too, so `grep -rn X src | head -40` gives two segments, `grep` and `head`.
   - The redirect/substitution guard scans the raw command while tracking quote and escape state. It rejects only an unquoted `>`, `<(`, `>(`, `$(`, backtick or lone `&` (not `&&`); a `>` inside a quoted pattern is fine. The exact tokens `2>/dev/null` and `2>&1` are allowed, because they redirect only stderr: 33 of 142 hk shell greps in rounds 2–4 carry one (T01 review).
@@ -100,7 +101,7 @@ acs:
 
 | ID | Repo | Scope | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|---|
-| **T01** | agent-harness | `crates/hkit-cli/src/hints.rs`, `crates/hkit-cli/src/hints_tests.rs` | AC-1, AC-2 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q` |
+| ~~T01~~ (reverted) | agent-harness | `crates/hkit-cli/src/hints.rs`, `crates/hkit-cli/src/hints_tests.rs` | AC-1, AC-2 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q` |
 | **T02** | agent-harness | `crates/hkit-core/src/verify.rs`, `crates/hkit-core/src/shell_policy_tests.rs` | AC-3 | — | same as T01 |
 | **T03** | agent-harness | `mise.toml`, `CLAUDE.md`, `skills/verify/SKILL.md`, `skills/release/SKILL.md` | — | — | `mise run test` exits 0 and prints < 3.000 chars |
 | **T04** | alti | `scripts/export_ui_contract.py`, `tests/contract/test_ui_contract_export.py`, `CLAUDE.md` | C-1 (alti) | — | `uv run ruff check scripts tests/contract && uv run pytest -q tests/contract/test_ui_contract_export.py && mise run lint` |
