@@ -176,4 +176,37 @@ Issues found during execution:
 - T03 (`ctx_9eb25a1ee1b0`, `83992e3`): RED was `None` vs `Some("a/model")` and `unknown` vs `hy4-flash-free`. `cargo test -p hkit-cli` passed 234.
 - T05 (`ctx_d38b7be571b8`, `c784435`): RED was `["models"]` vs `["--standalone","models"]`. `route.rs` went from 659 to 635 lines.
 - T06 (`ctx_5c028e293d59`, `379ad79`): RED at all five sites. data-ml passed 365, harness 66.
-- T04: all five branches merged without conflicts (`d5cda43`). `mise run install` gave `hkit 0.1.0 (d5cda433b93b)`. `mise run test-all` exited 0: cargo 230 + 4 + 3 + 184, harness 66, data-ml 365. `mise run ci-gate`, `cargo fmt`/clippy and `hkit doctor` passed. `pgrep 'opencode.real serve --service'` stayed empty through `test-all`; the same run had started the service before T05/T06. Section 5 (round 3) is pending.
+- T04: all five branches merged without conflicts (`d5cda43`). `mise run install` gave `hkit 0.1.0 (d5cda433b93b)`. `mise run test-all` exited 0: cargo 230 + 4 + 3 + 184, harness 66, data-ml 365. `mise run ci-gate`, `cargo fmt`/clippy and `hkit doctor` passed. `pgrep 'opencode.real serve --service'` stayed empty through `test-all`; the same run had started the service before T05/T06. Section 5 results follow.
+- **Round 3 (section 5), 2026-11-27.**
+  - **Setup:** `hkit 0.1.0 (9d14b0c2f4a4)`, `install.stale: false`. Six worktrees `aging3-*` from alti `a27fd30`, with deps from `mise run sync && mise run web-install`; Orca setup was skipped because the project setup script is still `make harness-install`. The hk arm added the UI `verify_rules` and the nh arm dropped `harness.yaml`, both hidden with `skip-worktree`. The baseline gate was green on hk1 and nh1 (2096 tests in `pytest tests/`). Same blind prompt and `opencode/hy4-flash-free`, paired waves, `since_ms=1795794081589`. No `opencode` CLI ran until all six reported, and `pgrep 'opencode.real serve --service'` stayed empty throughout.
+  - **Contamination check:** 0 `system` messages everywhere. nh1 has 1 `synthetic` message at 25 s, with no harness and no service; its origin is unknown.
+
+  | run | active | cache misses (tokens) | subagents | LLM | tools | wall (s) | 5 gates | `pytest tests/` |
+  |---|---|---|---|---|---|---|---|---|
+  | hk1 | 189.566 | 0 | 0 | 72 | 102 | 573 | pass | 2101 pass |
+  | hk2 | 303.335 | 1 (108.419) | 0 | 101 | 127 | 1185 | pass | 2101 pass |
+  | hk3 | 178.540 | 0 | 0 | 79 | 99 | 983 | pass | 2102 pass |
+  | nh1 | 519.875 | 2 (281.695) | 0 | 89 | 114 | 629 | pass | **1 fail** (`test_g4_16`, jargon) |
+  | nh2 | 189.378 | 0 | 0 | 69 | 99 | 682 | pass | 2100 pass |
+  | nh3 | 194.074 | 0 | 0 | 93 | 119 | 710 | pass | 2100 pass |
+
+  - **Medians, hk vs nh:**
+    - active tokens 189.566 vs 194.074 (0,977×; round 2 was 1,47×);
+    - LLM calls 79 vs 89, tools 102 vs 114, explore-before-edit 27 vs 42;
+    - wall 983 vs 682 s (hk2 iterated on a failing receipt).
+  - **Pass criteria:**
+
+    | criterion | result |
+    |---|---|
+    | (a) hk ≤ nh × 1,05 | ✅ 0,977× |
+    | (b) `cache_miss_calls` = 0 in ≥ 2 of 3 hk | ✅ hk1 and hk3 |
+    | (c) ≤ 1 call after `HG-DONE-NO-RECEIPT`, or no deny | ⚠️ 2 of 3 |
+    | (d) `meta.json` `model` = `hy4-flash-free` | ✅ 3 of 3 |
+    | (e) hk regressions in `pytest tests/` = 0 | ✅ |
+
+    For (c): hk1 and hk2 ran `hkit verify --diff` on their own after the AC-5 reminder and were never denied. hk3 got the reminder but was still denied once, then spent 4 calls and 66 s (`skill`, `hkit verify --help`, verify, resend).
+  - **Effects:**
+    - The UI `verify_rules` receipt (170 tests) returned FAIL first in hk1 and hk2, both on the jargon rule that round 2 missed. Both models fixed it before reporting, and hk regressions fell from 1 of 3 (round 2) to 0 of 3, while nh1 regressed again.
+    - Hints delivered: hk1 1 (reminder), hk2 3 (reminder + 2 search), hk3 1. `loop_warned` was 2 per run.
+    - OTLP parity is exact: LLM 72/72, 101/101, 79/79 and tools 102/102, 127/127, 99/99.
+  - **Finding:** full cache misses also hit the no-harness arm (nh1: 2 calls, 281.695 tokens). They are provider-side, not caused by hints, so the `opencode_plugin.ts` hint-append change in section 4 is not needed.
