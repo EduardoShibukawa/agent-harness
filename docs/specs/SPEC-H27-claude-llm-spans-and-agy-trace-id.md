@@ -13,7 +13,9 @@ updated: 2026-11-27T19:00:00Z
 horizon: V2
 adrs: []
 status: draft
-acs: {}
+acs:
+  AC-1: "(draft) A Claude session's stop hook emits one `llm.call` span per assistant turn, carrying `gen_ai.request.model` and the `gen_ai.usage.*` token counts read from that session's transcript, read-only through the Bronze read list."
+  AC-2: "(draft) Every antigravity hook event recorded in `hook_events.jsonl`, and its tool span, carries the run's `trace_id`."
 ---
 
 # SPEC-H27 — Claude LLM Spans and Antigravity Hook `trace_id` (draft)
