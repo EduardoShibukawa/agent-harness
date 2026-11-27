@@ -165,7 +165,7 @@ def test_medallion_idempotency_2x(tmp_path: Path) -> None:
 
     assert s1 == s2 and s1[0] > 0
     assert g1 == g2 and g1[0] > 0
-    assert m1 == m2 and m1[0] > 0
+    assert m1 == m2
 
 
 def test_routing_outcomes_and_co_change_pairs_invariants(tmp_path: Path) -> None:

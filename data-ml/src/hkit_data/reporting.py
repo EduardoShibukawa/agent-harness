@@ -43,21 +43,11 @@ def _copy_sql(sql: str, dest: Path, conn: duckdb.DuckDBPyConnection) -> None:
 # A doubled ``{{`` is required for any literal brace in the SQL.
 _MH_SQL = """
 WITH tagged AS (
-    SELECT source_type,
-           CASE
-               WHEN source_type = 'feedback_ledger'
-                    AND regexp_extract(content_redacted, 'module=([^ ]+)', 1) <> ''
-                   THEN regexp_extract(content_redacted, 'module=([^ ]+)', 1)
-               WHEN source_type = 'opencode_session'
-                    AND regexp_extract(content_redacted, 'dir=([^[:space:]]+)', 1) <> ''
-                   THEN regexp_extract(content_redacted, 'dir=([^[:space:]]+)', 1)
-               WHEN source_type = 'governance_doc'
-                   THEN split_part(record_id, ':', 2)
-               ELSE source_type || ':' || coalesce(nullif(agent, ''), 'unknown')
-           END AS module_key,
-           pain_score, error_count, thrash_count, deny_count,
-           user_correction_count, rework_count
-    FROM read_parquet({0})
+    SELECT s.source_type, cf.file AS module_key,
+           s.pain_score, s.error_count, s.thrash_count, s.deny_count,
+           s.user_correction_count, s.rework_count
+    FROM read_parquet({0}) s
+    JOIN commit_files cf ON s.record_id = cf.record_id AND s.source_type = 'git_commit'
 )
 SELECT module_key, source_type,
        COUNT(*)::BIGINT AS record_count,
@@ -169,13 +159,84 @@ UNION ALL
 
 
 # --- Gold analytical tables ------------------------------------------------
+def _fix_commit_files(repo_dir: Path) -> list[tuple[str, set[str]]]:
+    """Return (full sha, files) per fix/revert commit in git log order."""
+    if not (repo_dir / ".git").exists():
+        return []
+    proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo_dir),
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "--grep=^(fix|revert)",
+            "-i",
+            "--extended-regexp",
+            "--name-only",
+            "--format=COMMIT:%H",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    commits: list[tuple[str, set[str]]] = []
+    sha, files = "", set[str]()
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("COMMIT:"):
+            if sha:
+                commits.append((sha, files))
+            sha, files = line[len("COMMIT:") :], set()
+        else:
+            files.add(line)
+    if sha:
+        commits.append((sha, files))
+    return commits
+
+
+def _tracked_files(repo_dir: Path) -> set[str]:
+    """Return HEAD-tracked paths verbatim; ls-files -z needs no quote decoding."""
+    if not (repo_dir / ".git").exists():
+        return set()
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "ls-files", "-z"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return {p for p in proc.stdout.split("\0") if p} if proc.returncode == 0 else set()
+
+
 def build_module_health(
-    silver_parquet: Path, output_dir: Path = DEFAULT_OUTPUT_DIR
+    silver_parquet: Path,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    repo_dir: Path = DEFAULT_CORPUS_ROOT,
 ) -> dict[str, Any]:
-    """Write the Gold module-health table from Silver records."""
+    """Write the Gold module-health table keyed on files touched by fix commits."""
     dest = output_dir / "gold/module_health.parquet"
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tracked = _tracked_files(repo_dir)
+    seen: set[tuple[str, str]] = set()
+    rows: list[tuple[str, str]] = []
+    for sha, files in _fix_commit_files(repo_dir):
+        if len(files) > 25:
+            continue
+        record_id = "git:" + sha[:12]
+        for file in files:
+            pair = (record_id, file)
+            if file in tracked and pair not in seen:
+                seen.add(pair)
+                rows.append(pair)
     with duckdb.connect() as conn:
+        conn.execute("CREATE TABLE commit_files (record_id VARCHAR, file VARCHAR)")
+        if rows:
+            conn.executemany("INSERT INTO commit_files VALUES (?, ?)", rows)
         _copy_sql(_MH_SQL.format(repr(silver_parquet.as_posix())), dest, conn)
     count, sum_hash = compute_table_checksum(dest)
     return {"path": str(dest), "rows": count, "sum_hash": sum_hash}
@@ -218,35 +279,8 @@ def build_co_change_pairs(
     dest = output_dir / "gold/co_change_pairs.parquet"
     dest.parent.mkdir(parents=True, exist_ok=True)
     pair_counts: dict[tuple[str, str], int] = {}
-    if (repo_dir / ".git").exists():
-        proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_dir),
-                "log",
-                "--grep=^(fix|revert)",
-                "-i",
-                "--extended-regexp",
-                "--name-only",
-                "--format=COMMIT:%H",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            files: set[str] = set()
-            for raw_line in proc.stdout.splitlines():
-                line = raw_line.strip()
-                if not line:
-                    continue
-                if line.startswith("COMMIT:"):
-                    _count_co_change_pairs(files, pair_counts)
-                    files = set()
-                else:
-                    files.add(line)
-            _count_co_change_pairs(files, pair_counts)
+    for _, files in _fix_commit_files(repo_dir):
+        _count_co_change_pairs(files, pair_counts)
     with duckdb.connect() as conn:
         conn.execute("CREATE TABLE pairs (file_a VARCHAR, file_b VARCHAR, co_change_count BIGINT)")
         rows = [
@@ -573,6 +607,7 @@ def _build_parser() -> argparse.ArgumentParser:
     silver = str(DEFAULT_OUTPUT_DIR / "silver/records.parquet")
     mh = sub.add_parser("module-health")
     mh.add_argument("--silver", default=silver)
+    mh.add_argument("--repo-dir", default=str(DEFAULT_CORPUS_ROOT))
     mh.add_argument("--out-dir", default=str(DEFAULT_OUTPUT_DIR))
     ro = sub.add_parser("routing-outcomes")
     ro.add_argument("--silver", default=silver)
@@ -654,7 +689,8 @@ def run_cli(argv: list[str] | None = None) -> int:
         print(json.dumps(export_mining_shards(), indent=2))
         return 0
     if args.cmd == "module-health":
-        print(json.dumps(build_module_health(Path(args.silver), Path(args.out_dir)), indent=2))
+        out = build_module_health(Path(args.silver), Path(args.out_dir), Path(args.repo_dir))
+        print(json.dumps(out, indent=2))
         return 0
     if args.cmd == "routing-outcomes":
         out_dir = Path(args.out_dir)

@@ -606,7 +606,7 @@ def run_medallion(config: BronzeConfig | None = None) -> dict[str, Any]:
     manifest_path = out_dir / "manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    health = build_module_health(silver_path, out_dir)
+    health = build_module_health(silver_path, out_dir, cfg.alti_repo_dir)
     routing = build_routing_outcomes(silver_path, out_dir)
     copairs = build_co_change_pairs(cfg.alti_repo_dir, out_dir)
     laya = build_laya_calibration(out_dir)
