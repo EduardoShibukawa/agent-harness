@@ -506,21 +506,13 @@ fn test_runner_shell_post_delivers_no_hint() {
 fn shell_search_fixture(tag: &str, name: &str) -> (std::path::PathBuf, String) {
     let dir = hints_tmp_repo(tag);
     let rel = format!("src/{name}.py");
-    let mut src = format!("def {name}():\n    return 1\n");
-    for idx in 0..205 {
-        src.push_str(&format!("# filler {idx}\n"));
-    }
+    let src = format!("def {name}():\n    return 1\n{}", "# filler\n".repeat(205));
     let _ = std::fs::write(dir.join(&rel), &src);
     (dir, rel)
 }
 
-fn shell_search_payload(session: &str, command: &str, response: String) -> serde_json::Value {
-    json!({
-        "tool_name": "shell",
-        "session_id": session,
-        "tool_input": {"command": command},
-        "tool_response": response
-    })
+fn shell_search_payload(s: &str, c: &str, r: String) -> serde_json::Value {
+    json!({"tool_name":"shell","session_id":s,"tool_input":{"command":c},"tool_response":r})
 }
 
 // SPEC-H29:AC-1
@@ -528,7 +520,6 @@ fn shell_search_payload(session: &str, command: &str, response: String) -> serde
 #[test]
 fn shell_grep_pipeline_delivers_search_hint_with_line_count() {
     let (_guard, _env) = lock_hints_env();
-    std::env::set_var("HKIT_HINTS", "both");
     let (dir, rel) = shell_search_fixture("shellpipe", "search_extra_0");
     let abs = dir.join(&rel).display().to_string();
     let p = shell_search_payload(
@@ -538,10 +529,11 @@ fn shell_grep_pipeline_delivers_search_hint_with_line_count() {
     );
     let hint = crate::hints::build_post_hint(&dir, Some(&p), &[]);
     assert!(hint.as_ref().is_some_and(|h| h.kind == "search"));
-    let text = hint.as_ref().map(|h| h.text.as_str()).unwrap_or_default();
     assert!(
-        text.contains("(207 lines)") && text.trim_end().ends_with(" lines)"),
-        "got: {text}"
+        hint.as_ref().is_some_and(
+            |h| h.text.contains("(207 lines)") && h.text.trim_end().ends_with(" lines)")
+        ),
+        "span line must end with the file line count"
     );
 }
 
@@ -549,11 +541,8 @@ fn shell_grep_pipeline_delivers_search_hint_with_line_count() {
 #[test]
 fn broad_shell_grep_does_not_burn_a_search_slot() {
     let (_guard, _env) = lock_hints_env();
-    std::env::set_var("HKIT_HINTS", "both");
     let dir = hints_tmp_repo("shellbroad");
-    let src = (0..205)
-        .map(|i| format!("pub fn f{i}() {{}}\n"))
-        .collect::<String>();
+    let src = format!("pub fn f0() {{}}\n{}", "// filler\n".repeat(204));
     let abs: Vec<String> = (0..26)
         .map(|i| {
             let name = format!("src/f{i}.rs");
@@ -567,8 +556,9 @@ fn broad_shell_grep_does_not_burn_a_search_slot() {
         format!("{}\n", abs.join("\n")),
     );
     assert!(crate::hints::build_post_hint(&dir, Some(&p), &[]).is_none());
-    let claims = crate::state_store::session_dir(&dir, "s-broad").join("hints.json");
-    assert!(!claims.exists(), "broad shell grep must not claim a slot");
+    assert!(!crate::state_store::session_dir(&dir, "s-broad")
+        .join("hints.json")
+        .exists());
     let grep = json!({
         "tool_name": "grep",
         "session_id": "s-broad",
@@ -583,7 +573,6 @@ fn broad_shell_grep_does_not_burn_a_search_slot() {
 #[test]
 fn shell_search_guards_reject_unsafe_and_listing_commands() {
     let (_guard, _env) = lock_hints_env();
-    std::env::set_var("HKIT_HINTS", "both");
     let (dir, rel) = shell_search_fixture("shellguard", "rusty");
     let abs = dir.join(&rel).display().to_string();
     let response = format!("{abs}:1:def rusty():\n");
@@ -606,9 +595,8 @@ fn shell_search_guards_reject_unsafe_and_listing_commands() {
     }
     let p = shell_search_payload("s-quoted", "rg -n \"-> Option<\" src", response);
     let hint = crate::hints::build_post_hint(&dir, Some(&p), &[]);
-    assert_eq!(
-        hint.as_ref().map(|h| h.kind),
-        Some("search"),
+    assert!(
+        hint.as_ref().is_some_and(|h| h.kind == "search"),
         "quoted redirect-like pattern must search"
     );
 }
