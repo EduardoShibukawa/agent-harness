@@ -299,6 +299,7 @@ function createPluginRuntime(directory: string) {
   /** Remember the session's current model; a model switch drops any stale window. */
   const noteModel = (sid: string | undefined, model: string) => {
     const key = sid || "__root";
+    if (lastModelBySess.get(key) === model) return; // Same model keeps its window.
     lastModelBySess.set(key, model);
     lastWindowBySess.delete(key);
   };
@@ -540,18 +541,22 @@ async function consumeV2Events(subscribe: NonNullable<OpenCode2Context["event"]>
 /** Cached `ctx.model.list()` window lookup: one caller-independent load per distinct ref. */
 function createWindowLookup(ctx: OpenCode2Context): (providerID: string, id: string) => Promise<number | undefined> {
   let cache: Record<string, unknown>[] | null = null;
+  let pending: Promise<Record<string, unknown>[]> | null = null;
   const attempted = new Set<string>();
-  const load = async (force = false): Promise<Record<string, unknown>[]> => {
-    if (cache && !force) return cache;
-    cache = []; // The first attempt counts even when the call throws.
-    try {
-      const listed = await ctx.model?.list?.();
-      const items = Array.isArray(listed) ? listed : Array.isArray(asRecord(listed)?.data) ? (asRecord(listed)?.data as unknown[]) : [];
-      cache = items.map((item) => asRecord(item)).filter((item): item is Record<string, unknown> => Boolean(item));
-    } catch { cache = []; }
-    return cache;
-  };
-  return async (providerID: string, id: string) => {
+  const load = (force = false): Promise<Record<string, unknown>[]> => {
+    if (!force && cache) return Promise.resolve(cache);
+    if (!force && pending) return pending; // Concurrent lookups share the first load.
+    const started = (async () => {
+      try {
+        const listed = await ctx.model?.list?.();
+        const items = Array.isArray(listed) ? listed : Array.isArray(asRecord(listed)?.data) ? (asRecord(listed)?.data as unknown[]) : [];
+        cache = items.map((item) => asRecord(item)).filter((item): item is Record<string, unknown> => Boolean(item));
+      } catch { cache = []; } // The first attempt counts even when the call throws.
+      return cache ?? [];
+    })();
+    pending = started;
+    return started;
+  };  return async (providerID: string, id: string) => {
     if (typeof ctx.model?.list !== "function") return undefined;
     const key = `${providerID}/${id}`;
     const find = (entries: Record<string, unknown>[]) => {

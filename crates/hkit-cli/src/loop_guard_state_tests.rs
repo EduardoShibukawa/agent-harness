@@ -253,6 +253,43 @@ fn awaiting_marker_is_set_by_ask_and_cleared_by_next_command() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H19:AC-4
+#[test]
+fn context_model_and_window_are_bounded_and_trimmed() {
+    let model_256 = "m".repeat(256);
+    let model_257 = "m".repeat(257);
+    let models: Vec<(Value, Option<String>)> = vec![
+        (
+            json!({"context_model": " cent-ai/model "}),
+            Some("cent-ai/model".to_string()),
+        ),
+        (json!({"context_model": model_256}), Some(model_256.clone())),
+        (json!({"context_model": model_257}), None),
+        (json!({"context_model": ""}), None),
+        (json!({"context_model": "   "}), None),
+        (json!({"context_model": 7}), None),
+        (json!({}), None),
+    ];
+    for (value, expected) in models {
+        let normalized = hkit_core::normalize_hook_payload(&value);
+        assert_eq!(normalized.context_model, expected, "{value}");
+    }
+    let windows: Vec<(Value, Option<u64>)> = vec![
+        (json!({"context_window": 1000}), Some(1000)),
+        (json!({"context_window": 10_000_000}), Some(10_000_000)),
+        (json!({"context_window": 999}), None),
+        (json!({"context_window": 10_000_001}), None),
+        (json!({"context_window": "200000"}), None),
+        (json!({"context_window": 150000.5}), None),
+        (json!({"context_window": -1}), None),
+        (json!({}), None),
+    ];
+    for (value, expected) in windows {
+        let normalized = hkit_core::normalize_hook_payload(&value);
+        assert_eq!(normalized.context_window, expected, "{value}");
+    }
+}
+
 /// SPEC-H19:AC-4 fixture repo: `.storage/` plus an optional `harness.yaml`.
 fn context_repo(tag: &str, yaml: &str) -> PathBuf {
     let dir = repo(tag);

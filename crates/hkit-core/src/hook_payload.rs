@@ -180,24 +180,6 @@ fn first_str(value: &Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| str_field(value, key))
 }
 
-/// Trimmed string field kept only when its length is inside `min..=max`.
-fn bounded_str(value: &Value, key: &str, (min, max): (usize, usize)) -> Option<String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| (min..=max).contains(&s.chars().count()))
-        .map(|s| s.to_string())
-}
-
-/// Integer field kept only when it is inside `min..=max`.
-fn bounded_u64(value: &Value, key: &str, (min, max): (u64, u64)) -> Option<u64> {
-    value
-        .get(key)
-        .and_then(Value::as_u64)
-        .filter(|n| (min..=max).contains(n))
-}
-
 fn bool_field(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -467,8 +449,16 @@ pub fn normalize_hook_payload(value: &Value) -> NormalizedHookPayload {
             .get("context_tokens")
             .and_then(Value::as_u64)
             .filter(|n| *n > 0),
-        context_model: bounded_str(value, "context_model", (1, 256)),
-        context_window: bounded_u64(value, "context_window", (1000, 10_000_000)),
+        context_model: value
+            .get("context_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| (1..=256).contains(&s.chars().count()))
+            .map(str::to_string),
+        context_window: value
+            .get("context_window")
+            .and_then(Value::as_u64)
+            .filter(|n| (1000..=10_000_000).contains(n)),
         call_id: str_field(value, "tool_use_id")
             .or_else(|| value.get("toolCall").and_then(|call| str_field(call, "id")))
             .or_else(|| str_field(value, "callID"))
@@ -699,48 +689,5 @@ mod tests {
         assert!(!claude_stop.require_dirty);
         assert!(norm(fixture!("codex", "stop"))?.stop_hook_active);
         Ok(())
-    }
-
-    // SPEC-H19:AC-4
-    #[test]
-    fn context_model_and_window_are_bounded_and_trimmed() {
-        let model_256 = "m".repeat(256);
-        let model_257 = "m".repeat(257);
-        let models: Vec<(Value, Option<String>)> = vec![
-            (
-                serde_json::json!({"context_model": " cent-ai/model "}),
-                Some("cent-ai/model".to_string()),
-            ),
-            (
-                serde_json::json!({"context_model": model_256}),
-                Some(model_256.clone()),
-            ),
-            (serde_json::json!({"context_model": model_257}), None),
-            (serde_json::json!({"context_model": ""}), None),
-            (serde_json::json!({"context_model": "   "}), None),
-            (serde_json::json!({"context_model": 7}), None),
-            (serde_json::json!({}), None),
-        ];
-        for (value, expected) in models {
-            let normalized = normalize_hook_payload(&value);
-            assert_eq!(normalized.context_model, expected, "{value}");
-        }
-        let windows: Vec<(Value, Option<u64>)> = vec![
-            (serde_json::json!({"context_window": 1000}), Some(1000)),
-            (
-                serde_json::json!({"context_window": 10_000_000}),
-                Some(10_000_000),
-            ),
-            (serde_json::json!({"context_window": 999}), None),
-            (serde_json::json!({"context_window": 10_000_001}), None),
-            (serde_json::json!({"context_window": "200000"}), None),
-            (serde_json::json!({"context_window": 150000.5}), None),
-            (serde_json::json!({"context_window": -1}), None),
-            (serde_json::json!({}), None),
-        ];
-        for (value, expected) in windows {
-            let normalized = normalize_hook_payload(&value);
-            assert_eq!(normalized.context_window, expected, "{value}");
-        }
     }
 }
