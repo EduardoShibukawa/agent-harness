@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "end_gate.rs"]
+mod end_gate;
+
 /// Circuit-breaker shard for one session. R5: workers on a shared worktree
 /// must never trip each other's breaker.
 pub(crate) fn hook_state_path(repo: &Path, session_id: &str) -> PathBuf {
@@ -522,7 +525,7 @@ pub(crate) fn evaluate_stop_with_cap(
             "working tree is clean; verification not required",
         );
     }
-    let decision = run_hook_stop(repo, max_age_secs);
+    let decision = end_gate::resolve_default(repo, run_hook_stop(repo, max_age_secs), "HG-STOP");
     if !scoped {
         return decision;
     }
@@ -725,12 +728,7 @@ pub(crate) fn pre_receipt_gate(repo: &Path, cmd: &str) -> Option<HookDecision> {
     if !is_working_tree_dirty(&target) {
         return None;
     }
-    let mut decision = run_hook_stop(&target, 3600);
-    if decision.decision == Decision::Deny {
-        decision.rule_id = decision.rule_id.replacen("HG-STOP", prefix, 1);
-        return Some(decision);
-    }
-    None
+    end_gate::receipt_gate(&target, prefix)
 }
 
 #[cfg(test)]

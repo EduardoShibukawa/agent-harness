@@ -484,51 +484,21 @@ fn search_hints_are_the_default_and_edit_hints_need_both() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// SPEC-H25:AC-5
+// SPEC-H26:AC-6
+// SPEC-H25:AC-5 retired here: no reminder on a test-runner shell post.
 #[test]
-fn receipt_reminder_follows_only_the_first_test_command() {
-    const REMINDER: &str = "hkit: worker_done and stop need a verification receipt for this tree. When your checks pass, run hkit verify --diff once before reporting.";
+fn test_runner_shell_post_delivers_no_hint() {
     let (_guard, _env) = lock_hints_env();
-    std::env::remove_var("HKIT_HINTS");
-    let dir = hints_tmp_repo("ac5");
-    let post = |tool: &str, session: &str, cmd: &str| {
-        let payload = json!({
-            "tool_name": tool,
-            "session_id": session,
-            "tool_input": {"command": cmd}
-        });
-        crate::hints::build_post_hint(&dir, Some(&payload), &[])
-    };
-
-    let first = post("shell", "ac5-once", "uv run pytest -q tests/");
-    assert_eq!(
-        first
-            .as_ref()
-            .map(|h| (h.kind, h.text.as_str(), h.paths.len())),
-        Some(("receipt", REMINDER, 0)),
-        "first test command must deliver the exact receipt reminder"
-    );
+    std::env::set_var("HKIT_HINTS", "both");
+    let dir = hints_tmp_repo("ac6");
+    let post = json!({
+        "tool_name": "shell",
+        "session_id": "ac6-shell",
+        "tool_input": {"command": "uv run pytest -q"}
+    });
     assert!(
-        post("shell", "ac5-once", "cargo test").is_none(),
-        "only one receipt reminder per session"
-    );
-
-    for (session, cmd, expected) in [
-        ("ac5-ls", "ls -la", false),
-        ("ac5-rg", "rg pytest src/", false),
-        ("ac5-git", "git commit -m 'fix pytest'", false),
-        ("ac5-npx", "cd web && npx vitest run", true),
-        ("ac5-mise", "mise run test", true),
-    ] {
-        let hint = post("shell", session, cmd);
-        let delivered = hint.as_ref().is_some_and(|h| h.text == REMINDER);
-        assert_eq!(delivered, expected, "cmd: {cmd}");
-    }
-
-    std::env::set_var("HKIT_HINTS", "off");
-    assert!(
-        post("shell", "ac5-off", "pytest").is_none(),
-        "off mode must suppress the reminder"
+        crate::hints::build_post_hint(&dir, Some(&post), &[]).is_none(),
+        "test runner shell post must not deliver a hint"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

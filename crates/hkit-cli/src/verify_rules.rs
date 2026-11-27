@@ -390,6 +390,7 @@ mod tests {
         let _ = fs::write(&js, "export const x = 1;\n");
         let opts = VerifyOptions {
             diff: true,
+            force: false,
             ratchet: false,
             update_ratchet: false,
             layer: LayerArg::All,

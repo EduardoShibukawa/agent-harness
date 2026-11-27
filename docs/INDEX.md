@@ -59,6 +59,8 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H23** | File-Grained Module Health | [File-Grained Gold Module Health](specs/SPEC-H23-file-grained-module-health.md) | Implemented on EduardoShibukawa/spec-h23; Gold `module_health` keys on files touched by fix/revert commits |
 | **SPEC-H24** | Install Portability & Trace Attribution | [Install Portability and Trace Attribution](specs/SPEC-H24-install-portability-and-trace-attribution.md) | Implemented on EduardoShibukawa/spec-h24; `hkit-data` as `uv tool` with packaged schemas, no compile-time `data-ml` path, build SHA in `--version`/doctor, `--agent` in shims, real `hkit.verify` duration, canonical `code.function` |
 | **SPEC-H25** | Dogfood Cost Regressions | [Dogfood Cost Regressions (hints, receipts, subagent metrics)](specs/SPEC-H25-dogfood-cost-regressions.md) | Implemented on EduardoShibukawa/spec-h25; edit hints off by default, one-time receipt reminder, subagent + cache-miss metrics, `--live` collector deleted, observed model in wrap `meta.json`, `--standalone` on every opencode CLI call |
+| **SPEC-H26** | End-of-Run Verify Gate | [End-of-Run Verify Gate (auto-verify, receipt cache, subagent links)](specs/SPEC-H26-end-of-run-verify-gate.md) | Implemented on spec-h26; worker_done/stop run `hkit verify --diff` on hosts that can wait (opencode), PASS-receipt cache, receipt reminder deleted, synthetic/`content` subagent links |
+| **SPEC-H27** | Claude LLM Spans & AGY trace_id | [Claude LLM Spans and Antigravity Hook trace_id](specs/SPEC-H27-claude-llm-spans-and-agy-trace-id.md) | Draft placeholder (carried from SPEC-H24 Non-Goals) |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

@@ -185,29 +185,28 @@ def _cache_read(tokens: dict[str, Any]) -> int:
 
 
 def subagent_session_ids(export_data: dict[str, Any]) -> list[str]:
-    """IDs de sessões filhas na ordem das mensagens, dos tool parts `subagent`/`task`."""
-    ids: list[str] = []
+    """Child session ids in message order from tool parts and synthetic subagent links."""
     messages = export_data.get("messages")
     if not isinstance(messages, list):
-        return ids
+        return []
+    found: list[str] = []
     for message in messages:
         if not isinstance(message, dict):
             continue
         parts = message.get("parts")
-        if not isinstance(parts, list):
-            continue
-        for part in parts:
+        parts = parts if isinstance(parts, list) else message.get("content")
+        for part in parts if isinstance(parts, list) else ():
             if not isinstance(part, dict):
                 continue
             tool = str(part.get("tool") or part.get("name") or "").strip().lower()
-            if tool not in ("subagent", "task"):
-                continue
-            state = part.get("state") if isinstance(part.get("state"), dict) else {}
-            metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
-            session_id = str(metadata.get("sessionID") or "").strip()
-            if session_id:
-                ids.append(session_id)
-    return ids
+            state = part.get("state")
+            meta = state.get("metadata") if isinstance(state, dict) else None
+            if tool in ("subagent", "task") and isinstance(meta, dict):
+                found.append(str(meta.get("sessionID") or "").strip())
+        meta = message.get("metadata")
+        if message.get("type") == "synthetic" and isinstance(meta, dict) and meta.get("source") == "subagent":
+            found.append(str(meta.get("childID") or "").strip())
+    return list(dict.fromkeys(s for s in found if s))
 
 
 def _session_counters(messages: Any) -> SimpleNamespace:

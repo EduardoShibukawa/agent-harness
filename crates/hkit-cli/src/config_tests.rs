@@ -228,6 +228,7 @@ fn test_harness_yaml_attach_preserve_doctor_and_protected_paths_hook() {
         verify::run_verify_with(
             verify::VerifyOptions {
                 diff: false,
+                force: false,
                 ratchet: false,
                 update_ratchet: false,
                 layer: crate::LayerArg::All,

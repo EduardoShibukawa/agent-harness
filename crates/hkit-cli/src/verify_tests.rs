@@ -12,10 +12,18 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn ratchet_options() -> VerifyOptions {
     VerifyOptions {
         diff: false,
+        force: false,
         ratchet: true,
         update_ratchet: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
+    }
+}
+
+fn forced_ratchet_options() -> VerifyOptions {
+    VerifyOptions {
+        force: true,
+        ..ratchet_options()
     }
 }
 
@@ -156,7 +164,7 @@ fn test_ratchet_baseline_migration_and_second_run_denies_regression() {
     giant.push_str("}\n");
     let _ = fs::write(dir.join("src/main.rs"), giant);
     assert_eq!(
-        run_verify_with(ratchet_options(), &dir),
+        run_verify_with(forced_ratchet_options(), &dir),
         1,
         "second run with a giant function must exit 1 (fail-closed)"
     );
@@ -192,7 +200,7 @@ fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression
     // the baseline must re-ratify automatically instead of silently aging.
     let _ = fs::write(dir.join("src/lib.rs"), "fn helper() {\n    let y = 2;\n}\n");
     assert_eq!(
-        run_verify_with(ratchet_options(), &dir),
+        run_verify_with(forced_ratchet_options(), &dir),
         0,
         "stale tree without regression must rebase (exit 0)"
     );
@@ -210,7 +218,7 @@ fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression
     giant.push_str("}\n");
     let _ = fs::write(dir.join("src/main.rs"), giant);
     assert_eq!(
-        run_verify_with(ratchet_options(), &dir),
+        run_verify_with(forced_ratchet_options(), &dir),
         1,
         "stale tree WITH regression must still deny (fail-closed)"
     );
@@ -273,6 +281,7 @@ fn contract_only_repo(tag: &str) -> PathBuf {
 fn contract_options(layer: LayerArg) -> VerifyOptions {
     VerifyOptions {
         diff: false,
+        force: false,
         ratchet: false,
         update_ratchet: false,
         layer,
@@ -365,7 +374,7 @@ fn test_comment_slop_increase_denies_ratchet() {
         "// ========================================\nfn main() {\n    let x = 1;\n}\n",
     );
     assert_eq!(
-        run_verify_with(ratchet_options(), &dir),
+        run_verify_with(forced_ratchet_options(), &dir),
         1,
         "one added slop comment must fail the ratchet"
     );

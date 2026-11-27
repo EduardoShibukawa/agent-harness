@@ -26,6 +26,7 @@ use crate::verify_span::emit_verify_span;
 #[derive(Clone)]
 pub(crate) struct VerifyOptions {
     pub diff: bool,
+    pub force: bool,
     pub ratchet: bool,
     pub update_ratchet: bool,
     pub layer: LayerArg,
@@ -415,6 +416,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     let started_unix_nano = crate::now_nanos();
     let VerifyOptions {
         diff: diff_only,
+        force,
         ratchet,
         update_ratchet,
         layer,
@@ -436,6 +438,21 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
             return 1;
         }
     };
+    // SPEC-H26:AC-5 — a valid PASS for this exact tree needs no rerun. The
+    // config and packs above still validate first, so bad inputs fail closed.
+    if !force && !update_ratchet {
+        if let Some(r) = crate::verify_cache::cached_pass(&repo_abs, layer, diff_only, ratchet) {
+            if mode != OutputMode::Json {
+                println!(
+                    "cached: {} already PASS for this tree (use --force to rerun)",
+                    r.receipt_id
+                );
+            }
+            crate::output::emit_verify_result(&repo_abs, mode, true, "", &r.receipt_hash);
+            reset_hook_state_on_pass(&repo_abs);
+            return 0;
+        }
+    }
     let configured_or_detected = harness_cfg
         .as_ref()
         .and_then(|c| c.stacks.clone())
