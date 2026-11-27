@@ -556,7 +556,8 @@ function createWindowLookup(ctx: OpenCode2Context): (providerID: string, id: str
     })();
     pending = started;
     return started;
-  };  return async (providerID: string, id: string) => {
+  };
+  return async (providerID: string, id: string) => {
     if (typeof ctx.model?.list !== "function") return undefined;
     const key = `${providerID}/${id}`;
     const find = (entries: Record<string, unknown>[]) => {
