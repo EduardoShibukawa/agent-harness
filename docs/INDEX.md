@@ -63,6 +63,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H27** | Claude LLM Spans & AGY trace_id | [Claude LLM Spans and Antigravity Hook trace_id](specs/SPEC-H27-claude-llm-spans-and-agy-trace-id.md) | Draft placeholder (carried from SPEC-H24 Non-Goals) |
 | **SPEC-H28** | RED Commit Task Lookup | [RED Commit Task Lookup Across Specs](specs/SPEC-H28-red-commit-task-lookup.md) | Implemented on spec-h28 (stacked on spec-h26); RED exception checks every `docs/tasks/*/Tnn.md` and accepts `test(<SPEC> Tnn): RED`; end-gate FAIL reason separator |
 | **SPEC-H29** | Token Reduction | [Token Reduction Without Losing Round-4 Quality](specs/SPEC-H29-token-reduction.md) | Active (PR #26, alti PR #42); kept: word-boundary `sk-`/`ghp_` argv check, `cargo test -q`, brief rules, alti export quiet (lever A); reverted after round 5: shell search hints (D) and the alti CLAUDE.md row (B) |
+| **SPEC-H30** | AGENTS.md Canonical | [AGENTS.md as the Single Instruction File](specs/SPEC-H30-agents-md-canonical.md) | Draft; AGENTS.md canonical + `@AGENTS.md` CLAUDE.md stub; budget counts the larger file; drift ratchet; agent-harness + alti migrate |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
