@@ -17,7 +17,7 @@ created: 2026-11-27T19:00:00Z
 updated: 2026-11-27T19:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`end_gate::resolve(repo, decision, prefix, auto, runner)` takes the stop-gate decision from `run_hook_stop`. It runs `runner` (one `hkit verify --diff`) only when `auto` is true and the decision is an auto-verifiable deny: `HG-STOP-NO-RECEIPT`, `HG-STOP-STALE-TREE` or `HG-STOP-EXPIRED-RECEIPT`, or `HG-STOP-VERDICT-FAIL`/`HG-STOP-ZERO-TESTS` when the latest receipt's `working_tree_hash` differs from the current tree. After the run it re-evaluates `run_hook_stop`. A PASS yields **allow** `HG-STOP-AUTO-VERIFY-PASS`. A FAIL yields **deny** `HG-STOP-VERDICT-FAIL` (or `HG-STOP-ZERO-TESTS`) whose reason holds the receipt summary plus up to 5 failure lines from `.storage/receipts/last-fail.log`, capped at 800 chars. If the run exited but the re-evaluation is still an auto-verifiable deny (verify wrote no fresh receipt: invalid config, invalid pack, no stack), it yields **deny** `HG-STOP-VERIFY-ERROR`, whose reason holds the last 5 non-empty lines of `.storage/receipts/end-gate.log` and whose remediation is `Inspect .storage/receipts/end-gate.log, fix it, then resend the same command.` (`HG-DONE`) or `... then finish again.` (`HG-STOP`). Every other decision (allow, tampered, docs-contract, or a FAIL receipt for the current tree) is returned unchanged and the runner is not called."
   AC-2: "The production runner spawns `std::env::current_exe()` with `--compact verify --diff --repo <repo>`, with stdin null, `HKIT_AUTO_VERIFY` removed from the child env (`env_remove`, so a nested `cargo test` never auto-verifies), and stdout and stderr redirected to `.storage/receipts/end-gate.log` (no pipes). It waits at most `END_GATE_BUDGET_SECS = 300` and polls `try_wait`. On timeout, or on a `try_wait` error, it kills and reaps the child (`kill()` then `wait()`). `resolve` then returns **deny** `HG-STOP-VERIFY-TIMEOUT`, with reason `end gate: hkit verify --diff did not finish in 300s; log: .storage/receipts/end-gate.log` and AC-3's prefix-aware remediation line. A spawn error is denied the same way with rule `HG-STOP-VERIFY-ERROR` and reason `end gate: cannot start hkit verify: <error>`."
@@ -186,4 +186,22 @@ T01–T05 touch disjoint files and run in parallel (at most 4 at once). Workers 
 
 ## 6. Execution Log
 
-(empty)
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 1 | T05 (alti worktree `alti-ui-verify-rule`) | `opencode/hy4-flash-free`; `cent-ai/deepseek-v4.1-flash-free` was tried first but its daily free pool was used up, so it was stopped before any edit and retried |
+| 2 | T01, T02, T03, T04 (parallel child worktrees `h26-t01..t04`) | `opencode/hy4-flash-free` |
+| 3 | T02 integration follow-up, then T06 (coordinator) | `opencode/hy4-flash-free` |
+
+Issues found during execution:
+
+- **RED commits blocked (all four tasks).** `contract::task_text_for` (`contract.rs:397-407`) looks up `T0n.md` in the first sorted `docs/tasks/*` directory (`SPEC-H06`/`SPEC-H08`), not in the commit's spec. So the `test(T0n): RED` receipt exception never matched SPEC-H26's `tests_frozen`, and every RED commit got `HG-COMMIT-NO-RECEIPT`. The coordinator answered option (a): no separate RED commit; record the RED output, then make one `feat` commit after a PASS. The fix belongs to a follow-up spec, which should key the lookup by the spec id in the subject or branch.
+- T01 (`ctx_3c5624a27ebb`, `5d5be86`): RED was `E0560: VerifyOptions has no field named force`. `cargo test` passed 240+4+3+184. Four existing second-run tests in `verify_tests.rs` and `main.rs` now pass `force: true`, because the cache would otherwise skip the rerun they assert.
+- T02 (`ctx_1394bf26723f`, `eb5b732`): 9 of 11 tests were RED (`Deny` vs `Allow`, NO-RECEIPT vs VERIFY-TIMEOUT, runner calls 0 vs 1). `hook_state.rs` went from 738 to 736 lines and `end_gate.rs` is 305. A `try_wait` error maps to `HG-STOP-VERIFY-TIMEOUT`. Follow-up `ctx_4d3e463dbba2` (`b0ddb83`) added `force: false` to `end_gate_tests.rs` after the T01 merge broke the build (`E0063`). Nit for later: the FAIL reason joins the summary and the failure lines without a space (`failed=1.FAILED ...`).
+- T03 (`ctx_633916d9c78b`, `cad305d`): RED was a delivered hint and `HKIT_AUTO_VERIFY` unset on pre/stop. `hints.rs` went from 404 to 356 lines. The AC-6 test also carries `SPEC-H25:AC-5 retired here`, so the contract layer keeps SPEC-H25 AC-5 covered (`HG-AC-UNCOVERED` otherwise).
+- T04 (`ctx_15f15ffe3745`, `425002f`): RED was `[] == ['ses_a', 'ses_b']`. `harness/tests` passed 67, and `efficiency_eval.py` is 744 lines. Replaying the raw round-3 nh1 export now gives `['ses_de254a6e1ffeOm0iHol5ejd51O']` (it was 0).
+- T05 (`ctx_165b604b9d96`, alti `436acc8`): `hkit doctor` OK. With a UI file touched, the rule ran 169 tests. The scratch verdict was FAIL only because root `node_modules` was missing (`tsc`; `web-install` was not run in that worktree). Merged as alti PR #41, so alti `main` @ `43aa9a9` is `a27fd30` plus only `harness.yaml`.
+- T06: T01–T04 merged into `spec-h26` without textual conflicts (`6432b52`, then `b0ddb83`). `mise run install` gave `hkit 0.1.0 (b0ddb8319fdc)`, `install.stale: false`, and the installed `~/.config/opencode/plugins/hkit.ts` sets `HKIT_AUTO_VERIFY`. `mise run test-all` exited 0: cargo 251+4+3+184, harness 67, data-ml 365, adapters 38, catalogs 11. `mise run ci-gate`, `hkit doctor` and `hkit verify --layer contract` passed, and the second contract verify printed `cached: rcpt-1795800611-b0ddb83 ...` in 0.09 s. A live probe with the installed binary on a throwaway repo:
+  - without `HKIT_AUTO_VERIFY`, `HG-DONE-NO-RECEIPT` with the one-line remediation;
+  - with it and a passing tree, exit 0 and `HG-DONE-AUTO-VERIFY-PASS` in `hook_events.jsonl`;
+  - with a failing tree, `HG-DONE-VERDICT-FAIL` carrying the `FAILED ...` line.
+  `pgrep 'opencode.real serve --service'` stayed empty throughout. The round-4 results follow.
