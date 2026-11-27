@@ -78,6 +78,11 @@
           "minimum": 0,
           "maximum": 100
         },
+        "max_suppressions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
         "scan_roots": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }

@@ -69,6 +69,8 @@ pub struct SlopBudget {
     pub claude_md_max_lines: u32,
     #[serde(default = "default_max_file_lines")]
     pub max_file_lines: u32,
+    #[serde(default)]
+    pub max_suppressions: u32,
     #[serde(default = "default_max_crates")]
     pub max_crates: u32,
     #[serde(default)]
@@ -80,6 +82,7 @@ impl Default for SlopBudget {
         Self {
             claude_md_max_lines: default_claude_md_max_lines(),
             max_file_lines: default_max_file_lines(),
+            max_suppressions: 0,
             max_crates: default_max_crates(),
             scan_roots: Vec::new(),
         }
@@ -310,6 +313,9 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
     if cfg.slop_budget.max_crates > 100 {
         return invalid_cfg("slop_budget.max_crates must be in 0..=100".to_string());
     }
+    if cfg.slop_budget.max_suppressions > 10000 {
+        return invalid_cfg("slop_budget.max_suppressions must be in 0..=10000".to_string());
+    }
     if cfg
         .slop_budget
         .scan_roots
@@ -504,6 +510,35 @@ slop_budget:
             .map_err(|e| format!("config without vision and scan_roots: {e:?}"))?;
         assert_eq!(cfg.contract.vision, None);
         assert!(cfg.slop_budget.scan_roots.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn slop_budget_max_suppressions_parses_and_fails_closed() -> Result<(), String> {
+        let with_max = r#"
+version: 1
+project_name: suppressions
+slop_budget:
+  max_suppressions: 10000
+"#;
+        let cfg = parse_harness_config(with_max)
+            .map_err(|e| format!("max_suppressions=10000 must parse: {e:?}"))?;
+        assert_eq!(cfg.slop_budget.max_suppressions, 10000);
+
+        for bad in ["10001", "-1"] {
+            let raw =
+                format!("version: 1\nproject_name: bad\nslop_budget:\n  max_suppressions: {bad}\n");
+            assert!(
+                parse_harness_config(&raw).is_err(),
+                "max_suppressions={bad} must fail closed"
+            );
+        }
+
+        let omitted = "version: 1\nproject_name: no-suppressions\n";
+        let cfg = parse_harness_config(omitted)
+            .map_err(|e| format!("config without max_suppressions: {e:?}"))?;
+        assert_eq!(cfg.slop_budget.max_suppressions, 0);
+        assert_eq!(SlopBudget::default().max_suppressions, 0);
         Ok(())
     }
 

@@ -7,10 +7,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 from hkit_data import judge
 from hkit_data.judge import ConfigError
+from hkit_data.verify_common import load_schema
 
 OK_RECEIPT = {
     "decision": "allow",
@@ -274,3 +276,117 @@ def test_custom_output_persists_scorecard(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_compare_is_clean_stub(tmp_path: Path) -> None:
     assert judge.main(["compare", "--repo", str(tmp_path)]) == 3
+
+
+# --- 7. project slop budget from harness.yaml (SPEC-H18) -------------------
+def _write_harness_yaml(repo: Path, text: str) -> None:
+    (repo / "harness.yaml").write_text(text, encoding="utf-8")
+
+
+def _slop_pillar(scorecard: dict[str, Any]) -> dict[str, Any]:
+    return next(p for p in scorecard["pillars"] if p["id"] == "slop_and_budget_discipline")
+
+
+# SPEC-H18:AC-2
+def test_project_budget_within_ceiling_scores_100(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    _write_config(repo, ENABLED_CONFIG)
+    _write_harness_yaml(
+        repo,
+        "version: 1\nproject_name: alti\n"
+        "slop_budget:\n  max_file_lines: 2000\n  max_suppressions: 31\n",
+    )
+    _write_baseline(repo, max_file_lines=1085, suppression_count=31, claude_md_lines=78)
+    monkeypatch.setattr(judge, "_stop_receipt", lambda _repo: OK_RECEIPT)
+
+    pillar = _slop_pillar(_score(repo))
+    assert pillar["score"] == 100, pillar["notes"]
+    assert pillar["notes"] == (
+        "baseline max_file_lines=1085/2000, suppression_count=31/31, claude_md_lines=78/80"
+    )
+
+
+# SPEC-H18:AC-2
+def test_project_budget_over_suppression_ceiling_scores_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    _write_config(repo, ENABLED_CONFIG)
+    _write_harness_yaml(
+        repo,
+        "version: 1\nproject_name: alti\n"
+        "slop_budget:\n  max_file_lines: 2000\n  max_suppressions: 30\n",
+    )
+    _write_baseline(repo, max_file_lines=1085, suppression_count=31, claude_md_lines=78)
+    monkeypatch.setattr(judge, "_stop_receipt", lambda _repo: OK_RECEIPT)
+
+    pillar = _slop_pillar(_score(repo))
+    assert pillar["score"] == 0
+    assert "suppression_count=31/30" in pillar["notes"]
+
+
+# SPEC-H18:AC-2
+def test_base_budget_prevents_head_raising_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    _write_config(repo, ENABLED_CONFIG)
+    _write_harness_yaml(
+        repo,
+        "version: 1\nproject_name: alti\nslop_budget:\n  max_file_lines: 750\n",
+    )
+    base = _commit(repo, "base with a 750 budget")
+    # PR head raises its own budget; the base commit must win.
+    _write_harness_yaml(
+        repo,
+        "version: 1\nproject_name: alti\nslop_budget:\n  max_file_lines: 2000\n",
+    )
+    _write_baseline(repo, max_file_lines=1085, suppression_count=0, claude_md_lines=78)
+    monkeypatch.setattr(judge, "_stop_receipt", lambda _repo: OK_RECEIPT)
+
+    from_base = _score(repo, base=base)
+    assert from_base["base_sha"] == base
+    assert _slop_pillar(from_base)["score"] == 0
+    assert "max_file_lines=1085/750" in _slop_pillar(from_base)["notes"]
+    # HEAD alone would pass under its own budget.
+    assert _slop_pillar(_score(repo))["score"] == 100
+
+
+# SPEC-H18:AC-2
+def test_non_integer_budget_falls_back_to_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    _write_config(repo, ENABLED_CONFIG)
+    _write_harness_yaml(
+        repo,
+        "version: 1\nproject_name: alti\nslop_budget:\n  max_file_lines: true\n",
+    )
+    _write_baseline(repo, max_file_lines=1085, suppression_count=0, claude_md_lines=78)
+    monkeypatch.setattr(judge, "_stop_receipt", lambda _repo: OK_RECEIPT)
+
+    pillar = _slop_pillar(_score(repo))
+    assert pillar["score"] == 0
+    assert "max_file_lines=1085/750" in pillar["notes"]
+
+
+# SPEC-H18:AC-3
+def test_max_suppressions_schema_bounds() -> None:
+    validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
+
+    def valid(count: Any) -> bool:
+        payload = {
+            "version": 1,
+            "project_name": "alti",
+            "slop_budget": {"max_suppressions": count},
+        }
+        return not list(validator.iter_errors(payload))
+
+    assert valid(31)
+    assert valid(10000)
+    assert not valid(-1)
+    assert not valid(10001)
+    omitted = {"version": 1, "project_name": "alti", "slop_budget": {}}
+    assert not list(validator.iter_errors(omitted))  # omitted -> default 0
