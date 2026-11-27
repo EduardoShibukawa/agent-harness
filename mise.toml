@@ -13,10 +13,6 @@ bun = "1.4.4"
 description = "Rust workspace tests (hkit-core, hkit-cli)"
 run = "cargo test --workspace"
 
-[tasks.test-python]
-description = "Python product/harness tests (skips product modules not vendored in this repo)"
-run = "uv run pytest tests/ -q"
-
 [tasks.test-data-ml]
 description = "Medallion/ETL tests (data-ml)"
 run = "cd data-ml && uv run pytest -q"
@@ -31,11 +27,11 @@ run = "bun test adapters/"
 
 [tasks.test-harness]
 description = "Active harness eval, self-improvement and efficiency-ratchet contract tests"
-run = "uv run pytest harness/tests/test_eval_pipeline.py harness/tests/test_self_improve.py harness/tests/test_efficiency_eval.py harness/tests/test_harness_install.py harness/tests/test_harness_contract.py -q"
+run = "uv run pytest -q"
 
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-python", "test-harness", "test-data-ml", "test-catalogs", "test-adapters"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
