@@ -37,6 +37,13 @@
         "command": "hkit hook stop --host antigravity --require-harness-yaml",
         "timeout": 10
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "hkit hook post --host antigravity --require-harness-yaml",
+        "timeout": 5
+      }
     ]
   }
 }

@@ -161,6 +161,9 @@ pub struct LoopGuardState {
     /// Highest context-budget threshold already warned about in this session.
     #[serde(default)]
     pub context_warned: u8,
+    /// Highest threshold already shown to the owner in this session.
+    #[serde(default)]
+    pub context_shown: u8,
 }
 
 /// Clear day-scoped counters when the UTC day changes. Cumulative per-path
@@ -293,6 +296,7 @@ pub fn reset_session(state: &mut LoopGuardState) {
     state.block_counts.clear();
     state.file_read_counts.clear();
     state.context_warned = 0;
+    state.context_shown = 0;
 }
 
 #[cfg(test)]
@@ -350,9 +354,11 @@ mod tests {
         record_read(&mut state, &s);
         record_read(&mut state, &s);
         assert!(should_deny(&state, &s));
+        state.context_shown = 1;
         reset_session(&mut state);
         assert!(!should_deny(&state, &s));
         assert_eq!(state.exact_counts[&signature_key(&s)], 1);
+        assert_eq!(state.context_shown, 0);
         assert!(state.recent.is_empty());
         assert!(state.file_read_counts.is_empty());
         // First post-compaction refresh is allowed without 2x warning spam; the next denies again.

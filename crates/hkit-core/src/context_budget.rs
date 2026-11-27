@@ -32,13 +32,29 @@ pub fn validate(b: &ContextBudget) -> Result<(), String> {
     Ok(())
 }
 
-/// Sum the three usage counters of the last qualifying assistant line in a
-/// transcript tail. Unparsable and non-qualifying lines are skipped.
+/// Sum the usage counters of the last qualifying line in a transcript tail:
+/// a Claude assistant line's three counters, or an Antigravity
+/// `PLANNER_RESPONSE` line's u64 `input_tokens + cache_read_tokens` (a missing
+/// cache counter is 0). Unparsable and non-qualifying lines are skipped.
 pub fn latest_context_tokens(tail: &str) -> Option<u64> {
     for line in tail.lines().rev() {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if value.get("type").and_then(Value::as_str) == Some("PLANNER_RESPONSE") {
+            let Some(input) = value.get("input_tokens").and_then(Value::as_u64) else {
+                continue;
+            };
+            let cache_read = value
+                .get("cache_read_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let total = input.saturating_add(cache_read);
+            if total > 0 {
+                return Some(total);
+            }
+            continue;
+        }
         if value.get("type").and_then(Value::as_str) != Some("assistant") {
             continue;
         }
