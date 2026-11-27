@@ -289,8 +289,11 @@ fn red_proof(
     }
     let base = opts.contract_base.as_deref().unwrap_or("main");
     let log = git_log(repo, base, findings);
-    let subject = format!("test({task}): RED");
-    let Some((red_sha, _)) = log.iter().find(|(_, s)| s == &subject) else {
+    let spec_task = get_str(&front, "spec").map(|spec| format!("{spec}/{task}"));
+    let is_red_for_task = |subject: &str| {
+        red_subject_task(subject).is_some_and(|key| key == task || spec_task.as_ref() == Some(&key))
+    };
+    let Some((red_sha, _)) = log.iter().find(|(_, s)| is_red_for_task(s)) else {
         findings.push(red_finding("no RED commit"));
         return Vec::new();
     };
@@ -329,7 +332,8 @@ fn red_proof(
     let mut changed = Vec::new();
     for (sha, next_subject) in log.iter().take(index).rev() {
         if next_subject.starts_with("scaffold(")
-            || red_subject_task(next_subject).is_some_and(|other| other != task)
+            || red_subject_task(next_subject)
+                .is_some_and(|other| other != task && spec_task.as_ref() != Some(&other))
         {
             break;
         }
@@ -394,16 +398,26 @@ fn commit_subject(repo: &Path, args: &[String]) -> Option<String> {
     subject.filter(|s| !s.is_empty())
 }
 
-fn task_text_for(repo: &Path, task: &str) -> Option<String> {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(repo.join("docs/tasks"))
-        .ok()?
+/// A bare task reads every spec directory; a scoped key reads only its own spec.
+fn task_texts_for(repo: &Path, key: &str) -> Vec<String> {
+    let base = repo.join("docs/tasks");
+    if let Some((spec, task)) = key.split_once('/') {
+        return fs::read_to_string(base.join(spec).join(format!("{task}.md")))
+            .into_iter()
+            .collect();
+    }
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&base)
+        .ok()
+        .into_iter()
+        .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
     dirs.into_iter()
-        .find_map(|dir| fs::read_to_string(dir.join(format!("{task}.md"))).ok())
+        .filter_map(|dir| fs::read_to_string(dir.join(format!("{key}.md"))).ok())
+        .collect()
 }
 
 /// Narrow receipt-gate exception: a RED commit may stage only frozen test paths.
@@ -430,7 +444,7 @@ pub(crate) fn red_commit_gate(repo: &Path, cmd: &str) -> bool {
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.trim().to_string())
         .collect();
-    hkit_core::contract::red_commit_allowed(&subject, &staged, |task| task_text_for(repo, task))
+    hkit_core::contract::red_commit_allowed(&subject, &staged, |key| task_texts_for(repo, key))
 }
 
 #[cfg(test)]

@@ -405,9 +405,16 @@ fn real_spec_h06_self_contract_resolves() {
 #[test]
 fn red_subject_task_matches_only_the_exact_shape() {
     // SPEC-H06:AC-4 — lookalike subjects are ordinary commits, not RED commits.
+    // SPEC-H28:AC-1 — spec-scoped subjects resolve to <SPEC>/Tnn; malformed ones do not.
     for (subject, want) in [
         ("test(T04): RED", Some("T04")),
         ("test(T123Ab): RED", Some("T123Ab")),
+        ("test(SPEC-H26 T01): RED", Some("SPEC-H26/T01")),
+        ("test(SPEC-H26  T01): RED", None),
+        ("test(SPEC-../x T01): RED", None),
+        ("test(H26 T01): RED", None),
+        ("test(SPEC- T01): RED", None),
+        ("test(SPEC-H26 T01): RED extra", None),
         ("test(T04):RED", None),
         ("test(T04): red", None),
         ("feat(T04): RED", None),
@@ -466,8 +473,9 @@ fn classify_red_requires_failure_and_an_assertion_marker() {
 #[test]
 fn red_commit_allowed_gates_staged_paths_to_frozen_tests() {
     // SPEC-H06:AC-13 — the gate exempts only in-scope frozen test paths.
+    // SPEC-H28:AC-2 — any returned task text may authorize the staged paths.
     let brief = task_doc("SPEC-V", "AC-4");
-    let any_task = |_t: &str| Some(brief.clone());
+    let any_task = |_t: &str| vec![brief.clone()];
     let staged = vec!["src/contract_tests.rs".to_string()];
 
     assert!(red_commit_allowed("test(T04): RED", &staged, any_task));
@@ -481,15 +489,34 @@ fn red_commit_allowed_gates_staged_paths_to_frozen_tests() {
     ));
     assert!(!red_commit_allowed("test(T04): RED", &[], any_task));
 
-    let no_brief = |_t: &str| None;
+    let no_brief = |_t: &str| Vec::<String>::new();
     assert!(!red_commit_allowed("test(T04): RED", &staged, no_brief));
     assert!(!red_commit_allowed("feat(T04): RED", &staged, any_task));
 
     // SPEC-H06:AC-13 — an empty tests_frozen list can never authorize a commit.
-    let no_frozen = |_t: &str| Some("---\nspec: SPEC-V\ntests_frozen: []\n---\n".to_string());
+    let no_frozen = |_t: &str| vec!["---\nspec: SPEC-V\ntests_frozen: []\n---\n".to_string()];
     assert!(!red_commit_allowed("test(T04): RED", &staged, no_frozen));
 
     // The parsed task id reaches the brief lookup.
-    let only_t04 = |t: &str| (t == "T04").then(|| brief.clone());
+    let only_t04 = |t: &str| {
+        if t == "T04" {
+            vec![brief.clone()]
+        } else {
+            Vec::new()
+        }
+    };
     assert!(!red_commit_allowed("test(T09): RED", &staged, only_t04));
+
+    // SPEC-H28:AC-2 — a later candidate covering the staged paths is enough.
+    let second_covers = |t: &str| {
+        if t == "T04" {
+            vec![
+                "---\nspec: SPEC-V\ntests_frozen: [\"src/other.rs\"]\n---\n".to_string(),
+                brief.clone(),
+            ]
+        } else {
+            Vec::new()
+        }
+    };
+    assert!(red_commit_allowed("test(T04): RED", &staged, second_covers));
 }
