@@ -502,3 +502,113 @@ fn test_runner_shell_post_delivers_no_hint() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn shell_search_fixture(tag: &str, name: &str) -> (std::path::PathBuf, String) {
+    let dir = hints_tmp_repo(tag);
+    let rel = format!("src/{name}.py");
+    let mut src = format!("def {name}():\n    return 1\n");
+    for idx in 0..205 {
+        src.push_str(&format!("# filler {idx}\n"));
+    }
+    let _ = std::fs::write(dir.join(&rel), &src);
+    (dir, rel)
+}
+
+fn shell_search_payload(session: &str, command: &str, response: String) -> serde_json::Value {
+    json!({
+        "tool_name": "shell",
+        "session_id": session,
+        "tool_input": {"command": command},
+        "tool_response": response
+    })
+}
+
+// SPEC-H29:AC-1
+// SPEC-H29:AC-2
+#[test]
+fn shell_grep_pipeline_delivers_search_hint_with_line_count() {
+    let (_guard, _env) = lock_hints_env();
+    std::env::set_var("HKIT_HINTS", "both");
+    let (dir, rel) = shell_search_fixture("shellpipe", "search_extra_0");
+    let abs = dir.join(&rel).display().to_string();
+    let p = shell_search_payload(
+        "s-pipe",
+        "grep -rn extra_search_0 src | head -5",
+        format!("{abs}:1:def extra_search_0():\n"),
+    );
+    let hint = crate::hints::build_post_hint(&dir, Some(&p), &[]);
+    assert!(hint.as_ref().is_some_and(|h| h.kind == "search"));
+    let text = hint.as_ref().map(|h| h.text.as_str()).unwrap_or_default();
+    assert!(
+        text.contains("(207 lines)") && text.trim_end().ends_with(" lines)"),
+        "got: {text}"
+    );
+}
+
+// SPEC-H29:AC-1
+#[test]
+fn broad_shell_grep_does_not_burn_a_search_slot() {
+    let (_guard, _env) = lock_hints_env();
+    std::env::set_var("HKIT_HINTS", "both");
+    let dir = hints_tmp_repo("shellbroad");
+    let src = (0..205)
+        .map(|i| format!("pub fn f{i}() {{}}\n"))
+        .collect::<String>();
+    let abs: Vec<String> = (0..26)
+        .map(|i| {
+            let name = format!("src/f{i}.rs");
+            let _ = std::fs::write(dir.join(&name), &src);
+            dir.join(name).display().to_string()
+        })
+        .collect();
+    let p = shell_search_payload(
+        "s-broad",
+        "grep -rn needle src",
+        format!("{}\n", abs.join("\n")),
+    );
+    assert!(crate::hints::build_post_hint(&dir, Some(&p), &[]).is_none());
+    let claims = crate::state_store::session_dir(&dir, "s-broad").join("hints.json");
+    assert!(!claims.exists(), "broad shell grep must not claim a slot");
+    let grep = json!({
+        "tool_name": "grep",
+        "session_id": "s-broad",
+        "tool_input": {"pattern": "needle", "path": "src"},
+        "tool_response": format!("{}:1:pub fn f0() {{\n", abs[0])
+    });
+    let hint = crate::hints::build_post_hint(&dir, Some(&grep), &[]);
+    assert!(hint.is_some(), "tool grep must still deliver a hint");
+}
+
+// SPEC-H29:AC-1
+#[test]
+fn shell_search_guards_reject_unsafe_and_listing_commands() {
+    let (_guard, _env) = lock_hints_env();
+    std::env::set_var("HKIT_HINTS", "both");
+    let (dir, rel) = shell_search_fixture("shellguard", "rusty");
+    let abs = dir.join(&rel).display().to_string();
+    let response = format!("{abs}:1:def rusty():\n");
+    for (idx, cmd) in [
+        "grep -n rusty src/rusty.py > out.txt",
+        "grep -n rusty $(ls)",
+        "rg --files",
+        "grep -l rusty src",
+        "sed -n 1,5p src/rusty.py",
+        "cat src/rusty.py && grep -n rusty src/rusty.py",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = shell_search_payload(&format!("s-guard-{idx}"), cmd, response.clone());
+        assert!(
+            crate::hints::build_post_hint(&dir, Some(&p), &[]).is_none(),
+            "{cmd} must not hint"
+        );
+    }
+    let p = shell_search_payload("s-quoted", "rg -n \"-> Option<\" src", response);
+    let hint = crate::hints::build_post_hint(&dir, Some(&p), &[]);
+    assert_eq!(
+        hint.as_ref().map(|h| h.kind),
+        Some("search"),
+        "quoted redirect-like pattern must search"
+    );
+}
