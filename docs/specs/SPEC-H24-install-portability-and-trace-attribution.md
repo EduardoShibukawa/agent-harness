@@ -19,7 +19,7 @@ related:
 updated: 2026-11-27T20:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`data_ml_dir(repo)` returns `<repo>/data-ml` when it holds `pyproject.toml`, else the `HKIT_DATA_ML_DIR` directory when it holds `pyproject.toml` (an override without one returns `None`), else `None`: no compile-time path is consulted, so a tmp repo without `data-ml/` and with `HKIT_DATA_ML_DIR` unset returns `None`. `hkit curate --digest` on such a repo runs an `hkit-medallion` executable found next to `current_exe()` or on `PATH` with the arguments `run --project-name <p> --project-filter <p> --repo-dir <repo> --hkit-storage <repo>/.storage --out-dir <repo>/.storage/medallion` and reports `medallion: refreshed` on exit 0; with no executable either, it reports `skipped (hkit-data not installed)` or, when `gold/module_health.parquet` exists, `using existing Gold (hkit-data not installed)`."
   AC-2: "`hkit --version` prints `hkit <CARGO_PKG_VERSION> (<sha>)` where `<sha>` is the compile-time `HKIT_BUILD_SHA` when non-empty, else `unknown`; `hkit --format json doctor` has an `install` object with `build_sha` (same value), `data_ml_source` (`repo`, `env`, `installed` or `null`, by the AC-1 order) and `stale` (`true`/`false` only when the repo is an agent-harness checkout, i.e. holds both `crates/hkit-cli/Cargo.toml` and `data-ml/pyproject.toml`, and `build_sha` is not `unknown`: `build_sha != git describe --always --dirty --abbrev=12`; `null` otherwise). `install` never changes doctor's `status`, `decision` or exit code."
@@ -142,5 +142,18 @@ T01 to T04 touch disjoint files and run in parallel. T02 and T03 both edit Rust 
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01, T02, T03, T04 | pending |
+| 1 | T01, T02, T03, T04 (parallel child worktrees `h24-t01..t04`) | `opencode/hy4-flash-free` (`cent-ai/deepseek-v4.1-flash-free` first: daily free pool used up, stopped before any edit) |
 | 2 | T05 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_1a6c2ce90353`, `82c6ec4` AC-1, `398cc4d` AC-2): as specified. RED was `left: Some(".../data-ml") right: None` for the AC-1 test (the compile-time checkout resolved) and `cannot find value BUILD_SHA` for AC-2. `cargo test -p hkit-cli` passed 219 + 4 + 3. Diff review found nothing to fix.
+- T02 (`ctx_50872697dff8`, `26743f6` test move, `d1084ab`): RED was `WRAPPER:run wrap -- .../claude.real run something`, without `--agent`. `agent_shim` 7 passed, `bun test adapters/` 37 passed. After an Orca restart mid-run, this worker also tried to send T04's `worker_done`; Orca rejected it (`worker_identity_changed`), and both worktrees were checked clean.
+- T03 (`ctx_8c64fdb38508`, `96f6c13` test move, `f0168a9`): RED for AC-5 was `left: Some("Bash") right: Some("shell")`; for AC-4 the new 6-argument call did not compile. `append_otlp_span` takes `(start, end)` as one tuple to stay under clippy's argument limit. `tool_spans.rs` went from 739 to 588 lines.
+- T04 (`ctx_60e1e509da33`, `dbb92b3`): RED was `2 failed, 1 passed`. `data-ml` passed 362 tests, and the wheel carries all 18 `schemas/` files.
+- T05: all four branches merged into `spec-h24` without conflicts (`58244a7`). `cargo fmt`, clippy and ruff are clean. `mise run test-all` exited 0: cargo 221 + 4 + 3 + 184, harness 58, data-ml 362, catalogs 11, adapters 37. Section 5 results:
+  - (1) `mise run install` exited 0. `hkit --version` printed `hkit 0.1.0 (58244a7f4432)`, `which hkit-medallion` gave `~/.local/bin/hkit-medallion`, and `uv tool` installed 8 executables.
+  - (2) Doctor on this repo gave `install` = `{"build_sha": "58244a7f4432", "data_ml_source": "repo", "stale": false}` with status `ok`. On a tmp repo it gave `data_ml_source: "installed"` and `stale: null`.
+  - (3) On a tmp git repo with `project_name: probe`, no `data-ml/` and `HKIT_DATA_ML_DIR` unset, `hkit curate --digest` reported `medallion: refreshed` in 4.2 s. Its Gold `module_health_top.json` lists `a.py` (1 fix).
+  - (4) `~/.local/bin/claude:72` and `~/.opencode/bin/opencode:72` pass `"--agent", "claude"` and `"--agent", "opencode"`.
+  - (5) A live `hkit.verify` span written with `HKIT_OTEL_JSONL`/`TRACEPARENT` set lasted 112139 ms; it was 1 ms before. `hkit verify --layer contract` passed, as did `mise run ci-gate` and `hkit doctor --repo .`.

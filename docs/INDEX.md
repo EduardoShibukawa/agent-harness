@@ -57,6 +57,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H21** | Retire alti Product Snapshot | [Retire the alti Product Snapshot (Subtraction)](specs/SPEC-H21-retire-alti-product-snapshot.md) | Implemented on EduardoShibukawa/spec-h21; `src/`, `common/`, product tests and alti-only harness scripts deleted |
 | **SPEC-H22** | Retire alti-era Delivery Harness | [Retire the alti-era Delivery Harness (Subtraction)](specs/SPEC-H22-retire-alti-delivery-harness.md) | Implemented on EduardoShibukawa/spec-h22; `harness/scripts`, `harness/skills`, `agent-settings.json`, `harness/governance` deleted |
 | **SPEC-H23** | File-Grained Module Health | [File-Grained Gold Module Health](specs/SPEC-H23-file-grained-module-health.md) | Implemented on EduardoShibukawa/spec-h23; Gold `module_health` keys on files touched by fix/revert commits |
+| **SPEC-H24** | Install Portability & Trace Attribution | [Install Portability and Trace Attribution](specs/SPEC-H24-install-portability-and-trace-attribution.md) | Implemented on EduardoShibukawa/spec-h24; `hkit-data` as `uv tool` with packaged schemas, no compile-time `data-ml` path, build SHA in `--version`/doctor, `--agent` in shims, real `hkit.verify` duration, canonical `code.function` |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
