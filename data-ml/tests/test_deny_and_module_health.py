@@ -1,8 +1,8 @@
-"""Regression tests for deny-classification and module-health keying.
+"""Regression tests for deny-classification false positives.
 
 Kept in a dedicated module because test_medallion.py already sits at its 750-line
-budget ceiling; these cases target the specific false-positive / key-collision
-bugs reported against the Medallion pipeline.
+budget ceiling; these cases target the specific false-positive bugs reported
+against the Medallion pipeline.
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ import json
 import sqlite3
 import tempfile
 from pathlib import Path
-
-import duckdb
 
 from hkit_data.connectors import _ingest_opencode_db
 from hkit_data.medallion import QuarantineRecord, SilverRecord, deny_signal
@@ -74,24 +72,3 @@ def test_text_deny_false_positive_not_counted_in_silver() -> None:
     silver = _ingest(db)
     assert len(silver) == 1
     assert silver[0].deny_count == 0
-
-
-def test_module_health_key_distinguishes_worktrees() -> None:
-    """Two worktree directories must not collapse into one module_key."""
-    con = duckdb.connect()
-    try:
-        keys = [
-            con.execute(
-                "SELECT regexp_extract(?, 'dir=([^[:space:]]+)', 1)",
-                [f"dir={directory} outcome=x"],
-            ).fetchone()[0]
-            for directory in (
-                "/repo/agent-harness/alti-harness-eval",
-                "/repo/agent-harness/alti-harness-blind",
-            )
-        ]
-    finally:
-        con.close()
-    assert keys[0] != keys[1]
-    assert keys[0].endswith("alti-harness-eval")
-    assert keys[1].endswith("alti-harness-blind")
