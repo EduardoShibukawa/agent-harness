@@ -2,23 +2,24 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, collect_changed_paths, collect_repo_source_files, enhanced_path,
-    now_epoch_secs, run_cmd_unwrapped_in,
+    canonical_repo, collect_changed_paths,
+    curate::{file_line_hotspots, load_module_health_hotspots},
+    enhanced_path, now_epoch_secs, run_cmd_unwrapped_in,
     util::{gold_dir, read_gold_json},
 };
 use hkit_core::{
-    classify_discovered_model, evaluate_curation_hotspot, evaluate_escalation_policy,
-    evaluate_laya_escalation, evaluate_laya_escalation_basic, evaluate_laya_escalation_with_quota,
-    parse_centai_models_json, parse_centai_quota_json, parse_deepseek_models_json,
-    parse_deepseek_quota_json, parse_orca_account_list_json, select_model_route_with_quotas,
-    synthesize_quota_models, DiscoveredModel, HookState, LayaWeights, ModelPool, QuotaCheck,
-    QuotaSnapshot, RouteOptions, SlopMetrics,
+    classify_discovered_model, evaluate_escalation_policy, evaluate_laya_escalation,
+    evaluate_laya_escalation_basic, evaluate_laya_escalation_with_quota, parse_centai_models_json,
+    parse_centai_quota_json, parse_deepseek_models_json, parse_deepseek_quota_json,
+    parse_orca_account_list_json, select_model_route_with_quotas, synthesize_quota_models,
+    DiscoveredModel, HookState, LayaWeights, ModelPool, QuotaCheck, QuotaSnapshot, RouteOptions,
+    SlopMetrics,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 const ROUTE_CACHE_TTL_SECS: u64 = 300;
@@ -275,79 +276,6 @@ fn path_touches_security_or_schema(paths: &[String]) -> bool {
     })
 }
 
-/// Load module-health hotspots from the Gold `module_health_top.json` projection, if present.
-pub(crate) fn load_module_health_hotspots(repo: &Path) -> Vec<Value> {
-    let Some(doc) = read_gold_json(repo, "module_health_top.json") else {
-        return Vec::new();
-    };
-    let Some(rows) = doc.get("rows").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut hotspots = Vec::new();
-    for row in rows {
-        let Some(module) = row.get("module").and_then(Value::as_str) else {
-            continue;
-        };
-        let pain_score = row
-            .get("token_tax_index")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let rework_count = row.get("rework").and_then(Value::as_u64).unwrap_or(0);
-        let file_lines = if module.ends_with(".rs")
-            || module.ends_with(".py")
-            || module.ends_with(".ts")
-            || module.ends_with(".tsx")
-        {
-            let candidate = if Path::new(module).is_absolute() {
-                PathBuf::from(module)
-            } else {
-                repo.join(module)
-            };
-            fs::read_to_string(&candidate)
-                .map(|s| s.lines().count() as u32)
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let decision = evaluate_curation_hotspot(pain_score, rework_count, file_lines);
-        hotspots.push(serde_json::json!({
-            "module": module,
-            "pain_score": pain_score,
-            "rework_count": rework_count,
-            "churn": row.get("churn").and_then(Value::as_u64).unwrap_or(0),
-            "gold_decision": row.get("decision").and_then(Value::as_str).unwrap_or(""),
-            "file_lines": file_lines,
-            "decision": decision.decision,
-            "rule_id": decision.rule_id,
-            "reason": decision.reason,
-        }));
-    }
-    hotspots
-}
-
-pub(crate) fn file_line_hotspots(repo: &Path) -> Vec<Value> {
-    let mut files: Vec<(String, u32)> = collect_repo_source_files(repo)
-        .into_iter()
-        .filter_map(|path| {
-            fs::read_to_string(&path).ok().map(|src| {
-                (
-                    path.to_string_lossy().to_string(),
-                    src.lines().count() as u32,
-                )
-            })
-        })
-        .collect();
-    files.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-    files.truncate(5);
-    files
-        .into_iter()
-        .map(|(path, lines)| {
-            let decision = evaluate_curation_hotspot(0, 0, lines);
-            serde_json::json!({"module": path, "pain_score": 0, "rework_count": 0, "file_lines": lines, "decision": decision.decision, "rule_id": decision.rule_id, "reason": decision.reason})
-        })
-        .collect()
-}
-
 /// Emit the curation report, including Laya calibration and language-pack status.
 pub(crate) fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
     let repo_abs = canonical_repo(repo);
@@ -376,8 +304,14 @@ pub(crate) fn run_curate(repo: &Path, escalate_check: bool) -> u8 {
         changed.len() as u32,
         touches_security,
     );
-    let mut hotspots = load_module_health_hotspots(&repo_abs);
-    hotspots.extend(file_line_hotspots(&repo_abs));
+    let max_file_lines = crate::config::load_harness_config(&repo_abs)
+        .ok()
+        .flatten()
+        .map(|c| c.slop_budget)
+        .unwrap_or_default()
+        .max_file_lines;
+    let mut hotspots = load_module_health_hotspots(&repo_abs, max_file_lines);
+    hotspots.extend(file_line_hotspots(&repo_abs, max_file_lines));
     let weights = load_laya_weights(&repo_abs);
     let laya_decision = evaluate_laya_escalation(
         ModelPool::BulkCoder,
@@ -715,23 +649,10 @@ mod tests {
             gold.join("routing_hit_rates.json"),
             r#"{"schema_version":"gold-projections/1","kind":"routing_hit_rates","rows":[{"model":"m1","agent":"a","pool":"bulk_coder","hit_rate_bps":7500,"total_sessions":4,"success_sessions":3,"failed_sessions":1},{"model":"m2","agent":"a","pool":"frontier_reasoner","hit_rate_bps":1234,"total_sessions":2,"success_sessions":2,"failed_sessions":0}]}"#,
         );
-        let _ = fs::write(
-            gold.join("module_health_top.json"),
-            r#"{"schema_version":"gold-projections/1","kind":"module_health_top","rows":[{"module":"src/lib.rs","token_tax_index":120,"rework":12,"churn":7,"decision":"escalate"}]}"#,
-        );
         // Pure Gold reads: no uv/python/git spawn, so this needs no uv on PATH.
         let rates = load_hit_rate_bps(&dir);
         assert_eq!(rates.get("m1").copied(), Some(7500));
         assert_eq!(rates.get("m2").copied(), Some(1234));
-        let hotspots = load_module_health_hotspots(&dir);
-        assert_eq!(hotspots.len(), 1);
-        assert_eq!(hotspots[0]["module"].as_str(), Some("src/lib.rs"));
-        assert_eq!(hotspots[0]["pain_score"].as_u64(), Some(120));
-        assert_eq!(hotspots[0]["rework_count"].as_u64(), Some(12));
-        assert_eq!(hotspots[0]["churn"].as_u64(), Some(7));
-        assert_eq!(hotspots[0]["gold_decision"].as_str(), Some("escalate"));
-        assert_eq!(hotspots[0]["file_lines"].as_u64(), Some(2));
-        assert_eq!(hotspots[0]["decision"].as_str(), Some("deny"));
 
         let _ = fs::remove_dir_all(&dir);
     }

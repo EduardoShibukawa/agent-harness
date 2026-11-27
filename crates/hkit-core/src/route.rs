@@ -243,8 +243,9 @@ pub fn evaluate_curation_hotspot(
     pain_score: u64,
     rework_count: u64,
     file_lines: u32,
+    max_file_lines: u32,
 ) -> HookDecision {
-    if pain_score >= 100 || rework_count >= 10 || file_lines > 800 {
+    if pain_score >= 100 || rework_count >= 10 || file_lines > max_file_lines {
         return HookDecision::deny(
             "HG-CURATE-HOTSPOT",
             format!(
@@ -422,19 +423,19 @@ mod tests {
             ModelPool::FrontierReasoner
         );
         assert_eq!(
-            evaluate_curation_hotspot(100, 0, 100).decision,
+            evaluate_curation_hotspot(100, 0, 100, 800).decision,
             Decision::Deny
         );
         assert_eq!(
-            evaluate_curation_hotspot(0, 10, 100).decision,
+            evaluate_curation_hotspot(0, 10, 100, 800).decision,
             Decision::Deny
         );
         assert_eq!(
-            evaluate_curation_hotspot(0, 0, 801).decision,
+            evaluate_curation_hotspot(0, 0, 801, 800).decision,
             Decision::Deny
         );
         assert_eq!(
-            evaluate_curation_hotspot(99, 9, 800).decision,
+            evaluate_curation_hotspot(99, 9, 800, 800).decision,
             Decision::Allow
         );
         Ok(())
