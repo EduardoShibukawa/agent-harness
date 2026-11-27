@@ -2,19 +2,41 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::{
-    canonical_repo, collect_slop_metrics, data_ml_dir, file_line_hotspots, gold_dir,
-    load_active_packs, load_module_health_hotspots, now_epoch_secs, project_name, run_cmd_bounded,
-    util::truncate_utf8,
+    canonical_repo, collect_repo_source_files, collect_slop_metrics, data_ml_dir, gold_dir,
+    load_active_packs, now_epoch_secs, project_name, run_cmd_bounded,
+    util::{read_gold_json, truncate_utf8},
 };
-use hkit_core::{SlopBudget, SlopMetrics};
+use hkit_core::{evaluate_curation_hotspot, SlopBudget, SlopMetrics};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DIGEST_MAX_BYTES: usize = 4096;
 const HOTSPOT_LIMIT: usize = 5;
 const MEDALLION_BUDGET: Duration = Duration::from_secs(20);
+
+/// Build the `uv run hkit-medallion` argument list for `project`, scoping the
+/// mined sessions to the same project via `--project-filter`. Pure: no I/O.
+fn medallion_args(repo_s: &str, project: &str) -> Vec<String> {
+    let storage = format!("{repo_s}/.storage");
+    let out_dir = format!("{repo_s}/.storage/medallion");
+    vec![
+        "run".to_string(),
+        "hkit-medallion".to_string(),
+        "run".to_string(),
+        "--project-name".to_string(),
+        project.to_string(),
+        "--project-filter".to_string(),
+        project.to_string(),
+        "--repo-dir".to_string(),
+        repo_s.to_string(),
+        "--hkit-storage".to_string(),
+        storage,
+        "--out-dir".to_string(),
+        out_dir,
+    ]
+}
 
 /// Best-effort medallion refresh; never fails the digest. Returns a short status string.
 fn refresh_medallion(repo: &Path, project: &str) -> String {
@@ -32,22 +54,9 @@ fn refresh_medallion(repo: &Path, project: &str) -> String {
         };
     };
     let repo_s = repo.to_string_lossy().to_string();
-    let storage = format!("{repo_s}/.storage");
-    let out_dir = format!("{repo_s}/.storage/medallion");
-    let args = [
-        "run",
-        "hkit-medallion",
-        "run",
-        "--project-name",
-        project,
-        "--repo-dir",
-        &repo_s,
-        "--hkit-storage",
-        &storage,
-        "--out-dir",
-        &out_dir,
-    ];
-    let (ok, raw) = run_cmd_bounded(&py_dir, "uv", &args, MEDALLION_BUDGET);
+    let args = medallion_args(&repo_s, project);
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (ok, raw) = run_cmd_bounded(&py_dir, "uv", &arg_refs, MEDALLION_BUDGET);
     if ok {
         "refreshed".to_string()
     } else {
@@ -144,6 +153,93 @@ fn de_slop_actions(metrics: &SlopMetrics, budget: &SlopBudget) -> Vec<String> {
     actions
 }
 
+/// Keep a Gold `module` only when it names an existing source file inside the repo.
+fn gold_module_file(repo_canon: &Path, module: &str) -> Option<PathBuf> {
+    let ext = Path::new(module).extension().and_then(|e| e.to_str());
+    if !matches!(
+        ext,
+        Some("rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "html")
+    ) {
+        return None;
+    }
+    let candidate = if Path::new(module).is_absolute() {
+        PathBuf::from(module)
+    } else {
+        repo_canon.join(module)
+    };
+    let canon = fs::canonicalize(&candidate).ok()?;
+    if canon.is_file() && canon.starts_with(repo_canon) {
+        Some(canon)
+    } else {
+        None
+    }
+}
+
+/// Load module-health hotspots from the Gold `module_health_top.json` projection, if present.
+pub(crate) fn load_module_health_hotspots(repo: &Path, max_file_lines: u32) -> Vec<Value> {
+    let Some(doc) = read_gold_json(repo, "module_health_top.json") else {
+        return Vec::new();
+    };
+    let Some(rows) = doc.get("rows").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let repo_canon = canonical_repo(repo);
+    let mut hotspots = Vec::new();
+    for row in rows {
+        let Some(module) = row.get("module").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(canon) = gold_module_file(&repo_canon, module) else {
+            continue;
+        };
+        let pain_score = row
+            .get("token_tax_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let rework_count = row.get("rework").and_then(Value::as_u64).unwrap_or(0);
+        let file_lines = fs::read_to_string(&canon)
+            .map(|s| s.lines().count() as u32)
+            .unwrap_or(0);
+        let decision =
+            evaluate_curation_hotspot(pain_score, rework_count, file_lines, max_file_lines);
+        hotspots.push(serde_json::json!({
+            "module": module,
+            "pain_score": pain_score,
+            "rework_count": rework_count,
+            "churn": row.get("churn").and_then(Value::as_u64).unwrap_or(0),
+            "gold_decision": row.get("decision").and_then(Value::as_str).unwrap_or(""),
+            "file_lines": file_lines,
+            "decision": decision.decision,
+            "rule_id": decision.rule_id,
+            "reason": decision.reason,
+        }));
+    }
+    hotspots
+}
+
+pub(crate) fn file_line_hotspots(repo: &Path, max_file_lines: u32) -> Vec<Value> {
+    let mut files: Vec<(String, u32)> = collect_repo_source_files(repo)
+        .into_iter()
+        .filter_map(|path| {
+            fs::read_to_string(&path).ok().map(|src| {
+                (
+                    path.to_string_lossy().to_string(),
+                    src.lines().count() as u32,
+                )
+            })
+        })
+        .collect();
+    files.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    files.truncate(5);
+    files
+        .into_iter()
+        .map(|(path, lines)| {
+            let decision = evaluate_curation_hotspot(0, 0, lines, max_file_lines);
+            serde_json::json!({"module": path, "pain_score": 0, "rework_count": 0, "file_lines": lines, "decision": decision.decision, "rule_id": decision.rule_id, "reason": decision.reason})
+        })
+        .collect()
+}
+
 /// Emit the curator digest: a bounded Markdown file plus a hotspots JSON under `.storage/`.
 pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
     let repo_abs = canonical_repo(repo);
@@ -157,19 +253,19 @@ pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
 
     let medallion_status = refresh_medallion(repo, &project);
 
-    let mut hotspots = load_module_health_hotspots(repo);
-    if hotspots.is_empty() {
-        hotspots = file_line_hotspots(repo);
-    }
-    hotspots.truncate(HOTSPOT_LIMIT);
-
-    let packs = load_active_packs(repo).unwrap_or_default();
-    let metrics = collect_slop_metrics(repo, &packs);
     let budget = crate::config::load_harness_config(repo)
         .ok()
         .flatten()
         .map(|cfg| cfg.slop_budget)
         .unwrap_or_default();
+    let mut hotspots = load_module_health_hotspots(repo, budget.max_file_lines);
+    if hotspots.is_empty() {
+        hotspots = file_line_hotspots(repo, budget.max_file_lines);
+    }
+    hotspots.truncate(HOTSPOT_LIMIT);
+
+    let packs = load_active_packs(repo).unwrap_or_default();
+    let metrics = collect_slop_metrics(repo, &packs);
 
     let mut out = String::new();
     out.push_str(&format!("# Curator digest — {display_project}\n\n"));
@@ -222,6 +318,10 @@ fn write_digest_artifacts(repo: &Path, digest: &str, hotspots: &[Value]) {
 }
 
 #[cfg(test)]
+#[path = "curate_tests.rs"]
+mod curate_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -237,7 +337,21 @@ mod tests {
         );
         let before = snapshot_non_storage(&dir);
 
+        // Pin HKIT_DATA_ML_DIR to an empty dir so the non-empty project_name
+        // cannot spawn `uv` through the compile-time harness fallback.
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let old = std::env::var_os("HKIT_DATA_ML_DIR");
+        let empty_override = dir.join("empty-data-ml");
+        let _ = fs::create_dir_all(&empty_override);
+        std::env::set_var("HKIT_DATA_ML_DIR", &empty_override);
         let code = run_curate_digest(&dir);
+        match old {
+            Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
+            None => std::env::remove_var("HKIT_DATA_ML_DIR"),
+        }
+        drop(_guard);
         assert_eq!(code, 0);
         let digest_path = dir.join(".storage/reports/curator_digest_latest.md");
         let digest = fs::read_to_string(&digest_path).unwrap_or_default();
