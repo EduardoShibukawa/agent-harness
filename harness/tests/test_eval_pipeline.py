@@ -503,9 +503,9 @@ def test_compare_golden_ratio_abs_tol_and_informational(tmp_path: Path) -> None:
 
 
 def test_runmetrics_fields_partition_exactly_into_four_directions() -> None:
-    """All 37 RunMetrics fields belong to exactly one direction set (disjoint, sum == 37)."""
+    """All 40 RunMetrics fields belong to exactly one direction set (disjoint, sum == 40)."""
     expected_fields = {field.name for field in fields(RunMetrics)}
-    assert len(expected_fields) == 37
+    assert len(expected_fields) == 40
 
     groups = [
         LOWER_IS_BETTER_METRICS,
@@ -513,7 +513,7 @@ def test_runmetrics_fields_partition_exactly_into_four_directions() -> None:
         EXACT_MATCH_METRICS,
         INFORMATIONAL_METRICS,
     ]
-    assert sum(len(group) for group in groups) == 37
+    assert sum(len(group) for group in groups) == 40
     union: set[str] = set()
     for group in groups:
         assert not union.intersection(group), "direction sets must be disjoint"
