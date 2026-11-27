@@ -1,0 +1,305 @@
+//! End-of-run gate: run `hkit verify --diff` inline on auto hosts, then re-check.
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use hkit_core::{compute_canonical_receipt_hash, Decision, EvidenceReceipt, HookDecision};
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const END_GATE_BUDGET_SECS: u64 = 300;
+const END_GATE_LOG_REL: &str = ".storage/receipts/end-gate.log";
+const FAIL_LOG_REL: &str = ".storage/receipts/last-fail.log";
+const LATEST_RECEIPT_REL: &str = ".storage/receipts/latest.json";
+
+pub(crate) enum VerifyRun {
+    Exited,
+    TimedOut,
+    SpawnFailed(String),
+}
+
+/// Spawn a verify child with a bounded wall-clock budget, killing it on timeout.
+pub(crate) fn spawn_bounded(
+    program: &Path,
+    args: &[&str],
+    dir: &Path,
+    log: &Path,
+    budget: Duration,
+) -> VerifyRun {
+    if let Some(parent) = log.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let Ok(out) = File::create(log) else {
+        return VerifyRun::SpawnFailed(format!("cannot open log {}", log.display()));
+    };
+    let err = match out.try_clone() {
+        Ok(file) => Stdio::from(file),
+        Err(e) => return VerifyRun::SpawnFailed(e.to_string()),
+    };
+    let mut child = match Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .env_remove("HKIT_AUTO_VERIFY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(err)
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => return VerifyRun::SpawnFailed(e.to_string()),
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return VerifyRun::Exited,
+            Ok(None) if started.elapsed() >= budget => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return VerifyRun::TimedOut;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(200)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return VerifyRun::TimedOut;
+            }
+        }
+    }
+}
+
+fn remediation(kind: &str, prefix: &str, auto: bool) -> String {
+    if !auto {
+        return if prefix == "HG-DONE" {
+            "Run: hkit verify --diff, then resend the same command.".to_string()
+        } else {
+            "Run: hkit verify --diff, then finish again.".to_string()
+        };
+    }
+    match kind {
+        "fail" | "verify-error" | "timeout" => {
+            let tail = if prefix == "HG-DONE" {
+                "resend the same command."
+            } else {
+                "finish again."
+            };
+            if kind == "verify-error" {
+                format!("Inspect {END_GATE_LOG_REL}, fix it, then {tail}")
+            } else {
+                format!("Run: hkit verify --diff, then {tail}")
+            }
+        }
+        "fail-remedy" => {
+            if prefix == "HG-DONE" {
+                "Fix the failures above, then resend the same command.".to_string()
+            } else {
+                "Fix the failures above, then finish again.".to_string()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn tail_lines(path: &Path, limit: usize) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(limit)
+        .map(str::to_string)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
+
+/// Re-evaluate the stop gate after an inline verify and surface its outcome.
+pub(crate) fn resolve(
+    repo: &Path,
+    decision: HookDecision,
+    prefix: &str,
+    auto: bool,
+    runner: &dyn Fn(&Path) -> VerifyRun,
+) -> HookDecision {
+    let auto_verifiable = matches!(
+        decision.rule_id.as_str(),
+        "HG-STOP-NO-RECEIPT"
+            | "HG-STOP-STALE-TREE"
+            | "HG-STOP-EXPIRED-RECEIPT"
+            | "HG-STOP-VERDICT-FAIL"
+            | "HG-STOP-ZERO-TESTS"
+    ) && {
+        let stale_fail = matches!(
+            decision.rule_id.as_str(),
+            "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS"
+        ) && latest_receipt_tree_differs(repo);
+        !matches!(
+            decision.rule_id.as_str(),
+            "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS"
+        ) || stale_fail
+    };
+    if !auto || !auto_verifiable {
+        return if auto_verifiable {
+            HookDecision::deny(
+                &decision.rule_id,
+                decision.reason,
+                remediation("fail", prefix, false),
+            )
+        } else {
+            decision
+        };
+    }
+    let started = Instant::now();
+    let run = runner(repo);
+    let elapsed_secs = started.elapsed().as_secs();
+    match run {
+        VerifyRun::TimedOut => HookDecision::deny(
+            "HG-STOP-VERIFY-TIMEOUT",
+            format!(
+                "end gate: hkit verify --diff did not finish in {END_GATE_BUDGET_SECS}s; log: {END_GATE_LOG_REL}"
+            ),
+            remediation("timeout", prefix, true),
+        ),
+        VerifyRun::SpawnFailed(err) => HookDecision::deny(
+            "HG-STOP-VERIFY-ERROR",
+            format!("end gate: cannot start hkit verify: {err}"),
+            remediation("verify-error", prefix, true),
+        ),
+        VerifyRun::Exited => {
+            let after = crate::hook_state::run_hook_stop(repo, 3600);
+            if after.decision == Decision::Allow {
+                let reason = receipt_summary(repo)
+                    .map(|summary| {
+                        format!("end gate ran hkit verify --diff: PASS in {elapsed_secs}s ({summary})")
+                    })
+                    .unwrap_or_else(|| "end gate ran hkit verify --diff: PASS".to_string());
+                return HookDecision::allow("HG-STOP-AUTO-VERIFY-PASS", reason);
+            }
+            if matches!(
+                after.rule_id.as_str(),
+                "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS"
+            ) {
+                let mut reason = after.reason;
+                if !reason.ends_with('.') {
+                    reason.push('.');
+                }
+                reason.push_str(&failure_lines(repo).join("\n"));
+                return HookDecision::deny(
+                    &after.rule_id,
+                    capped(&reason, 800),
+                    remediation("fail-remedy", prefix, true),
+                );
+            }
+            if matches!(
+                after.rule_id.as_str(),
+                "HG-STOP-NO-RECEIPT"
+                    | "HG-STOP-STALE-TREE"
+                    | "HG-STOP-EXPIRED-RECEIPT"
+                    | "HG-STOP-VERIFY-ERROR"
+                    | "HG-STOP-VERIFY-TIMEOUT"
+            ) {
+                let log = repo.join(END_GATE_LOG_REL);
+                let lines = tail_lines(&log, 5).join("\n");
+                return HookDecision::deny(
+                    "HG-STOP-VERIFY-ERROR",
+                    format!("end gate: hkit verify wrote no fresh receipt: {lines}"),
+                    remediation("verify-error", prefix, true),
+                );
+            }
+            after
+        }
+    }
+}
+
+fn capped(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+fn receipt_summary(repo: &Path) -> Option<String> {
+    let raw = fs::read_to_string(repo.join(LATEST_RECEIPT_REL)).ok()?;
+    let r: EvidenceReceipt = serde_json::from_str(&raw).ok()?;
+    Some(r.summary)
+}
+
+fn latest_receipt_tree_differs(repo: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(repo.join(LATEST_RECEIPT_REL)) else {
+        return false;
+    };
+    let Ok(r) = serde_json::from_str::<EvidenceReceipt>(&raw) else {
+        return false;
+    };
+    if r.receipt_hash != compute_canonical_receipt_hash(&r) {
+        return false;
+    }
+    r.working_tree_hash != crate::hook_state::compute_working_tree_hash(repo)
+}
+
+fn failure_lines(repo: &Path) -> Vec<String> {
+    let path = repo.join(FAIL_LOG_REL);
+    let lines = tail_lines(&path, 50);
+    let picked: Vec<String> = lines
+        .iter()
+        .filter(|line| {
+            line.starts_with("FAILED ")
+                || line.starts_with("ERROR ")
+                || line.starts_with("error[")
+                || line.starts_with("error:")
+                || line.contains("panicked")
+        })
+        .take(5)
+        .cloned()
+        .collect();
+    if picked.is_empty() {
+        tail_lines(&path, 5)
+    } else {
+        picked
+    }
+}
+
+/// Production runner: spawn the installed binary with `--compact verify --diff`.
+pub(crate) fn resolve_default(repo: &Path, decision: HookDecision, prefix: &str) -> HookDecision {
+    let auto = std::env::var("HKIT_AUTO_VERIFY").as_deref() == Ok("1");
+    let run = |target: &Path| -> VerifyRun {
+        let program = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(e) => return VerifyRun::SpawnFailed(e.to_string()),
+        };
+        let repo_arg = target.to_string_lossy().to_string();
+        let log = target.join(END_GATE_LOG_REL);
+        spawn_bounded(
+            &program,
+            &["--compact", "verify", "--diff", "--repo", &repo_arg],
+            target,
+            &log,
+            Duration::from_secs(END_GATE_BUDGET_SECS),
+        )
+    };
+    resolve(repo, decision, prefix, auto, &run)
+}
+
+/// Receipt-bearing command gate, shared by `worker_done` and `git commit`.
+pub(crate) fn receipt_gate(target: &Path, prefix: &str) -> Option<HookDecision> {
+    let mut decision = crate::hook_state::run_hook_stop(target, 3600);
+    if prefix == "HG-DONE" {
+        let resolved = resolve_default(target, decision, prefix);
+        let resolved = if resolved.rule_id.starts_with("HG-STOP") {
+            let mut mapped = resolved;
+            mapped.rule_id = mapped.rule_id.replacen("HG-STOP", "HG-DONE", 1);
+            mapped
+        } else {
+            resolved
+        };
+        return Some(resolved);
+    }
+    if decision.decision == Decision::Deny {
+        decision.rule_id = decision.rule_id.replacen("HG-STOP", prefix, 1);
+        return Some(decision);
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "end_gate_tests.rs"]
+mod tests;
