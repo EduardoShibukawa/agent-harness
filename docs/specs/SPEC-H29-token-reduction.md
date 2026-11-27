@@ -88,7 +88,7 @@ acs:
 - **C-1 (alti side, not an hkit contract AC):** A green `uv run python scripts/export_ui_contract.py --check` writes no `INFO` log line and no `DeprecationWarning` to stdout or stderr. Its combined output is at most 2 lines and its last line starts with `UI contract --check OK`. Without `--check`, the last line starts with `Wrote `. `WARNING` and higher records, and every `MISSING`/`CHANGED`/`EXTRA` problem line, still print, and the exit codes are unchanged.
   - C-1 sits outside SPEC-H29 `acs:` on purpose. `hkit verify --layer contract` collects citations only from this repo's `git ls-files`, so a cross-repo AC would raise `HG-AC-UNCOVERED` (review r1 P0-1). The alti test below and §5.3 prove it instead.
 - `tests/contract/test_ui_contract_export.py` `test_export_check_passes` (`:134-145`): reuse the same subprocess result, and also assert C-1 on `stdout + stderr` (at most 2 non-empty lines, none containing `"level": "INFO"` or `DeprecationWarning`, and the last line starting `UI contract --check OK`), with a `# SPEC-H29 C-1` comment.
-- alti `CLAUDE.md` "Where to change X" table: add exactly one row (alti `harness.yaml` caps `CLAUDE.md` at 80 lines; it is at 78 today): `| UI contract fixtures (`tests/fixtures/ui-contract/`) | regenerate with `uv run python scripts/export_ui_contract.py` after any API shape change | `--check` prints one OK/FAILED line; `mise run test` |`. This lets an agent regenerate fixtures without reading the 478-line script.
+- alti `CLAUDE.md` "Where to change X" table: add exactly one row (alti `harness.yaml` caps `CLAUDE.md` at 80 lines; it is at 78 today): `| UI contract fixtures (`tests/fixtures/ui-contract/`) | regenerate with `uv run python scripts/export_ui_contract.py` after any API shape change | `--check` prints one OK/FAILED line; `mise run test` |`. This lets an agent regenerate fixtures without reading the 478-line script. **Retired after round 5 (lever B, no effect: the script was still read in full in 9/10 runs); T06 removes the row.**
 - alti has no `docs/tasks/`, so the RED-commit exception does not apply: make one commit after `hkit verify` passes (SPEC-H26 option a). The worker commits on its own branch `spec-h29-alti` and **never pushes**. A push or PR to alti needs the owner.
 
 ### 2.5 Briefs and task size (T05, coordinator: `templates/worker_brief.md`)
@@ -106,6 +106,7 @@ acs:
 | **T03** | agent-harness | `mise.toml`, `CLAUDE.md`, `skills/verify/SKILL.md`, `skills/release/SKILL.md` | — | — | `mise run test` exits 0 and prints < 3.000 chars |
 | **T04** | alti | `scripts/export_ui_contract.py`, `tests/contract/test_ui_contract_export.py`, `CLAUDE.md` | C-1 (alti) | — | `uv run ruff check scripts tests/contract && uv run pytest -q tests/contract/test_ui_contract_export.py && mise run lint` |
 | **T05** | agent-harness | Coordinator: `templates/worker_brief.md`, this spec (log), `docs/INDEX.md`, merge, `mise run install`, verification, round 5 | — | T01–T04 | §5 |
+| **T06** | alti | `CLAUDE.md` (remove the T04 "UI contract fixtures" row only, back to 78 lines) | — | T05 | `git diff 43aa9a9 -- CLAUDE.md` is empty and `mise run lint` exits 0 |
 
 T01–T04 touch disjoint files and run in parallel (wave 1).
 - T01, T02 and T03 work in agent-harness child worktrees. T03 does not touch `crates/`.
@@ -176,3 +177,4 @@ T01–T04 touch disjoint files and run in parallel (wave 1).
   - **(d) PASS:** 764 s.
   - **Per lever:** A works (export output 5,3k → 0,2k per run in both arms); B has no effect (the script is still read in full in 9/10); D has no measurable effect (the `MAX_SEARCH_HINTS` = 2 cap was already binding, and big full reads come before any search).
   - **Noise:** 8 provider cache misses in 856 calls (0,93%), versus 0,41% in rounds 2–4.
+- **T06** (alti, `ctx_fd18c9a1d818`, `opencode/hy4-flash-free` directly because the deepseek pool was used up for 2026-11-27; `22ab966` on `spec-h29-alti`, not pushed): removes the lever-B row; alti `CLAUDE.md` is byte-identical to `43aa9a9` (78 lines), `mise run lint` and `hkit verify` PASS. Coordinator review: 1 deletion, no other file.
