@@ -13,7 +13,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from hkit_data.medallion import _contains_unredacted_secret
+from hkit_data.medallion import _contains_unredacted_secret, default_schema_dir
 
 SCHEMA_VERSION = "verify/2"
 SEVERITY_ORDER = {"info": 0, "warn": 1, "error": 2}
@@ -24,7 +24,7 @@ def schema_dir() -> Path:
     override = os.environ.get("HKIT_SCHEMA_DIR")
     if override:
         return Path(override)
-    return Path(__file__).resolve().parents[3] / "schemas"
+    return default_schema_dir()
 
 
 def load_schema(name: str) -> dict[str, Any]:
