@@ -347,8 +347,8 @@ def render_brief(plan: dict[str, Any], worker: dict[str, Any], wave_id: str) -> 
             "You are a fresh, independent, cross-model validator. You did not write this code.",
             "",
             "1. **Zero source-grep** — never approve or reject based on source-text `grep`.",
-            "2. **Behavioral evidence** — run the oracle plus `harness/scripts/verify.py --fast` / `--browser`,",
-            "   `harness/scripts/statechart.py`, invariant tests, and inspect real exit codes, DOM events,",
+            "2. **Behavioral evidence** — run the oracle plus `hkit verify --layer all`,",
+            "   invariant tests, and inspect real exit codes, DOM events,",
             "   HTTP responses and SQLite ledger triggers.",
             "3. **`cross_phase_contract_mismatch` check** — explicitly verify that an earlier phase's",
             "   contract (schema, API shape, CSS tokens, ledger columns, routing Frame) still matches",
@@ -366,7 +366,7 @@ def render_brief(plan: dict[str, Any], worker: dict[str, Any], wave_id: str) -> 
     lines += [
         "## First Step",
         "",
-        "If `.venv/bin/python` does not exist, run `make sync` before anything else.",
+        "If `.venv/bin/python` does not exist, run `uv sync` before anything else.",
         "",
     ]
     return "\n".join(lines)

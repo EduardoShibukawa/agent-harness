@@ -8,6 +8,7 @@ stubs and agent settings, and generated agent config that is never committed.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 from pathlib import Path
@@ -47,3 +48,31 @@ def test_generated_agent_dirs_not_tracked() -> None:
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     assert ".claude/" in gitignore and ".opencode/" in gitignore
+
+
+# SPEC-H21:AC-2
+def test_alti_only_harness_scripts_retired() -> None:
+    """The alti-only scripts/Makefiles are gone and the validator brief names no deleted script."""
+    deleted = [
+        "harness/scripts/statechart.py",
+        "harness/scripts/run_langfuse_eval.py",
+        "harness/scripts/setup_langfuse_evals.py",
+        "harness/scripts/ui_smoke.py",
+        "harness/scripts/ui_smoke_measure.py",
+        "harness/scripts/ui_smoke_scenarios.py",
+        "harness/scripts/verify.py",
+        "harness/tests/test_verify_ui_flag.py",
+        "harness.mk",
+        "harness/harness.mk",
+        "harness/fixtures",
+    ]
+    for path in deleted:
+        assert not (ROOT / path).exists(), f"alti-only path still present: {path}"
+
+    spec = importlib.util.spec_from_file_location("orch", ROOT / "harness" / "scripts" / "orchestrate.py")
+    assert spec is not None and spec.loader is not None
+    orch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(orch)
+    brief = orch.render_brief({"name": "p"}, {"id": "v", "role": "validator"}, "w1")
+    for stale in ("verify.py", "statechart.py", "make sync"):
+        assert stale not in brief, f"validator brief still names deleted tool: {stale}"
