@@ -227,7 +227,9 @@ fn check_read_only_git(
         .take_while(|arg| **arg != "--")
         .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'));
     let allowed = match subcommand {
-        "status" | "rev-parse" | "ls-files" | "describe" => true,
+        "status" | "rev-parse" | "ls-files" | "describe" | "ls-tree" | "rev-list"
+        | "for-each-ref" | "show-ref" | "merge-base" | "shortlog" => true,
+        "cat-file" => !long_banned(&["textconv", "filters"]),
         "blame" => !long_banned(&["textconv"]),
         "log" | "diff" | "show" => !long_banned(&["ext-diff", "textconv", "output"]),
         "grep" => !long_banned(&["textconv", "open-files-in-pager"]) && !short_o,

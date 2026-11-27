@@ -435,7 +435,7 @@ fn worker_events_copied_before_worktree_removal() {
             true,
             Some(&payload)
         ),
-        0
+        2
     );
     assert!(!dest.exists(), "name: selector must not copy events");
 

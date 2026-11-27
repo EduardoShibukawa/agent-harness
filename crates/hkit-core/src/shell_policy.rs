@@ -490,8 +490,43 @@ fn git_removal_path(args: &[String]) -> Option<String> {
     })
 }
 
-pub(crate) fn check_git_segment(args: &[String], protected: &[String]) -> Option<HookDecision> {
-    let (repo_dir, hookspath_config, subcmd_idx) = scan_git_globals(args);
+/// Denies a worktree removal whose target is not written out literally, since
+/// only a literal path lets the removal's hook events be harvested first.
+pub(crate) fn check_worktree_removal(head: &str, args: &[String]) -> Option<HookDecision> {
+    let literal = |p: &str| !p.contains(['$', '`', '*', '?', '[']);
+    let deny = || {
+        Some(HookDecision::deny(
+            "HG-WORKTREE-RM-LITERAL",
+            "worktree removal target is not a literal path; its hook events would be lost"
+                .to_string(),
+            "Run one `orca worktree rm --worktree path:<absolute path>` (or `git worktree remove <path>`) per worktree, with the path written out.".to_string(),
+        ))
+    };
+    if head == "orca" {
+        if args.first().map(String::as_str) != Some("worktree")
+            || args.get(1).map(String::as_str) != Some("rm")
+            || args[2..]
+                .iter()
+                .any(|a| matches!(a.as_str(), "--help" | "-h"))
+        {
+            return None;
+        }
+        return match orca_removal_path(args) {
+            Some(path) if literal(&path) => None,
+            _ => deny(),
+        };
+    }
+    if head == "git" {
+        return match git_removal_path(args) {
+            Some(path) if !literal(&path) => deny(),
+            _ => None,
+        };
+    }
+    None
+}
+
+pub(crate) fn check_git_segment(args: &[String]) -> Option<HookDecision> {
+    let (_, hookspath_config, subcmd_idx) = scan_git_globals(args);
     let idx = subcmd_idx?;
     let subcmd = args[idx].as_str();
     let rest = &args[idx + 1..];
@@ -516,11 +551,6 @@ pub(crate) fn check_git_segment(args: &[String], protected: &[String]) -> Option
         ];
         if !rest.iter().any(|a| ro.contains(&a.as_str())) {
             return d("blocked mutating 'git config core.hooksPath'".into());
-        }
-    }
-    if let Some(dir) = repo_dir {
-        if path_hits_protected(&dir, protected) && !is_read_only_git_subcmd(subcmd, rest) {
-            return Some(HookDecision::deny("HG-BRONZE-READONLY", format!("blocked mutating git subcommand '{subcmd}' on protected Bronze repo '{dir}'"), "Create a detached worktree outside Bronze (`git -C <bronze> worktree add --detach /tmp/...`).".to_string()));
         }
     }
     if matches!(subcmd, "commit" | "push" | "merge") {
@@ -571,31 +601,6 @@ fn short_cluster_has_n(cluster: &str) -> bool {
             'm' | 'F' | 'C' | 'c' | 't' | 'S' | 'u' => return false,
             _ => {}
         }
-    }
-    false
-}
-
-fn is_read_only_git_subcmd(subcmd: &str, rest: &[String]) -> bool {
-    if matches!(
-        subcmd,
-        "status"
-            | "log"
-            | "diff"
-            | "show"
-            | "branch"
-            | "rev-parse"
-            | "ls-files"
-            | "grep"
-            | "describe"
-            | "tag"
-    ) {
-        return !(subcmd == "tag" && rest.iter().any(|a| a == "-d" || !a.starts_with('-')));
-    }
-    if subcmd == "worktree" {
-        return matches!(
-            rest.first().map(String::as_str),
-            Some("list" | "add" | "remove" | "prune")
-        );
     }
     false
 }

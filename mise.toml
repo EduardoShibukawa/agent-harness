@@ -26,8 +26,8 @@ description = "Agent catalog contract tests (bun test)"
 run = "bun test harness/agent-catalogs/catalog.test.js"
 
 [tasks.test-adapters]
-description = "Adapter contract tests (opencode plugin & pi extension, bun test)"
-run = "bun test adapters/opencode_plugin.test.ts adapters/opencode_plugin_stop.test.ts adapters/pi_extension.test.ts"
+description = "Adapter contract tests (all adapters/*.test.ts, bun test)"
+run = "bun test adapters/"
 
 [tasks.test-harness]
 description = "Active harness eval, self-improvement and efficiency-ratchet contract tests"
