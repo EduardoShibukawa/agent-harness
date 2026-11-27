@@ -497,6 +497,10 @@ pub(crate) fn dispatch_post(
     };
     record_hook_event(&root, inputs, &decision, hint_value);
     crate::tool_spans::on_post(&root, norm.as_ref(), payload, hint.as_ref(), &decision, hk);
+    if hk == HostKind::Agy {
+        println!("{}", json!({}));
+        return 0;
+    }
     let code = crate::hook_state::emit_decision(&decision, hk);
     if code == 0 && matches!(hk, HostKind::Standard | HostKind::Claude) {
         if let Some(hint) = hint {
@@ -577,10 +581,6 @@ pub(crate) fn dispatch_stop(
                 }
             }
         }
-    }
-    if hk == HostKind::Agy {
-        println!("{}", agy_json(&decision, "continue"));
-        return 0;
     }
     crate::hook_state::emit_stop(&decision, hk)
 }
