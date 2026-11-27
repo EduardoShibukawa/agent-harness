@@ -12,6 +12,7 @@ import pytest
 from hkit_data.dream import main, run_orchestrate
 from hkit_data.dream_loop import (
     DEFAULT_MODEL,
+    call_llm,
     emit_iteration,
     filter_since,
     load_records,
@@ -281,6 +282,31 @@ def test_multi_iteration_refines_and_promotes_dreamer_prompt(
     assert (bot_dir / "d.md").read_text(encoding="utf-8").strip() == "# REFINED-V2"
     telemetry = telemetry_path(tmp_path, "test-bot").read_text(encoding="utf-8")
     assert len(telemetry.splitlines()) == 2
+
+
+# SPEC-H25:AC-7 — every hkit opencode CLI call passes --standalone first.
+def test_call_llm_passes_standalone_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _clean_llm_env(monkeypatch)
+    log = tmp_path / "argv.json"
+    fake = tmp_path / "fake-opencode"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "log = os.environ.get('FAKE_DREAM_ARGV_LOG')\n"
+        "if log:\n"
+        "    open(log, 'w').write(json.dumps(sys.argv[1:]))\n"
+        "print(json.dumps({'type': 'text', 'part': {'text': 'ok'}}))\n"
+        "print(json.dumps({'type': 'step_finish', 'part': "
+        "{'tokens': {'total': 1}, 'cost': 0.01}}))\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("HKIT_OPENCODE_BIN", str(fake))
+    monkeypatch.setenv("FAKE_DREAM_ARGV_LOG", str(log))
+    result = call_llm(tmp_path, "model-x", "r", "p", "body", "context")
+    argv = json.loads(log.read_text())
+    assert argv[0] == "--standalone" and argv[1] == "run"
+    assert result["text"] == "ok"
 
 
 def test_orchestrate_accepts_bot_directory_path(

@@ -162,6 +162,7 @@ def call_opencode_model(prompt: str, model: str = DEFAULT_MODEL) -> str:
     # session list, and --auto to auto-approve permissions.
     cmd = [
         opencode_bin,
+        "--standalone",
         "run",
         "--model",
         model,
