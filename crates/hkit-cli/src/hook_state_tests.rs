@@ -612,3 +612,87 @@ fn tree_hash_binds_content_not_commits() {
     assert_eq!(decision.rule_id, "HG-STOP-OK", "{}", decision.reason);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H16:AC-3
+#[test]
+fn context_budget_other_hosts() -> Result<(), String> {
+    let cfg =
+        "version: 1\nproject_name: cb-hosts\ncontext_budget:\n  tokens: 1000\n  warn_at: [0.5]\n";
+    let dir = git_repo_with("ctx-hosts", &[("harness.yaml", cfg)]);
+    let transcript = dir.join("claude-transcript.jsonl");
+    let assistant = r#"{"type":"assistant","message":{"model":"claude-opus-4","usage":{"input_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"#;
+    fs::write(&transcript, format!("{assistant}\n")).map_err(|e| e.to_string())?;
+    let transcript_before = fs::read(&transcript).map_err(|e| e.to_string())?;
+
+    let warned = |session: &str| -> u8 {
+        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+            store.session_mut(session).context_warned
+        })
+    };
+    let advisory = |payload: &Value| -> String {
+        let (out, hint) = run_hook_post(&dir, None, true, Some(payload));
+        assert_eq!(out.decision, hkit_core::Decision::Allow);
+        hint.map(|h| h.text).unwrap_or_default()
+    };
+
+    // OpenCode sends the size directly, with no transcript path.
+    let standard = json!({
+        "host": "opencode",
+        "session_id": "cb-std",
+        "context_tokens": 900,
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"}
+    });
+    let text = advisory(&standard);
+    assert!(text.contains("~900 tokens"), "plugin count: {text}");
+    assert_eq!(warned("cb-std"), 1);
+    let text = advisory(&standard);
+    assert!(
+        !text.contains("context-budget"),
+        "repeat must not warn: {text}"
+    );
+    assert_eq!(warned("cb-std"), 1);
+
+    // Claude has a transcript, so its count wins over context_tokens.
+    let claude = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "cb-claude",
+        "context_tokens": 100,
+        "transcript_path": transcript.to_string_lossy(),
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"}
+    });
+    let text = advisory(&claude);
+    assert!(text.contains("~600 tokens"), "transcript must win: {text}");
+    assert_eq!(warned("cb-claude"), 1);
+
+    // Antigravity has no additionalContext: no advisory and no level consumed.
+    let agy_transcript = dir.join("agy-transcript.jsonl");
+    let planner = r#"{"type":"PLANNER_RESPONSE","input_tokens":350,"cache_read_tokens":550}"#;
+    fs::write(&agy_transcript, format!("{planner}\n")).map_err(|e| e.to_string())?;
+    let agy_before = fs::read(&agy_transcript).map_err(|e| e.to_string())?;
+    let agy = json!({
+        "hookEventName": "PostToolUse",
+        "conversationId": "cb-agy",
+        "transcriptPath": agy_transcript.to_string_lossy(),
+        "toolCall": {"name": "read_file", "args": {"Path": "src/a.rs"}},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"}
+    });
+    let text = advisory(&agy);
+    assert!(
+        !text.contains("context-budget"),
+        "agy gets no advisory: {text}"
+    );
+    assert_eq!(warned("cb-agy"), 0, "agy must not consume a level");
+
+    assert_eq!(
+        fs::read(&transcript).map_err(|e| e.to_string())?,
+        transcript_before
+    );
+    assert_eq!(
+        fs::read(&agy_transcript).map_err(|e| e.to_string())?,
+        agy_before
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
