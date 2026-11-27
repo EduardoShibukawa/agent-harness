@@ -128,6 +128,13 @@ fn ac1_latest_context_tokens_antigravity_shapes() -> Result<(), String> {
         (
             concat!(
                 "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"cache_read_tokens\":500}\n",
+            ),
+            Some(350_391),
+        ),
+        (
+            concat!(
+                "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
                 "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus\",\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":400,\"cache_creation_input_tokens\":100}}}\n",
             ),
             Some(1500),
