@@ -106,6 +106,12 @@
           "maxItems": 5,
           "uniqueItems": true,
           "items": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+        },
+        "windows": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": { "minLength": 1, "maxLength": 128 },
+          "additionalProperties": { "type": "integer", "minimum": 1000, "maximum": 10000000 }
         }
       }
     },

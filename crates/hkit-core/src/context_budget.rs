@@ -1,5 +1,7 @@
 //! Sans-IO context-budget config, transcript usage parser, and advisory.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -9,6 +11,8 @@ use serde_json::Value;
 pub struct ContextBudget {
     pub tokens: u64,
     pub warn_at: Vec<f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub windows: BTreeMap<String, u64>,
 }
 
 /// Fail-closed semantic validation of a configured context budget.
@@ -29,14 +33,51 @@ pub fn validate(b: &ContextBudget) -> Result<(), String> {
         }
         previous = f;
     }
+    if b.windows.len() > 64 {
+        return Err("windows must have at most 64 entries".to_string());
+    }
+    let mut seen: Vec<String> = Vec::with_capacity(b.windows.len());
+    for (key, &value) in &b.windows {
+        if !(1..=128).contains(&key.chars().count()) {
+            return Err(format!("windows key {key:?} must be 1..=128 chars"));
+        }
+        if !(1000..=10_000_000).contains(&value) {
+            return Err(format!("windows[{key:?}] must be in 1000..=10000000"));
+        }
+        let lowered = key.to_ascii_lowercase();
+        if seen.contains(&lowered) {
+            return Err(format!("windows keys collide ignoring ASCII case: {key:?}"));
+        }
+        seen.push(lowered);
+    }
     Ok(())
+}
+
+/// Context window table for hosts that report no window of their own.
+const BUILTIN_WINDOWS: &[(&str, u64)] = &[
+    // https://platform.claude.com/docs/en/about-claude/models/overview, fetched 2026-11-27
+    ("claude-fable-5-2", 1_000_000),
+    ("claude-opus-5-5", 1_000_000),
+    ("claude-sonnet-5-5", 1_000_000),
+    ("claude-haiku-5-5", 1_000_000),
+    // https://aistudio.google.com/docs/models/gemini-4-hydrogen , .../gemini-4-neon , .../gemini-4-argon , fetched 2026-11-27
+    ("gemini-4-hydrogen", 1_048_576),
+    ("gemini-4-neon", 1_048_576),
+    ("gemini-4-argon", 1_048_576),
+];
+
+/// Tokens and reporting model of the last qualifying transcript line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextUsage {
+    pub tokens: u64,
+    pub model: Option<String>,
 }
 
 /// Sum the usage counters of the last qualifying line in a transcript tail:
 /// a Claude assistant line's three counters, or an Antigravity
 /// `PLANNER_RESPONSE` line's u64 `input_tokens + cache_read_tokens` (a missing
 /// cache counter is 0). Unparsable and non-qualifying lines are skipped.
-pub fn latest_context_tokens(tail: &str) -> Option<u64> {
+pub fn latest_context_usage(tail: &str) -> Option<ContextUsage> {
     for line in tail.lines().rev() {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -51,7 +92,10 @@ pub fn latest_context_tokens(tail: &str) -> Option<u64> {
                 .unwrap_or(0);
             let total = input.saturating_add(cache_read);
             if total > 0 {
-                return Some(total);
+                return Some(ContextUsage {
+                    tokens: total,
+                    model: model_of(&value, "model"),
+                });
             }
             continue;
         }
@@ -80,27 +124,107 @@ pub fn latest_context_tokens(tail: &str) -> Option<u64> {
             .saturating_add(counter("cache_read_input_tokens"))
             .saturating_add(counter("cache_creation_input_tokens"));
         if total > 0 {
-            return Some(total);
+            return Some(ContextUsage {
+                tokens: total,
+                model: model_of(message, "model"),
+            });
         }
     }
     None
 }
 
+fn model_of(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+}
+
+/// The window entry matching a model: full model, text after the last `/`, or
+/// the longest key that prefixes that text up to a `-`, `:`, `@` or `[`.
+fn match_key<'a, I: Iterator<Item = (&'a str, u64)>>(
+    entries: I,
+    model: &str,
+) -> Option<(&'a str, u64)> {
+    let entries: Vec<(&str, u64)> = entries.collect();
+    if let Some(&hit) = entries
+        .iter()
+        .find(|(key, _)| model.eq_ignore_ascii_case(key))
+    {
+        return Some(hit);
+    }
+    let tail = model.rsplit('/').next().unwrap_or(model);
+    if let Some(&hit) = entries
+        .iter()
+        .find(|(key, _)| tail.eq_ignore_ascii_case(key))
+    {
+        return Some(hit);
+    }
+    entries
+        .into_iter()
+        .filter(|(key, _)| {
+            tail.get(..key.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(key))
+                && tail
+                    .get(key.len()..)
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|delimiter| matches!(delimiter, '-' | ':' | '@' | '['))
+        })
+        .max_by_key(|(key, _)| key.len())
+}
+
+/// Resolve the advisory window: reported, then `windows`, then built-in, then
+/// the configured `tokens`. The label names the source for steps 1-3.
+fn window_for(
+    budget: &ContextBudget,
+    model: Option<&str>,
+    reported: Option<u64>,
+) -> (u64, Option<String>) {
+    if let Some(window) = reported {
+        let label = model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or("the session model");
+        return (window, Some(label.to_string()));
+    }
+    let Some(model) = model else {
+        return (budget.tokens, None);
+    };
+    let configured = match_key(budget.windows.iter().map(|(k, v)| (k.as_str(), *v)), model);
+    configured
+        .or_else(|| match_key(BUILTIN_WINDOWS.iter().copied(), model))
+        .map_or((budget.tokens, None), |(key, window)| {
+            (window, Some(key.to_string()))
+        })
+}
+
 /// Advisory for a newly crossed threshold, or `None` when already warned.
-pub fn advise(budget: &ContextBudget, used: u64, warned: u8) -> Option<(u8, String)> {
+pub fn advise(
+    budget: &ContextBudget,
+    used: u64,
+    model: Option<&str>,
+    reported_window: Option<u64>,
+    warned: u8,
+) -> Option<(u8, String)> {
+    let (window, label) = window_for(budget, model, reported_window);
     let level = budget
         .warn_at
         .iter()
-        .filter(|&&f| used as f64 >= f * budget.tokens as f64)
+        .filter(|&&f| used as f64 >= f * window as f64)
         .count() as u8;
     if level <= warned {
         return None;
     }
-    let pct = used.saturating_mul(100) / budget.tokens.max(1);
-    let text = format!(
-        "[hkit] context-budget: ~{used} tokens in context ({pct}% of {}). Write .storage/handoff/HANDOFF.md and continue in a new session.",
-        budget.tokens
-    );
+    let pct = used.saturating_mul(100) / window.max(1);
+    let text = match label {
+        Some(label) => format!(
+            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window} for {label}). Write .storage/handoff/HANDOFF.md and continue in a new session."
+        ),
+        None => format!(
+            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window}). Write .storage/handoff/HANDOFF.md and continue in a new session."
+        ),
+    };
     Some((level, text))
 }
 
