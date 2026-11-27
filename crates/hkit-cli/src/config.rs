@@ -208,6 +208,37 @@ pub(crate) fn run_doctor_with(repo: &Path, home_override: Option<&Path>) -> u8 {
     run_doctor_with_mode(repo, home_override, hkit_core::OutputMode::Normal)
 }
 
+/// Advisory install metadata for doctor; never affects status or the verdict.
+fn doctor_install(repo: &Path) -> serde_json::Value {
+    let data_ml_source = if repo.join("data-ml/pyproject.toml").is_file() {
+        Some("repo")
+    } else if crate::data_ml_dir(repo).is_some() {
+        Some("env")
+    } else if crate::util::installed_py_tool("hkit-medallion").is_some() {
+        Some("installed")
+    } else {
+        None
+    };
+    let build_sha = crate::cli::BUILD_SHA;
+    let checkout = repo.join("crates/hkit-cli/Cargo.toml").is_file()
+        && repo.join("data-ml/pyproject.toml").is_file();
+    let stale = if checkout && build_sha != "unknown" {
+        let (ok, out) = crate::run_cmd_unwrapped_in(
+            repo,
+            "git",
+            &["describe", "--always", "--dirty", "--abbrev=12"],
+        );
+        ok.then(|| serde_json::json!(build_sha != out.trim()))
+    } else {
+        None
+    };
+    serde_json::json!({
+        "build_sha": build_sha,
+        "data_ml_source": data_ml_source,
+        "stale": stale,
+    })
+}
+
 /// Doctor variant parameterized by `OutputMode`.
 pub(crate) fn run_doctor_with_mode(
     repo: &Path,
@@ -278,6 +309,7 @@ pub(crate) fn run_doctor_with_mode(
         "adapters": adapters,
         "dream_plugin": dream_plugin,
         "orca_quotas": quota_probe,
+        "install": doctor_install(&repo_abs),
         "decision": if overall_ok { Decision::Allow } else { Decision::Deny },
     });
     crate::output::emit_doctor_result(

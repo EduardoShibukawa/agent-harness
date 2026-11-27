@@ -29,7 +29,16 @@ DEFAULT_CLAUDE_PROJECTS = Path.home() / ".claude/projects"
 DEFAULT_AGY_BRAIN = Path.home() / ".gemini/antigravity-cli/brain"
 DEFAULT_PI_SESSIONS = Path.home() / ".pi/agent/sessions"
 DEFAULT_OUTPUT_DIR = _REPO_ROOT / ".storage/medallion"
-DEFAULT_SCHEMAS_DIR = _REPO_ROOT / "schemas"
+
+
+def default_schema_dir(module_file: str | Path = __file__) -> Path:
+    """Prefer the checkout schemas; an installed wheel carries them beside this module."""
+    path = Path(module_file).resolve()
+    checkout_schemas = path.parents[3] / "schemas"
+    return checkout_schemas if checkout_schemas.is_dir() else path.parent / "_schemas"
+
+
+DEFAULT_SCHEMAS_DIR = default_schema_dir()
 EPOCH0 = "1970-01-01T00:00:00Z"
 _SECRETS = [
     (re.compile(r"sk-[A-Za-z0-9_\-]{10,}"), "[REDACTED_API_KEY]"),
@@ -442,7 +451,7 @@ def _write_gold_json_projections(silver_path: Path, out_dir: Path, config: Bronz
 
     schema_path = config.schemas_dir / "gold_projections.schema.json"
     if not schema_path.exists():
-        schema_path = _REPO_ROOT / "schemas/gold_projections.schema.json"
+        schema_path = DEFAULT_SCHEMAS_DIR / "gold_projections.schema.json"
     validator = jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
     gold = out_dir / "gold"
     with duckdb.connect() as conn:

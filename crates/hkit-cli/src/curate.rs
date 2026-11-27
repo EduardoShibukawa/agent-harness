@@ -4,7 +4,7 @@
 use crate::{
     canonical_repo, collect_repo_source_files, collect_slop_metrics, data_ml_dir, gold_dir,
     load_active_packs, now_epoch_secs, project_name, run_cmd_bounded,
-    util::{read_gold_json, truncate_utf8},
+    util::{installed_py_tool, read_gold_json, truncate_utf8},
 };
 use hkit_core::{evaluate_curation_hotspot, SlopBudget, SlopMetrics};
 use serde_json::Value;
@@ -43,20 +43,29 @@ fn refresh_medallion(repo: &Path, project: &str) -> String {
     if project.is_empty() {
         return "skipped (no project_name)".to_string();
     }
-    let Some(py_dir) = data_ml_dir(repo) else {
-        // No data-ml source anywhere: if the external repo already carries a
-        // generated Gold table, report that we're reusing it rather than a skip.
-        let health = gold_dir(repo).join("module_health.parquet");
-        return if health.is_file() {
-            "using existing Gold (no data-ml)".to_string()
-        } else {
-            "skipped (no data-ml)".to_string()
-        };
-    };
     let repo_s = repo.to_string_lossy().to_string();
     let args = medallion_args(&repo_s, project);
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (ok, raw) = run_cmd_bounded(&py_dir, "uv", &arg_refs, MEDALLION_BUDGET);
+    let (run_dir, bin, run_args) = match data_ml_dir(repo) {
+        Some(py_dir) => (py_dir, "uv".to_string(), arg_refs.clone()),
+        None => match installed_py_tool("hkit-medallion") {
+            Some(installed) => (
+                repo.to_path_buf(),
+                installed.to_string_lossy().to_string(),
+                arg_refs[2..].to_vec(),
+            ),
+            None => {
+                // No source and no installed tool: reuse generated Gold if present.
+                let health = gold_dir(repo).join("module_health.parquet");
+                return if health.is_file() {
+                    "using existing Gold (hkit-data not installed)".to_string()
+                } else {
+                    "skipped (hkit-data not installed)".to_string()
+                };
+            }
+        },
+    };
+    let (ok, raw) = run_cmd_bounded(&run_dir, &bin, &run_args, MEDALLION_BUDGET);
     if ok {
         "refreshed".to_string()
     } else {
@@ -337,17 +346,20 @@ mod tests {
         );
         let before = snapshot_non_storage(&dir);
 
-        // Pin HKIT_DATA_ML_DIR to an empty dir so the non-empty project_name
-        // cannot spawn `uv` through the compile-time harness fallback.
+        // Hide any installed hkit-medallion so this test never runs a real one.
         let _guard = crate::tests::ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let old = std::env::var_os("HKIT_DATA_ML_DIR");
-        let empty_override = dir.join("empty-data-ml");
-        let _ = fs::create_dir_all(&empty_override);
-        std::env::set_var("HKIT_DATA_ML_DIR", &empty_override);
+        let old_path = std::env::var_os("PATH");
+        let old_dml = std::env::var_os("HKIT_DATA_ML_DIR");
+        std::env::set_var("PATH", "/usr/bin:/bin");
+        std::env::remove_var("HKIT_DATA_ML_DIR");
         let code = run_curate_digest(&dir);
-        match old {
+        match old_path {
+            Some(v) => std::env::set_var("PATH", v),
+            None => std::env::remove_var("PATH"),
+        }
+        match old_dml {
             Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
             None => std::env::remove_var("HKIT_DATA_ML_DIR"),
         }
@@ -405,27 +417,31 @@ mod tests {
 
     #[test]
     fn test_refresh_medallion_reports_existing_gold_without_data_ml() {
-        // An explicit override without pyproject disables the compile-time
-        // harness fallback, so an external repo with prebuilt Gold is reused.
+        // A no-tool PATH keeps the installed hkit-medallion hidden, so an
+        // external repo with prebuilt Gold is reused instead of refreshed.
         let dir = std::env::temp_dir().join(format!("hkit-curate-ext-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let empty_override = dir.join("empty-data-ml");
         let gold = dir.join(".storage/medallion/gold");
-        let _ = fs::create_dir_all(&empty_override);
         let _ = fs::create_dir_all(&gold);
         let _ = fs::write(gold.join("module_health.parquet"), "x");
-        let old = std::env::var_os("HKIT_DATA_ML_DIR");
+        let old_path = std::env::var_os("PATH");
+        let old_dml = std::env::var_os("HKIT_DATA_ML_DIR");
         let _guard = crate::tests::ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("HKIT_DATA_ML_DIR", &empty_override);
+        std::env::set_var("PATH", "/usr/bin:/bin");
+        std::env::remove_var("HKIT_DATA_ML_DIR");
         let status = refresh_medallion(&dir, "testproj");
-        match old {
+        match old_path {
+            Some(v) => std::env::set_var("PATH", v),
+            None => std::env::remove_var("PATH"),
+        }
+        match old_dml {
             Some(v) => std::env::set_var("HKIT_DATA_ML_DIR", v),
             None => std::env::remove_var("HKIT_DATA_ML_DIR"),
         }
         drop(_guard);
-        assert_eq!(status, "using existing Gold (no data-ml)");
+        assert_eq!(status, "using existing Gold (hkit-data not installed)");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -61,6 +61,15 @@ run = "uv run python -c \"import json, sys; r = json.load(open('.storage/harness
 description = "hkit environment sanity check"
 run = "hkit doctor --repo ."
 
+[tasks.install]
+description = "Build hkit at HEAD and install it with hkit-data and the user adapters"
+run = [
+  "HKIT_BUILD_SHA=$(git describe --always --dirty --abbrev=12) cargo build --release -p hkit-cli",
+  "mkdir -p ~/.local/bin && rm -f ~/.local/bin/hkit && cp target/release/hkit ~/.local/bin/hkit",
+  "uv tool install --reinstall ./data-ml",
+  "~/.local/bin/hkit install-user",
+]
+
 [tasks.otelcol]
 description = "Render the collector config for a run (dry-run): mise run otelcol -- <worktree> <run_id>"
 run = "bun scripts/start_otelcol.ts"
