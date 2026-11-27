@@ -33,6 +33,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/hkit_data"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"../schemas" = "hkit_data/_schemas"
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"
