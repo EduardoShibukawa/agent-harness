@@ -168,4 +168,10 @@ T01–T04 touch disjoint files and run in parallel (wave 1).
     - `echo sk-<16 chars>` → exit 2 `HG-SECRET-ARGV`.
     - A shell PostToolUse `grep -rn "fn build_post_hint" crates 2>/dev/null | head -5` → `crates/hkit-cli/src/hints.rs:397-458 build_post_hint (458 lines)`.
   - `pgrep 'opencode.real serve --service'` stayed empty before, during (on each `worker_done`) and after the wave.
-- Round 5: pending (§5.4).
+- **Round 5** (`.storage/dogfood-h24/round5-report/REPORT.md`; n = 5 per arm, base `spec-h29-alti` @ `e250996`).
+  - **(a) FAIL:** hk median active 247.384 raw and 177.691 without misses, against a 167.000 target (−4,3% vs round 4 without misses).
+  - **(b):** raw PASS (0,916); without misses FAIL (1,104).
+  - **(c) PASS on all four bars:** gates 10/10; probe 0 violations; static coverage complete; 0 receipt calls, end gate PASS 5/5, ≤ 1 verify per tree, exact parity.
+  - **(d) PASS:** 764 s.
+  - **Per lever:** A works (export output 5,3k → 0,2k per run in both arms); B has no effect (the script is still read in full in 9/10); D has no measurable effect (the `MAX_SEARCH_HINTS` = 2 cap was already binding, and big full reads come before any search).
+  - **Noise:** 8 provider cache misses in 856 calls (0,93%), versus 0,41% in rounds 2–4.
