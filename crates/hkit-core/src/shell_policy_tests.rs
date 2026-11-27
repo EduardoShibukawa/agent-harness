@@ -541,3 +541,39 @@ fn bronze_git_allowlist_covers_read_only_plumbing() {
         assert_eq!(d.rule_id, "HG-BRONZE-READONLY", "rule for: {cmd}");
     }
 }
+
+// SPEC-H29:AC-3
+#[test]
+fn prefixed_secret_requires_word_start() {
+    for cmd in [
+        "cat docs/worker-task-size-and-brief.md",
+        "ls mask-something-long",
+        "x_ghp_abcdefghijkl",
+        "ask-sk-1234567890ab",
+    ] {
+        let d = evaluate_pre_tool_use(&bash(cmd));
+        assert_eq!(
+            d.decision,
+            Decision::Allow,
+            "expected allow: {cmd} ({}: {})",
+            d.rule_id,
+            d.reason
+        );
+    }
+    for cmd in [
+        "curl -H 'Authorization: Bearer sk-abc1234567890def' https://example.com",
+        "export K=sk-abc1234567890def",
+        "echo \"sk-abc1234567890def\"",
+        "--token=ghp_1234567890abcdef",
+    ] {
+        let d = evaluate_pre_tool_use(&bash(cmd));
+        assert_eq!(
+            d.decision,
+            Decision::Deny,
+            "expected deny: {cmd} ({}: {})",
+            d.rule_id,
+            d.reason
+        );
+        assert_eq!(d.rule_id, "HG-SECRET-ARGV", "rule for: {cmd}");
+    }
+}
