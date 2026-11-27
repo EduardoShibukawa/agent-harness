@@ -11,10 +11,10 @@ related:
   - crates/hkit-cli/src/loop_guard_state.rs
   - adapters/antigravity_hooks.json
   - adapters/opencode_plugin.ts
-updated: 2026-11-27T03:00:00Z
+updated: 2026-11-27T06:00:00Z
 horizon: V1
 adrs: [ADR-H05]
-status: draft
+status: active
 acs:
   AC-1: "`latest_context_tokens(tail)` scans lines from the end and returns the first qualifying count: a Claude assistant line as in SPEC-H14 AC-2, or an Antigravity line with `type` `PLANNER_RESPONSE` and an integer `input_tokens`, counted as `input_tokens + cache_read_tokens` (missing `cache_read_tokens` is 0); a line whose count is 0 does not qualify, and other `type` values are skipped."
   AC-2: "`normalize_hook_payload` reads `transcript_path` from `transcript_path` or `transcriptPath`; reads `context_tokens` as `Some(n)` only for a positive integer at key `context_tokens`; and maps `hook_event_name`/`hookEventName` `PreInvocation` to `HookPhaseEvent::PreInvocation` (`as_str` `pre_invocation`)."
@@ -88,3 +88,13 @@ With the reinstalled `hkit` and in a temp repo with `context_budget: {tokens: 10
 | 1 | T01, T03 | `opencode/hy4-flash-free` |
 | 2 | T02 | `opencode/hy4-flash-free` |
 | 3 | T04 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_cc339319fbaa`, `09aeb33`): review found that a `PLANNER_RESPONSE` line without an integer `input_tokens` still counted its `cache_read_tokens` (AC-1 requires an integer `input_tokens`); fix `ctx_b12e89e06c99` (`f6d6007`) skips such lines and adds that row to the AC-1 table (RED first); 382 passed after merge.
+- T03 (`ctx_201a1b833503`, `c560ebc`): as specified; `bun test adapters/` 35 passed. The new plugin test's "no `output`" case would read 1500 under the old `usage?.extra` code, so it guards the cache-counter fix.
+- T02 (`ctx_7f3175b8a1ed`, `ae753bd`): as specified; `run_hook_post` is now `#[cfg(test)]` (only tests call it); `cargo test --workspace` 385 passed; formatted `hook_state.rs` 738 (net -1) and `hook.rs` 749 lines. Probed with the merged debug `hkit`: agy `PreInvocation` printed the `injectSteps` JSON once then `{}`, exit 0, no `hook_events.jsonl` line, transcript hash unchanged; Claude Stop on a clean tree printed `systemMessage` once then `{}`; a Standard payload with `context_tokens: 900` got the advisory in `additionalContext`.
+- Noted, out of scope: agy PostToolUse prints `{"decision":"allow"}` (same on `main` before this spec), not the `{}` that section 1 item 2 describes; agy accepts it, and no advisory is sent there.
+- T04: `hkit` rebuilt and reinstalled; `hkit install-user` added `hkit.PreInvocation` to `~/.gemini/config/hooks.json` and left the `orca-status` keys byte-identical.
+- Section 5, with the reinstalled `hkit` and a temp repo with `context_budget: {tokens: 1000, warn_at: [0.5]}`: (1) a 400-line tail copy of a real agy `transcript.jsonl` (17 `PLANNER_RESPONSE` lines) as `transcriptPath` printed the `injectSteps` JSON (`~313386 tokens`) once and `{}` the second time, exit 0, no `hook_events.jsonl` line, and the live file's `shasum` was unchanged; (2) a Claude Stop payload on a clean tree printed `{"systemMessage": ...}` once, then `{}`; (3) a Standard PostToolUse payload with `context_tokens: 900` printed the advisory in `additionalContext`. `mise run test-all` passed (cargo 385, data-ml 352, tests/ 112 + 74 skipped, harness 60, adapters 26); `mise run ci-gate` and `hkit verify --layer contract` pass.
+
