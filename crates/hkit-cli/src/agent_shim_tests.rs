@@ -135,14 +135,16 @@ fn test_missing_agents_are_skipped_and_never_fail_the_install() {
     let _ = fs::remove_dir_all(&brew);
 }
 
+// SPEC-H24:AC-3
 #[test]
 fn test_shim_skips_utility_subcommands_but_wraps_agent_sessions() {
     // Render a shim with a fake `hkit` and fake real binary, then assert
-    // utility invocations bypass `run wrap` while a session call is wrapped.
+    // utility invocations bypass `run wrap` while a session call passes the
+    // shim's own agent even when ORCA_AGENT names another one.
     let dir = temp_dir("utility-skip");
     let hkit = dir.join("hkit");
-    let real = dir.join("opencode.real");
-    let shim = dir.join("opencode");
+    let real = dir.join("claude.real");
+    let shim = dir.join("claude");
     fs::write(
         &hkit,
         "#!/bin/sh\nprintf '%s\\n' \"WRAPPER:$*\" >&2\necho wrapper-out\n",
@@ -151,13 +153,17 @@ fn test_shim_skips_utility_subcommands_but_wraps_agent_sessions() {
     fs::write(&real, "#!/bin/sh\necho REAL \"$@\"\n").unwrap_or_default();
     let rendered = render_shim(
         &AgentShim {
-            name: "opencode",
-            bin_rel: ".opencode/bin",
+            name: "claude",
+            bin_rel: ".local/bin",
             brew_bin: None,
             legacy_markers: &[],
         },
         &real,
         &test_bun(),
+    );
+    assert!(
+        !rendered.contains("@AGENT_NAME@"),
+        "rendered shim still has an unsubstituted agent placeholder"
     );
     fs::write(&shim, rendered).unwrap_or_default();
     use std::os::unix::fs::PermissionsExt;
@@ -168,6 +174,7 @@ fn test_shim_skips_utility_subcommands_but_wraps_agent_sessions() {
         let Ok(out) = std::process::Command::new(&shim)
             .args(args)
             .env("HKIT_BIN", &hkit)
+            .env("ORCA_AGENT", "opencode")
             .env("ORCA_AGENT_SESSION_ID", "sess-42")
             .env_remove("HKIT_NO_WRAP")
             .current_dir(&dir)
@@ -206,8 +213,8 @@ fn test_shim_skips_utility_subcommands_but_wraps_agent_sessions() {
     fs::write(dir.join("harness.yaml"), "version: 1\n").unwrap_or_default();
     let output = run(&["run", "something"]);
     assert!(
-        output.contains("WRAPPER:"),
-        "session call was not wrapped: {output}"
+        output.contains("WRAPPER:run wrap --agent claude --"),
+        "session call did not pass the shim's agent: {output}"
     );
     let _ = fs::remove_dir_all(&dir);
 }
