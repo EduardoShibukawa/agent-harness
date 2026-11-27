@@ -406,6 +406,19 @@ def test_subagent_session_ids_in_message_order() -> None:
     assert efficiency_eval.subagent_session_ids(export) == ["ses_child", "ses_task"]
 
 
+def test_subagent_session_ids_v2_content_and_synthetic_links() -> None:
+    # SPEC-H26:AC-8
+    tool_part = {"type": "tool", "name": "subagent", "state": {"metadata": {"sessionID": "ses_a"}}}
+    messages: list[dict[str, Any]] = [
+        {"type": "assistant", "content": [tool_part]},
+        {"type": "assistant", "content": [tool_part]},
+        {"type": "synthetic", "metadata": {"source": "subagent", "childID": "ses_a"}},
+        {"type": "synthetic", "metadata": {"source": "subagent", "childID": "ses_b"}},
+        {"type": "synthetic", "metadata": {"source": "hkit", "childID": "ses_c"}},
+    ]
+    assert efficiency_eval.subagent_session_ids(_export(messages)) == ["ses_a", "ses_b"]
+
+
 def test_child_exports_are_aggregated_into_parent() -> None:
     # SPEC-H25:AC-2
     parent = _fixture()
