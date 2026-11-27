@@ -456,3 +456,88 @@ fn worktree_removal_paths_table() {
         assert_eq!(got, want, "{cmd}");
     }
 }
+
+fn bash_in(cmd: &str, protected: &str) -> PreToolInput {
+    PreToolInput {
+        protected_paths: vec![protected.into()],
+        ..bash(cmd)
+    }
+}
+
+// SPEC-H17:AC-2
+#[test]
+fn worktree_removal_requires_a_literal_path() {
+    for cmd in [
+        "orca worktree rm --worktree name:c",
+        "orca worktree rm",
+        "orca worktree rm --worktree path:/x/child?",
+        "orca worktree rm --worktree path:/x/[ab]",
+        "orca worktree rm --worktree path:$WT/c",
+        "orca worktree rm --worktree path:/x/$(echo c)",
+        "orca worktree rm --worktree path:/x/`c`",
+        "orca worktree rm --worktree path:/x/*",
+        "for n in a b; do orca worktree rm --worktree path:/x/$n; done",
+        "git worktree remove /x/$n",
+    ] {
+        let d = evaluate_pre_tool_use(&bash(cmd));
+        assert_eq!(
+            d.decision,
+            Decision::Deny,
+            "expected deny: {cmd} ({}: {})",
+            d.rule_id,
+            d.reason
+        );
+        assert_eq!(d.rule_id, "HG-WORKTREE-RM-LITERAL", "rule for: {cmd}");
+    }
+    for cmd in [
+        "orca worktree rm --worktree path:/x/child",
+        "orca worktree rm --help",
+        "git worktree remove -f /x/child",
+        "orca worktree list",
+    ] {
+        let d = evaluate_pre_tool_use(&bash(cmd));
+        assert_eq!(
+            d.decision,
+            Decision::Allow,
+            "expected allow: {cmd} ({}: {})",
+            d.rule_id,
+            d.reason
+        );
+    }
+}
+
+// SPEC-H17:AC-3
+#[test]
+fn bronze_git_allowlist_covers_read_only_plumbing() {
+    for cmd in [
+        "git -C /bronze/repo ls-tree --name-only main docs/",
+        "git -C /bronze/repo cat-file -p HEAD",
+        "git -C /bronze/repo rev-list --count HEAD",
+        "git -C /bronze/repo for-each-ref",
+        "git -C /bronze/repo show-ref",
+        "git -C /bronze/repo merge-base main HEAD",
+        "git -C /bronze/repo shortlog -s",
+        "git -C /bronze/repo blame main",
+    ] {
+        let d = evaluate_pre_tool_use(&bash_in(cmd, "/bronze/repo"));
+        assert_eq!(
+            d.decision,
+            Decision::Allow,
+            "expected allow: {cmd} ({}: {})",
+            d.rule_id,
+            d.reason
+        );
+    }
+    for cmd in [
+        "git -C /bronze/repo cat-file --textconv HEAD:a",
+        "git -C /bronze/repo cat-file --filters HEAD:a",
+        "git -C /bronze/repo update-ref refs/heads/x HEAD",
+        "git -C /bronze/repo fetch",
+        "git -C /bronze/repo gc",
+        "git -C /bronze/repo branch -D x",
+    ] {
+        let d = evaluate_pre_tool_use(&bash_in(cmd, "/bronze/repo"));
+        assert_eq!(d.decision, Decision::Deny, "expected deny: {cmd}");
+        assert_eq!(d.rule_id, "HG-BRONZE-READONLY", "rule for: {cmd}");
+    }
+}

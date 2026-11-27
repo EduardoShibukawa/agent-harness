@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::shell_policy::{
-    check_git_segment, check_protected_shell_mutation, collect_protected_paths,
-    is_sleep_polling_loop, path_hits_protected, strip_inert_heredoc,
+    check_git_segment, check_protected_shell_mutation, check_worktree_removal,
+    collect_protected_paths, is_sleep_polling_loop, path_hits_protected, strip_inert_heredoc,
 };
 pub use crate::shell_policy::{
     find_command_head, is_git_commit_command, is_worker_done_success_command, split_shell_lists,
@@ -96,9 +96,12 @@ pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
             continue;
         };
         if cmd_name == "git" {
-            if let Some(decision) = check_git_segment(&tokens[cmd_idx + 1..], &protected) {
+            if let Some(decision) = check_git_segment(&tokens[cmd_idx + 1..]) {
                 return decision;
             }
+        }
+        if let Some(decision) = check_worktree_removal(cmd_name, &tokens[cmd_idx + 1..]) {
+            return decision;
         }
         if let Some(decision) =
             check_protected_shell_mutation(cmd_name, seg, &tokens[cmd_idx..], &protected)
