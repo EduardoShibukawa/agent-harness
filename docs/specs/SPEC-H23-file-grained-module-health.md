@@ -21,7 +21,7 @@ acs:
 
 # SPEC-H23 — File-Grained Gold Module Health
 
-> **Baseline:** `main` @ `15c8a84`. **Horizon:** V2 (the Gold `module_health` of `VISION_AND_MVP.md`). **Source:** owner chose idea (a) of the post-H22 handoff ("Gold `module_key` groups by session/worktree, not by file"), 2026-11-27; deferred by SPEC-H20 section 4 ("making `module_health` per file is a design change for its own spec").
+> **Baseline:** `main` @ `15c8a84`. **Horizon:** V2 (the Gold `module_health` of `VISION_AND_MVP.md`). **Source:** owner chose idea (a) of the post-H22 handoff ("Gold `module_key` groups by session/worktree, not by file"), 2026-11-27; deferred by SPEC-H20 section 4 ("making `module_health` per file is a design change for its own spec"). **Review (Gemini):** r1 `ctx_f7b06094ad4b` WARN, 0 P0, 1 P1 (`git log` C-quotes non-ASCII paths, `git ls-files -z` does not: add `-c core.quotePath=false`), 4 P2 (dedupe `(record_id, file)` against 12-hex collisions; merge commits list 0 files, kept so to avoid double-counting; RED must run the whole test file and AC-2 names all six missing sources; the fallback note is about `curate --digest`); report `.storage/handoff/spec-h23-review-r1.md`, all applied. Its simulation of T01 on a copy passed (359 data-ml tests, ruff, co-change byte-identical, `reporting.py` 739 lines, cargo curate/route). No r2 (memory `spec-review-loop-cap`).
 
 ## 1. Problem
 
@@ -33,14 +33,14 @@ The only Silver source with a deterministic file link is `git_commit` (fix/rever
 
 ### 2.1 One git parser for both tables (`reporting.py`)
 
-- Add `_fix_commit_files(repo_dir: Path) -> list[tuple[str, set[str]]]`: if `(repo_dir / ".git").exists()`, run exactly the `git log` of `build_co_change_pairs` today and return `(full_sha, files)` per commit in log order (the `COMMIT:` line gives the sha; blank lines skipped); a non-zero exit or no `.git` returns `[]`.
+- Add `_fix_commit_files(repo_dir: Path) -> list[tuple[str, set[str]]]`: if `(repo_dir / ".git").exists()`, run the `git log` of `build_co_change_pairs` today with `-c core.quotePath=false` added right after `-C <repo_dir>` (so a non-ASCII path is printed verbatim, as `git ls-files -z` prints it; ASCII output is unchanged), and return `(full_sha, files)` per commit in log order (the `COMMIT:` line gives the sha; blank lines skipped); a non-zero exit or no `.git` returns `[]`. No `-m` / `--first-parent`: a merge commit whose message matches lists 0 files and contributes nothing, which avoids double-counting the branch fix commit it merges.
 - `build_co_change_pairs` calls it and feeds each file set to `_count_co_change_pairs` (unchanged, still skips sets over 25). Output must be byte-identical to today (the existing `test_routing_outcomes_and_co_change_pairs_invariants` stays green unchanged).
 
 ### 2.2 File-keyed `module_health`
 
 - Signature: `build_module_health(silver_parquet: Path, output_dir: Path = DEFAULT_OUTPUT_DIR, repo_dir: Path = DEFAULT_CORPUS_ROOT)`.
 - Tracked set: `git -C <repo_dir> ls-files -z` split on `\0` (empty set without `.git` or on a non-zero exit).
-- In the DuckDB connection, create `commit_files (record_id VARCHAR, file VARCHAR)` and insert `("git:" + sha[:12], f)` for every commit from `_fix_commit_files` with `len(files) <= 25` and every `f` in the tracked set (the bound matches co-change: sweeping commits carry no per-file signal).
+- In the DuckDB connection, create `commit_files (record_id VARCHAR, file VARCHAR)` and insert `("git:" + sha[:12], f)` for every commit from `_fix_commit_files` with `len(files) <= 25` and every `f` in the tracked set (the bound matches co-change: sweeping commits carry no per-file signal). Insert each `(record_id, file)` pair once (skip duplicates, e.g. two commits colliding on a 12-hex prefix), so the join can never fan out; the 12-hex `record_id` stays the join key because that is what Silver stores.
 - Rewrite `_MH_SQL`: `tagged` = Silver rows `JOIN commit_files cf ON s.record_id = cf.record_id AND s.source_type = 'git_commit'`, with `cf.file AS module_key`; the outer `SELECT ... GROUP BY module_key, source_type ORDER BY token_tax_index DESC, module_key ASC, source_type ASC` and every output column, type and formula stay as they are. Drop the `CASE` and its session/ledger/governance branches. Keep `{0}` as the Silver path placeholder.
 - An empty `commit_files` still writes `gold/module_health.parquet` with the same columns (0 rows).
 - `medallion.py` `run_medallion`: `build_module_health(silver_path, out_dir, cfg.alti_repo_dir)`. The `module-health` subcommand of `reporting.py` main gets `--repo-dir` (default `str(DEFAULT_CORPUS_ROOT)`, like `routing-outcomes`) and passes it.
@@ -50,7 +50,8 @@ The only Silver source with a deterministic file link is `git_commit` (fix/rever
 
 - New `data-ml/tests/test_file_module_health.py` (tmp dirs only; never Bronze): a helper builds a tmp git repo (`git -c user.email=... -c user.name=...` as in `test_medallion.py:174-195`) with `feat: init` adding `a.py`, `b.py`, `gone.py`; `fix: a` editing `a.py`; `fix: a and b` editing both; `fix: gone` editing `gone.py`; `chore: drop gone` deleting `gone.py`; `fix: sweep` adding 26 new files `s00.py..s25.py`.
   - `# SPEC-H23:AC-1`: a Silver Parquet written with DuckDB holding one `git_commit` row per fix commit (`record_id = "git:" + sha[:12]`, `pain_score` 9, `rework_count` 1, other counts 0, all `SilverRecord` columns) plus one `opencode_session` row `dir=/x/wt` with `pain_score` 50; `build_module_health(silver, tmp_out, repo)` -> `module_key` set is exactly `{"a.py", "b.py"}`, `a.py` has `record_count` 2 and `total_rework` 2, `b.py` 1; no `/x/wt`, `gone.py` or `s*.py` key. A second call with `repo_dir` = a dir without `.git` -> the Parquet exists with 0 rows.
-  - `# SPEC-H23:AC-2`: `run_medallion` with a `BronzeConfig` whose sources are missing paths (as `test_wave7.py:76-88`) and `alti_repo_dir` = the repo -> `gold/module_health_top.json` has rows, each `module` is in `git ls-files` of the repo, and it validates against `schemas/gold_projections.schema.json`.
+  - RED: run the whole `tests/test_file_module_health.py` on the unmodified code (AC-1 alone fails with `TypeError`, which is not a pack RED marker; AC-2 fails with `AssertionError`, which is).
+  - `# SPEC-H23:AC-2`: `run_medallion` with a `BronzeConfig` (field list as `test_wave7.py:76-88`) whose six non-git sources (`feedback_ledger_path`, `governance_dir`, `opencode_db_path`, `claude_projects_dir`, `agy_brain_dir`, `pi_sessions_dir`) are all missing paths under `tmp_path`, `hkit_storage_dir=None`, and `alti_repo_dir` = the repo -> `gold/module_health_top.json` has rows, each `module` is in `git ls-files` of the repo, and it validates against `schemas/gold_projections.schema.json`.
 - Delete `test_module_health_key_distinguishes_worktrees` from `data-ml/tests/test_deny_and_module_health.py` (it tests a `dir=` regex literal that `_MH_SQL` no longer uses) and the module docstring's "module-health keying" wording; drop the `duckdb` import if unused.
 - `data-ml/tests/test_medallion.py` `test_medallion_idempotency_2x`: its fixture has no git repo, so the file-keyed table is empty; change `assert m1 == m2 and m1[0] > 0` to `assert m1 == m2` (the row assertion lives in AC-1). No other line of that file changes.
 
@@ -65,7 +66,7 @@ The only Silver source with a deterministic file link is `git_commit` (fix/rever
 
 - No attribution of session pain (`opencode_session`, `claude_session`, `agy_session`, `pi_session`, `hkit_receipt`) to files by parsing paths out of transcripts: noisy and not deterministic; a later spec if Gold needs it.
 - No session-grain health table: routing quality per model/agent already lives in `routing_outcomes`.
-- No Rust change: curate keeps preferring Gold hotspots and falls back to `file_line_hotspots` only when Gold is empty, so a large file with no fix history does not appear in the digest when Gold has rows (the size budget stays enforced by `hkit verify --ratchet`).
+- No Rust change: `hkit curate --digest` (`curate.rs:261-265`) keeps preferring Gold hotspots and falls back to `file_line_hotspots` only when Gold is empty, so a large file with no fix history does not appear in the digest when Gold has rows (the size budget stays enforced by `hkit verify --ratchet`); bare `hkit curate` (`route.rs:313-314`) always appends the file-line hotspots and is unaffected.
 - No change to the hotspot thresholds (`escalate >= 100`, `watch >= 40`), the projection limit (50) or the schema.
 - No edit of the stale local `.storage/slop-baseline.json` (handoff idea c, owner decision).
 
