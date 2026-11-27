@@ -17,7 +17,7 @@ created: 2026-11-27T18:00:00Z
 updated: 2026-11-27T18:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`harness/efficiency_eval.py` has no `--live` option, no `_live_runs` and no `_disposable_alti_worktree`, and runs no `opencode` command: `main(['--live'])` exits 2 (argparse error), and the module source contains neither `_live_runs` nor the string `session export` (comments and docstrings included). `--evaluate-runs-dir <d>` reads one export per run directory, preferring `session_export.json` and else `session_export.sanitized.json`."
   AC-2: "`subagent_session_ids(export)` returns, in message order, the non-empty `state.metadata.sessionID` of every tool part named `subagent` or `task`. `metrics_from_opencode_export(export, trace, warnings, children)` adds every child export's assistant `llm_calls`, `tokens_input`/`output`/`reasoning`/`cache_read`, `tool_calls_total` and `tool_calls_failed` to the parent's, and sets `subagent_sessions = len(children)`; `children` defaults to empty and leaves today's numbers unchanged. `_runs_from_dir` passes the `*.json` files under `<run_dir>/subagents/` as `children`."
@@ -163,4 +163,17 @@ T01, T02 and T03 touch disjoint files and run in parallel. T05 and T06 were adde
 
 ## 6. Execution Log
 
-(pending)
+| Wave | Tasks | Model |
+| :--- | :--- | :--- |
+| 1 | T01, T02, T03 (parallel child worktrees `h25-t01..t03`) | `opencode/hy4-flash-free` (`cent-ai/deepseek-v4.1-flash-free` first: daily free pool used up, stopped before any edit) |
+| 2 | T05, then T06 after T05 was merged and installed (`h25-t05`, `h25-t06`) | `opencode/hy4-flash-free` |
+| 3 | T04 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_ee1c0ca760fe`, `64b3614`): as specified. RED: sanitized export unread (`0 == 1`), no `subagent_session_ids`, no `cache_miss_calls`. `harness/tests` 64 passed. Replaying the round-2 exports gives `cache_miss_calls` 1/1/0/0/0/0 with 110825 and 125338 tokens, which matches section 0. `efficiency_eval.py` is 745 lines, `eval.py` 747. This worker's commit gate started `opencode serve --service` (section 0 item 7), and its process then sent T02's `worker_done`; Orca rejected that with `worker_identity_changed`.
+- T02 (`ctx_5a93ee553912`, `02c74cc` + `0b3e486` refactor): RED was `left: Both right: Search` and `left: None` for the reminder. `cargo test` passed 414. The live coordinator session received the AC-5 reminder after its first `pytest`.
+- T03 (`ctx_9eb25a1ee1b0`, `83992e3`): RED was `None` vs `Some("a/model")` and `unknown` vs `hy4-flash-free`. `cargo test -p hkit-cli` passed 234.
+- T05 (`ctx_d38b7be571b8`, `c784435`): RED was `["models"]` vs `["--standalone","models"]`. `route.rs` went from 659 to 635 lines.
+- T06 (`ctx_5c028e293d59`, `379ad79`): RED at all five sites. data-ml passed 365, harness 66.
+- T04: all five branches merged without conflicts (`d5cda43`). `mise run install` gave `hkit 0.1.0 (d5cda433b93b)`. `mise run test-all` exited 0: cargo 230 + 4 + 3 + 184, harness 66, data-ml 365. `mise run ci-gate`, `cargo fmt`/clippy and `hkit doctor` passed. `pgrep 'opencode.real serve --service'` stayed empty through `test-all`; the same run had started the service before T05/T06. Section 5 (round 3) is pending.
