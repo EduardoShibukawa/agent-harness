@@ -257,6 +257,20 @@ pub(crate) fn run_wrap(
     // The root span was flushed before spawn (for crash resilience), so correct
     // its times to reflect the wrapped command's actual execution window.
     patch_root_times(&otel_jsonl, start_nanos, end_nanos, trace.trace_id());
+    // An unresolved model can be recovered from the spans the child emitted.
+    if model_str == "unknown" {
+        if let Some(observed) = observed_model(&otel_jsonl) {
+            let meta_path = output.join("meta.json");
+            if let Ok(raw) = fs::read_to_string(&meta_path) {
+                if let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    meta["model"] = serde_json::Value::String(observed);
+                    if let Ok(pretty) = serde_json::to_string_pretty(&meta) {
+                        let _ = fs::write(&meta_path, pretty);
+                    }
+                }
+            }
+        }
+    }
     let code = status.code().unwrap_or(1);
     println!(
         "run_id={run_id} trace_id={} output={} exit={code}",
@@ -266,68 +280,59 @@ pub(crate) fn run_wrap(
     code as u8
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn cmd(args: &[&str]) -> Vec<String> {
-        std::iter::once("agent")
-            .chain(args.iter().copied())
-            .map(str::to_string)
-            .collect()
+/// Most frequent `gen_ai.request.model` among `llm.call` spans in a trace.
+/// Streams concatenated/JSONL objects; ties go to the first seen model.
+fn observed_model(trace: &Path) -> Option<String> {
+    let raw = fs::read_to_string(trace).ok()?;
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for value in serde_json::Deserializer::from_str(&raw).into_iter::<serde_json::Value>() {
+        let Ok(value) = value else { break };
+        let Some(groups) = value
+            .get("resourceSpans")
+            .and_then(serde_json::Value::as_array)
+        else {
+            continue;
+        };
+        for group in groups {
+            let Some(scopes) = group
+                .get("scopeSpans")
+                .and_then(serde_json::Value::as_array)
+            else {
+                continue;
+            };
+            for scope in scopes {
+                let Some(spans) = scope.get("spans").and_then(serde_json::Value::as_array) else {
+                    continue;
+                };
+                for span in spans {
+                    if span.get("name").and_then(serde_json::Value::as_str) != Some("llm.call") {
+                        continue;
+                    }
+                    let Some(model) = hkit_core::otel::attr(span, "gen_ai.request.model") else {
+                        continue;
+                    };
+                    let model = model.trim();
+                    if model.is_empty() || model == "unknown" {
+                        continue;
+                    }
+                    if let Some(entry) = counts.iter_mut().find(|(m, _)| m == model) {
+                        entry.1 += 1;
+                    } else {
+                        counts.push((model.to_string(), 1));
+                    }
+                }
+            }
+        }
     }
-
-    #[test]
-    fn model_from_args_supports_separate_equals_and_short_flags() {
-        assert_eq!(
-            model_from_args(&cmd(&["--model", "cent-ai/hy4-flash-free"])),
-            Some("cent-ai/hy4-flash-free".to_string())
-        );
-        assert_eq!(
-            model_from_args(&cmd(&["--model=cent-ai/hy4-flash-free"])),
-            Some("cent-ai/hy4-flash-free".to_string())
-        );
-        assert_eq!(
-            model_from_args(&cmd(&["-m", "cent-ai/hy4-flash-free"])),
-            Some("cent-ai/hy4-flash-free".to_string())
-        );
-        assert_eq!(model_from_args(&cmd(&["run", "task"])), None);
-        assert_eq!(model_from_args(&cmd(&["--model", ""])), None);
+    let mut best: Option<&(String, usize)> = None;
+    for entry in &counts {
+        if best.is_none_or(|(_, n)| entry.1 > *n) {
+            best = Some(entry);
+        }
     }
-
-    #[test]
-    fn patch_root_times_updates_only_matching_root_span() {
-        let dir = std::env::temp_dir().join(format!("hkit-runwrap-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::create_dir_all(&dir);
-        let path = dir.join("trace.otlp.json");
-        let other = json!({
-            "resourceSpans": [{"scopeSpans": [{"spans": [{
-                "name": "llm.call", "traceId": "tid", "startTimeUnixNano": "1", "endTimeUnixNano": "2"
-            }]}]}]
-        });
-        let root = json!({
-            "resourceSpans": [{"scopeSpans": [{"spans": [{
-                "name": "agent.task", "traceId": "tid", "startTimeUnixNano": "1", "endTimeUnixNano": "2"
-            }]}]}]
-        });
-        fs::write(
-            &path,
-            format!(
-                "{}\n{}\n",
-                serde_json::to_string(&other).unwrap_or_default(),
-                serde_json::to_string(&root).unwrap_or_default()
-            ),
-        )
-        .unwrap_or_default();
-        patch_root_times(&path, 100, 200, "tid");
-        let spans = hkit_core::otel::read_otlp_jsonl(&path).unwrap_or_default();
-        assert_eq!(spans.len(), 2);
-        assert_eq!(spans[0]["startTimeUnixNano"], "1");
-        assert_eq!(spans[0]["endTimeUnixNano"], "2");
-        assert_eq!(spans[1]["startTimeUnixNano"], "100");
-        assert_eq!(spans[1]["endTimeUnixNano"], "200");
-        let _ = fs::remove_dir_all(&dir);
-    }
+    best.map(|(model, _)| model.clone())
 }
+
+#[cfg(test)]
+#[path = "run_wrap_tests.rs"]
+mod tests;
