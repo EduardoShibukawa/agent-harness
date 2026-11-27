@@ -84,5 +84,5 @@ With the reinstalled `hkit`: (1) in a temp repo with `harness.yaml`, an agy `Pos
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01, T02 | `opencode/hy4-flash-free` |
+| 1 | T01, T02 | `cent-ai/deepseek-v4.1-flash-free` (owner, 2026-11-27) |
 | 2 | T03 (coordinator) | — |
