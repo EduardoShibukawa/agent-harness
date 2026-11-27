@@ -52,6 +52,7 @@ pub enum HookPhaseEvent {
     Stop,
     Compact,
     SessionStart,
+    PreInvocation,
 }
 
 impl HookPhaseEvent {
@@ -63,6 +64,7 @@ impl HookPhaseEvent {
             HookPhaseEvent::Stop => "stop",
             HookPhaseEvent::Compact => "compact",
             HookPhaseEvent::SessionStart => "session_start",
+            HookPhaseEvent::PreInvocation => "pre_invocation",
         }
     }
 }
@@ -125,6 +127,8 @@ pub struct NormalizedHookPayload {
     pub session_id: Option<String>,
     /// Host transcript path (Claude sends this on every hook event).
     pub transcript_path: Option<String>,
+    /// Positive context size reported directly by the OpenCode plugin.
+    pub context_tokens: Option<u64>,
     pub call_id: Option<String>,
     /// Lowercased, alias-canonical name (`shell`, `question`, `apply_patch`, ...).
     pub tool_name: String,
@@ -278,6 +282,7 @@ fn detect_event(value: &Value) -> HookPhaseEvent {
         "PostToolUseFailure" | "post_tool_use_failure" => HookPhaseEvent::PostToolUseFailure,
         "Stop" | "stop" => HookPhaseEvent::Stop,
         "SessionStart" | "session_start" => HookPhaseEvent::SessionStart,
+        "PreInvocation" | "pre_invocation" => HookPhaseEvent::PreInvocation,
         _ => match event.as_str() {
             "tool_call" => HookPhaseEvent::PreToolUse,
             "tool_result" => {
@@ -435,7 +440,11 @@ pub fn normalize_hook_payload(value: &Value) -> NormalizedHookPayload {
         host: detect_host(value),
         event: detect_event(value),
         session_id: first_str(value, &["session_id", "sessionId", "conversationId"]),
-        transcript_path: first_str(value, &["transcript_path"]),
+        transcript_path: first_str(value, &["transcript_path", "transcriptPath"]),
+        context_tokens: value
+            .get("context_tokens")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0),
         call_id: str_field(value, "tool_use_id")
             .or_else(|| value.get("toolCall").and_then(|call| str_field(call, "id")))
             .or_else(|| str_field(value, "callID"))
