@@ -84,6 +84,8 @@ LOWER_IS_BETTER_METRICS = frozenset(
         "tokens_total",
         "tokens_reasoning",
         "tokens_cache_read",
+        "cache_miss_calls",
+        "cache_miss_tokens",
         "active_tokens",
         "duration_ms",
         "latency_p50_ms",
@@ -117,6 +119,7 @@ INFORMATIONAL_METRICS = frozenset(
         "hints_claimed",
         "hints_search",
         "hints_edit",
+        "subagent_sessions",
     }
 )
 RATIO_METRICS = frozenset({"deny_rate", "tool_call_success_rate", "cache_hit_ratio"})
@@ -202,6 +205,9 @@ class RunMetrics:
     hints_delivered: int = 0
     hints_search: int = 0
     hints_edit: int = 0
+    subagent_sessions: int = 0
+    cache_miss_calls: int = 0
+    cache_miss_tokens: int = 0
 
 
 def _read_json(path: Path) -> dict[str, Any]:

@@ -19,6 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from harness import efficiency_eval
 from harness.eval import RunMetrics, recompute_derived_metrics
 from harness.efficiency_eval import (
     EfficiencyConfigError,
@@ -31,6 +32,20 @@ from harness.efficiency_eval import (
     metrics_from_opencode_export,
     print_rebase_patch,
 )
+
+
+def _assistant(input_tokens: int, cache_read: int = 0, parts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    message: dict[str, Any] = {
+        "info": {"role": "assistant"},
+        "tokens": {"input": input_tokens, "output": 0, "cache": {"read": cache_read}},
+    }
+    if parts is not None:
+        message["parts"] = parts
+    return message
+
+
+def _export(messages: list[dict[str, Any]], session_id: str = "ses_test") -> dict[str, Any]:
+    return {"info": {"id": session_id}, "messages": messages}
 
 
 def _good_metrics(**overrides: Any) -> RunMetrics:
@@ -347,3 +362,83 @@ def test_gate_accepts_per_run_telemetry_ok_when_median_sum_differs() -> None:
     report = evaluate_efficiency_gate(med, baseline, total_runs=3, telemetry_ok=True)
     assert report["verdict"] == "PASS"
     assert report["invariants"]["telemetry_complete"] is True
+
+
+# ---------------------------------------------------------------------------
+# F. SPEC-H25 — collector removido, subagentes e cache misses
+# ---------------------------------------------------------------------------
+
+
+def test_live_collector_deleted() -> None:
+    # SPEC-H25:AC-1
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--live"])
+    assert excinfo.value.code == 2
+    source = Path(efficiency_eval.__file__).read_text(encoding="utf-8")
+    assert "_live_runs" not in source
+    assert "session export" not in source
+
+
+def test_runs_from_dir_uses_sanitized_export_and_subagent_children(tmp_path: Path) -> None:
+    # SPEC-H25:AC-1
+    run_dir = tmp_path / "run_1"
+    run_dir.mkdir()
+    (run_dir / "session_export.sanitized.json").write_text(json.dumps(_fixture()), encoding="utf-8")
+    children = run_dir / "subagents"
+    children.mkdir()
+    child = _export([_assistant(100), _assistant(200)], "ses_child")
+    (children / "child.json").write_text(json.dumps(child), encoding="utf-8")
+    runs, _, read = efficiency_eval._runs_from_dir(tmp_path, 0.95)
+    assert read == 1
+    assert len(runs) == 1
+    assert runs[0].subagent_sessions == 1
+
+
+def test_subagent_session_ids_in_message_order() -> None:
+    # SPEC-H25:AC-2
+    parts = [
+        {"type": "tool", "tool": "read", "state": {"status": "completed"}},
+        {"type": "tool", "tool": "subagent", "state": {"metadata": {"sessionID": "ses_child"}}},
+        {"type": "tool", "tool": "task", "state": {"metadata": {"sessionID": "ses_task"}}},
+        {"type": "tool", "tool": "task", "state": {"metadata": {"sessionID": ""}}},
+    ]
+    export = _export([_assistant(100, parts=parts)])
+    assert efficiency_eval.subagent_session_ids(export) == ["ses_child", "ses_task"]
+
+
+def test_child_exports_are_aggregated_into_parent() -> None:
+    # SPEC-H25:AC-2
+    parent = _fixture()
+    parent["messages"][0]["parts"].append(
+        {"type": "tool", "tool": "subagent", "state": {"metadata": {"sessionID": "ses_child"}}}
+    )
+    child = _export([_assistant(100), _assistant(200)], "ses_child")
+    assert efficiency_eval.subagent_session_ids(parent) == ["ses_child"]
+    baseline = metrics_from_opencode_export(parent)
+    combined = metrics_from_opencode_export(parent, children=[child])
+    assert baseline.llm_calls == 2
+    assert baseline.tokens_input == 239124
+    assert baseline.subagent_sessions == 0
+    assert combined.llm_calls == baseline.llm_calls + 2
+    assert combined.tokens_input == baseline.tokens_input + 300
+    assert combined.subagent_sessions == 1
+
+
+def test_full_cache_miss_counts_input_of_evicted_call() -> None:
+    # SPEC-H25:AC-3
+    messages = [
+        _assistant(12000, 1000),
+        _assistant(1000, 110000),
+        _assistant(110000, 2800),
+        _assistant(700, 113000),
+    ]
+    run = metrics_from_opencode_export(_export(messages))
+    assert run.cache_miss_calls == 1
+    assert run.cache_miss_tokens == 110000
+
+
+def test_growing_prefix_is_not_a_cache_miss() -> None:
+    # SPEC-H25:AC-3
+    run = metrics_from_opencode_export(_export([_assistant(12000, 1000), _assistant(22000, 20000)]))
+    assert run.cache_miss_calls == 0
+    assert run.cache_miss_tokens == 0
