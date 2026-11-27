@@ -14,7 +14,7 @@ related:
 updated: 2026-11-27T14:00:00Z
 horizon: V1
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`git ls-files harness/scripts harness/skills harness/governance harness/agent-settings.json` is empty; `harness/tests/` has no `test_orchestrate.py`, `test_retry_worker.py`, `test_ui_snapshot.py`, `test_check_ui_verdict.py`, and no test reads a deleted path; root `uv run pytest -q` still runs more than 0 tests and passes."
 ---
@@ -71,5 +71,10 @@ After the next `hkit curate --digest`, agent-harness Silver has no `feedback_led
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01 | pending |
+| 1 | T01 | `opencode/hy4-flash-free` |
 | 2 | T02 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_9ae936ffc12f`, `9d528b7`): as specified; 27 files deleted, the two test files edited (the retired-paths test checks `git ls-files`, carries `SPEC-H21:AC-2` and `SPEC-H22:AC-1`); RED `AssertionError: alti-era paths still tracked: harness/agent-settings.json`; root `uv run pytest -q` 58 passed.
+- T02: the ignored leftovers (`harness/scripts`, `skills`, `governance` with only `__pycache__`) removed from this checkout. Section 5: (1) `git ls-files` 414 -> 387 (before the T02 docs); (2) after `hkit curate --digest --repo .` Silver has no `feedback_ledger` or `governance_doc` rows (70 and 5 before): `opencode_session` 247, `hkit_receipt` 202, `agy_session` 66, `git_commit` 63, `claude_session` 44, `pi_session` 38; `laya_weights.json` `sample_size` 393 -> 395 (new sessions since), `routing_hit_rates.json` rows 44 -> 44; (3) `mise run test-all` exit 0 (cargo 216 + 4 + 3 + 184, `test-harness` 58, data-ml 358, catalogs 11, adapters 37) and `mise run ci-gate` exit 0; (4) `hkit doctor --repo .` `ok`; `hkit verify --layer contract` PASS.
