@@ -12,10 +12,10 @@ related:
   - crates/hkit-core/src/route.rs
   - data-ml/src/hkit_data/reporting.py
   - data-ml/src/hkit_data/connectors.py
-updated: 2026-11-27T05:30:00Z
+updated: 2026-11-27T05:40:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "The medallion command that `hkit curate --digest` runs passes `--project-filter <project_name>` next to `--project-name <project_name>` (same value), for any non-empty `project_name`; an empty `project_name` still skips the refresh."
   AC-2: "Curate hotspots built from Gold `module_health_top.json` keep only rows whose `module` has an extension `collect_repo_source_files` scans (`rs`, `py`, `ts`, `tsx`, `js`, `jsx`, `html`) and resolves to an existing regular file inside the canonical repo; rows such as `agy_session:antigravity`, `git_commit:git`, an absolute path of another worktree, `../x.py` outside the repo, `docs/a.md`, or a directory named `x.py` are dropped. When no row is kept, `hkit curate --digest` lists the file-line hotspots, as it does today for an empty Gold."
@@ -91,5 +91,10 @@ With the reinstalled `hkit`: (1) `hkit curate --digest --repo .` -> `.storage/me
 
 | Wave | Tasks | Model |
 | :--- | :--- | :--- |
-| 1 | T01 | `cent-ai/deepseek-v4.1-flash-free` (fallback `cent-ai/hy4-flash-free`) |
+| 1 | T01 | `cent-ai/hy4-flash-free` (the `cent-ai/deepseek-v4.1-flash-free` free pool was used up; that worker was stopped before any edit) |
 | 2 | T02 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_28ac60008968`, `048f579`): as specified; `medallion_args` adds `--project-filter`, the two hotspot functions moved to `curate.rs` (457 lines) with the keep rule in `gold_module_file` (canonical repo, `is_file`, scanned extensions), `route.rs` (CLI) 738 -> 659 lines, the `main.rs` re-export dropped, `evaluate_curation_hotspot` takes the ceiling; 5 AC tests in `curate_tests.rs`, and the existing digest test no longer spawns `uv`. Its first `worker_done` lacked the `taskId` and was resent. Probed with the worker's debug `hkit`: alti `hkit curate` lists 5 file hotspots, all `HG-CURATE-OK` under `max_file_lines: 2000` (installed `hkit`: 55 hotspots, 50 of them session rows).
+- T02: `hkit` rebuilt from `ae60c83` and reinstalled. Section 5 (1): after `hkit curate --digest --repo .`, `module_health_top.json` has 0 alti rows (46 before) and names agent-harness sessions and worktrees; `laya_weights.json` `sample_size` 2173 -> 386 (still >= 200, so Laya stays calibrated: `fallback_triggered: false`, `recommended_pool: bulk_coder`); `routing_hit_rates.json` rows 50 -> 44; the digest hotspots are files. They are the legacy alti-derived `tests/` and `common/` copies tracked in this repo (1891-787 lines, `deny` under hkit's 750), a separate follow-up. `hkit verify --diff --ratchet` in this worktree fails only against a stale local `.storage/slop-baseline.json` (`max_file_lines: 748`, 2026-11-26) because `crates/hkit-cli/src/hook.rs` is 749 lines on `main` too; this branch does not touch it.

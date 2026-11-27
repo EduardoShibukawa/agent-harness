@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-11-27T00:30:00Z
+updated: 2026-11-27T05:40:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -53,6 +53,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H17** | Agy Post Contract & Hygiene | [Antigravity PostToolUse Contract and Harness Hygiene](specs/SPEC-H17-agy-post-contract-and-harness-hygiene.md) | Implemented on EduardoShibukawa/spec-h17 |
 | **SPEC-H18** | alti Dogfood Findings | [Bronze Read-Only Git and Project Slop Budget](specs/SPEC-H18-alti-dogfood-findings.md) | Implemented on EduardoShibukawa/spec-h18 (from the alti dogfood) |
 | **SPEC-H19** | Laya Cold Start & Model Windows | [Laya Cold Start Stays Free and Context Budget per Model Window](specs/SPEC-H19-laya-cold-start-and-model-context-windows.md) | Implemented on EduardoShibukawa/spec-h19; windows from OpenCode or a built-in Claude/Gemini table |
+| **SPEC-H20** | Curate Project Scope & File Hotspots | [Curate Mines Its Own Project and Lists Only File Hotspots](specs/SPEC-H20-curate-project-scope-and-file-hotspots.md) | Implemented on EduardoShibukawa/spec-h20 (from the post-H19 alti dogfood) |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
