@@ -187,17 +187,28 @@ fn finding(rule_id: &str, path: &str, message: impl Into<String>) -> ContractFin
     }
 }
 
-/// Only the exact `test(<T>): RED` subject qualifies as a RED commit.
+/// Only `test(Tnn): RED` or `test(<SPEC> Tnn): RED` qualifies as a RED commit.
 pub fn red_subject_task(subject: &str) -> Option<String> {
-    let task = subject.strip_prefix("test(")?.strip_suffix("): RED")?;
-    let bytes = task.as_bytes();
-    if bytes.first() != Some(&b'T')
-        || bytes.len() < 2
-        || !bytes[1..].iter().all(u8::is_ascii_alphanumeric)
-    {
-        return None;
+    let inner = subject.strip_prefix("test(")?.strip_suffix("): RED")?;
+    let valid_task = |task: &str| {
+        let bytes = task.as_bytes();
+        bytes.first() == Some(&b'T')
+            && bytes.len() >= 2
+            && bytes[1..].iter().all(u8::is_ascii_alphanumeric)
+    };
+    if let Some((spec, task)) = inner.split_once(' ') {
+        if !spec.starts_with("SPEC-")
+            || spec.len() <= 5
+            || !spec[5..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !valid_task(task)
+        {
+            return None;
+        }
+        return Some(format!("{spec}/{task}"));
     }
-    Some(task.to_string())
+    valid_task(inner).then(|| inner.to_string())
 }
 
 /// A RED run is proven only by a failing exit plus an assertion marker.
@@ -237,23 +248,24 @@ pub fn classify_red(
 pub fn red_commit_allowed(
     subject: &str,
     staged: &[String],
-    task_text_for: impl Fn(&str) -> Option<String>,
+    task_texts_for: impl Fn(&str) -> Vec<String>,
 ) -> bool {
     let Some(task) = red_subject_task(subject) else {
         return false;
     };
-    let Some(text) = task_text_for(&task) else {
+    if staged.is_empty() {
         return false;
-    };
-    let Some(front) = parse_frontmatter(&text) else {
-        return false;
-    };
-    let frozen = string_values(&front, "tests_frozen");
-    !frozen.is_empty()
-        && !staged.is_empty()
-        && staged
-            .iter()
-            .all(|path| frozen.iter().any(|allowed| allowed == path))
+    }
+    task_texts_for(&task).iter().any(|text| {
+        let Some(front) = parse_frontmatter(text) else {
+            return false;
+        };
+        let frozen = string_values(&front, "tests_frozen");
+        !frozen.is_empty()
+            && staged
+                .iter()
+                .all(|path| frozen.iter().any(|allowed| allowed == path))
+    })
 }
 
 /// Resolve spec, ATR and task references and their acceptance coverage.
