@@ -149,6 +149,14 @@ fn auto_fail_denies_with_summary_and_fail_log() {
     assert_eq!(decision.decision, Decision::Deny);
     assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
     assert!(decision.reason.contains("failed=1"), "{}", decision.reason);
+    // SPEC-H28:AC-4
+    assert!(
+        decision
+            .reason
+            .contains("failed=1. FAILED tests/test_x.py::test_y"),
+        "{}",
+        decision.reason
+    );
     assert!(
         decision.reason.contains("FAILED tests/test_x.py::test_y"),
         "{}",
@@ -158,6 +166,26 @@ fn auto_fail_denies_with_summary_and_fail_log() {
         decision.remediation.as_deref(),
         Some("Fix the failures above, then finish again.")
     );
+    assert_eq!(calls.get(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H28:AC-4
+#[test]
+fn fail_reason_has_no_trailing_space_without_failure_lines() {
+    let dir = gate_repo("no-fail-lines", FAIL_SCRIPT, FAIL_BODY);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    dirty(&dir);
+    let _ = fs::write(dir.join(".storage/receipts/last-fail.log"), "");
+    let calls = Cell::new(0);
+    let noop = |_: &Path| {
+        calls.set(calls.get() + 1);
+        VerifyRun::Exited
+    };
+    let decision = resolve(&dir, run_hook_stop(&dir, 3600), "HG-STOP", true, &noop);
+    assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
+    assert!(decision.reason.ends_with('.'), "{}", decision.reason);
+    assert!(!decision.reason.ends_with(' '), "{}", decision.reason);
     assert_eq!(calls.get(), 1);
     let _ = fs::remove_dir_all(&dir);
 }
