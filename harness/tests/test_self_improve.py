@@ -352,3 +352,24 @@ def test_ab_test_extracts_opencode_step_finish_tokens() -> None:
         ]
     )
     assert ab_test._extract_opencode_tokens(stream) == (2, 200, 50)
+
+
+# SPEC-H25:AC-7 — every hkit opencode CLI call passes --standalone first.
+def test_propose_passes_standalone_first(fake_bins: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = json.dumps({"role": "assistant", "parts": [{"type": "text", "text": "[]"}]})
+    monkeypatch.setenv("FAKE_OPENCODE_OUTPUT", payload)
+    propose_candidates([], {}, [], model="cent-ai/hy4-flash-free", max_candidates=1)
+    argv = json.loads(fake_bins["env_log"].read_text())["argv"]
+    assert argv[0] == "--standalone" and argv[1] == "run"
+
+
+# SPEC-H25:AC-7 — every hkit opencode CLI call passes --standalone first.
+def test_ab_test_passes_standalone_first(
+    fake_bins: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("FAKE_OPENCODE_OUTPUT", raising=False)
+    monkeypatch.setenv("FAKE_HKIT_VERIFY_EXIT", "0")
+    metrics = ab_test.run_single_task("do the task", "opencode", "cent-ai/hy4-flash-free", "wt", tmp_path / "runs")
+    assert metrics is not None
+    argv = json.loads(fake_bins["env_log"].read_text())["argv"]
+    assert argv[0] == "--standalone" and argv[1] == "run"

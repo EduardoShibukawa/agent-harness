@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -407,3 +408,28 @@ def test_verdict_normalization_fail_closed() -> None:
     ok = jc.normalize_verdict(_verdict("FAIL", "G0"), "m", "pr")
     assert ok["gate"] == "G0" and ok["verdict"] == "FAIL"
     assert jc.verdict_score(ok) == (0.0, "FAIL")
+
+
+# SPEC-H25:AC-7 — every hkit opencode CLI call passes --standalone first.
+def test_default_system2_runner_passes_standalone_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "argv.json"
+    fake = bindir / "opencode"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "log = os.environ.get('FAKE_JUDGE_ARGV_LOG')\n"
+        "if log:\n"
+        "    open(log, 'w').write(json.dumps(sys.argv[1:]))\n"
+        "print('{}')\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("FAKE_JUDGE_ARGV_LOG", str(log))
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    jc.default_system2_runner("prompt", "rev", tmp_path)
+    argv = json.loads(log.read_text())
+    assert argv[0] == "--standalone" and argv[1] == "run"

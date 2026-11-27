@@ -38,12 +38,12 @@ pub enum HintMode {
     Off,
 }
 
-/// Resolve `HKIT_HINTS`: unset/`both` -> Both, `search` -> Search, `edit` -> Edit,
+/// Resolve `HKIT_HINTS`: unset/`search` -> Search, `both` -> Both, `edit` -> Edit,
 /// `off` (or any unknown value) -> Off (fail closed).
 pub fn hint_mode(raw: Option<&str>) -> HintMode {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        None | Some("both") => HintMode::Both,
-        Some("search") => HintMode::Search,
+        None | Some("search") => HintMode::Search,
+        Some("both") => HintMode::Both,
         Some("edit") => HintMode::Edit,
         _ => HintMode::Off,
     }
@@ -333,7 +333,8 @@ mod tests {
 
     #[test]
     fn hint_pure_helpers_cover_mode_spans_imports_cochange_and_renderer() {
-        assert_eq!(hint_mode(None), HintMode::Both);
+        assert_eq!(hint_mode(None), HintMode::Search);
+        assert_eq!(hint_mode(Some("both")), HintMode::Both);
         assert_eq!(hint_mode(Some("SEARCH")), HintMode::Search);
         assert_eq!(hint_mode(Some("edit")), HintMode::Edit);
         assert_eq!(hint_mode(Some("garbage")), HintMode::Off);

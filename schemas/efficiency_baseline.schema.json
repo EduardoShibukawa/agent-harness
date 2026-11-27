@@ -114,6 +114,9 @@
         "hints_delivered": { "type": "integer" },
         "hints_search": { "type": ["integer", "null"] },
         "hints_edit": { "type": ["integer", "null"] },
+        "subagent_sessions": { "type": ["integer", "null"] },
+        "cache_miss_calls": { "type": ["integer", "null"] },
+        "cache_miss_tokens": { "type": ["integer", "null"] },
         "status": { "type": "string" },
         "single_slot_valid": { "type": "boolean" }
       }

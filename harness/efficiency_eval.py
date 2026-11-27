@@ -4,19 +4,20 @@
 Fonte única de métricas: `harness/eval.py` + este módulo. Nenhuma métrica é
 duplicada em `crates/hkit-core/src/metrics.rs`.
 
-Três funções públicas + CLI:
+Quatro funções públicas + CLI:
   * `load_efficiency_baseline(path)` — valida o baseline com Draft 2020-12 e
     checa coerção de policy.
-  * `metrics_from_opencode_export(data, trace_metrics, hint_warnings_data)` —
-    ingere `opencode session export` (fonte primária) com cross-check OTLP.
+  * `subagent_session_ids(export)` — IDs das sessões filhas na ordem das mensagens.
+  * `metrics_from_opencode_export(data, trace_metrics, hint_warnings_data,
+    children)` — ingere export JSON do OpenCode (fonte primária, gerado após
+    todas as execuções com `opencode --standalone`) com cross-check OTLP e soma
+    os exports dos subagentes.
   * `evaluate_efficiency_gate(median, baseline, *, hint_delivery_gaps,
     flagged, gate_mode, enforce_no_harness)` — veredito trifásico.
 
 O gate permanece 100% offline e determinístico: nenhuma chamada LLM ao vivo em
-`hkit verify` / `hkit hook stop`. O modo `--live` (opcional) cria worktree
-descartável destacada em `alti @ 4f9f1a6` e a remove ao finalizar; jamais
-toca `protected_paths`. O baseline é read-only: `--print-rebase-patch` apenas
-imprime uma sugestão (rebase é manual, pelo owner).
+`hkit verify` / `hkit hook stop`. O baseline é read-only: `--print-rebase-patch`
+apenas imprime uma sugestão (rebase é manual, pelo owner).
 
 Saída: `0` = PASS, `1` = FAIL/INCONCLUSIVE, `2` = erro de config/schema/infra.
 """
@@ -25,16 +26,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import shutil
 import statistics
-import subprocess
 import sys
-import tempfile
-from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
-from typing import Any, Iterator
+from types import SimpleNamespace
+from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -162,7 +159,7 @@ def _copy(metrics: RunMetrics) -> RunMetrics:
 
 
 # ---------------------------------------------------------------------------
-# C. Ingestão: `opencode session export` + cross-check OTLP
+# C. Ingestão: export JSON do OpenCode + cross-check OTLP
 # ---------------------------------------------------------------------------
 
 
@@ -187,6 +184,118 @@ def _cache_read(tokens: dict[str, Any]) -> int:
     return int(_num(cache.get("read")))
 
 
+def subagent_session_ids(export_data: dict[str, Any]) -> list[str]:
+    """IDs de sessões filhas na ordem das mensagens, dos tool parts `subagent`/`task`."""
+    ids: list[str] = []
+    messages = export_data.get("messages")
+    if not isinstance(messages, list):
+        return ids
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        parts = message.get("parts")
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            tool = str(part.get("tool") or part.get("name") or "").strip().lower()
+            if tool not in ("subagent", "task"):
+                continue
+            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+            session_id = str(metadata.get("sessionID") or "").strip()
+            if session_id:
+                ids.append(session_id)
+    return ids
+
+
+def _session_counters(messages: Any) -> SimpleNamespace:
+    """Contadores de uma sessão; cache miss é o prefixo não reaproveitado."""
+    counters: dict[str, Any] = {
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "tokens_reasoning": 0,
+        "tokens_cache_read": 0,
+        "llm_calls": 0,
+        "tool_calls": 0,
+        "tool_failed": 0,
+        "read_calls": 0,
+        "full_reads": 0,
+        "range_reads": 0,
+        "explore_before_edit": 0,
+        "cache_miss_calls": 0,
+        "cache_miss_tokens": 0,
+        "latencies": [],
+    }
+    if not isinstance(messages, list):
+        raise EfficiencyConfigError("opencode export has no messages list")
+    previous: tuple[int, int] | None = None
+    seen_edit = False
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        msg_info = message.get("info") if isinstance(message.get("info"), dict) else {}
+        role = str(msg_info.get("role") or message.get("type") or "")
+        if role != "assistant":
+            continue
+        counters["llm_calls"] += 1
+        tokens = _tokens(message)
+        current_in = int(_num(tokens.get("input")))
+        current_cache = _cache_read(tokens)
+        if previous is not None:
+            previous_in, previous_cache = previous
+            if current_in >= 20000 and current_cache < 0.5 * (previous_in + previous_cache):
+                counters["cache_miss_calls"] += 1
+                counters["cache_miss_tokens"] += current_in
+        previous = (current_in, current_cache)
+        counters["tokens_in"] += current_in
+        counters["tokens_out"] += int(_num(tokens.get("output")))
+        counters["tokens_reasoning"] += int(_num(tokens.get("reasoning")))
+        counters["tokens_cache_read"] += current_cache
+        raw_time = msg_info.get("time") if isinstance(msg_info.get("time"), dict) else message.get("time")
+        time = raw_time if isinstance(raw_time, dict) else {}
+        start = _num(time.get("created"))
+        end = _num(time.get("updated") or time.get("completed"))
+        if end > start:
+            counters["latencies"].append(end - start)
+
+        parts = message.get("parts") if isinstance(message.get("parts"), list) else message.get("content")
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            tool = str(part.get("tool") or part.get("name") or "").strip().lower()
+            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            counters["tool_calls"] += 1
+            status = str(state.get("status") or "").strip().lower()
+            if status in ("error", "failed"):
+                counters["tool_failed"] += 1
+            t = state.get("time") if isinstance(state.get("time"), dict) else {}
+            start_ms = _num(t.get("start"))
+            end_ms = _num(t.get("end"))
+            if end_ms > start_ms:
+                counters["latencies"].append(end_ms - start_ms)
+
+            if tool in ("read", "view_file"):
+                counters["read_calls"] += 1
+                args = state.get("input") if isinstance(state.get("input"), dict) else {}
+                is_range = args.get("limit") is not None or (
+                    isinstance(args.get("offset"), (int, float)) and _num(args.get("offset")) > 0
+                )
+                if is_range:
+                    counters["range_reads"] += 1
+                else:
+                    counters["full_reads"] += 1
+            if not seen_edit:
+                if tool in MUTATING_TOOLS:
+                    seen_edit = True
+                elif tool in EXPLORE_TOOLS:
+                    counters["explore_before_edit"] += 1
+    return SimpleNamespace(**counters)
+
+
 def _relative_ratio(actual: float, expected: float) -> float:
     if expected <= 0:
         return 0.0 if actual == 0 else 1.0
@@ -197,88 +306,40 @@ def metrics_from_opencode_export(
     export_data: dict[str, Any],
     trace_metrics: RunMetrics | None = None,
     hint_warnings_data: dict[str, Any] | list[Any] | None = None,
+    children: Iterable[dict[str, Any]] = (),
 ) -> RunMetrics:
-    """Converte um `opencode session export` em `RunMetrics`.
+    """Converte um export JSON do OpenCode em `RunMetrics`.
 
     A export é a fonte primária; `trace_metrics` (OTLP) fornece `hints_claimed`
     e serve de cross-check informativo. `hint_warnings_data` também é apenas
     cross-check: filtrado por `session_id` e com chaves `hotspot|` excluídas.
-    O campo informativo `hint_delivery_gaps` é anexado ao resultado.
+    Cada filho em `children` é uma sessão de subagente: suas contagens de LLM,
+    tokens, ferramentas e cache misses somam-se ao pai; leituras, exploração e
+    latências permanecem do pai. O campo informativo `hint_delivery_gaps` é
+    anexado ao resultado.
     """
     if not isinstance(export_data, dict):
         raise EfficiencyConfigError("opencode export must be a JSON object")
     info = export_data.get("info") if isinstance(export_data.get("info"), dict) else {}
-    messages = export_data.get("messages")
-    if not isinstance(messages, list):
-        raise EfficiencyConfigError("opencode export has no messages list")
-
-    tokens_in = 0
-    tokens_out = 0
-    tokens_reasoning = 0
-    tokens_cache_read = 0
-    llm_calls = 0
-    tool_calls = 0
-    tool_failed = 0
-    read_calls = 0
-    full_reads = 0
-    range_reads = 0
-    explore_before_edit = 0
-    seen_edit = False
-    latencies: list[float] = []
-
-    for message in messages:
-        if not isinstance(message, dict):
-            continue
-        msg_info = message.get("info") if isinstance(message.get("info"), dict) else {}
-        role = str(msg_info.get("role") or message.get("type") or "")
-        if role != "assistant":
-            continue
-        llm_calls += 1
-        tokens = _tokens(message)
-        tokens_in += int(_num(tokens.get("input")))
-        tokens_out += int(_num(tokens.get("output")))
-        tokens_reasoning += int(_num(tokens.get("reasoning")))
-        tokens_cache_read += _cache_read(tokens)
-        raw_time = msg_info.get("time") if isinstance(msg_info.get("time"), dict) else message.get("time")
-        time = raw_time if isinstance(raw_time, dict) else {}
-        start = _num(time.get("created"))
-        end = _num(time.get("updated") or time.get("completed"))
-        if end > start:
-            latencies.append(end - start)
-
-        parts = message.get("parts") if isinstance(message.get("parts"), list) else message.get("content")
-        if not isinstance(parts, list):
-            continue
-        for part in parts:
-            if not isinstance(part, dict) or part.get("type") != "tool":
-                continue
-            tool = str(part.get("tool") or part.get("name") or "").strip().lower()
-            state = part.get("state") if isinstance(part.get("state"), dict) else {}
-            tool_calls += 1
-            status = str(state.get("status") or "").strip().lower()
-            if status in ("error", "failed"):
-                tool_failed += 1
-            t = state.get("time") if isinstance(state.get("time"), dict) else {}
-            start_ms = _num(t.get("start"))
-            end_ms = _num(t.get("end"))
-            if end_ms > start_ms:
-                latencies.append(end_ms - start_ms)
-
-            if tool in ("read", "view_file"):
-                read_calls += 1
-                args = state.get("input") if isinstance(state.get("input"), dict) else {}
-                is_range = args.get("limit") is not None or (
-                    isinstance(args.get("offset"), (int, float)) and _num(args.get("offset")) > 0
-                )
-                if is_range:
-                    range_reads += 1
-                else:
-                    full_reads += 1
-            if not seen_edit:
-                if tool in MUTATING_TOOLS:
-                    seen_edit = True
-                elif tool in EXPLORE_TOOLS:
-                    explore_before_edit += 1
+    counters = _session_counters(export_data.get("messages"))
+    child_exports = list(children)
+    for child in child_exports:
+        if not isinstance(child, dict):
+            raise EfficiencyConfigError("child opencode export must be a JSON object")
+        child_counters = _session_counters(child.get("messages"))
+        for key in (
+            "llm_calls",
+            "tokens_in",
+            "tokens_out",
+            "tokens_reasoning",
+            "tokens_cache_read",
+            "tool_calls",
+            "tool_failed",
+            "cache_miss_calls",
+            "cache_miss_tokens",
+        ):
+            setattr(counters, key, getattr(counters, key) + getattr(child_counters, key))
+    latencies = counters.latencies
 
     hints_claimed = trace_metrics.hints_claimed if trace_metrics is not None else 0
     hints_delivered = 0 if trace_metrics is None else trace_metrics.hints_delivered
@@ -300,18 +361,21 @@ def metrics_from_opencode_export(
         hi = min(lo + 1, len(ordered) - 1)
         return round(ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo), 3)
 
+    tokens_in = counters.tokens_in
+    tokens_out = counters.tokens_out
+    tool_calls = counters.tool_calls
     metrics = RunMetrics(
         run_id=str(info.get("id") or "export"),
         trace_id="export",
         status="PASS",
         duration_ms=duration_ms,
         tool_calls_total=tool_calls,
-        tool_calls_failed=tool_failed,
-        tool_call_success_rate=round(1.0 - tool_failed / tool_calls, 6) if tool_calls else 1.0,
+        tool_calls_failed=counters.tool_failed,
+        tool_call_success_rate=round(1.0 - counters.tool_failed / tool_calls, 6) if tool_calls else 1.0,
         hook_allows=0,
         hook_denies=0,
         deny_rate=0.0,
-        llm_calls=llm_calls,
+        llm_calls=counters.llm_calls,
         tokens_input=tokens_in,
         tokens_output=tokens_out,
         tokens_total=tokens_in + tokens_out,
@@ -326,16 +390,19 @@ def metrics_from_opencode_export(
         single_slot_valid=True,
         started_at=str((info.get("time") or {}).get("created") or ""),
         ended_at=str((info.get("time") or {}).get("updated") or ""),
-        tokens_reasoning=tokens_reasoning,
-        tokens_cache_read=tokens_cache_read,
-        read_calls=read_calls,
-        full_reads=full_reads,
-        range_reads=range_reads,
-        explore_before_edit=explore_before_edit,
+        tokens_reasoning=counters.tokens_reasoning,
+        tokens_cache_read=counters.tokens_cache_read,
+        read_calls=counters.read_calls,
+        full_reads=counters.full_reads,
+        range_reads=counters.range_reads,
+        explore_before_edit=counters.explore_before_edit,
         hints_claimed=hints_claimed,
         hints_delivered=hints_delivered,
         hints_search=0,
         hints_edit=0,
+        subagent_sessions=len(child_exports),
+        cache_miss_calls=counters.cache_miss_calls,
+        cache_miss_tokens=counters.cache_miss_tokens,
     )
     recompute_derived_metrics(metrics)
     # Campos informativos (não fazem parte de RunMetrics — anexados dinamicamente).
@@ -574,13 +641,19 @@ def print_rebase_patch(median: RunMetrics, baseline: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# E. CLI offline (determinística) + modo live (worktree descartável)
+# E. CLI offline (determinística)
 # ---------------------------------------------------------------------------
 
 
 def _runs_from_dir(runs_dir: Path, cache_floor: float) -> tuple[list[RunMetrics], int, int]:
-    """Carrega runs de um diretório offline; devolve (runs, flagged, lido)."""
-    export_files = sorted(runs_dir.glob("**/session_export.json"))
+    """Lê um export por diretório de run; devolve (runs, flagged, lido)."""
+    export_files: list[Path] = []
+    directories = sorted(path for path in runs_dir.glob("**/*") if path.is_dir() and path.name != "subagents")
+    for directory in directories:
+        primary = directory / "session_export.json"
+        export_path = primary if primary.is_file() else directory / "session_export.sanitized.json"
+        if export_path.is_file():
+            export_files.append(export_path)
     runs: list[RunMetrics] = []
     flagged = 0
     for path in export_files:
@@ -593,87 +666,21 @@ def _runs_from_dir(runs_dir: Path, cache_floor: float) -> tuple[list[RunMetrics]
                 trace = RunMetrics(**{f.name: raw[f.name] for f in fields(RunMetrics) if f.name in raw})
         warn_path = path.with_name("hint_warnings.json")
         warnings_data = _read_json(warn_path) if warn_path.is_file() else None
-        run = metrics_from_opencode_export(export, trace, warnings_data)
+        children_dir = path.parent / "subagents"
+        children = [_read_json(p) for p in sorted(children_dir.glob("*.json"))] if children_dir.is_dir() else []
+        run = metrics_from_opencode_export(export, trace, warnings_data, children)
         runs.append(run)
         if run.cache_hit_ratio < cache_floor:
             flagged += 1
     return runs, flagged, len(export_files)
 
 
-@contextmanager
-def _disposable_alti_worktree(alti_repo: Path, base_commit: str) -> Iterator[Path]:
-    """Cria worktree git descartável e destacada em `base_commit`, fora de
-    `protected_paths`, e a remove sempre (mesmo em caso de erro) no `finally`.
-
-    O diretório temporário é criado via `tempfile.mkdtemp()` no diretório
-    temporário do sistema (nunca em `~/.orca/workspaces/alti` ou em
-    `~/.orca/workspaces/agent-harness`), garantindo isolamento Bronze.
-    """
-    repo = alti_repo.resolve()
-    if not (repo / ".git").exists():
-        raise EfficiencyConfigError(f"alti repo has no .git: {repo}")
-    tmp_root = Path(tempfile.mkdtemp(prefix="alti_efficiency_"))
-    worktree = tmp_root / "alti"
-    try:
-        subprocess.run(
-            ["git", "worktree", "add", "--detach", str(worktree), base_commit],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        yield worktree
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise EfficiencyConfigError(f"cannot create disposable worktree at {base_commit}: {exc}") from exc
-    finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-        )
-        shutil.rmtree(tmp_root, ignore_errors=True)
-
-
-def _live_runs(
-    alti_repo: Path,
-    base_commit: str,
-    runs_dir: Path,
-    cache_floor: float,
-) -> tuple[list[RunMetrics], int, int]:
-    """Modo live: coleta `opencode session export` em worktree descartável.
-
-    O coletor é o comando configurável `HKIT_EFFICIENCY_COLLECTOR` (por padrão
-    `opencode session export`), executado na raiz da worktree com `--output`
-    apontando para `runs_dir`. Nenhuma sessão é lida de `protected_paths`.
-    """
-    collector = os.environ.get("HKIT_EFFICIENCY_COLLECTOR", "opencode session export").split()
-    if not collector:
-        raise EfficiencyConfigError("HKIT_EFFICIENCY_COLLECTOR is empty")
-    with _disposable_alti_worktree(alti_repo, base_commit) as worktree:
-        runs_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            subprocess.run(
-                [*collector, "--output", str(runs_dir)],
-                cwd=worktree,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        except (OSError, subprocess.CalledProcessError) as exc:
-            raise EfficiencyConfigError(f"live session collector failed: {exc}") from exc
-        return _runs_from_dir(runs_dir, cache_floor)
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Camada 2B — gate de eficiência ratchet")
     parser.add_argument("--baseline", type=Path, default=BASELINE_PATH)
-    parser.add_argument("--evaluate-runs-dir", type=Path, help="Diretório offline com session_export.json por run")
-    parser.add_argument("--export", type=Path, help="Um único session export JSON (paridade)")
+    parser.add_argument("--evaluate-runs-dir", type=Path, help="Diretório offline com um export por run")
+    parser.add_argument("--export", type=Path, help="Um único export JSON (paridade)")
     parser.add_argument("--trace-metrics", type=Path, help="RunMetrics OTLP serializado para cross-check")
-    parser.add_argument("--live", action="store_true", help="Coleta de sessão ao vivo (worktree descartável)")
-    parser.add_argument("--alti-repo", type=Path, help="Path do repo alti (default: provenance/target_repo)")
-    parser.add_argument("--base-commit", help="Commit destacado do alti (default: provenance/base_commit)")
     parser.add_argument("--gate-mode", choices=("advisory_until_n3_arms", "enforced"), default=None)
     parser.add_argument("--enforce-no-harness", action="store_true")
     parser.add_argument("--print-rebase-patch", action="store_true")
@@ -700,18 +707,8 @@ def main(argv: list[str] | None = None) -> int:
             flagged = int(run.cache_hit_ratio < float(baseline["policy"]["cache_eviction_floor"]))
         elif args.evaluate_runs_dir is not None:
             runs, flagged, _ = _runs_from_dir(args.evaluate_runs_dir, float(baseline["policy"]["cache_eviction_floor"]))
-        elif args.live:
-            floor = float(baseline["policy"]["cache_eviction_floor"])
-            alti_repo = args.alti_repo or Path("/Users/shibuka/Projetos/alti")
-            base_commit = args.base_commit or str(baseline["provenance"]["base_commit"])
-            runs, flagged, _ = _live_runs(
-                alti_repo,
-                base_commit,
-                ROOT / ".storage" / "harness" / "runs",
-                floor,
-            )
         else:
-            print("efficiency_eval: use --evaluate-runs-dir, --export, or --live", file=sys.stderr)
+            print("efficiency_eval: use --evaluate-runs-dir or --export", file=sys.stderr)
             return 2
     except EfficiencyConfigError as exc:
         print(f"efficiency_eval: infra error: {exc}", file=sys.stderr)

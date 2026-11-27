@@ -245,6 +245,7 @@ def call_llm(
         result = subprocess.run(
             [
                 binary,
+                "--standalone",
                 "run",
                 "--model",
                 model,

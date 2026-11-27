@@ -52,6 +52,7 @@ fn match_locations_normalizes_claude_opencode_and_pi_payloads() {
 
 #[test]
 fn read_and_shell_tools_never_consume_edit_hint_slots() {
+    let (_guard, _env) = lock_hints_env();
     let dir = std::env::temp_dir().join(format!("hkit-hints-skip-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(dir.join("src"));
@@ -90,9 +91,8 @@ fn git_run(repo: &Path, args: &[&str]) {
 
 #[test]
 fn e2e_replay_filters_infra_routes_mass_commits_and_enforces_budget() {
-    if std::env::var_os("HKIT_HINTS").is_some() {
-        std::env::remove_var("HKIT_HINTS");
-    }
+    let (_guard, _env) = lock_hints_env();
+    std::env::set_var("HKIT_HINTS", "both");
     let dir = std::env::temp_dir().join(format!("hkit-hints-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(dir.join("src"));
@@ -386,6 +386,7 @@ fn codex_hooks_template_is_frozen_and_schema_safe() {
 
 #[test]
 fn broad_root_grep_is_skipped_from_search_hints() {
+    let (_guard, _env) = lock_hints_env();
     let dir = std::env::temp_dir().join(format!("hkit-hints-rootgrep-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(dir.join("src"));
@@ -406,6 +407,128 @@ fn broad_root_grep_is_skipped_from_search_hints() {
     assert!(
         grep_hint.is_none(),
         "broad root grep must not consume search slot"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+struct HintsEnvGuard(Option<std::ffi::OsString>);
+
+impl Drop for HintsEnvGuard {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(value) => std::env::set_var("HKIT_HINTS", value),
+            None => std::env::remove_var("HKIT_HINTS"),
+        }
+    }
+}
+
+fn lock_hints_env() -> (std::sync::MutexGuard<'static, ()>, HintsEnvGuard) {
+    let guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    (guard, HintsEnvGuard(std::env::var_os("HKIT_HINTS")))
+}
+
+fn hints_tmp_repo(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("hkit-hints-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(dir.join("src"));
+    dir
+}
+
+// SPEC-H25:AC-4
+#[test]
+fn search_hints_are_the_default_and_edit_hints_need_both() {
+    use hkit_core::{hint_mode, HintMode};
+    assert_eq!(hint_mode(None), HintMode::Search);
+    assert_eq!(hint_mode(Some("both")), HintMode::Both);
+    assert_eq!(hint_mode(Some("edit")), HintMode::Edit);
+    assert_eq!(hint_mode(Some("search")), HintMode::Search);
+    assert_eq!(hint_mode(Some("bogus")), HintMode::Off);
+
+    let (_guard, _env) = lock_hints_env();
+    std::env::remove_var("HKIT_HINTS");
+    let dir = hints_tmp_repo("ac4");
+    let src = dir.join("src/overdue.py");
+    let mut body = String::from(
+        "from fastapi import APIRouter\nrouter = APIRouter(prefix=\"/v1\")\n@router.get(\"/overdue\")\ndef overdue_summary():\n    return {\"buckets\": []}\n",
+    );
+    for idx in 0..220 {
+        body.push_str(&format!("# filler {idx}\n"));
+    }
+    let _ = std::fs::write(&src, &body);
+    let abs = src.display().to_string();
+    for tool in ["edit", "write"] {
+        let payload = json!({
+            "tool_name": tool,
+            "session_id": format!("ac4-{tool}"),
+            "tool_input": {"filePath": "src/overdue.py"}
+        });
+        assert!(
+            crate::hints::build_post_hint(&dir, Some(&payload), &[]).is_none(),
+            "{tool} must not hint by default"
+        );
+    }
+    let grep = json!({
+        "tool_name": "grep",
+        "session_id": "ac4-grep",
+        "tool_input": {"pattern": "overdue_summary"},
+        "tool_response": format!("Found 1 matches\n{abs}:\n  Line 4: def overdue_summary():\n")
+    });
+    let hint = crate::hints::build_post_hint(&dir, Some(&grep), &[]);
+    assert_eq!(
+        hint.as_ref().map(|h| h.kind),
+        Some("search"),
+        "grep still hints"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// SPEC-H25:AC-5
+#[test]
+fn receipt_reminder_follows_only_the_first_test_command() {
+    const REMINDER: &str = "hkit: worker_done and stop need a verification receipt for this tree. When your checks pass, run hkit verify --diff once before reporting.";
+    let (_guard, _env) = lock_hints_env();
+    std::env::remove_var("HKIT_HINTS");
+    let dir = hints_tmp_repo("ac5");
+    let post = |tool: &str, session: &str, cmd: &str| {
+        let payload = json!({
+            "tool_name": tool,
+            "session_id": session,
+            "tool_input": {"command": cmd}
+        });
+        crate::hints::build_post_hint(&dir, Some(&payload), &[])
+    };
+
+    let first = post("shell", "ac5-once", "uv run pytest -q tests/");
+    assert_eq!(
+        first
+            .as_ref()
+            .map(|h| (h.kind, h.text.as_str(), h.paths.len())),
+        Some(("receipt", REMINDER, 0)),
+        "first test command must deliver the exact receipt reminder"
+    );
+    assert!(
+        post("shell", "ac5-once", "cargo test").is_none(),
+        "only one receipt reminder per session"
+    );
+
+    for (session, cmd, expected) in [
+        ("ac5-ls", "ls -la", false),
+        ("ac5-rg", "rg pytest src/", false),
+        ("ac5-git", "git commit -m 'fix pytest'", false),
+        ("ac5-npx", "cd web && npx vitest run", true),
+        ("ac5-mise", "mise run test", true),
+    ] {
+        let hint = post("shell", session, cmd);
+        let delivered = hint.as_ref().is_some_and(|h| h.text == REMINDER);
+        assert_eq!(delivered, expected, "cmd: {cmd}");
+    }
+
+    std::env::set_var("HKIT_HINTS", "off");
+    assert!(
+        post("shell", "ac5-off", "pytest").is_none(),
+        "off mode must suppress the reminder"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

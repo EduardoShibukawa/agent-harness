@@ -303,7 +303,7 @@ def default_system2_runner(prompt: str, model: str, repo: Path) -> dict[str, Any
     """Invoke ``opencode run --format json`` with ``HKIT_NO_WRAP=1`` at the CLI boundary."""
     env = os.environ.copy()
     env["HKIT_NO_WRAP"] = "1"
-    args = ["opencode", "run", "-m", model, "--format", "json", prompt]
+    args = ["opencode", "--standalone", "run", "-m", model, "--format", "json", prompt]
     stdout = _run(args, cwd=str(repo), timeout=SYSTEM2_TIMEOUT_SECS, env=env)
     return _last_object(stdout) if stdout else None
 
