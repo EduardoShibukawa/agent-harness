@@ -185,7 +185,11 @@ pub(crate) fn resolve(
                 if !reason.ends_with('.') {
                     reason.push('.');
                 }
-                reason.push_str(&failure_lines(repo).join("\n"));
+                let lines = failure_lines(repo);
+                if !lines.is_empty() {
+                    reason.push(' ');
+                    reason.push_str(&lines.join("; "));
+                }
                 return HookDecision::deny(
                     &after.rule_id,
                     capped(&reason, 800),

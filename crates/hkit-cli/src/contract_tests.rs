@@ -588,3 +588,58 @@ fn tsx_test_file_cites_ac() {
     assert!(ok, "tsx citation must cover AC-9, log: {log}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H28:AC-3
+#[test]
+fn red_gate_looks_up_every_spec_for_a_bare_task() {
+    let dir = temp_repo("cross-spec");
+    for (spec, frozen) in [("SPEC-A", "a_tests.rs"), ("SPEC-B", "b_tests.rs")] {
+        write(
+            &dir,
+            &format!("docs/tasks/{spec}/T01.md"),
+            &format!(
+                "---\nspec: {spec}\ntask: T01\nacs: [AC-1]\ntouch: [\"docs/tasks/{spec}/T01.md\"]\n\
+                 tests_frozen: [\"{frozen}\"]\ndone_when: \"true\"\n---\n\n# T01\n"
+            ),
+        );
+        write(&dir, frozen, "fn probe() {}\n");
+    }
+    commit_all(&dir);
+    write(&dir, "b_tests.rs", "fn probe() { /* staged */ }\n");
+    git(&dir, &["add", "--", "b_tests.rs"]);
+
+    assert!(red_commit_gate(&dir, "git commit -m 'test(T01): RED'"));
+    assert!(red_commit_gate(
+        &dir,
+        "git commit -m 'test(SPEC-B T01): RED'"
+    ));
+    assert!(!red_commit_gate(
+        &dir,
+        "git commit -m 'test(SPEC-A T01): RED'"
+    ));
+    assert!(
+        crate::hook_state::pre_receipt_gate(&dir, "git commit -m 'test(T01): RED'").is_none(),
+        "RED commit must bypass the receipt gate"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H28:AC-5
+#[test]
+fn spec_scoped_red_subject_proves_red() {
+    let (dir, base) = red_fixture(
+        "red-spec-scoped",
+        "T01",
+        "sh -c 'echo AssertionError; exit 1'",
+    );
+    write(
+        &dir,
+        "tests/test_red.py",
+        &format!("# {}\nassert False\n", cite("SPEC-T", 1)),
+    );
+    red_commit(&dir, &["tests/test_red.py"], "test(SPEC-T T01): RED");
+    let (ok, log) = check_contract(&dir, &red_opts(&base, &dir, "T01"));
+    assert!(ok, "spec-scoped RED must pass, log: {log}");
+    assert!(!log.contains("HG-RED-UNPROVEN"), "got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
