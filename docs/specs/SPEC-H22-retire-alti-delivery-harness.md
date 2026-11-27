@@ -21,7 +21,7 @@ acs:
 
 # SPEC-H22 — Retire the alti-era Delivery Harness (Subtraction)
 
-> **Baseline:** `EduardoShibukawa/spec-h21` @ `9e53a51` (SPEC-H21, PR #19 open; this branch stacks on it). **Horizon:** V1 (Subtraction-First). **Review (Gemini):** pending. **Source:** owner "Sim, pode fazer" (2026-11-27) to the SPEC-H21 follow-up "the rest of the `harness/` legacy can be the next subtraction spec".
+> **Baseline:** `EduardoShibukawa/spec-h21` @ `9e53a51` (SPEC-H21, PR #19 open; this branch stacks on it). **Horizon:** V1 (Subtraction-First). **Review (Gemini):** r1 `ctx_ffd7a2fbf12a` WARN, 0 P0, 1 P1 (an ignored `harness/scripts/__pycache__/` survives `git rm`, so an `exists()` check fails in a used checkout: the test checks `git ls-files` instead), 2 P2 (`json` import and docstrings in `test_harness_install.py`; 414 files on this branch, and the SPEC-H21:AC-2 `render_brief` clause is superseded); report `.storage/handoff/spec-h22-review-r1.md`, all applied. Its simulation of T01 on a copy passed (pytest, data-ml, bun, ruff, `hkit verify --layer contract`). No r2 (memory `spec-review-loop-cap`). **Source:** owner "Sim, pode fazer" (2026-11-27) to the SPEC-H21 follow-up "the rest of the `harness/` legacy can be the next subtraction spec".
 
 ## 1. Problem
 
@@ -43,7 +43,7 @@ SPEC-H21 removed the alti product; the delivery workflow the alti repo used arou
 
 - `git rm -r -q harness/scripts harness/skills harness/governance` and `git rm -q harness/agent-settings.json harness/tests/test_orchestrate.py harness/tests/test_retry_worker.py harness/tests/test_ui_snapshot.py harness/tests/test_check_ui_verdict.py`.
 - `harness/tests/test_harness_contract.py`: delete `test_structured_contracts_and_feedback_ledger`, `_skill_names`, `test_generated_agent_config_derives_from_canonical_sources` and `test_orchestrate_and_release_skills_declare_invariants` (their subjects are deleted; the `.claude/`/`.opencode/` not-tracked check already lives in `test_harness_install.py::test_generated_agent_dirs_not_tracked`), the `AGENT_SETTINGS` and `CANONICAL_SKILLS` constants, any import left unused, and the module docstring's mention of them.
-- `harness/tests/test_harness_install.py`: delete `test_canonical_skills_have_valid_stubs` and the constants it alone uses; in `test_alti_only_harness_scripts_retired` (SPEC-H21:AC-2) drop the `render_brief` half (its module is deleted) and the `importlib.util` import, keep the path list, and add `harness/scripts`, `harness/skills`, `harness/governance` and `harness/agent-settings.json` to it; put `# SPEC-H22:AC-1` on the line after `# SPEC-H21:AC-2` (one test, two citations). Update the module docstring (no skill stubs or agent settings any more).
+- `harness/tests/test_harness_install.py`: delete `test_canonical_skills_have_valid_stubs` and the constants it alone uses; in `test_alti_only_harness_scripts_retired` (SPEC-H21:AC-2) drop the `render_brief` half (its module is deleted; this supersedes the validator-brief clause of SPEC-H21:AC-2) and the `importlib.util` and `json` imports, keep the path list, add `harness/scripts`, `harness/skills`, `harness/governance` and `harness/agent-settings.json` to it, and assert `git ls-files -- <paths>` (subprocess, `cwd=ROOT`) prints nothing instead of `not exists()` (an ignored `__pycache__/` survives `git rm`, so `exists()` fails in a used checkout); put `# SPEC-H22:AC-1` on the line after `# SPEC-H21:AC-2` (one test, two citations). Update the module docstring (no skill stubs or agent settings any more) and the test's docstring (no validator brief).
 
 ### 2.2 Effect on Gold (no code change)
 
@@ -65,7 +65,7 @@ After the next `hkit curate --digest`, agent-harness Silver has no `feedback_led
 
 ## 5. Verification (T02)
 
-(1) `git ls-files | wc -l` before (413) and after; (2) `hkit curate --digest --repo .`: Silver `source_type` counts before (`feedback_ledger` 70, `governance_doc` 5 of 723) and after (both 0), and the `laya_weights.json` `sample_size` (393) / `routing_hit_rates.json` rows (44) before and after; (3) `mise run test-all`, `mise run ci-gate` pass; (4) `hkit doctor --repo .` `ok`.
+(1) `git ls-files | wc -l` before (414 on this branch) and after; remove the ignored `harness/scripts/__pycache__/` left in this checkout; (2) `hkit curate --digest --repo .`: Silver `source_type` counts before (`feedback_ledger` 70, `governance_doc` 5 of 723) and after (both 0), and the `laya_weights.json` `sample_size` (393) / `routing_hit_rates.json` rows (44) before and after; (3) `mise run test-all`, `mise run ci-gate` pass; (4) `hkit doctor --repo .` `ok`.
 
 ## 6. Execution Log
 
