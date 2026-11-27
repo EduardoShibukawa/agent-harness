@@ -532,3 +532,37 @@ fn test_empty_config_values_fail_validation() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H24:AC-4
+#[test]
+fn test_verify_span_carries_real_verify_duration() {
+    let dir = temp_dir("verify-duration");
+    let trace = dir.join("trace.otlp.json");
+    let traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("HKIT_OTEL_JSONL", &trace);
+    std::env::set_var("TRACEPARENT", traceparent);
+    let started = crate::now_nanos().saturating_sub(2_000_000_000);
+    emit_verify_span("PASS", 1, 1, 0, "blake3:duration", started);
+    std::env::remove_var("HKIT_OTEL_JSONL");
+    std::env::remove_var("TRACEPARENT");
+    let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
+    assert_eq!(spans.len(), 1, "expected one span: {spans:?}");
+    let start = spans[0]["startTimeUnixNano"]
+        .as_str()
+        .unwrap_or_default()
+        .parse::<u128>()
+        .unwrap_or(0);
+    let end = spans[0]["endTimeUnixNano"]
+        .as_str()
+        .unwrap_or_default()
+        .parse::<u128>()
+        .unwrap_or(0);
+    assert!(
+        end.saturating_sub(start) >= 2_000_000_000,
+        "verify span lost its duration: end={end} start={start}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
