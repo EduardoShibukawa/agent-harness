@@ -5,6 +5,7 @@
 
 use crate::{codeintel, now_epoch_secs, renameable};
 pub(crate) use hints_locations::match_locations;
+use hkit_core::shell_policy::{find_command_head, split_shell_lists, tokenize_shell};
 use hkit_core::{enclosing_span, hint_mode, render_post_hint, HintMode, RouteRole};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,6 +26,7 @@ pub(crate) struct HintDelivery {
 const MAX_SESSION_HINTS: u32 = 6;
 const MAX_SEARCH_HINTS: u32 = 2;
 const MAX_SESSION_BYTES: usize = 1536;
+const RECEIPT_REMINDER: &str = "hkit: worker_done and stop need a verification receipt for this tree. When your checks pass, run hkit verify --diff once before reporting.";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -291,6 +293,41 @@ fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, V
     (out, partner_paths)
 }
 
+/// True when one shell segment invokes a test runner by command head, never by substring.
+fn test_runner_segment(seg: &str) -> bool {
+    let tokens = tokenize_shell(seg);
+    let Some((idx, head)) = find_command_head(&tokens) else {
+        return false;
+    };
+    let rest = &tokens[idx + 1..];
+    let (runner, tail) = if head == "uv" && rest.first().is_some_and(|t| t == "run") {
+        let Some(runner) = rest.get(1) else {
+            return false;
+        };
+        (runner.as_str(), &rest[2..])
+    } else if head == "npx" || head == "bunx" {
+        let Some(runner) = rest.first() else {
+            return false;
+        };
+        (runner.as_str(), &rest[1..])
+    } else {
+        (head, rest)
+    };
+    let next = tail.first().map(String::as_str);
+    matches!(runner, "pytest" | "vitest")
+        || matches!(
+            (runner, next),
+            ("cargo" | "bun" | "npm" | "pnpm", Some("test"))
+        )
+        || runner == "mise" && next == Some("run") && tail.get(1).is_some_and(|t| t == "test")
+}
+
+fn has_test_runner(cmd: &str) -> bool {
+    split_shell_lists(cmd)
+        .iter()
+        .any(|seg| test_runner_segment(seg))
+}
+
 /// Build one bounded PostToolUse hint, or `None` when policy/throttle suppresses it.
 pub(crate) fn build_post_hint(
     repo: &Path,
@@ -300,6 +337,22 @@ pub(crate) fn build_post_hint(
     let payload = payload?;
     let mode = hint_mode(std::env::var("HKIT_HINTS").ok().as_deref());
     let tool = tool_name(payload)?;
+    let session = session_key(payload);
+    let cmd = (mode != HintMode::Off && tool == "shell")
+        .then(|| crate::hook_state::extract_pre_command(None, Some(payload)))
+        .flatten();
+    if cmd.as_deref().is_some_and(has_test_runner) {
+        let text = RECEIPT_REMINDER.to_string();
+        let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
+        if claim(repo, &session, "receipt-reminder", text.len(), false) {
+            return Some(HintDelivery {
+                id,
+                text,
+                kind: "receipt",
+                paths: Vec::new(),
+            });
+        }
+    }
     let search = matches!(
         tool.as_str(),
         "grep" | "glob" | "grep_search" | "find_by_name"
@@ -312,7 +365,6 @@ pub(crate) fn build_post_hint(
     {
         return None;
     }
-    let session = session_key(payload);
     let (lines, paths) = if search {
         let locations = match_locations(repo, payload);
         let files: Vec<String> = locations.iter().map(|(p, _)| p.clone()).collect();
