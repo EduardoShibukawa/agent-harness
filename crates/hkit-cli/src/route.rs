@@ -544,7 +544,7 @@ fn discover_models_with_cache(repo: &Path) -> Vec<DiscoveredModel> {
         }
     }
     let mut models = Vec::new();
-    let (ok_oc, oc_out) = run_cmd_unwrapped_in(repo, "opencode", &["models"]);
+    let (ok_oc, oc_out) = run_cmd_unwrapped_in(repo, "opencode", &["--standalone", "models"]);
     if ok_oc {
         for line in oc_out.lines() {
             let slug = line.trim();
@@ -631,29 +631,5 @@ fn parse_context_window(token: &str) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gold_projections_parse_without_uv_on_path() {
-        let dir = std::env::temp_dir().join(format!("hkit-route-gold-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let gold = dir.join(".storage/medallion/gold");
-        let _ = fs::create_dir_all(&gold);
-        let _ = fs::create_dir_all(dir.join("src"));
-        let _ = fs::write(
-            dir.join("src/lib.rs"),
-            "pub fn alpha() {}\npub fn beta() {}\n",
-        );
-        let _ = fs::write(
-            gold.join("routing_hit_rates.json"),
-            r#"{"schema_version":"gold-projections/1","kind":"routing_hit_rates","rows":[{"model":"m1","agent":"a","pool":"bulk_coder","hit_rate_bps":7500,"total_sessions":4,"success_sessions":3,"failed_sessions":1},{"model":"m2","agent":"a","pool":"frontier_reasoner","hit_rate_bps":1234,"total_sessions":2,"success_sessions":2,"failed_sessions":0}]}"#,
-        );
-        // Pure Gold reads: no uv/python/git spawn, so this needs no uv on PATH.
-        let rates = load_hit_rate_bps(&dir);
-        assert_eq!(rates.get("m1").copied(), Some(7500));
-        assert_eq!(rates.get("m2").copied(), Some(1234));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "route_tests.rs"]
+mod tests;
