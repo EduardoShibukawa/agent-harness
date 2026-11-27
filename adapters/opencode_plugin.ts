@@ -48,6 +48,7 @@ const STOP_FALLBACK = "HG-STOP-NO-RECEIPT: run `hkit verify --diff` and fix any 
 function runHkit(args: string[], payload: unknown): HookResult {
   const isPost = args[1] === "post", isStop = args[1] === "stop";
   const options: ExecFileSyncOptions = { input: JSON.stringify(payload), stdio: ["pipe", "pipe", "pipe"] };
+  if (!isPost) options.env = { ...process.env, HKIT_AUTO_VERIFY: "1" };
   if (isPost) options.timeout = 3_000; // Post hooks are advisory: a slow JIT refresh must never stall a tool call.
   let stdout = "";
   try { stdout = String(execFileSync(HKIT_BIN, args, options) ?? ""); }

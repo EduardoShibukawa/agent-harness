@@ -17,10 +17,11 @@ let tmp: string;
 let jsonl: string;
 let fakeHkit: string;
 let logPath: string;
+let savedAutoVerify: string | undefined;
 
 const FAKE_SCRIPT = `#!/bin/sh
 input=$(cat)
-echo "hookcall $* :: $input" >> "$HKIT_STOP_LOG"
+echo "$2 auto=$HKIT_AUTO_VERIFY :: $input" >> "$HKIT_STOP_LOG"
 if [ "$1" = "hook" ] && [ "$2" = "stop" ]; then
   case "$FAKE_STOP_MODE" in
     deny) echo "[hkit HG-STOP-NO-RECEIPT] denied by stop gate" >&2; exit 2;;
@@ -33,7 +34,7 @@ exit 0
 type Handler = (evt: Record<string, unknown>) => Promise<void> | void;
 const clearLog = () => writeFileSync(logPath, "");
 const stopCalls = () =>
-  readFileSync(logPath, "utf8").trim().split("\n").filter((l) => l.startsWith("hookcall hook stop "));
+  readFileSync(logPath, "utf8").trim().split("\n").filter((l) => l.startsWith("stop auto="));
 
 async function setup(opts: { withIdleHook?: boolean } = {}) {
   const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
@@ -57,10 +58,12 @@ async function setup(opts: { withIdleHook?: boolean } = {}) {
   const dispose = await mod.default.setup(ctx);
   // Establish the root session id through a tool call carrying ROOT_SID.
   await toolHooks.get("execute.before")!({ id: "seed", tool: "bash", sessionID: ROOT_SID, input: {} });
-  return { idleHooks, synthetics, dispose, mod };
+  return { idleHooks, toolHooks, synthetics, dispose, mod };
 }
 
 beforeAll(() => {
+  savedAutoVerify = process.env.HKIT_AUTO_VERIFY;
+  delete process.env.HKIT_AUTO_VERIFY;
   tmp = mkdtempSync(join(tmpdir(), "opencode-stop-test-"));
   jsonl = join(tmp, "trace.jsonl");
   fakeHkit = join(tmp, "hkit");
@@ -79,7 +82,11 @@ beforeAll(() => {
   process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:9/unreachable";
 });
 
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => {
+  if (savedAutoVerify === undefined) delete process.env.HKIT_AUTO_VERIFY;
+  else process.env.HKIT_AUTO_VERIFY = savedAutoVerify;
+  rmSync(tmp, { recursive: true, force: true });
+});
 // Each test owns a fresh plugin load; clear the process-wide load-once marker.
 beforeEach(() => { delete (globalThis as Record<string, unknown>).__hkitOpenCodeLoaded; });
 
@@ -221,5 +228,20 @@ describe("OpenCode stop-gate hardening", () => {
     expect(secondHooks.size).toBe(0);
     await first();
     await second();
+  });
+
+  // SPEC-H26:AC-7
+  it("pre and stop opt into auto-verify while post does not", async () => {
+    process.env.FAKE_STOP_MODE = "";
+    clearLog();
+    const s = await setup();
+    await s.toolHooks.get("execute.before")!({ id: "call-1", tool: "bash", sessionID: ROOT_SID, input: {} });
+    await s.toolHooks.get("execute.after")!({ id: "call-1", tool: "bash", sessionID: ROOT_SID, output: "ok" });
+    await s.idleHooks[0]({ sessionID: ROOT_SID });
+    const calls = readFileSync(logPath, "utf8").trim().split("\n");
+    expect(calls.some((l) => l.startsWith("pre auto=1 "))).toBe(true);
+    expect(calls.some((l) => l.startsWith("post auto= "))).toBe(true);
+    expect(calls.some((l) => l.startsWith("stop auto=1 "))).toBe(true);
+    await s.dispose();
   });
 });
