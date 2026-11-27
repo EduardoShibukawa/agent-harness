@@ -266,4 +266,60 @@ describe("hkit OpenCode plugin", () => {
       chmodSync(fakeHkit, 0o755);
     }
   });
+
+  it("posts context_tokens from message.updated into the post hook payload", async () => {
+    const logPath = join(tmp, "context_tokens_calls.jsonl");
+    const spyHkit = join(tmp, "hkit-ctx-tokens");
+    writeFileSync(spyHkit, `#!/bin/sh\ninput=$(cat)\necho "$input" >> "${logPath}"\nexit 0\n`);
+    chmodSync(spyHkit, 0o755);
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = spyHkit;
+    const lastPost = (): Record<string, unknown> => {
+      const calls = readFileSync(logPath, "utf8").trim().split("\n");
+      return JSON.parse(calls[calls.length - 1]);
+    };
+    try {
+      const factory = await loadPlugin();
+      const plugin = await factory({ directory: REPO_ROOT });
+      await plugin["tool.execute.after"](
+        { tool: "edit", callID: "c1", sessionID: "s1" } as never,
+        undefined as never,
+      );
+      expect("context_tokens" in lastPost()).toBe(false);
+      await plugin.event({
+        event: {
+          type: "message.updated",
+          properties: {
+            info: {
+              role: "assistant", id: "m1", sessionID: "s1",
+              tokens: { input: 1500, output: 10, cache: { read: 20000, write: 0 } },
+            },
+          },
+        },
+      } as never);
+      await plugin["tool.execute.after"](
+        { tool: "edit", callID: "c2", sessionID: "s1" } as never,
+        undefined as never,
+      );
+      expect(lastPost().context_tokens).toBe(21500);
+      await plugin.event({
+        event: {
+          type: "message.updated",
+          properties: {
+            info: {
+              role: "assistant", id: "m2", sessionID: "s1",
+              tokens: { input: 1500, cache: { read: 20000, write: 0 } },
+            },
+          },
+        },
+      } as never);
+      await plugin["tool.execute.after"](
+        { tool: "edit", callID: "c3", sessionID: "s1" } as never,
+        undefined as never,
+      );
+      expect(lastPost().context_tokens).toBe(21500);
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+  });
 });

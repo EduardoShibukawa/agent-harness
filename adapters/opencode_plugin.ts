@@ -310,6 +310,7 @@ function createPluginRuntime(directory: string) {
         tool_name: input.tool, ...callIdFields(input.callID), tool_input: args,
         tool_response: typeof output?.output === "string" ? output.output.slice(0, 8192) : undefined,
         session_id: input.sessionID, error: input.error ?? null,
+        context_tokens: lastInBySess.get(input.sessionID || "__root"),
       });
       if (res.context) {
         if (deliver) deliver(res.context);
@@ -329,15 +330,15 @@ function createPluginRuntime(directory: string) {
     },
     event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown>; sessionID?: string } } }) => {
       try {
-        if (event.type !== "message.updated" || !tracer) return;
-        tracer.resume();
+        if (event.type !== "message.updated") return;
+        tracer?.resume();
         const info = event.properties?.info;
         const sid = typeof info?.sessionID === "string" ? info.sessionID : event.properties?.sessionID;
         const usage = llmUsageFromEvent(info);
         const rawTokens = asRecord(info?.tokens);
-        const ctxTok = rawTokens ? totalContextTokens(rawTokens, usage?.extra) : 0;
+        const ctxTok = rawTokens ? totalContextTokens(rawTokens, usage?.extra ?? extractExtraTokens(rawTokens)) : 0;
         maybeCompact(sid, String(info?.id ?? ""), ctxTok, info);
-        if (usage) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output, usage.extra);
+        if (usage && tracer) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output, usage.extra);
       } catch { /* Never let telemetry fail the event stream. */ }
     },
     checkCompaction: (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) => maybeCompact(sid, msgId, inputTokens, info),
