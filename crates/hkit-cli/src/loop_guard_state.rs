@@ -196,11 +196,15 @@ pub(crate) fn context_line(
         .ok()
         .flatten()?
         .context_budget?;
-    let used = norm
+    let (used, model, window) = norm
         .transcript_path
         .as_deref()
-        .and_then(|raw| transcript_tokens(Path::new(raw)))
-        .or(norm.context_tokens)?;
+        .and_then(|raw| transcript_usage(Path::new(raw)))
+        .map(|usage| (usage.tokens, usage.model, None))
+        .or_else(|| {
+            norm.context_tokens
+                .map(|tokens| (tokens, norm.context_model.clone(), norm.context_window))
+        })?;
     with_session_store(repo, session, |store| {
         let state = store.session_mut(session);
         match slot {
@@ -208,8 +212,8 @@ pub(crate) fn context_line(
                 let (level, text) = hkit_core::context_budget::advise(
                     &budget,
                     used,
-                    None,
-                    None,
+                    model.as_deref(),
+                    window,
                     state.context_warned,
                 )?;
                 state.context_warned = level;
@@ -219,8 +223,8 @@ pub(crate) fn context_line(
                 let (level, text) = hkit_core::context_budget::advise(
                     &budget,
                     used,
-                    None,
-                    None,
+                    model.as_deref(),
+                    window,
                     state.context_shown,
                 )?;
                 state.context_shown = level;
@@ -232,14 +236,13 @@ pub(crate) fn context_line(
 
 /// The host transcript is only opened read-only after `metadata` rules out a
 /// FIFO, and never written.
-fn transcript_tokens(path: &Path) -> Option<u64> {
+fn transcript_usage(path: &Path) -> Option<hkit_core::context_budget::ContextUsage> {
     const SMALL_TAIL: u64 = 256 * 1024;
     const LARGE_TAIL: u64 = 2 * 1024 * 1024;
     let len = fs::metadata(path).ok().filter(|m| m.is_file())?.len();
     read_tail(path, len, SMALL_TAIL)
         .as_deref()
         .and_then(hkit_core::context_budget::latest_context_usage)
-        .map(|usage| usage.tokens)
         .or_else(|| {
             if len <= SMALL_TAIL {
                 return None;
@@ -247,7 +250,6 @@ fn transcript_tokens(path: &Path) -> Option<u64> {
             read_tail(path, len, LARGE_TAIL)
                 .as_deref()
                 .and_then(hkit_core::context_budget::latest_context_usage)
-                .map(|usage| usage.tokens)
         })
 }
 

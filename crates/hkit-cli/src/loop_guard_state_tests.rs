@@ -252,3 +252,158 @@ fn awaiting_marker_is_set_by_ask_and_cleared_by_next_command() {
     assert!(!awaiting_answer(&dir, "s1"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H19:AC-4
+#[test]
+fn context_model_and_window_are_bounded_and_trimmed() {
+    let model_256 = "m".repeat(256);
+    let model_257 = "m".repeat(257);
+    let models: Vec<(Value, Option<String>)> = vec![
+        (
+            json!({"context_model": " cent-ai/model "}),
+            Some("cent-ai/model".to_string()),
+        ),
+        (json!({"context_model": model_256}), Some(model_256.clone())),
+        (json!({"context_model": model_257}), None),
+        (json!({"context_model": ""}), None),
+        (json!({"context_model": "   "}), None),
+        (json!({"context_model": 7}), None),
+        (json!({}), None),
+    ];
+    for (value, expected) in models {
+        let normalized = hkit_core::normalize_hook_payload(&value);
+        assert_eq!(normalized.context_model, expected, "{value}");
+    }
+    let windows: Vec<(Value, Option<u64>)> = vec![
+        (json!({"context_window": 1000}), Some(1000)),
+        (json!({"context_window": 10_000_000}), Some(10_000_000)),
+        (json!({"context_window": 999}), None),
+        (json!({"context_window": 10_000_001}), None),
+        (json!({"context_window": "200000"}), None),
+        (json!({"context_window": 150000.5}), None),
+        (json!({"context_window": -1}), None),
+        (json!({}), None),
+    ];
+    for (value, expected) in windows {
+        let normalized = hkit_core::normalize_hook_payload(&value);
+        assert_eq!(normalized.context_window, expected, "{value}");
+    }
+}
+
+/// SPEC-H19:AC-4 fixture repo: `.storage/` plus an optional `harness.yaml`.
+fn context_repo(tag: &str, yaml: &str) -> PathBuf {
+    let dir = repo(tag);
+    let _ = fs::create_dir_all(dir.join(".storage"));
+    let _ = fs::write(dir.join("harness.yaml"), yaml);
+    dir
+}
+
+fn context_payload(session: &str, body: Value) -> Value {
+    let mut value = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session,
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"}
+    });
+    if let Some(fields) = body.as_object() {
+        for (key, item) in fields {
+            value[key] = item.clone();
+        }
+    }
+    value
+}
+
+fn context_warned(dir: &Path, session: &str) -> u8 {
+    with_session_store(dir, session, |store| {
+        store.session_mut(session).context_warned
+    })
+}
+
+fn context_advisory(dir: &Path, session: &str, body: Value) -> String {
+    let (out, hint) =
+        crate::hook_state::run_hook_post(dir, None, true, Some(&context_payload(session, body)));
+    assert_eq!(out.decision, hkit_core::Decision::Allow);
+    hint.map(|h| h.text).unwrap_or_default()
+}
+
+// SPEC-H19:AC-4
+#[test]
+fn context_budget_model_window() -> Result<(), String> {
+    let cfg =
+        "version: 1\nproject_name: cb-model\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.5]\n";
+    let dir = context_repo("ctx-model", cfg);
+    let model = "cent-ai/deepseek-v4.1-flash-free";
+
+    // A reported window is used and named once, together with the model.
+    let text = context_advisory(
+        &dir,
+        "s-window",
+        json!({"context_tokens": 60000, "context_model": model, "context_window": 100000}),
+    );
+    assert!(text.contains("100000"), "reported window: {text}");
+    assert!(text.contains(model), "model in advisory: {text}");
+    assert_eq!(text.matches("context-budget").count(), 1, "{text}");
+    assert_eq!(context_warned(&dir, "s-window"), 1);
+    let repeat = context_advisory(
+        &dir,
+        "s-window",
+        json!({"context_tokens": 60000, "context_model": model, "context_window": 100000}),
+    );
+    assert!(
+        !repeat.contains("context-budget"),
+        "advisory once: {repeat}"
+    );
+
+    // Without a window the 300000 fallback applies and 60000 does not cross it.
+    let text = context_advisory(
+        &dir,
+        "s-fallback",
+        json!({"context_tokens": 60000, "context_model": model}),
+    );
+    assert!(!text.contains("context-budget"), "below fallback: {text}");
+    assert_eq!(context_warned(&dir, "s-fallback"), 0);
+
+    // harness.yaml `windows` supplies the per-model window instead.
+    let windows_cfg = "version: 1\nproject_name: cb-windows\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.5]\n  windows:\n    deepseek-v4.1-flash: 100000\n";
+    let windows_dir = context_repo("ctx-model-windows", windows_cfg);
+    let text = context_advisory(
+        &windows_dir,
+        "s-windows",
+        json!({"context_tokens": 60000, "context_model": model}),
+    );
+    assert!(text.contains("100000"), "configured window: {text}");
+    assert!(text.contains("deepseek-v4.1-flash"), "matched key: {text}");
+
+    // A Claude transcript's model and count beat any payload fields.
+    let transcript = dir.join("claude.jsonl");
+    let claude = |tokens: u64| {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-opus-5-5\",\"usage\":{{\"input_tokens\":{tokens},\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}}}}"
+        )
+    };
+    fs::write(&transcript, format!("{}\n", claude(400_000))).map_err(|e| e.to_string())?;
+    let text = context_advisory(
+        &dir,
+        "s-claude-low",
+        json!({"context_tokens": 60000, "context_model": model, "context_window": 100000,
+               "transcript_path": transcript.to_string_lossy()}),
+    );
+    assert!(!text.contains("context-budget"), "40% of 1000000: {text}");
+    assert_eq!(context_warned(&dir, "s-claude-low"), 0);
+
+    fs::write(&transcript, format!("{}\n", claude(600_000))).map_err(|e| e.to_string())?;
+    let text = context_advisory(
+        &dir,
+        "s-claude-high",
+        json!({"context_tokens": 60000, "context_model": model, "context_window": 100000,
+               "transcript_path": transcript.to_string_lossy()}),
+    );
+    assert!(text.contains("1000000"), "built-in window: {text}");
+    assert!(text.contains("claude-opus-5-5"), "transcript model: {text}");
+    assert!(!text.contains(model), "payload model must lose: {text}");
+
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&windows_dir);
+    Ok(())
+}

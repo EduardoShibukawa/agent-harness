@@ -443,4 +443,99 @@ describe("hkit OpenCode plugin v2", () => {
       expect(spans("tool.call").length).toBe(0); // read_mode detection moved to Rust hook post
     } finally { restore(); }
   });
+
+  // SPEC-H19:AC-4
+  it("v2 setup reports the last step model and its window, and only a model when the list lacks it", async () => {
+    const { dir, posts, restore } = loopFixture("hkit-oc-model-window-", "wrap_model");
+    try {
+      const mod = await freshPlugin();
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      const queue: unknown[] = [];
+      let wake: (() => void) | null = null;
+      let modelListCalls = 0;
+      const dispose = await mod.default.setup({
+        directory: dir,
+        tool: { hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => { toolHooks.set(name, fn); return {}; } },
+        model: {
+          list: async () => {
+            modelListCalls += 1;
+            return { data: [{ providerID: "cent-ai", id: "deepseek-v4.1-flash-free", limit: { context: 1000000 } }] };
+          },
+        },
+        event: {
+          subscribe: async function* (opts?: { signal?: AbortSignal }) {
+            for (;;) {
+              if (opts?.signal?.aborted) return;
+              const next = queue.shift();
+              if (next !== undefined) { yield next; continue; }
+              await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, 5); });
+            }
+          },
+        },
+      });
+      const push = async (event: unknown) => { queue.push(event); wake?.(); await new Promise((r) => setTimeout(r, 20)); };
+      const before = toolHooks.get("execute.before")!;
+      const after = toolHooks.get("execute.after")!;
+      const post = async (callID: string, sessionID: string) => {
+        await before({ id: callID, tool: "shell", sessionID, input: { command: "ls" } });
+        await after({ id: callID, tool: "shell", sessionID, status: "completed" });
+      };
+      const posted = (callID: string) => posts().find((p) => p.tool_use_id === callID);
+
+      await post("c0", "ses_model");
+      const first = posted("c0")!;
+      expect("context_model" in first).toBe(false);
+      expect("context_window" in first).toBe(false);
+
+      await push({ type: "session.step.started", data: { assistantMessageID: "msg_model", sessionID: "ses_model", model: { providerID: "cent-ai", id: "deepseek-v4.1-flash-free" } } });
+      await post("c1", "ses_model");
+      const tracked = posted("c1")!;
+      expect(tracked.context_model).toBe("cent-ai/deepseek-v4.1-flash-free");
+      expect(tracked.context_window).toBe(1000000);
+      expect(modelListCalls).toBe(1);
+
+      await push({ type: "session.step.started", data: { assistantMessageID: "msg_missing", sessionID: "ses_model", model: { providerID: "cent-ai", id: "missing-model" } } });
+      await post("c2", "ses_model");
+      const missing = posted("c2")!;
+      expect(missing.context_model).toBe("cent-ai/missing-model");
+      expect("context_window" in missing).toBe(false);
+
+      await push({ type: "session.step.started", data: { assistantMessageID: "msg_missing_2", sessionID: "ses_model", model: { providerID: "cent-ai", id: "missing-model" } } });
+      await post("c3", "ses_model");
+      expect(posted("c3")!.context_model).toBe("cent-ai/missing-model");
+      expect(modelListCalls).toBeLessThanOrEqual(2);
+      await dispose();
+    } finally { restore(); }
+  });
+
+  // SPEC-H19:AC-4
+  it("v2 setup without ctx.model still reports the step model and no window", async () => {
+    const { dir, posts, restore } = loopFixture("hkit-oc-model-only-", "wrap_model_only");
+    try {
+      const mod = await freshPlugin();
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      let emitDone: (() => void) | null = null;
+      const done = new Promise<void>((resolve) => { emitDone = resolve; });
+      const dispose = await mod.default.setup({
+        directory: dir,
+        tool: { hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => { toolHooks.set(name, fn); return {}; } },
+        event: {
+          subscribe: async function* () {
+            yield { type: "session.step.started", data: { assistantMessageID: "msg_only", sessionID: "ses_only", model: { providerID: "cent-ai", id: "deepseek-v4.1-flash-free" } } };
+            emitDone?.();
+          },
+        },
+      });
+      await done;
+      await new Promise((r) => setTimeout(r, 20));
+      const before = toolHooks.get("execute.before")!;
+      const after = toolHooks.get("execute.after")!;
+      await before({ id: "c_only", tool: "shell", sessionID: "ses_only", input: { command: "ls" } });
+      await after({ id: "c_only", tool: "shell", sessionID: "ses_only", status: "completed" });
+      await dispose();
+      const body = posts().find((p) => p.tool_use_id === "c_only")!;
+      expect(body.context_model).toBe("cent-ai/deepseek-v4.1-flash-free");
+      expect("context_window" in body).toBe(false);
+    } finally { restore(); }
+  });
 });
