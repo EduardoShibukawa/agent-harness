@@ -245,3 +245,4 @@ Issues found during execution:
     - The only full cache miss was in the nh arm (nh3), which again points to the provider.
     - hk2 reported a "15 s hook timeout" on a parallel `mise run lint`. Its `hook_events.jsonl` has 0 denies, and both lint calls are `HG-PRE-OK`, 29 s apart, so this was the shell tool's own timeout, not hkit.
   - **Archive:** `.storage/dogfood-h24/round4/<run>/` holds `metrics.json`, the sanitized exports, `gates.txt` and logs. For hk, `harness/{hook_events.jsonl,runs/,receipts/}`.
+  - **Flake seen after the round:** `data-ml/tests/test_verify_cli.py::test_tui_probe_env_layers_over_term` failed once (`{'HG-TUI-QUIT'} == set()`) in a contract verify that ran while the six alti gates loaded the machine. The rerun passed, 1239/1239. It is unrelated to SPEC-H26 and goes to a follow-up.
