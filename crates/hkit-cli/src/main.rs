@@ -43,7 +43,6 @@ use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cli::*;
-pub(crate) use route::{file_line_hotspots, load_module_health_hotspots};
 pub(crate) use util::{
     agy_allow_json, canonical_repo, collect_changed_paths, collect_repo_source_files, data_ml_dir,
     enhanced_path, format_utc_iso, git_head_sha, gold_dir, in_comment_or_string, now_epoch_secs,
