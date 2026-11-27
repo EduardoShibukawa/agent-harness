@@ -1,12 +1,13 @@
 //! SPEC-H14 context-budget core tests: Sans-IO config, usage parser, advisory.
 
 use crate::config::parse_harness_config;
-use crate::context_budget::{advise, latest_context_tokens, validate, ContextBudget};
+use crate::context_budget::{advise, latest_context_usage, validate, ContextBudget};
 
 fn budget(tokens: u64, warn_at: &[f64]) -> ContextBudget {
     ContextBudget {
         tokens,
         warn_at: warn_at.to_vec(),
+        windows: Default::default(),
     }
 }
 
@@ -28,6 +29,7 @@ fn ac1_config_parses_valid_block_and_fails_closed_on_invalid() -> Result<(), Str
         b.warn_at.len() == 2 && b.warn_at[0] == 0.6 && b.warn_at[1] == 0.8,
         "warn_at must parse"
     );
+    assert!(b.windows.is_empty(), "omitted windows => empty map");
     assert!(validate(b).is_ok(), "valid block must validate");
 
     for rejected in [
@@ -52,6 +54,93 @@ fn ac1_config_parses_valid_block_and_fails_closed_on_invalid() -> Result<(), Str
     Ok(())
 }
 
+// SPEC-H19:AC-2
+#[test]
+fn ac2_config_windows_accept_the_bounds_and_reject_every_invalid_case() -> Result<(), String> {
+    let base = "version: 1\nproject_name: ctx\n";
+    let block = "context_budget:\n  tokens: 300000\n  warn_at: [0.6]\n";
+    let parsed = parse_harness_config(&format!(
+        "{base}{block}  windows:\n    claude-opus-5-5: 200000\n    deepseek-v4.1-flash: 100000\n"
+    ))
+    .map_err(|e| format!("valid windows: {e}"))?;
+    let b = parsed.context_budget.ok_or("windows block must parse")?;
+    assert_eq!(b.windows.len(), 2);
+    assert_eq!(b.windows.get("claude-opus-5-5"), Some(&200_000));
+    assert_eq!(b.windows.get("deepseek-v4.1-flash"), Some(&100_000));
+
+    let max_entries: String = (0..64).map(|i| format!("    k{i}: 1000\n")).collect();
+    let long_key = "a".repeat(128);
+    for accepted in [
+        max_entries,
+        format!("    {long_key}: 1000\n"),
+        format!("    {long_key}: 10000000\n"),
+    ] {
+        let doc = format!("{base}{block}  windows:\n{accepted}");
+        assert!(parse_harness_config(&doc).is_ok(), "must accept: {doc}");
+    }
+
+    let over_entries: String = (0..65).map(|i| format!("    k{i}: 1000\n")).collect();
+    let over_key = "a".repeat(129);
+    for rejected in [
+        "    \"\": 1000\n".to_string(),
+        format!("    {over_key}: 1000\n"),
+        "    claude-opus-5-5: 999\n".to_string(),
+        "    claude-opus-5-5: 10000001\n".to_string(),
+        over_entries,
+        "    claude-opus-5-5: 1000\n    Claude-Opus-5-5: 2000\n".to_string(),
+    ] {
+        let doc = format!("{base}{block}  windows:\n{rejected}");
+        assert!(
+            parse_harness_config(&doc).is_err(),
+            "must fail closed: {doc}"
+        );
+    }
+    Ok(())
+}
+
+// SPEC-H19:AC-2
+#[test]
+fn ac2_builtin_windows_are_the_seven_documented_entries_without_collisions() {
+    assert_eq!(super::BUILTIN_WINDOWS.len(), 7);
+    for (key, value) in super::BUILTIN_WINDOWS {
+        assert!(
+            (1..=128).contains(&key.chars().count()),
+            "built-in key bounds: {key}"
+        );
+        assert!(
+            (1000..=10_000_000).contains(value),
+            "built-in value bounds: {key}"
+        );
+    }
+    for (key, expected) in [
+        ("claude-fable-5-2", 1_000_000),
+        ("claude-opus-5-5", 1_000_000),
+        ("claude-sonnet-5-5", 1_000_000),
+        ("claude-haiku-5-5", 1_000_000),
+        ("gemini-4-hydrogen", 1_048_576),
+        ("gemini-4-neon", 1_048_576),
+        ("gemini-4-argon", 1_048_576),
+    ] {
+        let mut found = None;
+        for (builtin, value) in super::BUILTIN_WINDOWS {
+            if *builtin == key {
+                found = Some(*value);
+            }
+        }
+        assert_eq!(found, Some(expected), "{key}");
+    }
+    for (a, _) in super::BUILTIN_WINDOWS {
+        for (b, _) in super::BUILTIN_WINDOWS {
+            if a != b {
+                assert!(
+                    !a.eq_ignore_ascii_case(b),
+                    "built-in case collision: {a} vs {b}"
+                );
+            }
+        }
+    }
+}
+
 // SPEC-H14:AC-2
 #[test]
 fn ac2_latest_context_tokens_skips_noise_and_sums_three_counters() -> Result<(), String> {
@@ -62,12 +151,14 @@ fn ac2_latest_context_tokens_skips_noise_and_sums_three_counters() -> Result<(),
         "{\"type\":\"assistant\",\"isSidechain\":true,\"message\":{\"model\":\"claude-opus\",\"usage\":{\"input_tokens\":999999}}}\n",
         "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"done\"}}\n",
     );
-    let total = latest_context_tokens(tail).ok_or("expected a qualifying assistant line")?;
+    let total = latest_context_usage(tail)
+        .map(|u| u.tokens)
+        .ok_or("expected a qualifying assistant line")?;
     assert!(total == 1500, "expected 1000+400+100, got {total}");
 
     let only_user = "{\"type\":\"user\",\"message\":{\"content\":\"a\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"b\"}}\n";
     assert!(
-        latest_context_tokens(only_user).is_none(),
+        latest_context_usage(only_user).is_none(),
         "no assistant line => None"
     );
     Ok(())
@@ -78,11 +169,11 @@ fn ac2_latest_context_tokens_skips_noise_and_sums_three_counters() -> Result<(),
 fn ac3_advise_fires_once_per_threshold_and_formats_text() -> Result<(), String> {
     let b = budget(1000, &[0.5, 0.8]);
     assert!(
-        advise(&b, 400, 0).is_none(),
+        advise(&b, 400, None, None, 0).is_none(),
         "below first threshold => None"
     );
 
-    let (level, text) = advise(&b, 500, 0).ok_or("crossing 0.5 must advise")?;
+    let (level, text) = advise(&b, 500, None, None, 0).ok_or("crossing 0.5 must advise")?;
     assert!(level == 1, "first crossing has level 1");
     assert!(
         text == "[hkit] context-budget: ~500 tokens in context (50% of 1000). Write .storage/handoff/HANDOFF.md and continue in a new session.",
@@ -95,12 +186,12 @@ fn ac3_advise_fires_once_per_threshold_and_formats_text() -> Result<(), String> 
         );
     }
 
-    let (level2, text2) = advise(&b, 900, 1).ok_or("crossing 0.8 must advise")?;
+    let (level2, text2) = advise(&b, 900, None, None, 1).ok_or("crossing 0.8 must advise")?;
     assert!(level2 == 2, "second crossing has level 2");
     assert!(text2.contains("90%"), "percent rounded down: {text2}");
 
     assert!(
-        advise(&b, 900, 2).is_none(),
+        advise(&b, 900, None, None, 2).is_none(),
         "already warned at level 2 => None"
     );
     Ok(())
@@ -145,7 +236,11 @@ fn ac1_latest_context_tokens_antigravity_shapes() -> Result<(), String> {
         ),
     ];
     for (tail, expected) in cases {
-        assert_eq!(latest_context_tokens(tail), *expected, "tail: {tail}");
+        assert_eq!(
+            latest_context_usage(tail).map(|u| u.tokens),
+            *expected,
+            "tail: {tail}"
+        );
     }
     Ok(())
 }
@@ -191,5 +286,157 @@ fn ac2_normalize_hook_payload_agy_fields() -> Result<(), String> {
         );
         assert_eq!(normalized.event.as_str(), "pre_invocation");
     }
+    Ok(())
+}
+
+// SPEC-H19:AC-3
+#[test]
+fn ac3_latest_context_usage_returns_tokens_and_model() -> Result<(), String> {
+    let claude = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":10}}}\n";
+    let usage = latest_context_usage(claude).ok_or("claude line must qualify")?;
+    assert_eq!(usage.tokens, 10);
+    assert_eq!(usage.model.as_deref(), Some("claude-opus-5-5"));
+
+    let agy =
+        "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-hydrogen-high\",\"input_tokens\":5}\n";
+    let usage = latest_context_usage(agy).ok_or("agy line must qualify")?;
+    assert_eq!(usage.tokens, 5);
+    assert_eq!(usage.model.as_deref(), Some("gemini-4-hydrogen-high"));
+
+    for line in [
+        "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n",
+        "{\"type\":\"assistant\",\"message\":{\"model\":\"\",\"usage\":{\"input_tokens\":7}}}\n",
+        "{\"type\":\"PLANNER_RESPONSE\",\"model\":3,\"input_tokens\":7}\n",
+        "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":7}\n",
+    ] {
+        let usage = latest_context_usage(line).ok_or_else(|| format!("must qualify: {line}"))?;
+        assert!(usage.model.is_none(), "no usable model: {line}");
+    }
+    Ok(())
+}
+
+// SPEC-H19:AC-3
+#[test]
+fn ac3_window_for_resolves_reported_config_builtin_then_fallback() {
+    let mut b = budget(300_000, &[0.5]);
+    b.windows.insert("claude-opus-5-5".into(), 200_000);
+    b.windows.insert("deepseek-v4.1-flash".into(), 100_000);
+    b.windows.insert("cent-ai/deepseek".into(), 150_000);
+    b.windows.insert("prov/foo".into(), 120_000);
+    b.windows.insert("m".into(), 400_000);
+
+    assert_eq!(
+        super::window_for(&b, Some("claude-opus-5-5"), Some(12345)),
+        (12345, Some("claude-opus-5-5".to_string()))
+    );
+    assert_eq!(
+        super::window_for(&b, None, Some(12345)),
+        (12345, Some("the session model".to_string()))
+    );
+    assert_eq!(
+        super::window_for(&b, Some("   "), Some(12345)),
+        (12345, Some("the session model".to_string()))
+    );
+
+    assert_eq!(
+        super::window_for(&b, Some("CLAUDE-OPUS-5-5"), None),
+        (200_000, Some("claude-opus-5-5".to_string())),
+        "full exact match ignores ASCII case"
+    );
+    assert_eq!(
+        super::window_for(&b, Some("prov/FOO"), None),
+        (120_000, Some("prov/foo".to_string())),
+        "key equals the text after the last slash"
+    );
+    assert_eq!(
+        super::window_for(&b, Some("cent-ai/deepseek-v4.1-flash-free"), None),
+        (100_000, Some("deepseek-v4.1-flash".to_string())),
+        "longest delimited prefix after the last slash"
+    );
+    assert_eq!(
+        super::window_for(&b, Some("cent-ai/deepseek"), None),
+        (150_000, Some("cent-ai/deepseek".to_string())),
+        "provider-prefixed key matches the whole model only"
+    );
+    for suffix in ["-x", ":x", "@x", "[x"] {
+        assert_eq!(
+            super::window_for(&b, Some(&format!("m{suffix}")), None),
+            (400_000, Some("m".to_string())),
+            "prefix boundary {suffix}"
+        );
+    }
+    assert_eq!(
+        super::window_for(&b, Some("mx"), None),
+        (300_000, None),
+        "prefix without a delimiter is not a match"
+    );
+    assert_eq!(
+        super::match_key(b.windows.iter().map(|(k, v)| (k.as_str(), *v)), "mx"),
+        None
+    );
+
+    let plain = budget(300_000, &[0.5]);
+    for (model, window, label) in [
+        ("claude-opus-5-5", 1_000_000, "claude-opus-5-5"),
+        ("claude-opus-5-5-high", 1_000_000, "claude-opus-5-5"),
+        ("gemini-4-hydrogen-high", 1_048_576, "gemini-4-hydrogen"),
+        ("gemini-4-neon@preview", 1_048_576, "gemini-4-neon"),
+    ] {
+        assert_eq!(
+            super::window_for(&plain, Some(model), None),
+            (window, Some(label.to_string())),
+            "{model}"
+        );
+    }
+    for model in ["claude-opus-5-50", "gemini-flash-worker-agy"] {
+        assert_eq!(
+            super::window_for(&plain, Some(model), None),
+            (300_000, None),
+            "{model}"
+        );
+    }
+    assert_eq!(super::window_for(&plain, None, None), (300_000, None));
+}
+
+// SPEC-H19:AC-3
+#[test]
+fn ac3_advise_text_names_the_resolved_window_and_label() -> Result<(), String> {
+    let b = budget(1000, &[0.5, 0.8]);
+    let suffix = "Write .storage/handoff/HANDOFF.md and continue in a new session.";
+
+    let (level, text) = advise(&b, 1000, Some("claude-opus-5-5"), Some(2000), 0)
+        .ok_or("reported window crosses 0.5")?;
+    assert_eq!(level, 1);
+    assert_eq!(
+        text,
+        format!("[hkit] context-budget: ~1000 tokens in context (50% of 2000 for claude-opus-5-5). {suffix}")
+    );
+    let (_, text) = advise(&b, 1000, None, Some(2000), 0).ok_or("reported window without model")?;
+    assert_eq!(
+        text,
+        format!("[hkit] context-budget: ~1000 tokens in context (50% of 2000 for the session model). {suffix}")
+    );
+
+    let mut configured = budget(1000, &[0.5]);
+    configured.windows.insert("claude-opus-5-5".into(), 2000);
+    let (_, text) = advise(&configured, 1000, Some("claude-opus-5-5"), None, 0)
+        .ok_or("configured window crosses 0.5")?;
+    assert_eq!(
+        text,
+        format!("[hkit] context-budget: ~1000 tokens in context (50% of 2000 for claude-opus-5-5). {suffix}")
+    );
+
+    let (_, text) = advise(&b, 500_000, Some("claude-opus-5-5"), None, 0)
+        .ok_or("built-in window crosses 0.5")?;
+    assert_eq!(
+        text,
+        format!("[hkit] context-budget: ~500000 tokens in context (50% of 1000000 for claude-opus-5-5). {suffix}")
+    );
+
+    let (_, text) = advise(&b, 500, None, None, 0).ok_or("fallback window crosses 0.5")?;
+    assert_eq!(
+        text,
+        format!("[hkit] context-budget: ~500 tokens in context (50% of 1000). {suffix}")
+    );
     Ok(())
 }

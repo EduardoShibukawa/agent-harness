@@ -205,14 +205,24 @@ pub(crate) fn context_line(
         let state = store.session_mut(session);
         match slot {
             ContextSlot::Agent => {
-                let (level, text) =
-                    hkit_core::context_budget::advise(&budget, used, state.context_warned)?;
+                let (level, text) = hkit_core::context_budget::advise(
+                    &budget,
+                    used,
+                    None,
+                    None,
+                    state.context_warned,
+                )?;
                 state.context_warned = level;
                 Some(text)
             }
             ContextSlot::Owner => {
-                let (level, text) =
-                    hkit_core::context_budget::advise(&budget, used, state.context_shown)?;
+                let (level, text) = hkit_core::context_budget::advise(
+                    &budget,
+                    used,
+                    None,
+                    None,
+                    state.context_shown,
+                )?;
                 state.context_shown = level;
                 Some(text)
             }
@@ -228,14 +238,16 @@ fn transcript_tokens(path: &Path) -> Option<u64> {
     let len = fs::metadata(path).ok().filter(|m| m.is_file())?.len();
     read_tail(path, len, SMALL_TAIL)
         .as_deref()
-        .and_then(hkit_core::context_budget::latest_context_tokens)
+        .and_then(hkit_core::context_budget::latest_context_usage)
+        .map(|usage| usage.tokens)
         .or_else(|| {
             if len <= SMALL_TAIL {
                 return None;
             }
             read_tail(path, len, LARGE_TAIL)
                 .as_deref()
-                .and_then(hkit_core::context_budget::latest_context_tokens)
+                .and_then(hkit_core::context_budget::latest_context_usage)
+                .map(|usage| usage.tokens)
         })
 }
 

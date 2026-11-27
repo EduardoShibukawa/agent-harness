@@ -329,6 +329,35 @@ def test_harness_config_context_budget(payload: dict[str, Any], accepted: bool) 
     assert (not errors) is accepted, [error.message for error in errors]
 
 
+# SPEC-H19:AC-2
+def test_harness_config_context_budget_windows() -> None:
+    validator = jsonschema.Draft202012Validator(load_schema("harness_config.schema.json"))
+
+    def budget_doc(windows: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **BASE_HARNESS_CONFIG,
+            "context_budget": {"tokens": 300000, "warn_at": [0.5], "windows": windows},
+        }
+
+    accepted = [
+        budget_doc({"claude-opus-5-5": 1000000, "deepseek-v4.1-flash": 100000}),
+        budget_doc({f"k{i}": 1000 for i in range(64)}),
+        budget_doc({"a" * 128: 10000000}),
+    ]
+    rejected = [
+        budget_doc({"": 1000}),
+        budget_doc({"a" * 129: 1000}),
+        budget_doc({"claude-opus-5-5": 999}),
+        budget_doc({"claude-opus-5-5": 10000001}),
+        budget_doc({f"k{i}": 1000 for i in range(65)}),
+    ]
+    for payload in accepted:
+        errors = list(validator.iter_errors(payload))
+        assert not errors, [error.message for error in errors]
+    for payload in rejected:
+        assert list(validator.iter_errors(payload)), payload
+
+
 # SPEC-H15:AC-1
 def test_evidence_receipt_contract_and_live_hkit_hooks(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]
