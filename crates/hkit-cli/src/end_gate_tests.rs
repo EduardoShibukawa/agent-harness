@@ -1,0 +1,384 @@
+use super::*;
+use crate::hook_state::run_hook_stop;
+use crate::verify::{LayerInputs, VerifyOptions};
+use crate::{run_cmd_in, LayerArg};
+use hkit_core::Decision;
+use serde_json::Value;
+use std::cell::Cell;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+const PASS_SCRIPT: &str = "pass.sh";
+const FAIL_SCRIPT: &str = "fail.sh";
+const PASS_BODY: &str = "#!/bin/sh\necho 1 passed\n";
+const FAIL_BODY: &str =
+    "#!/bin/sh\necho 'FAILED tests/test_x.py::test_y - boom'\necho '1 failed'\nexit 1\n";
+
+fn gate_repo(tag: &str, script: &str, body: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hkit-end-gate-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(
+        dir.join("packs/python.json"),
+        r##"{"language":"python","extensions":[".py"],"verify_commands":["echo unused"],"symbol_prefixes":["def "],"suppression_markers":["# noqa"]}"##,
+    );
+    let harness = format!(
+        "version: 1\nproject_name: end-gate\nstacks: [python]\nverify_commands:\n  python:\n    - ./{script}\n"
+    );
+    let _ = fs::write(dir.join("harness.yaml"), harness);
+    let _ = fs::write(dir.join("pyproject.toml"), "[project]\nname='end-gate'\n");
+    let _ = fs::write(dir.join("src/test_x.py"), "def x():\n    return 1\n");
+    let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
+    let _ = fs::write(dir.join(script), body);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(dir.join(script)) {
+            let _ = fs::set_permissions(
+                dir.join(script),
+                fs::Permissions::from_mode(meta.permissions().mode() | 0o111),
+            );
+        }
+    }
+    for args in [vec!["init", "-q"], vec!["add", "-A"]] {
+        let (ok, out) = run_cmd_in(&dir, "git", &args);
+        assert!(ok, "git {args:?} failed: {out}");
+    }
+    let (ok, out) = run_cmd_in(
+        &dir,
+        "git",
+        &[
+            "-c",
+            "user.email=t@e.st",
+            "-c",
+            "user.name=T",
+            "commit",
+            "-qm",
+            "init",
+            "--no-verify",
+        ],
+    );
+    assert!(ok, "git commit failed: {out}");
+    dir
+}
+
+fn dirty(dir: &Path) {
+    let _ = fs::write(dir.join("src/test_x.py"), "def x():\n    return 2\n");
+}
+
+fn opts() -> VerifyOptions {
+    VerifyOptions {
+        diff: true,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    }
+}
+
+fn in_process(calls: &Cell<usize>) -> impl Fn(&Path) -> VerifyRun + '_ {
+    move |target| {
+        calls.set(calls.get() + 1);
+        let _ = crate::verify::run_verify_with(opts(), target);
+        VerifyRun::Exited
+    }
+}
+
+fn scratch_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hkit-end-gate-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+struct EnvRestore(Option<OsString>);
+
+impl Drop for EnvRestore {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(value) => std::env::set_var("HKIT_AUTO_VERIFY", value),
+            None => std::env::remove_var("HKIT_AUTO_VERIFY"),
+        }
+    }
+}
+
+// SPEC-H26:AC-1
+#[test]
+fn auto_pass_runs_once_and_allows() {
+    let dir = gate_repo("auto-pass", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.decision, Decision::Allow);
+    assert_eq!(decision.rule_id, "HG-STOP-AUTO-VERIFY-PASS");
+    assert!(
+        decision
+            .reason
+            .starts_with("end gate ran hkit verify --diff: PASS in"),
+        "{}",
+        decision.reason
+    );
+    assert_eq!(calls.get(), 1);
+    assert!(dir.join(".storage/receipts/latest.json").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-1
+#[test]
+fn auto_fail_denies_with_summary_and_fail_log() {
+    let dir = gate_repo("auto-fail", FAIL_SCRIPT, FAIL_BODY);
+    dirty(&dir);
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.decision, Decision::Deny);
+    assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
+    assert!(decision.reason.contains("failed=1"), "{}", decision.reason);
+    assert!(
+        decision.reason.contains("FAILED tests/test_x.py::test_y"),
+        "{}",
+        decision.reason
+    );
+    assert_eq!(
+        decision.remediation.as_deref(),
+        Some("Fix the failures above, then finish again.")
+    );
+    assert_eq!(calls.get(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-1
+#[test]
+fn fail_receipt_for_current_tree_skips_runner() {
+    let dir = gate_repo("current-fail", FAIL_SCRIPT, FAIL_BODY);
+    dirty(&dir);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
+    assert_eq!(calls.get(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-1
+#[test]
+fn fail_receipt_for_older_tree_runs_runner() {
+    let dir = gate_repo("older-fail", FAIL_SCRIPT, FAIL_BODY);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    dirty(&dir);
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
+    assert_eq!(calls.get(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-1
+#[test]
+fn tampered_receipt_is_unchanged() {
+    let dir = gate_repo("tampered", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    let path = dir.join(".storage/receipts/latest.json");
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(mut value) = serde_json::from_str::<Value>(&raw) {
+            value["summary"] = Value::from("tampered summary");
+            let _ = fs::write(
+                &path,
+                serde_json::to_string_pretty(&value).unwrap_or_default(),
+            );
+        }
+    }
+    let before = run_hook_stop(&dir, 3600);
+    assert_eq!(before.rule_id, "HG-STOP-TAMPERED-RECEIPT");
+    let calls = Cell::new(0);
+    let after = resolve(&dir, before.clone(), "HG-DONE", true, &in_process(&calls));
+    assert_eq!(after, before);
+    assert_eq!(calls.get(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-3
+#[test]
+fn auto_disabled_uses_exact_prefix_remediation() {
+    let dir = gate_repo("no-auto", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    let calls = Cell::new(0);
+    let done = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-DONE",
+        false,
+        &in_process(&calls),
+    );
+    assert_eq!(done.rule_id, "HG-STOP-NO-RECEIPT");
+    assert_eq!(
+        done.remediation.as_deref(),
+        Some("Run: hkit verify --diff, then resend the same command.")
+    );
+    let stop = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        false,
+        &in_process(&calls),
+    );
+    assert_eq!(
+        stop.remediation.as_deref(),
+        Some("Run: hkit verify --diff, then finish again.")
+    );
+    assert_eq!(calls.get(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-2
+#[test]
+fn timeout_denies_with_prefix_remediation() {
+    let dir = gate_repo("timeout", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    let calls = Cell::new(0);
+    let timed = |_: &Path| {
+        calls.set(calls.get() + 1);
+        VerifyRun::TimedOut
+    };
+    let stop = resolve(&dir, run_hook_stop(&dir, 3600), "HG-STOP", true, &timed);
+    assert_eq!(stop.rule_id, "HG-STOP-VERIFY-TIMEOUT");
+    assert_eq!(
+        stop.reason,
+        "end gate: hkit verify --diff did not finish in 300s; log: .storage/receipts/end-gate.log"
+    );
+    assert_eq!(
+        stop.remediation.as_deref(),
+        Some("Run: hkit verify --diff, then finish again.")
+    );
+    let done = resolve(&dir, run_hook_stop(&dir, 3600), "HG-DONE", true, &timed);
+    assert_eq!(
+        done.remediation.as_deref(),
+        Some("Run: hkit verify --diff, then resend the same command.")
+    );
+    assert_eq!(calls.get(), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-1
+#[test]
+fn exited_without_receipt_denies_with_log_tail() {
+    let dir = gate_repo("no-receipt-log", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    let _ = fs::create_dir_all(dir.join(".storage/receipts"));
+    let _ = fs::write(
+        dir.join(".storage/receipts/end-gate.log"),
+        "noise\nFAIL [no-stack] x\n",
+    );
+    let calls = Cell::new(0);
+    let noop = |_: &Path| {
+        calls.set(calls.get() + 1);
+        VerifyRun::Exited
+    };
+    let decision = resolve(&dir, run_hook_stop(&dir, 3600), "HG-DONE", true, &noop);
+    assert_eq!(decision.rule_id, "HG-STOP-VERIFY-ERROR");
+    assert!(decision.reason.contains("no-stack"), "{}", decision.reason);
+    assert_eq!(
+        decision.remediation.as_deref(),
+        Some("Inspect .storage/receipts/end-gate.log, fix it, then resend the same command.")
+    );
+    assert_eq!(calls.get(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-2
+#[test]
+fn spawn_bounded_kills_child_after_budget() {
+    let dir = scratch_dir("spawn-sleep");
+    let log = dir.join(".storage/receipts/end-gate.log");
+    let started = Instant::now();
+    let run = spawn_bounded(
+        Path::new("sleep"),
+        &["5"],
+        &dir,
+        &log,
+        std::time::Duration::from_secs(1),
+    );
+    assert!(matches!(run, VerifyRun::TimedOut));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "budget must be enforced"
+    );
+    assert!(log.exists(), "log file must be created");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-2
+#[test]
+fn spawn_bounded_reports_exited() {
+    let dir = scratch_dir("spawn-true");
+    let log = dir.join(".storage/receipts/end-gate.log");
+    let run = spawn_bounded(
+        Path::new("true"),
+        &[],
+        &dir,
+        &log,
+        std::time::Duration::from_secs(5),
+    );
+    assert!(matches!(run, VerifyRun::Exited));
+    assert!(log.exists(), "log file must be created");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H26:AC-4
+#[test]
+fn done_gate_remaps_and_commit_gate_is_unchanged() {
+    let guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let _restore = EnvRestore(std::env::var_os("HKIT_AUTO_VERIFY"));
+    std::env::remove_var("HKIT_AUTO_VERIFY");
+    let dir = gate_repo("ac4", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    let done = crate::hook_state::pre_receipt_gate(
+        &dir,
+        "orca orchestration send --type worker_done --outcome succeeded --body x",
+    )
+    .unwrap_or_else(|| HookDecision::allow("HG-DONE-MISSING", "pre gate returned None"));
+    assert_eq!(done.rule_id, "HG-DONE-NO-RECEIPT");
+    assert_eq!(
+        done.remediation.as_deref(),
+        Some("Run: hkit verify --diff, then resend the same command.")
+    );
+    let commit = crate::hook_state::pre_receipt_gate(&dir, "git commit -m wip")
+        .unwrap_or_else(|| HookDecision::allow("HG-COMMIT-MISSING", "pre gate returned None"));
+    assert_eq!(commit.rule_id, "HG-COMMIT-NO-RECEIPT");
+    assert_eq!(
+        commit.remediation.as_deref(),
+        Some("Run `hkit verify --diff`.")
+    );
+    drop(guard);
+    let _ = fs::remove_dir_all(&dir);
+}
