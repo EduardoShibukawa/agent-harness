@@ -105,3 +105,91 @@ fn ac3_advise_fires_once_per_threshold_and_formats_text() -> Result<(), String> 
     );
     Ok(())
 }
+
+// SPEC-H16:AC-1
+#[test]
+fn ac1_latest_context_tokens_antigravity_shapes() -> Result<(), String> {
+    let cases: &[(&str, Option<u64>)] = &[
+        (
+            "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
+            Some(350_391),
+        ),
+        (
+            "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725}\n",
+            Some(2725),
+        ),
+        (
+            concat!(
+                "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":0,\"cache_read_tokens\":0}\n",
+            ),
+            Some(350_391),
+        ),
+        (
+            concat!(
+                "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"cache_read_tokens\":500}\n",
+            ),
+            Some(350_391),
+        ),
+        (
+            concat!(
+                "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
+                "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus\",\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":400,\"cache_creation_input_tokens\":100}}}\n",
+            ),
+            Some(1500),
+        ),
+        (
+            "{\"type\":\"GENERIC\",\"input_tokens\":2725,\"cache_read_tokens\":347666}\n",
+            None,
+        ),
+    ];
+    for (tail, expected) in cases {
+        assert_eq!(latest_context_tokens(tail), *expected, "tail: {tail}");
+    }
+    Ok(())
+}
+
+// SPEC-H16:AC-2
+#[test]
+fn ac2_normalize_hook_payload_agy_fields() -> Result<(), String> {
+    use crate::NormalizedHookPayload;
+
+    let snake = serde_json::json!({"transcript_path": "/tmp/agy-transcript.jsonl"});
+    let camel = serde_json::json!({"transcriptPath": "/tmp/agy-transcript.jsonl"});
+    for (value, field) in [(&snake, "transcript_path"), (&camel, "transcriptPath")] {
+        let normalized: NormalizedHookPayload = crate::normalize_hook_payload(value);
+        assert_eq!(
+            normalized.transcript_path.as_deref(),
+            Some("/tmp/agy-transcript.jsonl"),
+            "{field} must fill transcript_path"
+        );
+    }
+
+    let bad = [
+        serde_json::json!(0),
+        serde_json::json!(-1),
+        serde_json::json!("5"),
+    ];
+    for raw in &bad {
+        let value = serde_json::json!({"context_tokens": raw});
+        let normalized = crate::normalize_hook_payload(&value);
+        assert_eq!(normalized.context_tokens, None, "{raw} => None");
+    }
+    let value = serde_json::json!({"context_tokens": 120000});
+    let normalized = crate::normalize_hook_payload(&value);
+    assert_eq!(normalized.context_tokens, Some(120000));
+
+    let snake = serde_json::json!({"hook_event_name": "PreInvocation"});
+    let camel = serde_json::json!({"hookEventName": "PreInvocation"});
+    for (value, field) in [(&snake, "hook_event_name"), (&camel, "hookEventName")] {
+        let normalized = crate::normalize_hook_payload(value);
+        assert_eq!(
+            normalized.event,
+            crate::HookPhaseEvent::PreInvocation,
+            "{field}"
+        );
+        assert_eq!(normalized.event.as_str(), "pre_invocation");
+    }
+    Ok(())
+}
