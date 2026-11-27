@@ -259,6 +259,8 @@ function createPluginRuntime(directory: string) {
   const toolArgs = new Map<string, Record<string, unknown>>();
   let rootSessionID: string | undefined;
   const lastInBySess = new Map<string, number>();
+  const lastModelBySess = new Map<string, string>();
+  const lastWindowBySess = new Map<string, number>();
   const compactedMsgs = new Set<string>(), compactedPending = new Set<string>(), activeCompactions = new Set<string>();
   const noteSession = (sid?: string) => { if (!rootSessionID && sid) rootSessionID = sid; };
   /** When an active experimental.idle hook owns the stop gate, passive idle only flushes telemetry. */
@@ -294,6 +296,18 @@ function createPluginRuntime(directory: string) {
     }
     if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens);
   };
+  /** Remember the session's current model; a model switch drops any stale window. */
+  const noteModel = (sid: string | undefined, model: string) => {
+    const key = sid || "__root";
+    lastModelBySess.set(key, model);
+    lastWindowBySess.delete(key);
+  };
+  /** Remember a window only while it still belongs to the session's current model. */
+  const noteWindow = (sid: string | undefined, model: string, window: number) => {
+    const key = sid || "__root";
+    if (lastModelBySess.get(key) !== model) return;
+    lastWindowBySess.set(key, window);
+  };
   const handlers = {
     "tool.execute.before": async (input: ToolBeforeInput, output: { args?: Record<string, unknown> }) => {
       noteSession(input.sessionID);
@@ -306,11 +320,15 @@ function createPluginRuntime(directory: string) {
     "tool.execute.after": async (input: ToolAfterInput, output?: ToolOutput, deliver?: (ctx: string) => boolean) => {
       noteSession(input.sessionID);
       const args = popCall(toolArgs, String(input.callID || input.tool), String(input.tool)) ?? {};
+      const key = input.sessionID || "__root";
+      const model = lastModelBySess.get(key), window = lastWindowBySess.get(key);
       const res = hook("post", {
         tool_name: input.tool, ...callIdFields(input.callID), tool_input: args,
         tool_response: typeof output?.output === "string" ? output.output.slice(0, 8192) : undefined,
         session_id: input.sessionID, error: input.error ?? null,
-        context_tokens: lastInBySess.get(input.sessionID || "__root"),
+        context_tokens: lastInBySess.get(key),
+        ...(model ? { context_model: model } : {}),
+        ...(window ? { context_window: window } : {}),
       });
       if (res.context) {
         if (deliver) deliver(res.context);
@@ -346,7 +364,7 @@ function createPluginRuntime(directory: string) {
     activateIdleHook: () => { idleHookActive = true; },
     getRootSessionID: () => rootSessionID,
   };
-  return { tracer, handlers, hasHarnessRoot: Boolean(root) };
+  return { tracer, handlers, noteModel, noteWindow, hasHarnessRoot: Boolean(root) };
 }
 /** Inert handlers returned for a suppressed duplicate plugin load (no hooks, no telemetry). */
 function inertHandlers(): ReturnType<typeof createPluginRuntime>["handlers"] {
@@ -370,6 +388,7 @@ type OpenCode2Context = {
     hook?: (name: "execute.before" | "execute.after", handler: (event: Record<string, unknown>) => Promise<void> | void) => Promise<OpenCode2Registration> | OpenCode2Registration;
   };
   event?: { subscribe?: (opts?: { signal?: AbortSignal }) => AsyncIterable<OpenCode2Event> };
+  model?: { list?: (input?: Record<string, unknown>) => Promise<unknown> };
   session?: {
     hook?: (name: string, handler: (event: Record<string, unknown>) => Promise<void> | void, opts?: Record<string, unknown>) => Promise<OpenCode2Registration> | OpenCode2Registration;
     synthetic?: (input: Record<string, unknown>) => Promise<unknown>;
@@ -441,7 +460,13 @@ async function registerV2ToolHooks(ctx: OpenCode2Context, handlers: ReturnType<t
   ];
 }
 
-async function handleV2Event(raw: OpenCode2Event, handlers: ReturnType<typeof createPluginRuntime>["handlers"], tracer: OpencodeTracer | null, stepModels: Map<string, string>, hasToolHook: boolean): Promise<void> {
+type V2ModelHooks = {
+  noteModel: (sid: string | undefined, model: string) => void;
+  noteWindow: (sid: string | undefined, model: string, window: number) => void;
+  lookupWindow: (providerID: string, id: string) => Promise<number | undefined>;
+};
+
+async function handleV2Event(raw: OpenCode2Event, handlers: ReturnType<typeof createPluginRuntime>["handlers"], tracer: OpencodeTracer | null, stepModels: Map<string, string>, hasToolHook: boolean, models: V2ModelHooks): Promise<void> {
   const type = raw.type;
   if (!type) return;
   const data = raw.data ?? raw.properties ?? {};
@@ -458,6 +483,17 @@ async function handleV2Event(raw: OpenCode2Event, handlers: ReturnType<typeof cr
   }
   if (type === "session.step.started") {
     const id = String(data.assistantMessageID || ""), model = extractModelId(data.model);
+    const ref = asRecord(data.model);
+    const providerID = typeof ref?.providerID === "string" ? ref.providerID : "";
+    const modelID = typeof ref?.id === "string" ? ref.id : "";
+    if (providerID && modelID) {
+      const full = `${providerID}/${modelID}`;
+      models.noteModel(sid, full); // Synchronously, before the window lookup can await.
+      try {
+        const window = await models.lookupWindow(providerID, modelID);
+        if (window !== undefined) models.noteWindow(sid, full, window);
+      } catch { /* Window lookup never throws into OpenCode. */ }
+    }
     if (id) {
       if (data.model !== undefined) stepModels.set(id, model);
       tracer?.resume();
@@ -491,15 +527,45 @@ async function handleV2Event(raw: OpenCode2Event, handlers: ReturnType<typeof cr
   }
 }
 
-async function consumeV2Events(subscribe: NonNullable<OpenCode2Context["event"]>["subscribe"], controller: AbortController, handlers: ReturnType<typeof createPluginRuntime>["handlers"], tracer: OpencodeTracer | null, hasToolHook: boolean): Promise<void> {
+async function consumeV2Events(subscribe: NonNullable<OpenCode2Context["event"]>["subscribe"], controller: AbortController, handlers: ReturnType<typeof createPluginRuntime>["handlers"], tracer: OpencodeTracer | null, hasToolHook: boolean, models: V2ModelHooks): Promise<void> {
   if (typeof subscribe !== "function") return;
   const stepModels = new Map<string, string>();
   try {
     for await (const raw of subscribe({ signal: controller.signal })) {
       if (controller.signal.aborted) break;
-      try { await handleV2Event(raw, handlers, tracer, stepModels, hasToolHook); } catch { /* Never break the OpenCode event loop. */ }
+      try { await handleV2Event(raw, handlers, tracer, stepModels, hasToolHook, models); } catch { /* Never break the OpenCode event loop. */ }
     }
   } catch { /* Event stream termination on abort/disconnect is expected. */ }
+}
+/** Cached `ctx.model.list()` window lookup: one caller-independent load per distinct ref. */
+function createWindowLookup(ctx: OpenCode2Context): (providerID: string, id: string) => Promise<number | undefined> {
+  let cache: Record<string, unknown>[] | null = null;
+  const attempted = new Set<string>();
+  const load = async (force = false): Promise<Record<string, unknown>[]> => {
+    if (cache && !force) return cache;
+    cache = []; // The first attempt counts even when the call throws.
+    try {
+      const listed = await ctx.model?.list?.();
+      const items = Array.isArray(listed) ? listed : Array.isArray(asRecord(listed)?.data) ? (asRecord(listed)?.data as unknown[]) : [];
+      cache = items.map((item) => asRecord(item)).filter((item): item is Record<string, unknown> => Boolean(item));
+    } catch { cache = []; }
+    return cache;
+  };
+  return async (providerID: string, id: string) => {
+    if (typeof ctx.model?.list !== "function") return undefined;
+    const key = `${providerID}/${id}`;
+    const find = (entries: Record<string, unknown>[]) => {
+      const entry = entries.find((item) => item.providerID === providerID && item.id === id);
+      const context = asRecord(entry?.limit)?.context;
+      return typeof context === "number" && Number.isInteger(context) && context > 0 ? context : undefined;
+    };
+    const hit = find(await load());
+    if (hit !== undefined) return hit;
+    if (attempted.has(key)) return undefined;
+    attempted.add(key);
+    const reloaded = find(await load(true));
+    return reloaded;
+  };
 }
 /**
  * OpenCode v2 plugin entrypoint: registers tool hooks and consumes the event stream.
@@ -511,7 +577,8 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
   if (typeof ctx.tool?.hook !== "function" && typeof ctx.event?.subscribe !== "function") return noop;
   const directory = (typeof ctx.directory === "string" && ctx.directory) || (typeof ctx.worktree === "string" && ctx.worktree) || process.cwd();
   if (!claimLoad(directory)) return noop;
-  const { tracer, handlers, hasHarnessRoot } = createPluginRuntime(directory);
+  const { tracer, handlers, noteModel, noteWindow, hasHarnessRoot } = createPluginRuntime(directory);
+  const models: V2ModelHooks = { noteModel, noteWindow, lookupWindow: createWindowLookup(ctx) };
   const registrations = await registerV2ToolHooks(ctx, handlers);
   const hasToolHook = typeof ctx.tool?.hook === "function";
   const hasExperimentalIdleHook = hasHarnessRoot && typeof ctx.session?.hook === "function" && typeof ctx.session?.synthetic === "function";
@@ -537,7 +604,7 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
     );
   }
   const controller = new AbortController();
-  const consuming = consumeV2Events(ctx.event?.subscribe, controller, handlers, tracer, hasToolHook);
+  const consuming = consumeV2Events(ctx.event?.subscribe, controller, handlers, tracer, hasToolHook, models);
   return async () => {
     controller.abort();
     for (const reg of registrations) { try { await reg?.dispose?.(); } catch { /* Best-effort disposer cleanup. */ } }
