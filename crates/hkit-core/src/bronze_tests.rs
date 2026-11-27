@@ -533,3 +533,60 @@ fn h11_text_flag_values_are_not_mentions_denied() {
         deny_check(&cmd);
     }
 }
+
+#[test]
+fn h18_ac1_read_only_git_forms() {
+    // SPEC-H18:AC-1
+    let repo = "/Users/shibuka/Projetos/alti";
+    for form in [
+        "worktree list 2>&1",
+        "worktree list 2>/dev/null",
+        "worktree list --porcelain > /tmp/x",
+        "worktree list 2> /dev/null",
+        "branch",
+        "branch --list",
+        "branch -a",
+        "branch -r -v",
+        "branch --show-current",
+        "branch --list 'spec-*'",
+        "remote",
+        "remote -v",
+        "remote get-url origin",
+        "config --get remote.origin.url",
+        "config --get-all x",
+        "config --list",
+        "config --get --type=bool core.bare",
+        "count-objects -v",
+    ] {
+        allow_check(&format!("git -C {repo} {form}"));
+    }
+    let mut denied: Vec<String> = [
+        "branch foo",
+        "branch -D foo",
+        "branch -m a b",
+        "branch -c a b",
+        "branch -a foo",
+        "branch --set-upstream-to=x",
+        "branch --edit-description",
+        "remote add x y",
+        "remote remove x",
+        "remote set-url x y",
+        "remote prune x",
+        "config user.name x",
+        "config --unset x",
+        "config --unse x",
+        "config --get x --add y",
+        "config --list --file=/tmp/x",
+        "config --list -zf /tmp/x",
+        "config --get x -f/tmp/y",
+        "fetch",
+        "gc",
+    ]
+    .iter()
+    .map(|form| format!("git -C {repo} {form}"))
+    .collect();
+    denied.push(format!("git -C {repo} worktree list > {repo}/x"));
+    for cmd in denied {
+        deny_check(&cmd);
+    }
+}
