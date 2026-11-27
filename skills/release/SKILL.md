@@ -15,7 +15,7 @@ description: Use when finalizing an approved EpicReport and passing the stop gat
 
 ## 3. Full verification ladder (re-run clean)
 ```
-cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
 hkit verify --diff --ratchet --layer all
 hkit hook stop

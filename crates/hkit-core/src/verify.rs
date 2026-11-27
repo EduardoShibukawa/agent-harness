@@ -65,17 +65,23 @@ pub(crate) fn detect_cli_secret_exposure(cmd: &str) -> Option<String> {
 }
 
 fn contains_prefixed_secret(s: &str, prefix: &str, min_tail: usize) -> bool {
-    let mut rest = s;
-    while let Some(pos) = rest.find(prefix) {
-        let after = &rest[pos + prefix.len()..];
-        let count = after
+    let bytes = s.as_bytes();
+    let mut pos = 0;
+    while let Some(offset) = s[pos..].find(prefix) {
+        let at = pos + offset;
+        let word_start = match at.checked_sub(1).map(|i| bytes[i]) {
+            None => true,
+            Some(b) => !b.is_ascii_alphanumeric() && b != b'_' && b != b'-',
+        };
+        let tail = &s[at + prefix.len()..];
+        let count = tail
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
             .count();
-        if count >= min_tail {
+        if word_start && count >= min_tail {
             return true;
         }
-        rest = after;
+        pos = at + prefix.len();
     }
     false
 }
