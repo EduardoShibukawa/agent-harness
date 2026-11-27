@@ -325,6 +325,7 @@ fn claude_settings_template_contract() {
         .all(|(_, _, c, _)| c.starts_with("hkit hook ") && c.contains("--require-harness-yaml")));
 }
 
+// SPEC-H16:AC-4
 #[test]
 fn antigravity_hooks_template_contract() {
     let raw = include_str!("../../../adapters/antigravity_hooks.json");
@@ -335,6 +336,7 @@ fn antigravity_hooks_template_contract() {
         ("PostToolUse", "post"),
         ("SessionStart", "post"),
         ("Stop", "stop"),
+        ("PreInvocation", "post"),
     ] {
         let want = format!("hkit hook {verb} --host antigravity --require-harness-yaml");
         let entry = &hkit[event][0];
