@@ -62,6 +62,8 @@ pub(crate) enum Commands {
         #[arg(long)]
         diff: bool,
         #[arg(long)]
+        force: bool,
+        #[arg(long)]
         ratchet: bool,
         #[arg(long)]
         update_ratchet: bool,
