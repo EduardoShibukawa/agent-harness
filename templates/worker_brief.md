@@ -45,6 +45,8 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 
 ## 7. Execution Rules (small-output models)
 - Edits <= ~120 lines per call; never rewrite an entire file.
+- This brief inlines your ACs and `file:line` anchors. Read only your spec section, by range; never the whole spec at call 0 (SPEC-H29).
+- Coordinator: slice each task to fit in ≤ ~70 LLM calls (≤ 2 ACs per task); split it otherwise.
 - Read files by line ranges; after compaction, re-read the task spec (`orca orchestration dispatch-show --task <task_id>` or the `--spec-file`) before continuing.
 - For coordinator questions use `orca orchestration ask` and end the turn.
 - The LAST action is always `orca orchestration send --type worker_done --outcome succeeded|failed`.
