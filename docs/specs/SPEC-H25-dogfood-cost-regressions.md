@@ -1,0 +1,150 @@
+---
+type: Spec
+id: SPEC-H25
+title: Dogfood Cost Regressions (hints, receipts, subagent metrics)
+description: "Fixes the cost and measurement problems found by the SPEC-H24 alti aging A/B (round 2): edit hints are off by default, a one-time receipt reminder follows the first test command, run metrics include subagent sessions and count full prompt-cache misses, the contaminating `--live` collector is deleted, and the wrap `meta.json` gets the observed model instead of `unknown`."
+rag_index: false
+tags: [spec, dogfood, hints, receipts, metrics, cache, subagents, otel]
+related:
+  - crates/hkit-core/src/intel.rs
+  - crates/hkit-cli/src/hints.rs
+  - crates/hkit-cli/src/hints_tests.rs
+  - crates/hkit-cli/src/run_wrap.rs
+  - harness/efficiency_eval.py
+  - harness/eval.py
+  - harness/tests/test_efficiency_eval.py
+created: 2026-11-27T18:00:00Z
+updated: 2026-11-27T18:00:00Z
+horizon: V2
+adrs: []
+status: draft
+acs:
+  AC-1: "`harness/efficiency_eval.py` has no `--live` option, no `_live_runs` and no `_disposable_alti_worktree`, and runs no `opencode` command: `main(['--live'])` exits 2 (argparse error), and the module source contains no `session export` subprocess call. `--evaluate-runs-dir <d>` reads one export per run directory, preferring `session_export.json` and else `session_export.sanitized.json`."
+  AC-2: "`subagent_session_ids(export)` returns, in message order, the non-empty `state.metadata.sessionID` of every tool part named `subagent` or `task`. `metrics_from_opencode_export(export, trace, warnings, children)` adds every child export's assistant `llm_calls`, `tokens_input`/`output`/`reasoning`/`cache_read`, `tool_calls_total` and `tool_calls_failed` to the parent's, and sets `subagent_sessions = len(children)`; `children` defaults to empty and leaves today's numbers unchanged. `_runs_from_dir` passes the `*.json` files under `<run_dir>/subagents/` as `children`."
+  AC-3: "`RunMetrics` gains `subagent_sessions`, `cache_miss_calls` and `cache_miss_tokens` (int, default 0). In each session (parent and every child separately), assistant message `n >= 1` is a cache miss when its `tokens.input >= 20000` and its `tokens.cache.read < 0.5 * (input + cache.read)` of message `n-1`; `cache_miss_calls` counts them and `cache_miss_tokens` sums their `tokens.input`."
+  AC-4: "`hkit_core::hint_mode(None)` returns `HintMode::Search` (no edit hints by default); `both` returns `Both`, `edit` returns `Edit`, `search` returns `Search`, and any other value returns `Off`. With `HKIT_HINTS` unset, a post hook for an `edit` or `write` tool delivers no hint, and a `grep` with matches still does."
+  AC-5: "With `HKIT_HINTS` not `off`, the first post hook in a session for a `shell` tool whose command contains `pytest`, `cargo test`, `vitest`, `bun test`, `npm test`, `pnpm test` or `mise run test` delivers exactly this hint: `hkit: worker_done and stop need a verification receipt for this tree. When your checks pass, run hkit verify --diff once before reporting.` A second matching command in the same session delivers nothing, and a non-matching `shell` command never delivers it."
+  AC-6: "After the wrapped child exits, when `meta.json` `model` is `unknown`, `hkit run wrap` rewrites it with the most frequent non-empty `gen_ai.request.model` among the `llm.call` spans of the run's `trace.otlp.json` (ties go to the first seen), and leaves every other `meta.json` key unchanged. An explicit `--model`, `ORCA_AGENT_MODEL` or a model in the wrapped argv still wins, and a trace without `llm.call` spans keeps `unknown`."
+---
+
+# SPEC-H25 — Dogfood Cost Regressions
+
+> **Baseline:** `main` @ `808abd0`. **Horizon:** V2. **Source:** the SPEC-H24 alti aging A/B, round 2 (2026-11-27). There were 3 runs with `hkit` and 3 without, all `opencode/hy4-flash-free`, on alti @ `a27fd30`. With the harness the median cost was +47% active tokens, and quality was a tie. The owner asked to fix everything that worsens the harness's tokens and metrics, then rerun the dogfood. The archived report and data are in `.storage/dogfood-h24/round2-report/REPORT.md` and `.storage/dogfood-h24/round2/`. **Review (Gemini):** pending.
+
+## 0. What was measured (round 2, contamination-free)
+
+| run | active tokens (top-level) | + subagents | full cache misses | LLM | tools | `pytest tests/` |
+|---|---|---|---|---|---|---|
+| hk1 | 309.930 | — | 1 (110.825 input) | 109 | 113 | pass |
+| hk2 | 326.760 | — | 1 (125.338 input) | 70 | 104 | pass |
+| hk3 | 205.126 | **+~211k** (2 children, 26 LLM calls) | 0 | 76 (+26) | 91 (+106) | 1 fail |
+| nh1 | 221.269 | — | 0 | 65 | 84 | 1 fail |
+| nh2 | 161.414 | — | 0 | 70 | 87 | pass |
+| nh3 | 210.604 | — | 0 | 88 | 107 | pass |
+
+1. **Full prompt-cache misses (2 of 3 hk runs, 0 of 3 nh).** In hk1 (#58) and hk2 (#35), a single call re-sent the whole context uncached: `cache.read` fell from ~112k/125k to 2.8k/1.8k, and the call before had no time gap (≤ 10 ms). Without those two calls, hk1 is 199k and hk2 is 201k, which puts the hk median at 201k vs nh 211k.
+   - In both cases the previous tool result was an `edit` carrying an edit hint (a second content part, `opencode_plugin.ts:429`).
+   - 17 other hinted results caused no miss, so the cause is not proven. Still, 2 of 2 misses following an edit hint has odds of about 1% under independence.
+2. **Edit hints are noise on this task.** hk1 and hk2 each got 5 edit and 1 write hints, and hk3 got 3 and 1. They list co-change or route partners unrelated to the work:
+   - after editing `app.py`: `common/tracing.py (cochange x2)` and `harness/scripts/ui_smoke.py (uses /conversations)`;
+   - after writing a test file: `altpay/router.py (declares POST /altpay/emails)`.
+   No run acted on one. Search hints (hk3: 6 on `grep`) do point at match locations.
+3. **The receipt gate always fired at `worker_done` (3 of 3).** It cost 2–5 extra tool calls and 32–51 s per run, with `hkit --help` and `hkit verify --help` discovery in hk1 and hk3. No model ran `hkit verify` on its own.
+4. **Subagent sessions are invisible to the metrics.** hk3's two `subagent` calls created child sessions (`parentID` = hk3). They held 26 LLM calls and ~211k active tokens, and OTLP saw them (197 tool spans vs 91 top-level). `metrics_from_opencode_export` and the collector read only the top-level export. The parent export links each child through the tool part's `state.metadata.sessionID` (probed with `opencode --standalone session export` after all runs ended).
+5. **`efficiency_eval.py --live` runs `opencode session export` without `--standalone`** (`_live_runs`, line 650). Round 1 showed that a non-standalone opencode CLI injects messages into every live session. Nothing calls `--live` (no `mise` task, no test). It is also 748 of the 750 allowed lines.
+6. **`meta.json` says `model: "unknown"`** for all 3 opencode/ACP wraps (`run_wrap.rs:162-170`), while every `llm.call` span carries `gen_ai.request.model: hy4-flash-free`.
+
+## 1. Problem
+
+The harness's default intervention (edit hints and a late receipt gate) adds tool calls and likely busts the prompt cache, with no quality gain. Meanwhile the measurement undercounts subagent cost and has no cache-miss signal, so the next A/B could not tell which fix worked.
+
+## 2. Target Behavior
+
+### 2.1 Delete the contaminating live collector (AC-1, T01: `harness/efficiency_eval.py`)
+
+- Delete `_disposable_alti_worktree`, `_live_runs`, the `--live`, `--alti-repo` and `--base-commit` arguments, and the `elif args.live` branch. Drop imports that become unused (`contextmanager`, `Iterator`, `tempfile`, `shutil`, `subprocess` if nothing else uses them).
+- Update the module docstring line that names `opencode session export` as the live collector. The `--evaluate-runs-dir` and `--export` inputs stay, documented as files exported after all runs ended, with `opencode --standalone`.
+- `_runs_from_dir`: today it globs `**/session_export.json`. Instead, take each directory containing `session_export.json` or `session_export.sanitized.json`, read the former when both exist, and process directories in sorted order.
+
+### 2.2 Subagent sessions and cache misses in `RunMetrics` (AC-2, AC-3, T01: `harness/eval.py`, `harness/efficiency_eval.py`)
+
+- `harness/eval.py` `RunMetrics`: append `subagent_sessions: int = 0`, `cache_miss_calls: int = 0`, `cache_miss_tokens: int = 0` after `hints_edit`. If `schemas/efficiency_baseline.schema.json` closes the metrics object (`additionalProperties: false`), add the three fields there too. `harness/golden/alti_efficiency_baseline.json` is not rebased.
+- `efficiency_eval.py`:
+  - New `subagent_session_ids(export_data) -> list[str]`, as AC-2 defines.
+  - Fold the per-message loop of `metrics_from_opencode_export` into one private helper. It takes one export's `messages` and returns the counters plus that session's cache-miss count and tokens (AC-3 rule). Call it for the parent and for each child. `explore_before_edit`, the read counts and the latencies come from the parent only.
+  - `metrics_from_opencode_export(export_data, trace_metrics=None, hint_warnings_data=None, children=())` sums the children as AC-2 says.
+  - `_runs_from_dir` reads `<run_dir>/subagents/*.json` (sorted) as `children`.
+- Net size: deleting §2.1 must keep the file ≤ 750 formatted lines.
+
+### 2.3 Edit hints off by default (AC-4, T02: `crates/hkit-core/src/intel.rs`)
+
+- `hint_mode`: `None` maps to `HintMode::Search`; `Some("both")` maps to `Both`. Update its doc comment and any doc naming `both` as the default (`rg -n 'HKIT_HINTS' docs crates adapters`).
+- Existing tests that rely on edit hints with `HKIT_HINTS` unset set `HKIT_HINTS=both` under the existing env lock. They keep their assertions.
+
+### 2.4 Receipt reminder after the first test command (AC-5, T02: `crates/hkit-cli/src/hints.rs`)
+
+- In `build_post_hint`, before today's "neither search nor edit" early return: when `mode != HintMode::Off`, the canonical tool is `shell`, and the command (same extraction `hook_state` uses for shell payloads) contains one of the AC-5 tokens, build the fixed AC-5 text.
+  - Deliver it through `claim(repo, &session, "receipt-reminder", text.len(), false)`, so it is once per session and counts against `MAX_SESSION_HINTS`.
+  - Return `HintDelivery { kind: "receipt", paths: vec![] , .. }`, with `id` as today (blake3 of the text, 12 hex).
+- It does not check for an existing receipt (that would hash the tree on every shell call), and it does not change `HG-DONE-NO-RECEIPT` or `HG-STOP-NO-RECEIPT`.
+
+### 2.5 Observed model in `meta.json` (AC-6, T03: `crates/hkit-cli/src/run_wrap.rs`)
+
+- After the child process exits and before the wrap returns: when `model_str == "unknown"`, scan `trace.otlp.json` (concatenated OTLP JSON objects, as `harness/eval.py` and the dogfood collector read it) for `llm.call` spans. Take the most frequent `gen_ai.request.model`, re-read `meta.json`, set `model`, and write it back pretty-printed. Failures are silent (keep `unknown`); the wrap exit code is the child's, as today.
+- Move `run_wrap.rs`'s inline `mod tests` to a new `crates/hkit-cli/src/run_wrap_tests.rs`, wired with `#[cfg(test)] #[path = "run_wrap_tests.rs"] mod tests;`, without changing those tests.
+
+### 2.6 Tests (AC citations only in `is_test_path` files)
+
+- **T01, `harness/tests/test_efficiency_eval.py`.**
+  - `# SPEC-H25:AC-1`: `main(["--live"])` raises `SystemExit` with code 2; `"session export"` is not in `Path(efficiency_eval.__file__).read_text()`. A tmp runs dir with one `session_export.sanitized.json` yields one run.
+  - `# SPEC-H25:AC-2`: a parent export with one `subagent` tool part whose `state.metadata.sessionID` is `ses_child`, plus a child export with 2 assistant messages (input 100 and 200), gives `subagent_session_ids == ["ses_child"]`. With `children=[child]`, `llm_calls` is parent + 2, `tokens_input` is parent + 300 and `subagent_sessions == 1`; without children the numbers equal today's.
+  - `# SPEC-H25:AC-3`: a session whose assistant messages have `(input, cache.read)` = `(12000, 1000)`, `(1000, 110000)`, `(110000, 2800)`, `(700, 113000)` gives `cache_miss_calls == 1` and `cache_miss_tokens == 110000`. A session `(12000, 1000)`, `(22000, 20000)` gives 0: new content on a growing prefix is not a miss.
+- **T02, `crates/hkit-cli/src/hints_tests.rs`.**
+  - `// SPEC-H25:AC-4`: `hint_mode` for `None`, `both`, `edit`, `search` and `bogus`. With `HKIT_HINTS` removed under the env lock, an `edit` post payload on a tmp repo returns `None` from `build_post_hint`.
+  - `// SPEC-H25:AC-5`: on one session, `shell` `uv run pytest -q tests/` returns the exact AC-5 text with kind `receipt`, a second `cargo test` returns `None`, and on a fresh session `ls -la` returns `None` and `HKIT_HINTS=off` with `pytest` returns `None`.
+- **T03, `crates/hkit-cli/src/run_wrap_tests.rs`.** `// SPEC-H25:AC-6`: a fake child writes two `llm.call` spans with `gen_ai.request.model` = `hy4-flash-free` and one with `other` into the `trace.otlp.json` it gets through `HKIT_OTEL_JSONL`/the env the wrap injects. With no `--model`, `ORCA_AGENT_MODEL` removed and no model in argv, `meta.json` `model` ends as `hy4-flash-free`, and `run_id`/`trace_id` are unchanged. With `--model x/y`, it stays `x/y`. If driving the real child is impractical, test the extracted `fn observed_model(trace: &Path) -> Option<String>` plus `fn backfill_model(meta: &Path, trace: &Path)` directly.
+
+## 3. Leaf Tasks
+
+| ID | Scope | ACs | Deps | Acceptance Check |
+|---|---|---|---|---|
+| **T01** | `harness/efficiency_eval.py`, `harness/eval.py`, `harness/tests/test_efficiency_eval.py`, `schemas/efficiency_baseline.schema.json` (only if closed) (2.1, 2.2) | AC-1, AC-2, AC-3 | — | `uv run pytest -q harness/tests/`; `efficiency_eval.py` ≤ 750 lines after `uv run ruff format` |
+| **T02** | `crates/hkit-core/src/intel.rs`, `crates/hkit-cli/src/hints.rs`, `crates/hkit-cli/src/hints_tests.rs`, docs naming the `HKIT_HINTS` default (2.3, 2.4) | AC-4, AC-5 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test` |
+| **T03** | `crates/hkit-cli/src/run_wrap.rs`, `crates/hkit-cli/src/run_wrap_tests.rs` (new) (2.5) | AC-6 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p hkit-cli` |
+| **T04** | Coordinator: `docs/tasks/SPEC-H25/*`, this spec (`status: active`, log), `docs/INDEX.md`; `mise run install`; the round-3 collector (`.storage/dogfood-h24/tools/collect.py`) exports `subagent_session_ids` children into `<run>/subagents/`; section 5 | — | T01–T03 | `hkit verify --layer contract`, `mise run test-all`, `mise run ci-gate` |
+
+T01, T02 and T03 touch disjoint files and run in parallel.
+
+## 4. Non-Goals
+
+- No change to how `opencode_plugin.ts` appends hints (a new content part vs a string append). The cache-miss link is a hypothesis; round 3 measures it with AC-3 before touching the plugin.
+- No change to `HG-DONE-NO-RECEIPT`, `HG-STOP-NO-RECEIPT`, the loop guard or the context budget.
+- No alti commit. Round 3 adds the alti verify rules from section 5 in the hk worktrees only, uncommitted and hidden with `skip-worktree`, as `nh*` hides `harness.yaml`.
+- No `llm.call` or tokens for Claude sessions, and no antigravity hook `trace_id` (SPEC-H24 Non-Goals). They go in SPEC-H26.
+- No rebase of `harness/golden/alti_efficiency_baseline.json`.
+
+## 5. Verification (T04) — alti aging A/B, round 3
+
+1. `mise run install` from the merged `main`: `hkit --version` shows its sha, and `hkit doctor` reports `install.stale: false`.
+2. Six new alti worktrees from `a27fd30` (`aging3-hk1..3`, `aging3-nh1..3`), with setup `mise run sync && mise run web-install`. Then:
+   - `nh*` delete `harness.yaml` with `skip-worktree`, as in round 2;
+   - `hk*` add this to `harness.yaml`, also hidden with `skip-worktree`, so the receipt covers the cross-cutting UI test that round 2 missed:
+     ```yaml
+     verify_rules:
+       - paths: ["src/copilot/ui/**", "web/src/**"]
+         run:
+           - uv run pytest -q tests/integration/test_ui_plain_language.py tests/ui
+     ```
+   - The baseline gate is green on one hk and one nh.
+3. Same blind prompt and model, paired waves, and no `opencode` CLI until all six report (memory `dogfood-no-opencode-cli-during-runs`). Run `gate.sh` and `pytest tests/` on each, then the updated collector.
+4. Pass criteria vs round 2, judged on medians including subagents:
+   - hk active tokens ≤ nh active tokens × 1.05;
+   - `cache_miss_calls` = 0 in at least 2 of 3 hk runs;
+   - tool calls after `HG-DONE-NO-RECEIPT` ≤ 1 per run, or no deny at all;
+   - `meta.json` `model` = `hy4-flash-free`;
+   - hk regressions in `pytest tests/` = 0.
+5. `mise run test-all`, `mise run ci-gate` and `hkit doctor --repo .` pass.
+
+## 6. Execution Log
+
+(pending)
