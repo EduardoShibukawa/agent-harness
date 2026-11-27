@@ -118,25 +118,24 @@ fn ratchet_line(repo: &Path, metrics: &SlopMetrics) -> String {
     )
 }
 
-fn de_slop_actions(metrics: &SlopMetrics) -> Vec<String> {
+fn de_slop_actions(metrics: &SlopMetrics, budget: &SlopBudget) -> Vec<String> {
     let mut actions = Vec::new();
-    if metrics.claude_md_lines > 80 {
+    if metrics.claude_md_lines > budget.claude_md_max_lines {
         actions.push(format!(
-            "Trim CLAUDE.md from {} to <= 80 lines (move detail to docs/).",
-            metrics.claude_md_lines
+            "Trim CLAUDE.md from {} to <= {} lines (move detail to docs/).",
+            metrics.claude_md_lines, budget.claude_md_max_lines
         ));
     }
-    if metrics.suppression_count > 0 {
+    if metrics.suppression_count > budget.max_suppressions {
         actions.push(format!(
-            "Remove {} clippy/allow suppressions; fix root causes.",
-            metrics.suppression_count
+            "Reduce suppressions from {} to <= {}; fix root causes.",
+            metrics.suppression_count, budget.max_suppressions
         ));
     }
-    let file_budget = SlopBudget::default().max_file_lines;
-    if metrics.max_file_lines > file_budget {
+    if metrics.max_file_lines > budget.max_file_lines {
         actions.push(format!(
             "Split the {} line file down to <= {} lines.",
-            metrics.max_file_lines, file_budget
+            metrics.max_file_lines, budget.max_file_lines
         ));
     }
     if actions.is_empty() {
@@ -166,6 +165,11 @@ pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
 
     let packs = load_active_packs(repo).unwrap_or_default();
     let metrics = collect_slop_metrics(repo, &packs);
+    let budget = crate::config::load_harness_config(repo)
+        .ok()
+        .flatten()
+        .map(|cfg| cfg.slop_budget)
+        .unwrap_or_default();
 
     let mut out = String::new();
     out.push_str(&format!("# Curator digest — {display_project}\n\n"));
@@ -188,7 +192,7 @@ pub(crate) fn run_curate_digest(repo: &Path) -> u8 {
     out.push_str("\n\n## Quota\n\n");
     out.push_str(&quota_note(repo));
     out.push_str("\n\n## Suggested de-slop actions\n\n");
-    for action in de_slop_actions(&metrics) {
+    for action in de_slop_actions(&metrics, &budget) {
         out.push_str(&format!("- {action}\n"));
     }
     let bots_dir = crate::bots::default_bots_dir();
@@ -248,6 +252,41 @@ mod tests {
         assert!(hotspots.contains("hotspots"));
         assert_eq!(before, snapshot_non_storage(&dir));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_de_slop_actions_use_the_project_budget() {
+        let metrics = SlopMetrics {
+            claude_md_lines: 120,
+            suppression_count: 31,
+            max_file_lines: 1085,
+            ..SlopMetrics::default()
+        };
+        let generous = SlopBudget {
+            claude_md_max_lines: 200,
+            max_file_lines: 2000,
+            max_suppressions: 31,
+            ..SlopBudget::default()
+        };
+        assert_eq!(
+            de_slop_actions(&metrics, &generous),
+            vec!["No de-slop action needed; metrics within budget."]
+        );
+
+        let tight = SlopBudget {
+            claude_md_max_lines: 80,
+            max_file_lines: 750,
+            max_suppressions: 30,
+            ..SlopBudget::default()
+        };
+        assert_eq!(
+            de_slop_actions(&metrics, &tight),
+            vec![
+                "Trim CLAUDE.md from 120 to <= 80 lines (move detail to docs/).",
+                "Reduce suppressions from 31 to <= 30; fix root causes.",
+                "Split the 1085 line file down to <= 750 lines.",
+            ]
+        );
     }
 
     #[test]

@@ -127,7 +127,61 @@ def _stop_receipt(repo: Path) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def _slop_budget(repo: Path) -> tuple[float, str]:
+def _int_field(node: dict[str, Any], key: str, default: int) -> int:
+    """Accept a YAML integer only (bools are ints in Python but never a budget)."""
+    value = node.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+def project_slop_budget(repo: Path, base: str | None = None) -> dict[str, int]:
+    """Read ``slop_budget`` from the trusted ``harness.yaml``; defaults 750/80/0.
+
+    With ``base`` the budget comes from ``<base>:harness.yaml`` so a PR cannot
+    raise its own ceiling (the same pattern as ``load_config``). The Rust
+    config is the validator; here the judge stays advisory and never raises.
+    """
+    budget = {
+        "max_file_lines": MAX_FILE_LINES,
+        "claude_md_max_lines": MAX_CLAUDE_MD_LINES,
+        "max_suppressions": 0,
+    }
+    if base:
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(repo), "show", f"{base}:harness.yaml"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=GIT_TIMEOUT,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return budget
+        if done.returncode != 0:
+            return budget
+        raw = done.stdout
+    else:
+        path = repo / "harness.yaml"
+        if not path.is_file():
+            return budget
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            return budget
+    try:
+        parsed = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        return budget
+    if not isinstance(parsed, dict):
+        return budget
+    declared = parsed.get("slop_budget")
+    if not isinstance(declared, dict):
+        return budget
+    for key in budget:
+        budget[key] = _int_field(declared, key, budget[key])
+    return budget
+
+
+def _slop_budget(repo: Path, base: str | None = None) -> tuple[float, str]:
     """Repo-only slop/budget fact from the derived baseline (never OTLP)."""
     path = repo / ".storage" / "slop-baseline.json"
     if not path.is_file():
@@ -139,14 +193,21 @@ def _slop_budget(repo: Path) -> tuple[float, str]:
     max_lines = int(data.get("max_file_lines", 0))
     suppression = int(data.get("suppression_count", 0))
     claude_md = int(data.get("claude_md_lines", 0))
-    if max_lines <= MAX_FILE_LINES and suppression == 0 and claude_md <= MAX_CLAUDE_MD_LINES:
+    budget = project_slop_budget(repo, base)
+    if (
+        max_lines <= budget["max_file_lines"]
+        and suppression <= budget["max_suppressions"]
+        and claude_md <= budget["claude_md_max_lines"]
+    ):
         return 100.0, (
-            f"baseline max_file_lines={max_lines}, suppression_count={suppression}, "
-            f"claude_md_lines={claude_md}"
+            f"baseline max_file_lines={max_lines}/{budget['max_file_lines']}, "
+            f"suppression_count={suppression}/{budget['max_suppressions']}, "
+            f"claude_md_lines={claude_md}/{budget['claude_md_max_lines']}"
         )
     return 0.0, (
-        f"budget drift: max_file_lines={max_lines}, suppression_count={suppression}, "
-        f"claude_md_lines={claude_md}"
+        f"budget drift: max_file_lines={max_lines}/{budget['max_file_lines']}, "
+        f"suppression_count={suppression}/{budget['max_suppressions']}, "
+        f"claude_md_lines={claude_md}/{budget['claude_md_max_lines']}"
     )
 
 
@@ -264,7 +325,7 @@ def deterministic_scorecard(
     rule_id = str(rule_id) if isinstance(rule_id, str) else None
     receipt_ok = rule_id == OK_RULE
 
-    budget_score, budget_notes = _slop_budget(repo)
+    budget_score, budget_notes = _slop_budget(repo, base)
     gates = [
         {
             "id": OK_RULE,

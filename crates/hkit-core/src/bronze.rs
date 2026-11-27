@@ -15,7 +15,6 @@ const READ_ONLY_HINT: &str =
     "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.";
 const REDIRECT_HINT: &str =
     "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.";
-const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
 const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
 const READ_LIST_HINT: &str = "Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.";
 
@@ -140,108 +139,6 @@ pub(crate) fn names_protected(
         }
     }
     false
-}
-
-fn is_banned_long_option(arg: &str, banned: &[&str]) -> bool {
-    let Some(name) = arg.strip_prefix("--") else {
-        return false;
-    };
-    let name = name.split('=').next().unwrap_or(name);
-    !name.is_empty() && banned.iter().any(|banned| banned.starts_with(name))
-}
-
-fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
-    match args.first().copied() {
-        Some("list") => args[1..].iter().all(|arg| *arg == "--porcelain"),
-        Some("add") => {
-            let Some(target) = args.get(2).copied() else {
-                return false;
-            };
-            args.get(1).copied() == Some("--detach")
-                && target.starts_with('/')
-                && !path_hits_protected(&collapse(target), protected)
-                && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
-                && args.len() <= 4
-        }
-        _ => false,
-    }
-}
-
-fn check_read_only_git(
-    cmd_name: &str,
-    tokens: &[crate::bronze_lex::LexToken],
-    cmd_idx: usize,
-    protected: &[String],
-) -> Option<HookDecision> {
-    let git_deny = || {
-        deny(
-            format!("blocked non-read-only git form in '{cmd_name}'"),
-            GIT_HINT,
-        )
-    };
-    let bare = tokens.first().is_some_and(|token| {
-        token.text == "git"
-            && token.quoted.first().is_none_or(|quoted| !quoted)
-            && token.escaped.first().is_none_or(|escaped| !escaped)
-    });
-    if !bare {
-        return Some(git_deny());
-    }
-    let (mut i, mut seen_c, mut bronze_repo) = (cmd_idx + 1, false, false);
-    let mut subcommand = None;
-    while let Some(token) = tokens.get(i) {
-        match token.text.as_str() {
-            "--no-pager" => i += 1,
-            "-C" => {
-                if seen_c {
-                    return Some(git_deny());
-                }
-                seen_c = true;
-                let Some(dir) = tokens.get(i + 1) else {
-                    return Some(git_deny());
-                };
-                bronze_repo = path_hits_protected(&collapse(&dir.text), protected);
-                i += 2;
-            }
-            arg if arg.starts_with('-') => return Some(git_deny()),
-            arg => {
-                subcommand = Some(arg);
-                i += 1;
-                break;
-            }
-        }
-    }
-    let Some(subcommand) = subcommand else {
-        return Some(git_deny());
-    };
-    if bronze_repo && matches!(subcommand, "add" | "commit") {
-        return Some(git_deny());
-    }
-    let rest: Vec<&str> = tokens[i..]
-        .iter()
-        .map(|token| token.text.as_str())
-        .collect();
-    let long_banned = |names: &[&str]| rest.iter().any(|arg| is_banned_long_option(arg, names));
-    let short_o = rest
-        .iter()
-        .take_while(|arg| **arg != "--")
-        .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'));
-    let allowed = match subcommand {
-        "status" | "rev-parse" | "ls-files" | "describe" | "ls-tree" | "rev-list"
-        | "for-each-ref" | "show-ref" | "merge-base" | "shortlog" => true,
-        "cat-file" => !long_banned(&["textconv", "filters"]),
-        "blame" => !long_banned(&["textconv"]),
-        "log" | "diff" | "show" => !long_banned(&["ext-diff", "textconv", "output"]),
-        "grep" => !long_banned(&["textconv", "open-files-in-pager"]) && !short_o,
-        "add" | "commit" => true,
-        "worktree" => git_worktree_allowed(&rest, protected),
-        _ => false,
-    };
-    if allowed {
-        None
-    } else {
-        Some(git_deny())
-    }
 }
 
 const NO_CONDITION_READS: &[&str] = &[
@@ -636,7 +533,7 @@ pub(crate) fn check_protected_shell_mutation(
         return None;
     }
     if cmd_name == "git" {
-        return check_read_only_git(cmd_name, &lexed.tokens, cmd_idx, protected);
+        return bronze_git::check_read_only_git(cmd_name, &lexed.tokens, cmd_idx, protected);
     }
     if INLINE_INTERPRETERS.contains(&cmd_name) {
         return Some(HookDecision::deny(
@@ -667,6 +564,9 @@ pub(crate) fn check_protected_shell_mutation(
         Some(read_list_deny(cmd_name))
     }
 }
+
+#[path = "bronze_git.rs"]
+mod bronze_git;
 
 #[cfg(test)]
 #[path = "bronze_tests.rs"]
