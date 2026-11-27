@@ -2,40 +2,23 @@
 
 The harness is installed by `hkit install-user` / `hkit attach`, not by a Makefile
 or a TypeScript hook installer. These tests guard the invariants that remain after
-the legacy hooks layer was retired: no legacy hook directory, valid canonical skill
-stubs and agent settings, and generated agent config that is never committed.
+the legacy hooks layer and the alti-era delivery harness were retired: no legacy
+hook directory and generated agent config that is never committed.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import json
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "harness"
-CANONICAL_SKILLS = HARNESS / "skills"
-AGENT_SETTINGS = HARNESS / "agent-settings.json"
 
 
 def test_legacy_harness_hooks_retired() -> None:
     """`harness/hooks/` and shell git hooks are fully deleted (True Deletion, A6)."""
     assert not (HARNESS / "hooks").exists()
     assert not (ROOT / ".githooks").exists()
-
-
-def test_canonical_skills_have_valid_stubs() -> None:
-    """Every canonical skill ships a non-empty SKILL.md; agent settings are valid JSON."""
-    skills = [p for p in CANONICAL_SKILLS.iterdir() if p.is_dir()]
-    assert skills, f"no canonical skills found under {CANONICAL_SKILLS}"
-    for skill in skills:
-        stub = skill / "SKILL.md"
-        assert stub.is_file(), f"missing SKILL.md in {skill}"
-        assert stub.read_text(encoding="utf-8").strip(), f"empty SKILL.md in {skill}"
-
-    settings = json.loads(AGENT_SETTINGS.read_text(encoding="utf-8"))
-    assert isinstance(settings, dict)
 
 
 def test_generated_agent_dirs_not_tracked() -> None:
@@ -51,8 +34,9 @@ def test_generated_agent_dirs_not_tracked() -> None:
 
 
 # SPEC-H21:AC-2
+# SPEC-H22:AC-1
 def test_alti_only_harness_scripts_retired() -> None:
-    """The alti-only scripts/Makefiles are gone and the validator brief names no deleted script."""
+    """The alti-era delivery harness is no longer tracked by Git."""
     deleted = [
         "harness/scripts/statechart.py",
         "harness/scripts/run_langfuse_eval.py",
@@ -65,14 +49,11 @@ def test_alti_only_harness_scripts_retired() -> None:
         "harness.mk",
         "harness/harness.mk",
         "harness/fixtures",
+        "harness/scripts",
+        "harness/skills",
+        "harness/governance",
+        "harness/agent-settings.json",
     ]
-    for path in deleted:
-        assert not (ROOT / path).exists(), f"alti-only path still present: {path}"
-
-    spec = importlib.util.spec_from_file_location("orch", ROOT / "harness" / "scripts" / "orchestrate.py")
-    assert spec is not None and spec.loader is not None
-    orch = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(orch)
-    brief = orch.render_brief({"name": "p"}, {"id": "v", "role": "validator"}, "w1")
-    for stale in ("verify.py", "statechart.py", "make sync"):
-        assert stale not in brief, f"validator brief still names deleted tool: {stale}"
+    tracked = subprocess.run(["git", "ls-files", "--", *deleted], cwd=ROOT, capture_output=True, text=True, timeout=15)
+    assert tracked.returncode == 0, tracked.stderr
+    assert tracked.stdout.strip() == "", f"alti-era paths still tracked: {tracked.stdout.strip()}"
