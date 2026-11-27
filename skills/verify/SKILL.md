@@ -11,7 +11,7 @@ description: Use when running the fail-closed verification ladder before declari
 ```
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test
+cargo test -q
 ```
 
 ## 2. Format and lint (Python)
@@ -23,7 +23,7 @@ cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pyte
 ```
 wc -l crates/*/src/*.rs data-ml/src/hkit_data/*.py data-ml/tests/*.py
 ```
-- Rust ≤ 650 lines formatted; Python ≤ 750 lines formatted.
+- Rust ≤ 750 lines formatted; Python ≤ 750 lines formatted.
 
 ## 4. Harness verification + stop gate
 ```

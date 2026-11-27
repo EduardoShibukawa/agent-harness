@@ -11,7 +11,7 @@ bun = "1.4.4"
 
 [tasks.test]
 description = "Rust workspace tests (hkit-core, hkit-cli)"
-run = "cargo test --workspace"
+run = "cargo test --workspace -q"
 
 [tasks.test-data-ml]
 description = "Medallion/ETL tests (data-ml)"
