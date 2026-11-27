@@ -308,7 +308,7 @@ O plano já foi executado (ver banner no topo). Para validar do zero:
 
 ```bash
 mise install                 # python 3.13, uv, node 26, bun 1.4.4
-mise run test-all            # cargo test + pytest (skips documentados) + data-ml + catálogos
+mise run test-all            # cargo test + pytest (harness/tests) + data-ml + catálogos + adapters
 mise run eval-pipeline       # gera .storage/harness/eval_report.{json,md}
 mise run ci-gate             # exit 0 iff ci_gate.status == PASS
 hkit run start --spec "smoke" --agent centai --worktree smoke --model hy4-flash-free --output /tmp/run1
@@ -317,5 +317,5 @@ hkit run end --run-id run1 --runs-root /tmp
 
 Pendências conhecidas: registro dos catálogos no Orca (sem mecanismo oficial; ver
 specs/ws4-catalogs.md); `otelcol-contrib`/Jaeger não
-instalados; suíte Python do produto tem skips documentados (pacote `altpay`/`etl`
-não vendorizado neste repo — ver `tests/conftest.py`).
+instalados. O snapshot do produto alti (`src/`, `common/`, testes de produto) foi
+removido na SPEC-H21.

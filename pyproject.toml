@@ -1,30 +1,18 @@
 [project]
 name = "agent-harness"
 version = "0.1.0"
-description = "hkit agent harness: OTel observability, eval pipeline and the vendored product snapshot it is tested against"
+description = "hkit agent harness: OTel observability, eval pipeline"
 readme = "CLAUDE.md"
 requires-python = ">=3.11"
 dependencies = []
 
 [dependency-groups]
-# Web stack for src/ + common/ (same pins as the upstream product).
+# Runtime dependencies used by harness/ (same pins as before the snapshot retired).
 runtime = [
-    "fastapi==0.163.1",
-    "uvicorn==0.54.0",
-    "httpx==0.28.1",
-    "pydantic==2.14.3",
-    "python-dotenv==1.2.4",
     "pyyaml==6.0.3",
     "duckdb==2.0.0",
 ]
-# OpenTelemetry export (ADR-006 / WS1/WS3b). No-op without OTEL_EXPORTER_OTLP_ENDPOINT.
-otel = [
-    "opentelemetry-api==1.45.2",
-    "opentelemetry-sdk==1.45.2",
-    "opentelemetry-exporter-otlp-proto-http==1.45.2",
-]
 dev = [
-    "hypothesis>=6.170.16",
     "jsonschema>=4.22.0",
     "pytest==9.2.0",
     "ruff>=0.17.6",
@@ -32,24 +20,11 @@ dev = [
 
 [tool.uv]
 package = false
-default-groups = ["dev", "runtime", "otel"]
+default-groups = ["dev", "runtime"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["tests"]
-markers = [
-    "unit: pure/fast logic tests",
-    "integration: cross-component HTTP/ETL/storage tests",
-    "contract: schema/import-boundary/lint-invariant checks",
-    "property: property-based and invariant checks",
-    "ui: browser/static UI and accessibility checks",
-    "chaos: adversarial and fault-injection tests",
-    "slow: long-running end-to-end tests",
-    "requires_git: test needs a git work tree",
-    "lint: source-text invariant checks (run by lint gates)",
-    "tooling: harness/tooling contract tests",
-    "dev: developer/observability tooling tests",
-]
+testpaths = ["harness/tests"]
 
 [tool.ruff]
 target-version = "py313"

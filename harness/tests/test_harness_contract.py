@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "harness"
 MISE_TOML = ROOT / "mise.toml"
+PYPROJECT = ROOT / "pyproject.toml"
 AGENT_SETTINGS = HARNESS / "agent-settings.json"
 CANONICAL_SKILLS = HARNESS / "skills"
 
@@ -40,7 +41,6 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
     tasks = cfg.get("tasks", {})
     for required_task in (
         "test",
-        "test-python",
         "test-data-ml",
         "test-harness",
         "test-all",
@@ -52,9 +52,34 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
     ):
         assert required_task in tasks, f"mise.toml missing task {required_task!r}"
 
+    assert "test-python" not in tasks, "mise.toml must not declare test-python (no product snapshot)"
+    assert tasks["test-harness"]["run"] == "uv run pytest -q"
+    assert tasks["test-all"]["depends"] == [
+        "test",
+        "test-harness",
+        "test-data-ml",
+        "test-catalogs",
+        "test-adapters",
+    ]
+
     assert tasks["judge"]["run"] == "uv run --project data-ml hkit-judge pr --repo ."
     # Advisory mode only: the judge never wires itself into a pre-merge hook.
     assert "pre-merge" not in json.dumps(tasks["judge"])
+
+
+# SPEC-H21:AC-1
+def test_alti_product_snapshot_truly_deleted() -> None:
+    """The alti product snapshot and its product tests are truly deleted (True Deletion, A6)."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "src", "common", "tests"], cwd=ROOT, capture_output=True, text=True, timeout=15
+    )
+    assert tracked.returncode == 0, tracked.stderr
+    paths = set(tracked.stdout.splitlines())
+    kept = {path for path in paths if path.startswith("tests/fixtures/hooks/") or path == "tests/fixtures/tui/demo.py"}
+    assert paths == kept, f"alti snapshot still tracked: {sorted(paths - kept)}"
+
+    pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    assert pyproject["tool"]["pytest"]["ini_options"]["testpaths"] == ["harness/tests"]
 
 
 def test_structured_contracts_and_feedback_ledger() -> None:
