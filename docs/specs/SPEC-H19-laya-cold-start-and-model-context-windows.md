@@ -14,10 +14,10 @@ related:
   - crates/hkit-cli/src/loop_guard_state.rs
   - adapters/opencode_plugin.ts
   - schemas/harness_config.schema.json
-updated: 2026-11-27T12:00:00Z
+updated: 2026-11-27T14:00:00Z
 horizon: V1
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`evaluate_laya_escalation` and `evaluate_laya_escalation_basic` with `sample_size < 200` report `fallback_triggered: true` but do not escalate because of it: they score risk with `LayaWeights::default()` bps and threshold (900), so `bulk_coder` with 0 errors, 0 thrash, 0 denies, 0 rework and no critical path stays `bulk_coder` (`escalated: false`); 2 errors (900 bps) escalates to `frontier_reasoner`; a critical path escalates; loaded weights with `escalate_threshold_bps: 10000` and `sample_size: 50` still escalate at 2 errors (the defaults win); with `sample_size >= 200` the loaded weights are used and behaviour is unchanged."
   AC-2: "`context_budget.windows` (optional map, model key -> integer tokens) is accepted by `hkit-core` config parsing and by `schemas/harness_config.schema.json`: up to 64 entries, keys 1..=128 characters, values 1000..=10000000; an empty key, a 129-character key, a value of 999 or 10000001, or 65 entries are rejected by both, and `hkit-core` also rejects two keys equal ignoring ASCII case; omitted = empty map. `hkit-core` ships a built-in window table, each group with a comment citing its official doc URL: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` = 1000000 (https://platform.claude.com/docs/en/about-claude/models/overview, fetched 2026-11-27); `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-argon` = 1048576 (https://aistudio.google.com/docs/models/gemini-4-hydrogen, `-neon`, `-argon`, fetched 2026-11-27); every built-in entry passes the AC-2 key and value bounds and no two collide ignoring ASCII case."
@@ -94,3 +94,10 @@ With the reinstalled `hkit`: (1) in a scratch repo with no Gold, `hkit curate --
 | 1 | T01, T02 | `cent-ai/deepseek-v4.1-flash-free` |
 | 2 | T03 | `cent-ai/deepseek-v4.1-flash-free` |
 | 3 | T04 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_658f858515b9`, `8b75c9e`): as specified; `route.rs` 662 -> 672 lines, new `route_laya_tests.rs` (two tests: the AC-1 table on both entry points, and the cold `bulk_coder` free-cloud hold).
+- T02 (`ctx_6eaf56c56128`, `9820c9b`): as specified; `context_budget.rs` 109 -> 233 lines. The worker merged the moved base into its branch (`271473f`) before reporting.
+- T03 (`ctx_08fdb8f92a71`, `cae5cb2`): the review asked for three fixes (follow-up `ctx_7ef936d21370`, `28450e0`): the normalize table had gone into `hook_payload.rs`'s inline `mod tests` (746/750 lines), moved to `loop_guard_state_tests.rs` with the two single-caller helpers inlined (693 lines); `createWindowLookup` set an empty cache before the first `await`, so a concurrent lookup saw an empty list (now the in-flight promise is shared); `noteModel` dropped the window on every step, even for the same model. A one-line style fix followed (`ctx_c7ffd78a3e0e`, `2f9e71c`).
+- T04: `hkit` rebuilt from `a389047` and reinstalled, `hkit install-user` (the installed `~/.config/opencode/plugins/hkit.ts` is byte-identical to `adapters/opencode_plugin.ts`). Section 5: (1) a scratch repo with no Gold gives `laya_calibration` `bulk_coder`, `fallback_triggered: true`, `escalate_threshold_bps: 900`, `risk_score_bps: 0`; this repo keeps its calibrated weights (`fallback_triggered: false`, threshold 814, `bulk_coder`); (2) in a temp repo with `{tokens: 300000, warn_at: [0.5]}`: Standard `context_tokens: 60000` + `context_model` + `context_window: 100000` gives `(60% of 100000 for cent-ai/deepseek-v4.1-flash-free)` once and nothing on the repeat; without `context_window` nothing; a Claude transcript `claude-opus-5-5` at 600000 gives `(60% of 1000000 for claude-opus-5-5)` and at 400000 nothing; (3) adapter tests pass; the live check is NOT done: `opencode run` in the scratch repo with a spy `HKIT_BIN` produced no hook call at all (0 new `hook_events.jsonl` lines), likely because the run goes through the OpenCode service process, which does not inherit the env; to confirm on the next real OpenCode worker run; (4) `hkit doctor --repo .` `ok` with `warn_at: [0.5, 0.8]`.
