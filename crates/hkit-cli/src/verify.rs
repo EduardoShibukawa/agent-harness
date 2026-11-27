@@ -412,6 +412,7 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
 
 /// Verify entry point parameterized by `OutputMode`.
 pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: OutputMode) -> u8 {
+    let started_unix_nano = crate::now_nanos();
     let VerifyOptions {
         diff: diff_only,
         ratchet,
@@ -637,6 +638,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         total_passed as i64,
         total_failed as i64,
         &receipt_hash,
+        started_unix_nano,
     );
     crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
     if passed {

@@ -157,3 +157,32 @@ fn agy_without_traceparent_derives_trace_from_conversation_id() {
     assert_eq!(ctx.trace_id, expected);
     assert_eq!(ctx.parent_span_id, ZERO_PARENT);
 }
+
+// SPEC-H24:AC-5
+#[test]
+fn tool_call_uses_canonical_name_and_keeps_raw_host_name() {
+    with_sink("canonical", None, |dir, sink_path| {
+        let payload = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "ls"}, "tool_use_id": "call-canonical", "session_id": "s-canonical"});
+        let norm = normalize_hook_payload(&payload);
+        assert_eq!(norm.tool_name, "shell");
+        assert_eq!(norm.raw_tool_name.as_deref(), Some("Bash"));
+        let decision = HookDecision::allow("HG-OK", "ok");
+        on_pre(dir, Some(&norm), Some(&payload), &decision);
+        let post_payload = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "ls"}, "tool_use_id": "call-canonical", "session_id": "s-canonical"});
+        let norm = normalize_hook_payload(&post_payload);
+        on_post(
+            dir,
+            Some(&norm),
+            Some(&post_payload),
+            None,
+            &decision,
+            HostKind::Claude,
+        );
+        let spans = read_spans(sink_path);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(attr_of(&spans[0], "code.function"), Some("shell"));
+        assert_eq!(attr_of(&spans[0], "hkit.tool.raw_name"), Some("Bash"));
+    });
+}

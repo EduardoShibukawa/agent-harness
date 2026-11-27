@@ -510,12 +510,14 @@ pub(crate) fn append_resource_span(
             "value": {"boolValue": valid},
         }));
     }
+    let start = crate::now_nanos();
     crate::verify_span::append_otlp_span(
         &run_dir.join("trace.otlp.json"),
         "hkit.ptop",
         "resource.profile",
         trace_id,
         parent_span_id,
+        (start, start + 1_000_000),
         Value::Array(attrs),
     )
 }

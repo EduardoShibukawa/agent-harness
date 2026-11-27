@@ -3,7 +3,7 @@
 //! subtraction-first line budget.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{derive_span_id, now_epoch_secs};
+use crate::derive_span_id;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -16,17 +16,17 @@ pub(crate) fn append_otlp_span(
     span_name: &str,
     trace_id: &str,
     parent_span_id: &str,
+    (start_unix_nano, end_unix_nano): (u128, u128),
     attrs: Value,
 ) -> Result<(), String> {
-    let now = now_epoch_secs() as u128 * 1_000_000_000;
     let span = json!({
         "name": span_name,
         "traceId": trace_id,
         "spanId": derive_span_id(parent_span_id, span_name),
         "parentSpanId": parent_span_id,
         "flags": 1,
-        "startTimeUnixNano": now.to_string(),
-        "endTimeUnixNano": (now + 1_000_000).to_string(),
+        "startTimeUnixNano": start_unix_nano.to_string(),
+        "endTimeUnixNano": end_unix_nano.to_string(),
         "attributes": attrs,
         "events": [],
         "status": {"code": 1},
@@ -56,6 +56,7 @@ pub(crate) fn emit_verify_span(
     passed: i64,
     failed: i64,
     receipt_hash: &str,
+    started_unix_nano: u128,
 ) {
     let Ok(path) = std::env::var("HKIT_OTEL_JSONL") else {
         return;
@@ -81,6 +82,7 @@ pub(crate) fn emit_verify_span(
         "hkit.verify",
         &trace_id,
         parent_span_id,
+        (started_unix_nano, crate::now_nanos()),
         Value::Array(attrs),
     );
 }
@@ -108,7 +110,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         std::env::set_var("HKIT_OTEL_JSONL", &trace);
         std::env::set_var("TRACEPARENT", traceparent);
-        emit_verify_span("PASS", 7, 6, 1, "blake3:abc");
+        emit_verify_span("PASS", 7, 6, 1, "blake3:abc", crate::now_nanos());
         std::env::remove_var("HKIT_OTEL_JSONL");
         std::env::remove_var("TRACEPARENT");
         let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
@@ -140,7 +142,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         std::env::remove_var("HKIT_OTEL_JSONL");
         std::env::remove_var("TRACEPARENT");
-        emit_verify_span("PASS", 1, 1, 0, "x");
+        emit_verify_span("PASS", 1, 1, 0, "x", crate::now_nanos());
         assert!(!trace.exists(), "no span file should be created");
         let _ = fs::remove_dir_all(&dir);
     }

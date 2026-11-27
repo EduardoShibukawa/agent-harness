@@ -34,6 +34,8 @@ struct OpenSpan {
     tracestate: String,
     start_ns: String,
     tool_name: String,
+    #[serde(default)]
+    raw_tool_name: String,
     read_mode: String,
     session_id: String,
     call_key: String,
@@ -201,13 +203,22 @@ fn attr_str(key: &str, value: &str) -> Value {
     json!({"key": key, "value": {"stringValue": value}})
 }
 
-fn base_attributes(tool: &str, mode: &str, session: Option<&str>, phase: &str) -> Vec<Value> {
+fn base_attributes(
+    tool: &str,
+    raw: &str,
+    mode: &str,
+    session: Option<&str>,
+    phase: &str,
+) -> Vec<Value> {
     let mut attrs = vec![
         attr_str("code.function", tool),
         attr_str("code.namespace", "agent.tools"),
         attr_str("hkit.phase", phase),
         attr_str("tool.error", ""),
     ];
+    if !raw.is_empty() && raw != tool {
+        attrs.push(attr_str("hkit.tool.raw_name", raw));
+    }
     if let Some(id) = session.filter(|id| !id.is_empty()) {
         attrs.push(attr_str("orca.session_id", id));
     }
@@ -294,14 +305,6 @@ fn append_span(path: &Path, spec: SpanSpec) -> bool {
     }
 }
 
-fn display_tool(norm: &NormalizedHookPayload) -> String {
-    norm.raw_tool_name
-        .as_deref()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(&norm.tool_name)
-        .to_string()
-}
-
 /// PreToolUse: deny closes a span immediately; allow persists an in-flight one.
 pub(crate) fn on_pre(
     repo: &Path,
@@ -323,11 +326,12 @@ pub(crate) fn on_pre(
     let start = now_ns();
     let span_id = crate::derive_span_id(&ctx.parent_span_id, &key);
     let mode = read_mode(repo, norm, payload);
-    let tool = display_tool(norm);
+    let tool = norm.tool_name.as_str();
+    let raw = norm.raw_tool_name.as_deref().unwrap_or("");
 
     if decision.decision == Decision::Deny {
         let reason = truncate(&format!("{}: {}", decision.rule_id, decision.reason));
-        let mut attrs = base_attributes(&tool, &mode, norm.session_id.as_deref(), "pre");
+        let mut attrs = base_attributes(tool, raw, &mode, norm.session_id.as_deref(), "pre");
         attrs.push(attr_str("hkit.error", &reason));
         attrs.push(attr_str("tool.error", &reason));
         let events = vec![event("hook.pre", start, &[("hkit.decision", "deny")])];
@@ -356,7 +360,8 @@ pub(crate) fn on_pre(
         flags: ctx.flags,
         tracestate: ctx.tracestate,
         start_ns: start.to_string(),
-        tool_name: tool,
+        tool_name: tool.to_string(),
+        raw_tool_name: raw.to_string(),
         read_mode: mode,
         session_id: norm.session_id.clone().unwrap_or_default(),
         call_key: key.clone(),
@@ -430,7 +435,7 @@ pub(crate) fn on_post(
     } else {
         String::new()
     };
-    let (span_id, trace_id, parent_span_id, flags, tracestate, start, tool, mode, paired) =
+    let (span_id, trace_id, parent_span_id, flags, tracestate, start, tool, raw, mode, paired) =
         match &open {
             Some(o) => (
                 o.span_id.clone(),
@@ -440,6 +445,7 @@ pub(crate) fn on_post(
                 o.tracestate.clone(),
                 o.start_ns.parse::<u128>().unwrap_or(end),
                 o.tool_name.clone(),
+                o.raw_tool_name.clone(),
                 o.read_mode.clone(),
                 true,
             ),
@@ -452,14 +458,15 @@ pub(crate) fn on_post(
                     ctx.flags,
                     ctx.tracestate,
                     end,
-                    display_tool(norm),
+                    norm.tool_name.clone(),
+                    norm.raw_tool_name.clone().unwrap_or_default(),
                     read_mode(repo, norm, payload),
                     false,
                 )
             }
         };
 
-    let mut attrs = base_attributes(&tool, &mode, norm.session_id.as_deref(), "post");
+    let mut attrs = base_attributes(&tool, &raw, &mode, norm.session_id.as_deref(), "post");
     attrs.push(attr_str("tool.error", &error));
     if is_error {
         attrs.push(attr_str("hkit.error", &error));
@@ -541,6 +548,7 @@ pub(crate) fn on_stop(repo: &Path) {
         }
         let mut attrs = base_attributes(
             &open.tool_name,
+            &open.raw_tool_name,
             &open.read_mode,
             if open.session_id.is_empty() {
                 None
