@@ -15,15 +15,19 @@ horizon: V2
 adrs: []
 status: draft
 acs:
-  AC-1: "`hkit_core::contract::red_subject_task` returns `Tnn` for `test(Tnn): RED`, as today. For `test(<SPEC> Tnn): RED` it returns `<SPEC>/Tnn`, where `<SPEC>` starts with `SPEC-`, is followed only by ASCII alphanumerics and `-`, and is separated from `Tnn` by exactly one space. Every other shape returns `None`, including today's rejected ones, a trailing suffix such as `RED extra`, a `/` or `..` in `<SPEC>`, and two spaces."
+  AC-1: "`hkit_core::contract::red_subject_task` returns `Tnn` for `test(Tnn): RED`, as today. For `test(<SPEC> Tnn): RED` it returns `<SPEC>/Tnn`, where `<SPEC>` starts with `SPEC-`, is followed by at least one character, all of them ASCII alphanumerics or `-`, and is separated from `Tnn` by exactly one space. Every other shape returns `None`, including today's rejected ones, a trailing suffix such as `RED extra`, a `/` or `..` in `<SPEC>`, a bare `SPEC-`, and two spaces."
   AC-2: "`red_commit_allowed(subject, staged, task_texts_for: impl Fn(&str) -> Vec<String>)` is true only when `staged` is non-empty and **at least one** returned task text has a non-empty `tests_frozen` that contains every staged path. An empty result, or texts without frontmatter or without `tests_frozen`, gives false."
   AC-3: "The CLI lookup (`crates/hkit-cli/src/contract.rs`, replacing `task_text_for`) returns, for `<SPEC>/Tnn`, the text of `docs/tasks/<SPEC>/Tnn.md` if that file exists, and nothing else. For a bare `Tnn` it returns the text of every `docs/tasks/*/Tnn.md`, in sorted directory order. Example: with `docs/tasks/SPEC-A/T01.md` freezing `a_tests.rs` and `docs/tasks/SPEC-B/T01.md` freezing `b_tests.rs`, staging only `b_tests.rs` allows `test(T01): RED` and `test(SPEC-B T01): RED`, and denies `test(SPEC-A T01): RED`."
-  AC-4: "On an auto-verify FAIL, the `end_gate.rs` deny reason is `<receipt reason ending in '.'> <failure lines joined by '; '>`, with exactly one space after the period, capped at 800 chars. Example: `... failed=1. FAILED tests/test_x.py::test_y - boom`."
+  AC-4: "On an auto-verify FAIL, the `end_gate.rs` deny reason is `<receipt reason ending in '.'> <failure lines joined by '; '>`, with exactly one space after the period, capped at 800 chars. Example: `... failed=1. FAILED tests/test_x.py::test_y - boom`. With no failure lines, the reason ends at the period, with no trailing space."
+  AC-5: "`red_proof` (`crates/hkit-cli/src/contract.rs:280-340`) accepts both RED subject forms for its task. Given the frontmatter `spec` S and `task` T, the RED commit is the first log subject whose `red_subject_task` is `T` or `S/T`. A later subject closes the task window only when its `red_subject_task` is neither `T` nor `S/T`. A task whose RED commit is `test(SPEC-X T01): RED` passes `hkit verify --layer contract --task <brief>` exactly as one using `test(T01): RED` does."
 ---
 
 # SPEC-H28 — RED Commit Task Lookup Across Specs
 
-> **Baseline:** `spec-h26` @ `3a00867` (stacked on PR #24; `end_gate.rs` exists only there). **Horizon:** V2. **Source:** the SPEC-H26 execution (§6 "RED commits blocked") and the round-4 report §7 (P1, P3). **Review (Gemini):** pending.
+> **Baseline:** `spec-h26` @ `3a00867` (stacked on PR #24; `end_gate.rs` exists only there). **Horizon:** V2. **Source:** the SPEC-H26 execution (§6 "RED commits blocked") and the round-4 report §7 (P1, P3). **Review (Gemini):** r1 `ctx_c6200002cc71` FAIL, 0 P0, 1 P1, 3 P2 (`.storage/handoff/spec-h28-review-r1.md`).
+  - P1: `red_proof` only knew `test(Tnn): RED`; it is now AC-5.
+  - P2: the `red_fixture` line, a bare `SPEC-`, no trailing space when there are no failure lines, and the cross-spec note plus the lint note.
+  All are applied, with no r2 (memory `spec-review-loop-cap`).
 
 ## 0. Evidence
 
@@ -52,10 +56,16 @@ acs:
 
 ### 2.2 CLI lookup (AC-3, T01: `crates/hkit-cli/src/contract.rs`, `contract_tests.rs`)
 - Replace `task_text_for` (`:397-407`) with `task_texts_for(repo, key) -> Vec<String>`, as AC-3 says. `red_commit_gate` (`:433`) passes it.
-- Add `contract_tests.rs` `// SPEC-H28:AC-3`, which builds the two-spec fixture on the pattern of `red_fixture` (`:421`). It checks the three subjects from AC-3 with `red_commit_gate`, plus `pre_receipt_gate` for `test(T01): RED` (`None`, so allowed).
+- Add `contract_tests.rs` `// SPEC-H28:AC-3`, which builds the two-spec fixture on the pattern of `red_fixture` (`:178-196`). It checks the three subjects from AC-3 with `red_commit_gate`, plus `pre_receipt_gate` for `test(T01): RED` (`None`, so allowed).
+- `red_proof` (AC-5):
+  - `:292-293`: read `spec = get_str(&front, "spec")`, and find the RED commit by `red_subject_task(s)` equal to `task` or `format!("{spec}/{task}")`.
+  - `:332`: apply the same two-form check.
+  - `contract_tests.rs` `// SPEC-H28:AC-5`: the existing `red_proof` happy-path test, rerun with the subject `test(SPEC-T T01): RED`, must give no `HG-RED-UNPROVEN` finding.
+- A bare `test(Tnn): RED` can stage a file that another spec's `Tnn.md` freezes. It still cannot stage a non-frozen file, and the spec-scoped form (§2.4) avoids the ambiguity. This is accepted as-is.
+- `lib.rs:2` and `main.rs:2` deny `clippy::unwrap_used`, `expect_used` and `panic` in test files too, so the new assertions avoid `.unwrap()` and `.expect()`.
 
 ### 2.3 End-gate reason (AC-4, T02: `crates/hkit-cli/src/end_gate.rs`, `end_gate_tests.rs`)
-- `end_gate.rs:185-188`: after the period, push one space and then `failure_lines(repo).join("; ")`.
+- `end_gate.rs:185-188`: after the period, if `failure_lines(repo)` is non-empty, push one space and then `lines.join("; ")`.
 - `end_gate_tests.rs`: the existing FAIL test also asserts `reason.contains("failed=1. FAILED tests/test_x.py::test_y")` (`// SPEC-H28:AC-4`).
 
 ### 2.4 Template (T03, coordinator: `templates/worker_brief.md`)
@@ -65,7 +75,7 @@ acs:
 
 | ID | Scope | ACs | Deps | Acceptance Check |
 |---|---|---|---|---|
-| **T01** | `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs`, `crates/hkit-cli/src/contract.rs`, `crates/hkit-cli/src/contract_tests.rs` | AC-1, AC-2, AC-3 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test` |
+| **T01** | `crates/hkit-core/src/contract.rs`, `crates/hkit-core/src/contract_tests.rs`, `crates/hkit-cli/src/contract.rs`, `crates/hkit-cli/src/contract_tests.rs` | AC-1, AC-2, AC-3, AC-5 | — | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test` |
 | **T02** | `crates/hkit-cli/src/end_gate.rs`, `crates/hkit-cli/src/end_gate_tests.rs` | AC-4 | — | same as T01 |
 | **T03** | Coordinator: `templates/worker_brief.md`, this spec (log), `docs/INDEX.md`, `mise run install`, verification | — | T01, T02 | `mise run test-all`, `mise run ci-gate`, `hkit doctor --repo .`, `hkit verify --layer contract` |
 
