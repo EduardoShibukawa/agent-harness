@@ -12,10 +12,10 @@ related:
   - crates/hkit-core/src/shell_policy.rs
   - crates/hkit-core/src/hooks.rs
   - mise.toml
-updated: 2026-11-27T02:00:00Z
+updated: 2026-11-27T03:00:00Z
 horizon: V1
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "`hkit hook post --host antigravity --require-harness-yaml` in a repo with `harness.yaml` prints exactly `{}` on stdout and exits 0 for an agy `PostToolUse` payload and for an agy `SessionStart` payload; the hook event is still recorded with its real decision; `hkit hook pre --host antigravity` still prints `{\"decision\":\"allow\"}` for an allowed command and `hkit hook stop --host antigravity` on a clean tree still prints `{\"decision\":\"allow\"}` with exit 0."
   AC-2: "`evaluate_pre_tool_use` denies with `HG-WORKTREE-RM-LITERAL` a shell segment `orca worktree rm` whose `--worktree` value is missing or not `path:<p>`, and an `orca worktree rm` or `git worktree remove` segment whose extracted path contains `$`, a backtick, `*`, `?` or `[`; `orca worktree rm --help` / `-h` and a literal path (`path:/x/child`, `git worktree remove -f /x/child`) stays allowed, and `worktree_removal_paths` returns the same values as before."
@@ -87,3 +87,11 @@ With the reinstalled `hkit`: (1) in a temp repo with `harness.yaml`, an agy `Pos
 | :--- | :--- | :--- |
 | 1 | T01, T02 | `cent-ai/deepseek-v4.1-flash-free` (owner, 2026-11-27) |
 | 2 | T03 (coordinator) | — |
+
+Issues found during execution:
+
+- T01 (`ctx_e2d07a210dc2`, `35114b7`): as specified; `hook.rs` +4/-4 (749 lines), `agy_hook_output.rs` 4 binary tests; RED showed `{"decision":"allow"}` for PostToolUse and SessionStart. Probed with the worker's debug `hkit`: a dirty-tree agy Stop still prints `{"decision":"continue",...}` (exit 0) after the redundant branch was deleted, and a failed-command PostToolUse prints `{}`.
+- T02 (`ctx_3492a6b61cef`, `61e29ac`): as specified, plus one approved assertion change outside its Owns: the SPEC-H15 test `worker_events_copied_before_worktree_removal` now expects the `name:` selector to be denied (2) instead of allowed; the "no events copied" assertion is unchanged. `shell_policy.rs` lost the duplicate Bronze block and `is_read_only_git_subcmd` (net -25 lines outside the new check). Probed with the worker's debug `hkit`: `probe-h10.sh` (40) and `probe-h11.sh` (33) are byte-identical to the installed `hkit`; the new `probe-h17.sh` (21 cases) gives 4 `HG-WORKTREE-RM-LITERAL`, 5 `HG-BRONZE-READONLY`, 11 allows as expected (the 12th, a `git commit` naming the words in its message, stops at `HG-COMMIT-NO-RECEIPT` in the scratch repo, as before).
+- Both worktrees were removed with one literal `orca worktree rm --worktree path:<p>` each; `worker_events/h17-t01.jsonl` and `h17-t02.jsonl` were harvested.
+- 2.5 measurement (session stores read before removal; OpenCode peaks from `session_message` token counts, read under the SPEC-H12 jail): the Gemini r1 review (agy) reached `context_warned: 2` (both 60% and 80% of 300k), delivered by `PreInvocation`; the two OpenCode workers peaked at 47,693 and 68,149 context tokens (`context_warned: 0`, correct: below the 180k first level), and the SPEC-H16 workers at 53,721-121,192. With `tokens: 300000` the advisory never fires on free-model workers; only the coordinator and the Gemini reviews reach it.
+- T03: `hkit` rebuilt and reinstalled; section 5 (1)-(4) pass with it (agy PostToolUse `{}` exit 0; `probe-h17.sh` as above; `test-adapters` 35 pass across 4 files).
