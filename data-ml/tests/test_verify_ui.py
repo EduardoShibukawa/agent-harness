@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import zipfile
@@ -515,8 +516,9 @@ class TestLiveJudge:
             failures=["HG-UI-CONSOLE: boom"],
         )
 
-        assert seen["args"][:8] == [
+        assert seen["args"][:9] == [
             "opencode",
+            "--standalone",
             "run",
             "-m",
             "offline:model",
@@ -549,6 +551,41 @@ class TestLiveJudge:
         assert verdict["status"] == "FAIL"
         assert verdict["confidence"] == 0.0
         validate_payload("visual_judge_verdict.schema.json", verdict)
+
+    # SPEC-H25:AC-7 — every hkit opencode CLI call passes --standalone first.
+    def test_live_call_passes_standalone_first(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        log = tmp_path / "argv.json"
+        fake = bindir / "opencode"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "log = os.environ.get('FAKE_VISION_ARGV_LOG')\n"
+            "if log:\n"
+            "    open(log, 'w').write(json.dumps(sys.argv[1:]))\n"
+            "verdict = {'status': 'PASS', 'confidence': 0.9, 'failure_modes': [], "
+            "'corrective_feedback': 'ok'}\n"
+            "print(json.dumps({'type': 'text', 'text': json.dumps(verdict)}))\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        monkeypatch.setenv("FAKE_VISION_ARGV_LOG", str(log))
+        monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+        monkeypatch.setenv("HKIT_JUDGE_LIVE", "1")
+        monkeypatch.delenv("HKIT_DETERMINISTIC", raising=False)
+        monkeypatch.delenv("LLM_MODE", raising=False)
+        monkeypatch.delenv("HKIT_LOCAL_VISION_URL", raising=False)
+        monkeypatch.setattr(vision_judge, "_resolve_vision_model", lambda _repo: "offline:model")
+
+        verdict = vision_judge.run_visual_judge(
+            self._request(), repo=tmp_path, offline=False, affected=[], failures=[]
+        )
+        assert verdict["status"] == "PASS"
+        argv = json.loads(log.read_text())
+        assert argv[0] == "--standalone" and argv[1] == "run"
 
     def test_default_env_skips_offline_without_calling_subprocess(
         self, monkeypatch: pytest.MonkeyPatch

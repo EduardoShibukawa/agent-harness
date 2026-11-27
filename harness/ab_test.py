@@ -218,6 +218,7 @@ def _run_agent_with_stats(
     opencode_bin = os.environ.get("HKIT_OPENCODE_BIN", "opencode").strip() or "opencode"
     cmd = [
         opencode_bin,
+        "--standalone",
         "run",
         "--model",
         model,

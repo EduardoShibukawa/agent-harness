@@ -211,7 +211,7 @@ def _fail_verdict(model: str, request: dict[str, Any], reason: str) -> dict[str,
 
 def _run_live(request: dict[str, Any], model: str, contact_sheet: str) -> dict[str, Any]:
     """Invoke opencode at the CLI boundary; any failure is a confident-zero FAIL."""
-    args = ["opencode", "run", "-m", model, "-f", contact_sheet, "--format", "json"]
+    args = ["opencode", "--standalone", "run", "-m", model, "-f", contact_sheet, "--format", "json"]
     args.append(_live_prompt(request))
     try:
         done = subprocess.run(
