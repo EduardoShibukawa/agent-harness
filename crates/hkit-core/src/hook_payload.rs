@@ -129,6 +129,10 @@ pub struct NormalizedHookPayload {
     pub transcript_path: Option<String>,
     /// Positive context size reported directly by the OpenCode plugin.
     pub context_tokens: Option<u64>,
+    /// Model the host says is running, trimmed, 1..=256 chars.
+    pub context_model: Option<String>,
+    /// Context window the host reported, in 1000..=10_000_000 tokens.
+    pub context_window: Option<u64>,
     pub call_id: Option<String>,
     /// Lowercased, alias-canonical name (`shell`, `question`, `apply_patch`, ...).
     pub tool_name: String,
@@ -445,6 +449,16 @@ pub fn normalize_hook_payload(value: &Value) -> NormalizedHookPayload {
             .get("context_tokens")
             .and_then(Value::as_u64)
             .filter(|n| *n > 0),
+        context_model: value
+            .get("context_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| (1..=256).contains(&s.chars().count()))
+            .map(str::to_string),
+        context_window: value
+            .get("context_window")
+            .and_then(Value::as_u64)
+            .filter(|n| (1000..=10_000_000).contains(n)),
         call_id: str_field(value, "tool_use_id")
             .or_else(|| value.get("toolCall").and_then(|call| str_field(call, "id")))
             .or_else(|| str_field(value, "callID"))

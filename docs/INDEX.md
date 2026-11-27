@@ -52,6 +52,7 @@ Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H16** | Context Budget on All Hosts | [Context-Budget Advisory for OpenCode, Antigravity and the Owner](specs/SPEC-H16-context-budget-on-all-hosts.md) | Implemented on EduardoShibukawa/spec-h16; off unless `harness.yaml` sets `context_budget` |
 | **SPEC-H17** | Agy Post Contract & Hygiene | [Antigravity PostToolUse Contract and Harness Hygiene](specs/SPEC-H17-agy-post-contract-and-harness-hygiene.md) | Implemented on EduardoShibukawa/spec-h17 |
 | **SPEC-H18** | alti Dogfood Findings | [Bronze Read-Only Git and Project Slop Budget](specs/SPEC-H18-alti-dogfood-findings.md) | Implemented on EduardoShibukawa/spec-h18 (from the alti dogfood) |
+| **SPEC-H19** | Laya Cold Start & Model Windows | [Laya Cold Start Stays Free and Context Budget per Model Window](specs/SPEC-H19-laya-cold-start-and-model-context-windows.md) | Implemented on EduardoShibukawa/spec-h19; windows from OpenCode or a built-in Claude/Gemini table |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
