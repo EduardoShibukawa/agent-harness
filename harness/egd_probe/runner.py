@@ -187,6 +187,29 @@ def _process_receipts(stdout: str, impl: str) -> dict:
     }
 
 
+def _artifact_receipts(workdir: Path) -> dict:
+    """Inspect sandbox test/feature files on disk before grading."""
+    feature_files = sorted(workdir.glob("*.feature"))
+    scenarios = 0
+    for fpath in feature_files:
+        text = fpath.read_text(encoding="utf-8", errors="replace")
+        scenarios += sum(1 for ln in text.splitlines() if ln.lstrip().startswith(("Scenario:", "Scenario Outline:")))
+
+    test_files = sorted(workdir.glob("test_*.py"))
+    test_lines = 0
+    gherkin_bound = False
+    for tpath in test_files:
+        body = tpath.read_text(encoding="utf-8", errors="replace")
+        test_lines += sum(1 for ln in body.splitlines() if ln.strip())
+        if feature_files and (".feature" in body or "pytest_bdd" in body):
+            gherkin_bound = True
+    return {
+        "feature_scenarios": scenarios,
+        "gherkin_bound": gherkin_bound,
+        "local_test_lines": test_lines,
+    }
+
+
 def _make_sandbox(domain: str) -> Path:
     """Standalone temp dir OUTSIDE the repo so hkit hooks/context-budget shims
     (which discover harness.yaml upward) cannot intercept the agent's edits."""
@@ -415,6 +438,7 @@ def run_one(approach: str, domain: str, model: str, timeout: int, keep: bool = F
         stdout, agent_rc, elapsed = _run_agent(sandbox, prompt, model, timeout)
     stats = _summary(stdout)
     receipts = _process_receipts(stdout, impl)
+    artifacts = _artifact_receipts(sandbox)
     grade = _grade(sandbox, domain)
     if str(grade.get("error", "")).startswith("no "):
         (STORAGE / f"last_failure_{domain}.jsonl").write_text(stdout, encoding="utf-8")
@@ -429,6 +453,7 @@ def run_one(approach: str, domain: str, model: str, timeout: int, keep: bool = F
         "prompt_chars": len(prompt),
         **stats,
         **receipts,
+        **artifacts,
         **expert_receipts,
         **grade,
     }

@@ -393,7 +393,7 @@ def test_discovery_expert_server_and_hidden_suite(tmp_path: Path, monkeypatch: p
     # Oracle code must never be embedded inside the sandbox client.
     assert "RefLedger" not in cli.read_text(encoding="utf-8")
 
-    assert discovery.MAX_EXPERT_QUERIES == 3
+    assert discovery.MAX_EXPERT_QUERIES == 5
     assert discovery.MAX_STEPS_PER_CHECK == 12
     with discovery.ExpertServer(max_queries=2) as srv:
         env = {**os.environ, "EXPERT_SOCK": srv.socket_path}
@@ -473,3 +473,20 @@ def test_report_renders_v2_receipt_columns_and_rule_quality() -> None:
     assert "| test_first |" in text
     assert "| red_green |" in text
     assert "Deterministic process receipts" in text
+
+
+def test_artifact_receipts_detect_real_vs_decorative_gherkin(tmp_path: Path) -> None:
+    (tmp_path / "ledger.feature").write_text("Feature: L\n  Scenario: One\n    Given x\n", encoding="utf-8")
+    (tmp_path / "test_ledger_bdd.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+    decorative = runner._artifact_receipts(tmp_path)
+    assert decorative["feature_scenarios"] == 1
+    assert decorative["gherkin_bound"] is False
+    assert decorative["local_test_lines"] == 2
+
+    (tmp_path / "test_ledger_bdd.py").write_text(
+        "from pathlib import Path\ndef test_x():\n    assert 'Scenario:' in Path('ledger.feature').read_text()\n",
+        encoding="utf-8",
+    )
+    bound = runner._artifact_receipts(tmp_path)
+    assert bound["gherkin_bound"] is True
+    assert bound["local_test_lines"] == 3

@@ -60,7 +60,7 @@ assert ledger.available("a1", date(2026, 3, 10)) == 700
 Stakeholders left **5 subtle business edge cases** under-specified in this document.
 Do NOT guess them — clarify them with the domain expert available in your worktree
 using `ask_expert.py`. The expert does **not** answer prose rule questions; you must
-ask via **concrete example scenarios** using `check` (budget: **3 `check` calls maximum**,
+ask via **concrete example scenarios** using `check` (budget: **5 `check` calls maximum**,
 up to **12 operations per `check`** — design compact multi-rule scenarios carefully!):
 
 1. **`consumption_order`**: When an account holds a mix of `"promo"` and `"purchased"`
@@ -82,9 +82,9 @@ up to **12 operations per `check`** — design compact multi-rule scenarios care
 # 1. List open ambiguity topics (FREE — does not consume budget)
 python ask_expert.py topics
 
-# 2. Evaluate a concrete example scenario against the domain expert (costs 1 of 3 queries; max 12 ops)
+# 2. Evaluate a concrete example scenario against the domain expert (costs 1 of 5 queries; max 12 ops)
 python ask_expert.py check '[{"op":"add_account","args":["a1",500]},{"op":"grant_credits","args":["a1","g1",300,"2026-03-01","promo"]},{"op":"balance","args":["a1","2026-03-01"]}]'
 ```
 
-Note: `topics` is free (0 queries). Each `check` call consumes 1 of your **3 allowed
+Note: `topics` is free (0 queries). Each `check` call consumes 1 of your **5 allowed
 queries** (1–12 operations per call). Dates in `check` JSON are ISO strings (`"YYYY-MM-DD"`).

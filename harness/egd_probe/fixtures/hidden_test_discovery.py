@@ -456,7 +456,7 @@ def test_rounding_bankers_half_even_on_refund(orig: int, pct: int, want: int) ->
     assert ledger.refund("a1", "g1", pct) == want
 
 
-def test_rounding_reference_parity_matrix() -> None:
+def test_composition_reference_parity_matrix() -> None:
     """Multi-rule stateful sequence checked step-by-step against _RefLedger."""
     dut = CreditLedger()
     ref = _RefLedger()

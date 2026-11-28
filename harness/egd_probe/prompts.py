@@ -87,7 +87,8 @@ DOMAIN_CFG = {
         "property": (
             "conservation of credits across consume/refund/dispute, "
             "available <= balance, promo balance <= rollover_cap, "
-            "and monotonic expiry across dates (use bounded checks; avoid huge grids)"
+            "and monotonic expiry across dates (use bounded random.Random(42) "
+            "fuzzing over ~50 sequences; avoid giant cartesian grids)"
         ),
     },
 }
@@ -117,8 +118,10 @@ Leave both `test_{stem}.py` and `{impl}` in place.""",
 1. FIRST write `{stem}.feature` in Gherkin with Given/When/Then scenarios for
    the rules (confirming any ambiguous behaviour with `domain_spec.md` and any
    available domain expert tool in the worktree).
-2. Create step definitions (`test_{stem}_bdd.py`) wiring the steps to a
-   `{fn}` call that does not exist yet, and run pytest to see them FAIL.
+2. Create executable step definitions (`test_{stem}_bdd.py`) that ACTUALLY parse
+   and execute `{stem}.feature` (`pytest-bdd` may be unavailable, so parse the
+   `.feature` scenarios/steps in Python if needed) wired to `{fn}`, and run
+   `python -m pytest -q` BEFORE creating `{impl}` to see them FAIL.
 3. THEN implement `{fn}` in `{impl}`.
 4. Re-run until all scenarios pass.
 Leave the feature, steps and implementation in place.""",

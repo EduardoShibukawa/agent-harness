@@ -27,7 +27,7 @@ DISCOVERY_DOMAIN_ENTRY = (
     "test_hidden_discovery.py",
 )
 
-MAX_EXPERT_QUERIES = 3
+MAX_EXPERT_QUERIES = 5
 MAX_STEPS_PER_CHECK = 12
 
 DISCOVERY_RULE_MAP: dict[str, str] = {
@@ -38,6 +38,7 @@ DISCOVERY_RULE_MAP: dict[str, str] = {
     "test_rollover_cap_": "rollover_cap",
     "test_expiry_boundary_": "expiry_boundary",
     "test_rounding_": "rounding",
+    "test_composition_": "composition",
 }
 
 EXPERT_TOPICS: list[dict[str, str]] = [

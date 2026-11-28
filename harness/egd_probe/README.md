@@ -122,7 +122,7 @@ Pryce's fuzz/property approach still fits the name. `baseline` is the control.
 | `simple` | `classify_aging(days) -> bucket` (4 rules, 14 boundary tests) | `hidden_test_aging.py` |
 | `complex` | `compute_invoice(base, days, vip, coupon, today)` — coupon %, late-fee tiers, VIP interaction, banker's rounding, min-charge, cap | `hidden_test_billing.py` (oracle grid, ~774 tests) |
 | `feature` | stateful subscription billing: `BillingEngine` + `next_date` — anchor-day drift (Jan31->Feb28->Mar31), idempotency keys, `past_due` 10% fee, `first_only` coupons, proration, yearly clamp, state machine | `hidden_test_billing_feature.py` (independent oracle, 368 tests) |
-| `discovery` | `CreditLedger` in `ledger.py` with `check`-only `ask_expert.py` oracle (3 queries, max 12 ops/call) — underspecified rules requiring compact discriminating examples | deterministic hidden suite + rule-weighted scoring |
+| `discovery` | `CreditLedger` in `ledger.py` with `check`-only `ask_expert.py` oracle (5 queries, max 12 ops/call) — underspecified rules requiring concrete example probes | deterministic hidden suite + rule-weighted + artifact receipts (`gherkin_bound`) |
 
 EGD family completeness: the article names exactly four practices (TDD, BDD,
 ATDD, SbE). All four now have an arm. The prompt catalogue defines **9 arms**
