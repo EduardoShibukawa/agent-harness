@@ -336,6 +336,145 @@ fn test_run_init_generates_valid_harness_yaml_and_fails_closed_without_force() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H31:AC-4 — typed defaults, bounds, and fail-closed parsing.
+#[test]
+fn context_map_typed_defaults_bounds_and_unknown_fields() {
+    let base = "version: 1\nproject_name: h31\ncontext_map:\n";
+    let parsed = parse_harness_config(&format!("{base}  {{}}\n"));
+    assert!(parsed.is_ok(), "typed defaults must parse: {parsed:?}");
+    if let Ok(cfg) = parsed {
+        let map = cfg.context_map.as_ref();
+        assert!(map.is_some(), "context_map must be present");
+        if let Some(map) = map {
+            assert!(!map.enabled);
+            assert_eq!(map.max_files, 12);
+            assert_eq!(map.max_chars, 4000);
+            assert_eq!(map.instruction_path, ".storage/h30_map.md");
+        }
+    }
+    for bad in [
+        "  max_files: 0\n",
+        "  max_chars: 199\n",
+        "  instruction_path: '   '\n",
+        "  surprise: true\n",
+    ] {
+        let raw = format!("{base}{bad}");
+        assert!(
+            parse_harness_config(&raw).is_err(),
+            "must fail closed: {bad}"
+        );
+    }
+}
+
+fn h31_cfg(enabled: bool) -> HarnessConfig {
+    HarnessConfig {
+        version: 1,
+        project_name: "h31".into(),
+        protected_paths: Vec::new(),
+        stacks: None,
+        verify_commands: hkit_core::VerifyCommandOverrides::default(),
+        verify_rules: Vec::new(),
+        post_checks: Vec::new(),
+        slop_budget: hkit_core::SlopBudget::default(),
+        quota_threshold_pct: 90,
+        routing_overrides: hkit_core::RoutingOverrides::default(),
+        self_improvement: serde_json::Value::Null,
+        contract: hkit_core::ContractConfig::default(),
+        context_budget: None,
+        context_map: Some(hkit_core::ContextMapConfig {
+            enabled,
+            ..hkit_core::ContextMapConfig::default()
+        }),
+    }
+}
+
+// SPEC-H31:AC-5 — disabled config is a complete no-op.
+#[test]
+fn symbol_map_setup_disabled_is_a_complete_noop() {
+    let dir = temp_dir("symbol-map-off");
+    let _ = fs::write(dir.join("a.rs"), "pub fn alpha() {}\n");
+    assert_eq!(run_symbol_map_setup(&dir, &h31_cfg(false)), 0);
+    assert!(!dir.join(".storage/h30_map.md").exists());
+    assert!(!dir.join(".opencode/opencode.json").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H31:AC-5 — generate the map and merge a deduped absolute path.
+#[test]
+fn symbol_map_setup_writes_and_merges_absolute_deduped_path() {
+    let dir = temp_dir("symbol-map-on");
+    let _ = fs::write(dir.join("a.rs"), "pub fn alpha() {}\n");
+    let abs = canonical_repo(&dir)
+        .join(".storage/h30_map.md")
+        .to_string_lossy()
+        .to_string();
+    let _ = fs::create_dir_all(dir.join(".opencode"));
+    let _ = fs::write(
+        dir.join(".opencode/opencode.json"),
+        format!("{{\"model\":\"x\",\"instructions\":[\"{abs}\"]}}"),
+    );
+    assert_eq!(run_symbol_map_setup(&dir, &h31_cfg(true)), 0);
+    assert!(dir.join(".storage/h30_map.md").exists());
+    let raw = fs::read_to_string(dir.join(".opencode/opencode.json")).unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let list = value["instructions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(list.len(), 1, "instruction path must be deduped");
+    assert_eq!(list[0].as_str(), Some(abs.as_str()));
+    assert_eq!(value["model"].as_str(), Some("x"), "other keys preserved");
+    assert!(raw.contains("\n  \"instructions\""), "2-space indent");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H31:AC-5 — malformed opencode.json fails closed without overwriting.
+#[test]
+fn symbol_map_setup_fails_closed_on_malformed_json() {
+    for bad in [
+        "[]",
+        "{\"instructions\":\"nope\"}",
+        "{\"instructions\":[1]}",
+        "not json",
+    ] {
+        let dir = temp_dir("symbol-map-bad");
+        let _ = fs::write(dir.join("a.rs"), "pub fn alpha() {}\n");
+        let _ = fs::create_dir_all(dir.join(".opencode"));
+        let path = dir.join(".opencode/opencode.json");
+        let _ = fs::write(&path, bad);
+        assert_eq!(run_symbol_map_setup(&dir, &h31_cfg(true)), 1);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap_or_default(),
+            bad,
+            "must not overwrite: {bad}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// SPEC-H31:AC-5 — doctor reports symbol_map inside a serializable JSON payload.
+#[test]
+fn doctor_symbol_map_payload_has_enabled_path_and_chars() {
+    let dir = temp_dir("symbol-map-doctor");
+    let report = doctor_symbol_map(&canonical_repo(&dir), Some(&h31_cfg(true)));
+    assert_eq!(report["enabled"], true);
+    assert_eq!(report["chars"], 4000);
+    let path = report["path"].as_str().unwrap_or("");
+    assert_eq!(
+        path,
+        canonical_repo(&dir)
+            .join(".storage/h30_map.md")
+            .to_string_lossy()
+    );
+    assert!(
+        serde_json::to_string(&report).is_ok(),
+        "must stay valid JSON"
+    );
+    let absent = doctor_symbol_map(&dir, None);
+    assert_eq!(absent["enabled"], false);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // SPEC-H15:AC-1
 #[test]
 fn cargo_test_env_has_no_agent_trace_sink() {
