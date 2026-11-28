@@ -132,6 +132,19 @@ fn test_symbol_map_cli_selection_skips_filtered_paths_and_extensions() {
         let _ = fs::create_dir_all(dir.join(sub));
         let _ = fs::write(dir.join(sub).join("skip.rs"), "pub fn skip() {}\n");
     }
+    // H32 filter: virtualenv/cache dirs, each with a larger .py decoy.
+    for sub in [
+        ".venv",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".cache",
+    ] {
+        let _ = fs::create_dir_all(dir.join(sub));
+        let decoy = "pub fn decoy() {}\n".repeat(8);
+        let _ = fs::write(dir.join(sub).join("decoy.py"), decoy);
+    }
     let _ = fs::write(dir.join("src/generated/skip.rs"), "pub fn skip() {}\n");
     let _ = fs::write(dir.join("README.md"), "pub fn skip() {}\n");
     let _ = fs::write(dir.join("data.json"), "pub fn skip() {}\n");
@@ -144,6 +157,10 @@ fn test_symbol_map_cli_selection_skips_filtered_paths_and_extensions() {
     assert!(raw.contains("src/keep.rs"), "{raw}");
     assert!(!raw.contains("skip.rs"), "filtered path leaked: {raw}");
     assert!(
+        !raw.contains("decoy.py"),
+        "virtualenv/cache path leaked: {raw}"
+    );
+    assert!(
         !raw.contains("README.md"),
         "non-source extension leaked: {raw}"
     );
@@ -151,6 +168,26 @@ fn test_symbol_map_cli_selection_skips_filtered_paths_and_extensions() {
         !raw.contains("data.json"),
         "non-source extension leaked: {raw}"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// H32 filter: a virtualenv tree of large .py files is excluded from the map.
+#[test]
+fn test_symbol_map_skips_virtualenv_tree() {
+    let dir = std::env::temp_dir().join(format!("hkit-sym-venv-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(dir.join(".venv/lib/python3.11/site-packages"));
+    let _ = fs::create_dir_all(dir.join("src"));
+    let big = "pub fn big() {}\n".repeat(7000); // >100 KB of `pub fn` lines
+    let _ = fs::write(dir.join(".venv/lib/python3.11/site-packages/big.py"), big);
+    let _ = fs::write(dir.join("src/keep.rs"), "pub fn keep() {}\n");
+    let out = dir.join("out/map.md");
+
+    let code = run_symbol_map(&dir, &out, 100, 100_000);
+    assert_eq!(code, 0);
+    let raw = fs::read_to_string(&out).unwrap_or_default();
+    assert!(raw.contains("src/keep.rs"), "{raw}");
+    assert!(!raw.contains(".venv"), "venv path leaked: {raw}");
     let _ = fs::remove_dir_all(&dir);
 }
 

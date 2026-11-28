@@ -169,6 +169,12 @@ fn map_rel_allowed(repo: &Path, path: &Path) -> bool {
         "/target/",
         "/dist/",
         "/generated/",
+        "/.venv/",
+        "/__pycache__/",
+        "/.mypy_cache/",
+        "/.pytest_cache/",
+        "/.ruff_cache/",
+        "/.cache/",
     ]
     .iter()
     .any(|skip| rel.contains(skip))
