@@ -264,6 +264,67 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> String {
     text[..end].to_string()
 }
 
+/// Whether an anchor comes from a real `id` or a `data-testid` attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DomAnchorKind {
+    Id,
+    TestId,
+}
+
+/// One DOM anchor binding static JS/TS queries to markup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomAnchor {
+    pub path: String,
+    pub line: u32,
+    pub kind: DomAnchorKind,
+    pub name: String,
+}
+
+/// Extract `id` / `data-testid` anchors from markup and JS/TS sources.
+pub fn extract_dom_contract(_path: &str, _src: &str) -> Vec<DomAnchor> {
+    Vec::new()
+}
+
+/// Extract public and IIFE-local symbols for the capsule symbol map.
+pub fn extract_capsule_symbols(_path: &str, _src: &str) -> Vec<SymbolSignature> {
+    Vec::new()
+}
+
+/// Alert on static DOM ids queried in JS/TS but absent from the extracted anchors.
+pub fn find_missing_dom_ids(_files: &[(String, String)], _anchors: &[DomAnchor]) -> Vec<String> {
+    Vec::new()
+}
+
+/// Prioritized per-file contribution to the capsule DOM/symbol map.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CapsuleFileSummary {
+    pub path: String,
+    pub lines: usize,
+    pub anchors: Vec<DomAnchor>,
+    pub symbols: Vec<SymbolSignature>,
+}
+
+/// All pure inputs to the deterministic, byte-bounded post-compaction capsule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PostCompactCapsuleInput {
+    pub verdict: Option<String>,
+    pub summary: Option<String>,
+    pub tree_stale: bool,
+    pub last_fail_log: Option<String>,
+    pub verify_commands: Vec<String>,
+    pub git_status: Vec<String>,
+    pub git_diff_stat: Vec<String>,
+    pub jit_changed_files: Vec<String>,
+    pub jit_diagnostics: Vec<LspDiagnostic>,
+    pub missing_dom_ids: Vec<String>,
+    pub files: Vec<CapsuleFileSummary>,
+}
+
+/// Render the capsule with strict section caps and all spare bytes for the DOM map.
+pub fn format_post_compact_capsule(_input: &PostCompactCapsuleInput, _max_bytes: usize) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
