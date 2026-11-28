@@ -140,7 +140,7 @@ fn de_slop_actions(metrics: &SlopMetrics, budget: &SlopBudget) -> Vec<String> {
     let mut actions = Vec::new();
     if metrics.claude_md_lines > budget.claude_md_max_lines {
         actions.push(format!(
-            "Trim CLAUDE.md from {} to <= {} lines (move detail to docs/).",
+            "Trim AGENTS.md/CLAUDE.md from {} to <= {} lines (move detail to docs/).",
             metrics.claude_md_lines, budget.claude_md_max_lines
         ));
     }
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(
             de_slop_actions(&metrics, &tight),
             vec![
-                "Trim CLAUDE.md from 120 to <= 80 lines (move detail to docs/).",
+                "Trim AGENTS.md/CLAUDE.md from 120 to <= 80 lines (move detail to docs/).",
                 "Reduce suppressions from 31 to <= 30; fix root causes.",
                 "Split the 1085 line file down to <= 750 lines.",
             ]
