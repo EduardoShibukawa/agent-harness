@@ -190,6 +190,26 @@ pub struct ContractConfig {
     pub vision: Option<String>,
 }
 
+/// Symbol-map generation and instruction-merge settings for per-worktree setup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default = "ContextMapConfig::default")]
+pub struct ContextMapConfig {
+    pub enabled: bool,
+    pub max_files: u32,
+    pub max_chars: u32,
+    pub instruction_path: String,
+}
+
+impl Default for ContextMapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_files: 12,
+            max_chars: 4000,
+            instruction_path: ".storage/h30_map.md".into(),
+        }
+    }
+}
 /// Thin per-project portability contract matching `schemas/harness_config.schema.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +244,9 @@ pub struct HarnessConfig {
     pub contract: ContractConfig,
     #[serde(default)]
     pub context_budget: Option<ContextBudget>,
+    /// Symbol-map setup hook; `None` or `enabled: false` is a complete no-op.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_map: Option<ContextMapConfig>,
 }
 
 /// Parse a `harness.yaml` (YAML or JSON) string and fail closed on any invalid
@@ -253,6 +276,11 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
     if let Some(b) = &cfg.context_budget {
         if let Err(e) = context_budget::validate(b) {
             return invalid_cfg(format!("context_budget: {e}"));
+        }
+    }
+    if let Some(m) = &cfg.context_map {
+        if m.max_files < 1 || m.max_chars < 200 || m.instruction_path.trim().is_empty() {
+            return invalid_cfg("context_map: invalid max_files/max_chars/instruction_path".into());
         }
     }
     let name = cfg.project_name.trim();
@@ -623,6 +651,7 @@ self_improvement:
             self_improvement: serde_json::Value::Null,
             contract: ContractConfig::default(),
             context_budget: None,
+            context_map: None,
         };
         let dec = validate_harness_config(&invalid_struct);
         assert_eq!(
