@@ -182,8 +182,8 @@ pub struct LoopGuardState {
     pub file_read_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub block_counts: BTreeMap<String, u32>,
-    /// Identical-write attempts keyed by `write_signature_key`; cleared by a
-    /// verifying PASS or by an edit to the same path.
+    /// Identical-write attempts keyed by `write_signature_key`; cleared on a
+    /// verifying PASS or when a different write signature arrives for the path.
     #[serde(default)]
     pub write_thrash_counts: BTreeMap<String, u32>,
     /// Consecutive write denials per signature, used for the escape hatch.
@@ -323,9 +323,18 @@ pub fn should_deny_write(state: &LoopGuardState, sig: &WriteSignature) -> bool {
         >= 3
 }
 
-/// Count a write attempt, including one that is denied.
+/// Count a write attempt, including one that is denied. A new signature on
+/// the same path clears older hashes/block counts for that path first.
 pub fn record_write(state: &mut LoopGuardState, sig: &WriteSignature) {
     let key = write_signature_key(sig);
+    if !state.write_thrash_counts.contains_key(&key) {
+        state
+            .write_thrash_counts
+            .retain(|k, _| write_key_path(k) != sig.path);
+        state
+            .write_block_counts
+            .retain(|k, _| write_key_path(k) != sig.path);
+    }
     let count = state.write_thrash_counts.entry(key).or_insert(0);
     *count = count.saturating_add(1);
 }
@@ -345,7 +354,7 @@ pub fn record_write_deny(state: &mut LoopGuardState, sig: &WriteSignature) {
     }
 }
 
-/// Clear exact/cycle state for a single path after a mutating edit.
+/// Clear exact/cycle read state for a single path after a mutating edit.
 pub fn reset_path(state: &mut LoopGuardState, path: &str) {
     state.exact_counts.retain(|key, _| key_path(key) != path);
     state.recent.retain(|key| key_path(key) != path);
@@ -353,12 +362,6 @@ pub fn reset_path(state: &mut LoopGuardState, path: &str) {
         .post_compact_refresh
         .retain(|key| key_path(key) != path);
     state.block_counts.remove(path);
-    state
-        .write_thrash_counts
-        .retain(|key, _| write_key_path(key) != path);
-    state
-        .write_block_counts
-        .retain(|key, _| write_key_path(key) != path);
 }
 
 /// Decay exact loop state on context compaction: grant one quiet refresh read

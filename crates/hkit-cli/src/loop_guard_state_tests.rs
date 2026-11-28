@@ -577,3 +577,60 @@ fn reset_all_write_thrash_clears_every_session_shard() {
     assert!(pre_decision(&dir, Some(&p1)).is_some());
     let _ = fs::remove_dir_all(&dir);
 }
+
+// Regression: PostToolUse `reset_path` must not wipe `write_thrash_counts`.
+#[test]
+fn interleaved_pre_and_post_hooks_deny_third_identical_write_and_preserve_escape() {
+    let dir = repo("write-pre-post");
+    let p = write_payload("s1", "board.js", "const x = 1;\n");
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
+    let denied = pre_decision(&dir, Some(&p));
+    assert_eq!(
+        denied.as_ref().map(|d| d.rule_id.as_str()),
+        Some("HG-LOOP-WRITE-3X")
+    );
+    // Second deny unlocks one escape write, then the 3x lock re-engages across post.
+    assert!(pre_decision(&dir, Some(&p)).is_some());
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
+    assert!(pre_decision(&dir, Some(&p)).is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Changing content on the same path resets stale hashes; other paths stay isolated.
+#[test]
+fn content_change_clears_prior_write_hash_for_same_path_only() {
+    let dir = repo("write-content-change");
+    let a1 = write_payload("s1", "src/a.rs", "alpha");
+    let a2 = write_payload("s1", "src/a.rs", "beta");
+    let b1 = write_payload("s1", "src/b.rs", "other");
+    let run_ok = |payload: &Value| {
+        assert!(pre_decision(&dir, Some(payload)).is_none());
+        let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(payload));
+    };
+    run_ok(&a1);
+    run_ok(&a1);
+    run_ok(&b1);
+    run_ok(&b1);
+    run_ok(&a2);
+    // Different content on src/a.rs leaves src/b.rs intact.
+    assert_eq!(
+        pre_decision(&dir, Some(&b1))
+            .as_ref()
+            .map(|d| d.rule_id.as_str()),
+        Some("HG-LOOP-WRITE-3X")
+    );
+    // Returning to "alpha" starts at 1, not 3, because "beta" replaced it on src/a.rs.
+    run_ok(&a1);
+    run_ok(&a1);
+    assert_eq!(
+        pre_decision(&dir, Some(&a1))
+            .as_ref()
+            .map(|d| d.rule_id.as_str()),
+        Some("HG-LOOP-WRITE-3X")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
