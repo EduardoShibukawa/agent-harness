@@ -24,7 +24,7 @@ input=$(cat)
 echo "$2 auto=$HKIT_AUTO_VERIFY :: $input" >> "$HKIT_STOP_LOG"
 if [ "$1" = "hook" ] && [ "$2" = "stop" ]; then
   case "$FAKE_STOP_MODE" in
-    deny) echo "[hkit HG-STOP-NO-RECEIPT] denied by stop gate" >&2; exit 2;;
+    deny) echo '[hkit HG-STOP-NO-RECEIPT] no receipt after stop | Hint: run \`hkit verify --diff\`' >&2; exit 2;;
     unsatisfied) echo '{"rule_id":"HG-STOP-UNSATISFIED","hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"HG-STOP-UNSATISFIED: retry cap exhausted"}}'; exit 0;;
   esac
 fi
@@ -108,6 +108,24 @@ describe("OpenCode stop-gate hardening", () => {
     await s.dispose();
     // Active idle hook owns the gate: shutdown must not issue a second stop call.
     expect(stopCalls().length).toBe(1);
+  });
+
+  it("deny propagates the full deny_reason (reason and Hint) into the synthetic text", async () => {
+    process.env.FAKE_STOP_MODE = "deny";
+    clearLog();
+    const s = await setup();
+    await s.idleHooks[0]({ sessionID: ROOT_SID });
+    expect(s.synthetics.length).toBe(1);
+    const synthetic = s.synthetics[0];
+    expect(synthetic.metadata).toEqual({ source: "hkit", rule_id: "HG-STOP-NO-RECEIPT" });
+    const text = String(synthetic.text);
+    // The stderr reason is the full deny_reason: "[hkit <rule>] <reason> | Hint: <remediation>".
+    expect(text).toContain("[hkit HG-STOP-NO-RECEIPT] no receipt after stop | Hint: run `hkit verify --diff`");
+    expect(text).toContain("no receipt after stop");
+    expect(text).toContain("Hint: run `hkit verify --diff`");
+    // The trimmed stderr reason wins over STOP_FALLBACK.
+    expect(text).not.toContain("HG-STOP-NO-RECEIPT: run `hkit verify --diff` and fix any failures before finishing.");
+    await s.dispose();
   });
 
   it("ignore background and non-root child sessions", async () => {
