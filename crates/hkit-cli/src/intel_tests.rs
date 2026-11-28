@@ -18,7 +18,8 @@ fn test_symbol_map_header_is_exact() {
 
 #[test]
 fn test_symbol_map_names_lines_and_hidden_symbols() {
-    let src = "pub async fn foo() {}\nfn private() {}\npub struct Bar;\npub async fn _hidden() {}\n";
+    let src =
+        "pub async fn foo() {}\nfn private() {}\npub struct Bar;\npub async fn _hidden() {}\n";
     let files = [("src/lib.rs".to_string(), src.to_string())];
     let map = build_symbol_map(&files, 10_000);
     assert_eq!(map.lines().nth(4), Some("- `src/lib.rs` (4): foo:1 Bar:3"));
@@ -31,7 +32,10 @@ fn test_symbol_map_drops_cls_and_self() {
     let src = "class cls:\n    pass\nclass Widget:\n    pass\ndef self():\n    pass\ndef keep():\n    pass\n";
     let files = [("src/a.py".to_string(), src.to_string())];
     let map = build_symbol_map(&files, 10_000);
-    assert_eq!(map.lines().nth(4), Some("- `src/a.py` (8): Widget:3 keep:7"));
+    assert_eq!(
+        map.lines().nth(4),
+        Some("- `src/a.py` (8): Widget:3 keep:7")
+    );
 }
 
 #[test]
@@ -40,9 +44,13 @@ fn test_symbol_map_caps_test_paths_at_ten() {
     for i in 0..15 {
         src.push_str(&format!("pub fn sym{i}() {{}}\n"));
     }
+    let mut ts = String::new();
+    for i in 0..15 {
+        ts.push_str(&format!("export function sym{i}() {{}}\n"));
+    }
     let files = [
         ("tests/unit/a.rs".to_string(), src.clone()),
-        ("web/a.test.ts".to_string(), src.clone()),
+        ("web/a.test.ts".to_string(), ts),
         ("src/a.rs".to_string(), src.clone()),
     ];
     let map = build_symbol_map(&files, 100_000);
@@ -73,15 +81,24 @@ fn test_symbol_map_empty_file_still_gets_line() {
 #[test]
 fn test_symbol_map_deterministic() {
     let files = [
-        ("src/a.rs".to_string(), "pub fn a() {}\npub fn b() {}\n".to_string()),
+        (
+            "src/a.rs".to_string(),
+            "pub fn a() {}\npub fn b() {}\n".to_string(),
+        ),
         ("tests/a.rs".to_string(), "pub fn c() {}\n".to_string()),
     ];
-    assert_eq!(build_symbol_map(&files, 1000), build_symbol_map(&files, 1000));
+    assert_eq!(
+        build_symbol_map(&files, 1000),
+        build_symbol_map(&files, 1000)
+    );
 }
 
 #[test]
 fn test_symbol_map_truncates_on_line_boundary() {
-    let files = [("src/a.rs".to_string(), "pub fn a() {}\npub fn b() {}\n".to_string())];
+    let files = [(
+        "src/a.rs".to_string(),
+        "pub fn a() {}\npub fn b() {}\n".to_string(),
+    )];
     let full = build_symbol_map(&files, 100_000);
     let header_len: usize = full.lines().take(4).map(|l| l.len() + 1).sum();
     let cut = build_symbol_map(&files, header_len + 5);

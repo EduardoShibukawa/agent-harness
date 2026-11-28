@@ -427,6 +427,32 @@ pub fn extract_public_symbols(path: &str, source: &str) -> Vec<SymbolSignature> 
     symbols
 }
 
+/// Pure deterministic symbol map for targeted large-file reads (AC-1).
+pub fn build_symbol_map(files: &[(String, String)], max_chars: usize) -> String {
+    const KW: &str = " pub export default async fn struct enum trait const class interface type def function let ";
+    let mut full = String::from("# Large-file map (hkit, generated)\nBig files below: read only the range you need (`read` with offset/limit) using these symbol lines.\nFormat: `path` (lines): symbol:line …\n\n");
+    for (path, src) in files {
+        let cap = [40, 10][usize::from(path.contains("tests/") || path.contains(".test."))];
+        let it = extract_public_symbols(path, src)
+            .into_iter()
+            .filter_map(|s| {
+                let mut words = s.signature.split_whitespace();
+                let t = words.find(|t| !KW.contains(&format!(" {t} ")))?;
+                let n = t
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()?;
+                (n.starts_with(|c: char| c.is_ascii_alphabetic()) && n != "cls" && n != "self")
+                    .then(|| format!("{}:{}", n, s.line))
+            });
+        let syms: Vec<String> = it.take(cap).collect();
+        let count = src.lines().count();
+        full.push_str(&format!("- `{path}` ({count}): {}\n", syms.join(" ")));
+    }
+    let p = floor_utf8_prefix(&full, max_chars);
+    p.rfind('\n')
+        .map_or(String::new(), |i| full[..i + 1].to_string())
+}
+
 fn extract_rust_symbol(trimmed: &str) -> Option<(&'static str, String)> {
     for (prefix, kind) in [
         ("pub async fn ", "fn"),
@@ -495,25 +521,11 @@ fn extract_ts_symbol(trimmed: &str) -> Option<(&'static str, String)> {
 }
 
 pub(crate) fn floor_utf8_prefix(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    &s[..s.floor_char_boundary(max_bytes.min(s.len()))]
 }
 
 pub(crate) fn ceil_utf8_suffix(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut start = s.len().saturating_sub(max_bytes);
-    while start < s.len() && !s.is_char_boundary(start) {
-        start += 1;
-    }
-    &s[start..]
+    &s[s.ceil_char_boundary(s.len().saturating_sub(max_bytes))..]
 }
 
 /// Which canonical contract a structural payload must satisfy (maps 1:1 to the
