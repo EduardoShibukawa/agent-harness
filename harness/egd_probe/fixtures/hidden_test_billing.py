@@ -46,7 +46,7 @@ def test_worked_examples():
 
 
 def test_boundary_days():
-    for days, want_rate in [(-5, 0), (0, 0), (1, 5), (30, 5), (31, 10), (60, 10), (61, 15)]:
+    for days, _want_rate in [(-5, 0), (0, 0), (1, 5), (30, 5), (31, 10), (60, 10), (61, 15)]:
         want = _ref(10000, days, False, None)
         assert compute_invoice(10000, days, False, None, TODAY) == want
 

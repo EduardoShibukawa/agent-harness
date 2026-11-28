@@ -49,9 +49,15 @@ def ref_next_date_year(anchor, n):
 # Rule 1: anchor-day recurrence (monthly)
 # --------------------------------------------------------------------------
 ANCHORS = [
-    date(2026, 1, 31), date(2024, 1, 31), date(2026, 1, 15),
-    date(2026, 1, 1), date(2026, 1, 28), date(2026, 1, 30),
-    date(2024, 2, 29), date(2026, 3, 31), date(2026, 5, 31),
+    date(2026, 1, 31),
+    date(2024, 1, 31),
+    date(2026, 1, 15),
+    date(2026, 1, 1),
+    date(2026, 1, 28),
+    date(2026, 1, 30),
+    date(2024, 2, 29),
+    date(2026, 3, 31),
+    date(2026, 5, 31),
 ]
 NS = list(range(0, 26))
 
@@ -98,6 +104,7 @@ def test_unknown_subscription():
     assert r == {"amount": 0, "status": "canceled", "next": date(2026, 5, 1)}
     assert e.state("ghost") == "canceled"
 
+
 # --------------------------------------------------------------------------
 # Independent reference engine (oracle) for stateful combinations
 # --------------------------------------------------------------------------
@@ -116,9 +123,16 @@ class Ref:
     def subscribe(self, sid, pid, start):
         price, interval = self.plans[pid]
         self.subs[sid] = {
-            "plan": pid, "price": price, "interval": interval,
-            "anchor": start, "start": start, "cycle_start": start,
-            "count": 0, "state": "active", "coupon": None, "keys": {},
+            "plan": pid,
+            "price": price,
+            "interval": interval,
+            "anchor": start,
+            "start": start,
+            "cycle_start": start,
+            "count": 0,
+            "state": "active",
+            "coupon": None,
+            "keys": {},
         }
 
     def change_plan(self, sid, pid, effective):
@@ -126,8 +140,7 @@ class Ref:
         price, interval = self.plans[pid]
         old_price = s["price"]
         k = s["count"] + 1
-        nxt = (ref_next_date(s["anchor"], k) if interval == "monthly"
-               else ref_next_date_year(s["anchor"], k))
+        nxt = ref_next_date(s["anchor"], k) if interval == "monthly" else ref_next_date_year(s["anchor"], k)
         cycle_days = (nxt - s["cycle_start"]).days
         unused = (nxt - effective).days
         credit = rnd(Decimal(old_price) * unused / cycle_days)
@@ -157,8 +170,11 @@ class Ref:
         fee = rnd(Decimal(discounted) * 10 / 100) if s["state"] == "past_due" else 0
         amount = discounted + fee
         s["count"] += 1
-        nxt = (ref_next_date(s["anchor"], s["count"]) if s["interval"] == "monthly"
-               else ref_next_date_year(s["anchor"], s["count"]))
+        nxt = (
+            ref_next_date(s["anchor"], s["count"])
+            if s["interval"] == "monthly"
+            else ref_next_date_year(s["anchor"], s["count"])
+        )
         result = {"amount": amount, "status": "active", "next": nxt}
         s["keys"][key] = result
         s["state"] = "active"
