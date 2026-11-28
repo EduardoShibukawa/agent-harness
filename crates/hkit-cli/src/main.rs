@@ -115,6 +115,32 @@ fn main() -> ExitCode {
             rename: rename.as_deref(),
             apply,
         }),
+        // SPEC-H31:AC-5 — `--setup` runs the config-driven per-worktree hook.
+        Commands::SymbolMap {
+            repo,
+            out,
+            max_files,
+            max_chars,
+            setup,
+        } => {
+            if setup {
+                match config::load_harness_config(&repo) {
+                    Ok(Some(cfg)) => config::run_symbol_map_setup(&repo, &cfg),
+                    Ok(None) => 1,
+                    Err(err) => {
+                        eprintln!("FAIL [HG-CONFIG-INVALID] {err}");
+                        1
+                    }
+                }
+            } else {
+                intel::run_symbol_map(
+                    &repo,
+                    &out.unwrap_or_else(|| repo.join(".storage/h30_map.md")),
+                    max_files,
+                    max_chars,
+                )
+            }
+        }
         Commands::Route {
             pool,
             failed_slugs,

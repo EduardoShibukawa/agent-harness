@@ -115,6 +115,16 @@
         }
       }
     },
+    "context_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "max_files": { "type": "integer", "minimum": 1 },
+        "max_chars": { "type": "integer", "minimum": 200 },
+        "instruction_path": { "type": "string", "minLength": 1, "pattern": "\\S" }
+      }
+    },
     "routing_overrides": {
       "type": "object",
       "additionalProperties": false,

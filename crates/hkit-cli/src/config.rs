@@ -256,7 +256,12 @@ pub(crate) fn run_doctor_with_mode(
     }
     // Housekeeping: prune stale per-session state shards (best-effort).
     crate::state_store::gc(&repo_abs, crate::state_store::DEFAULT_MAX_AGE_SECS);
-    let (cfg_ok, cfg_err, cfg_report) = match load_harness_config(&repo_abs) {
+    let loaded_cfg = load_harness_config(&repo_abs);
+    let symbol_map = match &loaded_cfg {
+        Ok(Some(cfg)) => doctor_symbol_map(&repo_abs, Some(cfg)),
+        _ => doctor_symbol_map(&repo_abs, None),
+    };
+    let (cfg_ok, cfg_err, cfg_report) = match loaded_cfg {
         Ok(Some(cfg)) => (
             true,
             None,
@@ -305,6 +310,7 @@ pub(crate) fn run_doctor_with_mode(
         "status": if overall_ok { "ok" } else { "fail" },
         "repo": repo_abs.to_string_lossy(),
         "harness_yaml": cfg_report,
+        "symbol_map": symbol_map,
         "packs": {"valid": packs_ok, "items": pack_names},
         "adapters": adapters,
         "dream_plugin": dream_plugin,
@@ -374,6 +380,126 @@ pub(crate) fn run_init(repo: &Path, force: bool) -> u8 {
         let _ = crate::mise::run_mise_sync(&repo_abs);
     }
     println!("wrote {}", path.display());
+    0
+}
+
+/// Doctor JSON shape for the symbol-map hook; emitted inside the payload only.
+fn doctor_symbol_map(repo: &Path, cfg: Option<&HarnessConfig>) -> serde_json::Value {
+    let (enabled, path, chars) = match cfg.and_then(|c| c.context_map.as_ref()) {
+        Some(m) => (m.enabled, m.instruction_path.clone(), m.max_chars),
+        None => (false, ".storage/h30_map.md".to_string(), 4000),
+    };
+    let abs = if Path::new(&path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        repo.join(path)
+    };
+    serde_json::json!({
+        "enabled": enabled,
+        "path": abs.to_string_lossy(),
+        "chars": chars,
+    })
+}
+
+/// Per-worktree symbol-map setup: generate the map and merge its absolute path
+/// into `.opencode/opencode.json`. A disabled or absent config is a no-op.
+pub(crate) fn run_symbol_map_setup(repo: &Path, cfg: &HarnessConfig) -> u8 {
+    let Some(map) = cfg.context_map.as_ref().filter(|m| m.enabled) else {
+        return 0;
+    };
+    let repo_abs = canonical_repo(repo);
+    let out = repo_abs.join(&map.instruction_path);
+    let code = crate::intel::run_symbol_map(
+        &repo_abs,
+        &out,
+        map.max_files as usize,
+        map.max_chars as usize,
+    );
+    if code != 0 {
+        return code;
+    }
+    merge_instruction_path(&repo_abs, &out)
+}
+
+/// Merge `path` into the repo-local opencode instructions, fail-closed on
+/// malformed input. Other keys keep their values; key order may change.
+fn merge_instruction_path(repo_abs: &Path, path: &Path) -> u8 {
+    let cfg_path = repo_abs.join(".opencode/opencode.json");
+    let entry = path.to_string_lossy().to_string();
+    let mut value: serde_json::Value = if cfg_path.exists() {
+        let raw = match fs::read_to_string(&cfg_path) {
+            Ok(raw) => raw,
+            Err(e) => {
+                eprintln!("WARN [symbol-map] cannot read {}: {e}", cfg_path.display());
+                return 1;
+            }
+        };
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(e) => {
+                eprintln!(
+                    "WARN [symbol-map] invalid JSON in {}: {e}",
+                    cfg_path.display()
+                );
+                return 1;
+            }
+        }
+    } else {
+        serde_json::json!({})
+    };
+    let Some(obj) = value.as_object_mut() else {
+        eprintln!(
+            "WARN [symbol-map] {} is not a JSON object",
+            cfg_path.display()
+        );
+        return 1;
+    };
+    if !obj.contains_key("instructions") {
+        obj.insert("instructions".to_string(), serde_json::json!([]));
+    }
+    let Some(instructions) = obj.get_mut("instructions") else {
+        return 1;
+    };
+    let Some(list) = instructions.as_array_mut() else {
+        eprintln!(
+            "WARN [symbol-map] instructions in {} is not an array",
+            cfg_path.display()
+        );
+        return 1;
+    };
+    if list.iter().any(|item| !item.is_string()) {
+        eprintln!(
+            "WARN [symbol-map] instructions in {} must be strings",
+            cfg_path.display()
+        );
+        return 1;
+    }
+    if !list
+        .iter()
+        .any(|item| item.as_str() == Some(entry.as_str()))
+    {
+        list.push(serde_json::Value::String(entry));
+    }
+    let rendered = match serde_json::to_string_pretty(&value) {
+        Ok(text) => format!("{text}\n"),
+        Err(e) => {
+            eprintln!(
+                "WARN [symbol-map] cannot render {}: {e}",
+                cfg_path.display()
+            );
+            return 1;
+        }
+    };
+    if let Some(parent) = cfg_path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            eprintln!("WARN [symbol-map] cannot create {}", parent.display());
+            return 1;
+        }
+    }
+    if let Err(e) = fs::write(&cfg_path, rendered) {
+        eprintln!("WARN [symbol-map] cannot write {}: {e}", cfg_path.display());
+        return 1;
+    }
     0
 }
 

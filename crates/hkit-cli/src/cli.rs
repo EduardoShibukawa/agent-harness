@@ -94,6 +94,18 @@ pub(crate) enum Commands {
         #[arg(long)]
         apply: bool,
     },
+    SymbolMap {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = 12)]
+        max_files: usize,
+        #[arg(long, default_value_t = 4000)]
+        max_chars: usize,
+        #[arg(long)]
+        setup: bool,
+    },
     Route {
         #[arg(long, value_enum)]
         pool: PoolArg,

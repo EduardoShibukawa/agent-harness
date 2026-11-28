@@ -358,6 +358,41 @@ def test_harness_config_context_budget_windows() -> None:
         assert list(validator.iter_errors(payload)), payload
 
 
+# SPEC-H31:AC-4
+def test_harness_config_context_map_schema() -> None:
+    schema = load_schema("harness_config.schema.json")
+    validator = jsonschema.Draft202012Validator(schema)
+    prop = schema["properties"]["context_map"]
+    assert prop["additionalProperties"] is False
+
+    def doc(context_map: dict[str, Any]) -> dict[str, Any]:
+        return {**BASE_HARNESS_CONFIG, "context_map": context_map}
+
+    accepted = [
+        doc({}),
+        doc({"enabled": False}),
+        doc(
+            {
+                "enabled": True,
+                "max_files": 12,
+                "max_chars": 4000,
+                "instruction_path": ".storage/h30_map.md",
+            }
+        ),
+    ]
+    rejected = [
+        doc({"max_files": 0}),
+        doc({"max_chars": 199}),
+        doc({"instruction_path": "   "}),
+        doc({"enabled": "yes"}),
+        doc({"unexpected": True}),
+    ]
+    for payload in accepted:
+        assert not list(validator.iter_errors(payload)), payload
+    for payload in rejected:
+        assert list(validator.iter_errors(payload)), payload
+
+
 # SPEC-H15:AC-1
 def test_evidence_receipt_contract_and_live_hkit_hooks(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]

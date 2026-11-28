@@ -8,8 +8,8 @@ use crate::{
     util::read_gold_json,
 };
 use hkit_core::{
-    extract_public_symbols, format_jit_context, CoChangeHotspot, JitContextBundle, LspDiagnostic,
-    SymbolSignature, MAX_FAIL_OUTPUT_BYTES,
+    build_symbol_map, extract_public_symbols, format_jit_context, CoChangeHotspot,
+    JitContextBundle, LspDiagnostic, SymbolSignature, MAX_FAIL_OUTPUT_BYTES,
 };
 use serde_json::Value;
 use std::fs;
@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 const MAX_CO_CHANGE: usize = 8;
 const MAX_DIAGNOSTICS: usize = 12;
 const MAX_RUFF_FILES: usize = 20;
+const MAX_MAP_READ_BYTES: usize = 2 * 1024 * 1024;
+const MAP_SOURCE_EXTS: [&str; 6] = ["rs", "py", "ts", "tsx", "js", "jsx"];
 
 fn rel_path(repo: &Path, path: &Path) -> String {
     path.strip_prefix(repo)
@@ -154,6 +156,122 @@ pub(crate) fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>
     } else {
         println!("{output}");
     }
+    0
+}
+
+fn map_rel_allowed(repo: &Path, path: &Path) -> bool {
+    let rel = format!("/{}", rel_path(repo, path).replace('\\', "/"));
+    ![
+        "/.git/",
+        "/.storage/",
+        "/node_modules/",
+        "/vendor/",
+        "/target/",
+        "/dist/",
+        "/generated/",
+        "/.venv/",
+        "/__pycache__/",
+        "/.mypy_cache/",
+        "/.pytest_cache/",
+        "/.ruff_cache/",
+        "/.cache/",
+    ]
+    .iter()
+    .any(|skip| rel.contains(skip))
+}
+
+fn collect_map_candidates(repo: &Path, dir: &Path, out: &mut Vec<(u64, String, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if !map_rel_allowed(repo, &path) {
+            continue;
+        }
+        if ft.is_dir() {
+            collect_map_candidates(repo, &path, out);
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !MAP_SOURCE_EXTS.contains(&ext) {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        out.push((meta.len(), rel_path(repo, &path), path));
+    }
+}
+
+fn read_map_source(path: &Path, len: u64) -> Option<String> {
+    if len <= MAX_MAP_READ_BYTES as u64 {
+        return fs::read_to_string(path).ok();
+    }
+    use std::io::Read;
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(MAX_MAP_READ_BYTES);
+    file.take(MAX_MAP_READ_BYTES as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    String::from_utf8(buf).ok()
+}
+
+/// Generate a deterministic symbol map for the largest eligible source files.
+/// Returns the process exit code: 0 on success, 1 when `out` is unwritable.
+pub(crate) fn run_symbol_map(repo: &Path, out: &Path, max_files: usize, max_chars: usize) -> u8 {
+    let repo_abs = canonical_repo(repo);
+    let mut candidates = Vec::new();
+    collect_map_candidates(&repo_abs, &repo_abs, &mut candidates);
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.truncate(max_files);
+
+    let mut files: Vec<(String, String)> = Vec::new();
+    for (len, rel, path) in candidates {
+        let Some(src) = read_map_source(&path, len) else {
+            continue;
+        };
+        files.push((rel, src));
+        // Once the full map no longer fits, the final `build_symbol_map` call
+        // truncates this file's symbol list on a line boundary at `max_chars`.
+        if build_symbol_map(&files, usize::MAX).len() > max_chars {
+            break;
+        }
+    }
+    let map = build_symbol_map(&files, max_chars);
+    let n_files = files.len();
+
+    if let Some(parent) = out.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            eprintln!("failed to create {}", parent.display());
+            return 1;
+        }
+    }
+    let mut tmp_name = out.as_os_str().to_os_string();
+    tmp_name.push(format!(".tmp-{}", std::process::id()).as_str());
+    let tmp = PathBuf::from(tmp_name);
+    if fs::write(&tmp, map.as_bytes()).is_err() {
+        let _ = fs::remove_file(&tmp);
+        eprintln!("failed to write {}", tmp.display());
+        return 1;
+    }
+    if fs::rename(&tmp, out).is_err() {
+        let _ = fs::remove_file(&tmp);
+        eprintln!("failed to replace {}", out.display());
+        return 1;
+    }
+    println!("{} {} chars {} files", out.display(), map.len(), n_files);
     0
 }
 
@@ -393,6 +511,10 @@ pub(crate) fn run_intel_dispatch(args: IntelArgs<'_>) -> u8 {
     }
     run_intel(args.diff_only, args.repo, args.single_file, args.jit)
 }
+
+#[cfg(test)]
+#[path = "intel_tests.rs"]
+mod extra_tests;
 
 #[cfg(test)]
 mod tests {
