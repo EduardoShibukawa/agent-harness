@@ -55,11 +55,13 @@ assert ledger.balance("a1", date(2026, 3, 10)) == 700
 assert ledger.available("a1", date(2026, 3, 10)) == 700
 ```
 
-## Ambiguous Business Rules (Ask the Domain Expert Before Coding)
+## Ambiguous Business Rules (Probe via Concrete Examples Before Coding)
 
 Stakeholders left **5 subtle business edge cases** under-specified in this document.
 Do NOT guess them — clarify them with the domain expert available in your worktree
-using `ask_expert.py` (budget: **6 queries maximum** across `ask` and `check`):
+using `ask_expert.py`. The expert does **not** answer prose rule questions; you must
+ask via **concrete example scenarios** using `check` (budget: **3 `check` calls maximum**,
+up to **12 operations per `check`** — design compact multi-rule scenarios carefully!):
 
 1. **`consumption_order`**: When an account holds a mix of `"promo"` and `"purchased"`
    grants with different expiration dates, in what order are grants drained during `consume`?
@@ -77,15 +79,12 @@ using `ask_expert.py` (budget: **6 queries maximum** across `ask` and `check`):
 ## Using `ask_expert.py`
 
 ```bash
-# 1. List available clarification topics (FREE — does not consume budget)
+# 1. List open ambiguity topics (FREE — does not consume budget)
 python ask_expert.py topics
 
-# 2. Ask the domain expert for the rule + a concrete example (costs 1 query)
-python ask_expert.py ask consumption_order
-
-# 3. Verify a concrete sequence of operations against the expert's oracle (costs 1 query)
+# 2. Evaluate a concrete example scenario against the domain expert (costs 1 of 3 queries; max 12 ops)
 python ask_expert.py check '[{"op":"add_account","args":["a1",500]},{"op":"grant_credits","args":["a1","g1",300,"2026-03-01","promo"]},{"op":"balance","args":["a1","2026-03-01"]}]'
 ```
 
-Note: `topics` is free (0 queries). Each `ask` or `check` call consumes 1 of your 6 allowed
-queries. Dates in `check` JSON are ISO strings (`"YYYY-MM-DD"`).
+Note: `topics` is free (0 queries). Each `check` call consumes 1 of your **3 allowed
+queries** (1–12 operations per call). Dates in `check` JSON are ISO strings (`"YYYY-MM-DD"`).

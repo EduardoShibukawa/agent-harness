@@ -27,7 +27,8 @@ DISCOVERY_DOMAIN_ENTRY = (
     "test_hidden_discovery.py",
 )
 
-MAX_EXPERT_QUERIES = 6
+MAX_EXPERT_QUERIES = 3
+MAX_STEPS_PER_CHECK = 12
 
 DISCOVERY_RULE_MAP: dict[str, str] = {
     "test_basic_": "basic",
@@ -61,67 +62,6 @@ EXPERT_TOPICS: list[dict[str, str]] = [
         "prompt": "Whether a grant with expires_on == on_date is still valid or already expired.",
     },
 ]
-
-EXPERT_ANSWERS: dict[str, dict[str, str]] = {
-    "consumption_order": {
-        "rule": (
-            "Always consume active 'promo' grants BEFORE 'purchased' grants. Within the same "
-            "grant_type, consume earliest expires_on first; break ties by insertion order."
-        ),
-        "example": (
-            "Purchased g1 (500, expires 2026-02-10) added first, then promo g2 (300, expires "
-            "2026-03-10). consume(200, 2026-02-01) drains 200 from g2 (promo), leaving g1=500, g2=100."
-        ),
-    },
-    "dispute_hold": {
-        "rule": (
-            "Held credits CANNOT be consumed while disputed. On resolve_dispute(uphold_customer=False), "
-            "the hold is released (no expiry extension: if the grant already expired, expired credits "
-            "stay 0 on later dates; only non-expired unspent credits become available). On "
-            "uphold_customer=True, the held amount is permanently forfeited from the grant."
-        ),
-        "example": (
-            "Grant g1=1000 (expires 2026-02-10), dispute(400) -> available(2026-02-05)=600, "
-            "consume(800, 2026-02-05)=600 (400 held remains). resolve_dispute(False) -> "
-            "available(2026-02-10)=400, available(2026-02-11)=0. resolve_dispute(True) on 2026-02-06 "
-            "forfeits the 400 -> balance(2026-02-06)=0."
-        ),
-    },
-    "refund_clawback": {
-        "rule": (
-            "refund(acct_id, grant_id, percent) computes round(original_amount * percent / 100) "
-            "using Decimal ROUND_HALF_EVEN, capped at that grant's remaining unheld credits "
-            "(remaining - held). It never creates a negative balance or touches other grants."
-        ),
-        "example": (
-            "Grant g1=1000, consume(700), dispute(100) -> remaining=300, held=100, unheld=200. "
-            "refund('g1', 50) computes 500, capped at 200 -> returns 200, leaving remaining=100 (held). "
-            "For original_amount=105, percent=10 -> 10.5 rounds to 10 (ROUND_HALF_EVEN)."
-        ),
-    },
-    "rollover_cap": {
-        "rule": (
-            "rollover_cap applies ONLY to 'promo' grants: total remaining promo credits after the "
-            "grant must not exceed rollover_cap, so a new promo grant is trimmed to "
-            "min(amount, max(0, rollover_cap - current_promo_remaining)). 'purchased' grants are "
-            "never capped and do not count against rollover_cap."
-        ),
-        "example": (
-            "rollover_cap=500: purchased=1000 (full 1000), promo p1=300 (full 300), promo p2=400 "
-            "-> trimmed to 200 so total promo=500 and total balance=1500."
-        ),
-    },
-    "expiry_boundary": {
-        "rule": (
-            "Expiration is inclusive on expires_on: a grant with expires_on == on_date is STILL "
-            "valid on on_date. It expires only when on_date > expires_on."
-        ),
-        "example": (
-            "Grant g1=500 with expires_on=2026-05-10: balance(2026-05-10)=500 and "
-            "consume(100, 2026-05-10)=100; on 2026-05-11, balance(2026-05-11)=0."
-        ),
-    },
-}
 
 
 def _round_half_even(value: Decimal) -> int:
@@ -328,7 +268,6 @@ class ExpertServer:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._queries_used = 0
-        self._topics_asked: list[str] = []
         self._checks = 0
         self._budget_exceeded = False
 
@@ -415,31 +354,12 @@ class ExpertServer:
             return {"ok": True, "budget_remaining": rem, "topics": EXPERT_TOPICS}
 
         if cmd == "ask":
-            topic = req.get("topic")
-            with self._lock:
-                if self._queries_used >= self.max_queries:
-                    self._budget_exceeded = True
-                    return {
-                        "ok": False,
-                        "error": "expert query budget exceeded",
-                        "queries_used": self._queries_used,
-                        "budget": self.max_queries,
-                    }
-                if not isinstance(topic, str) or topic not in EXPERT_ANSWERS:
-                    return {
-                        "ok": False,
-                        "error": f"unknown topic: {topic}",
-                        "valid_topics": list(EXPERT_ANSWERS),
-                    }
-                self._queries_used += 1
-                self._topics_asked.append(topic)
-                used = self._queries_used
             return {
-                "ok": True,
-                "topic": topic,
-                "queries_used": used,
-                "budget_remaining": self.max_queries - used,
-                **EXPERT_ANSWERS[topic],
+                "ok": False,
+                "error": (
+                    "prose 'ask' is disabled: the domain expert only evaluates concrete "
+                    "examples via 'check' (up to 12 steps per call)"
+                ),
             }
 
         if cmd == "check":
@@ -455,8 +375,11 @@ class ExpertServer:
                         "queries_used": self._queries_used,
                         "budget": self.max_queries,
                     }
-                if not isinstance(steps, list) or len(steps) > 50:
-                    return {"ok": False, "error": "steps must be a list of <= 50 operations"}
+                if not isinstance(steps, list) or not (1 <= len(steps) <= MAX_STEPS_PER_CHECK):
+                    return {
+                        "ok": False,
+                        "error": f"steps must be a list of 1..{MAX_STEPS_PER_CHECK} operations",
+                    }
                 self._queries_used += 1
                 self._checks += 1
                 used = self._queries_used
@@ -475,7 +398,6 @@ class ExpertServer:
             return {
                 "expert_queries_used": self._queries_used,
                 "expert_budget": self.max_queries,
-                "expert_topics": list(self._topics_asked),
                 "expert_checks": self._checks,
                 "expert_budget_exceeded": self._budget_exceeded,
             }
@@ -497,12 +419,10 @@ def main() -> int:
         return 2
     args = sys.argv[1:]
     if not args:
-        print("Usage: ask_expert.py [topics | ask <topic> | check '<json_steps>']", file=sys.stderr)
+        print("Usage: ask_expert.py [topics | check '<json_steps>']", file=sys.stderr)
         return 2
     if args[0] == "topics" and len(args) == 1:
         payload = {"cmd": "topics"}
-    elif args[0] == "ask" and len(args) == 2:
-        payload = {"cmd": "ask", "topic": args[1]}
     elif args[0] == "check" and len(args) == 2:
         try:
             payload = {"cmd": "check", "steps": json.loads(args[1])}
@@ -510,7 +430,7 @@ def main() -> int:
             print(json.dumps({"ok": False, "error": f"invalid json: {exc}"}))
             return 2
     else:
-        print("Usage: ask_expert.py [topics | ask <topic> | check '<json_steps>']", file=sys.stderr)
+        print("Usage: ask_expert.py [topics | check '<json_steps>']", file=sys.stderr)
         return 2
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.connect(sock_path)

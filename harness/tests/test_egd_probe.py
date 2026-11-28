@@ -393,6 +393,8 @@ def test_discovery_expert_server_and_hidden_suite(tmp_path: Path, monkeypatch: p
     # Oracle code must never be embedded inside the sandbox client.
     assert "RefLedger" not in cli.read_text(encoding="utf-8")
 
+    assert discovery.MAX_EXPERT_QUERIES == 3
+    assert discovery.MAX_STEPS_PER_CHECK == 12
     with discovery.ExpertServer(max_queries=2) as srv:
         env = {**os.environ, "EXPERT_SOCK": srv.socket_path}
         # topics is free
@@ -400,13 +402,18 @@ def test_discovery_expert_server_and_hidden_suite(tmp_path: Path, monkeypatch: p
         assert p_topics.returncode == 0
         assert json.loads(p_topics.stdout)["ok"] is True
 
-        # 1st query: ask
+        # prose 'ask' is disabled in CLI (check-only example discovery)
         p_ask = subprocess.run(
             [sys.executable, str(cli), "ask", "consumption_order"], capture_output=True, text=True, env=env
         )
-        assert json.loads(p_ask.stdout)["budget_remaining"] == 1
+        assert p_ask.returncode == 2
 
-        # 2nd query: check
+        # > MAX_STEPS_PER_CHECK steps rejected without spending budget
+        too_many = json.dumps([{"op": "add_account", "args": [f"a{i}", 10]} for i in range(13)])
+        p_big = subprocess.run([sys.executable, str(cli), "check", too_many], capture_output=True, text=True, env=env)
+        assert json.loads(p_big.stdout)["ok"] is False
+
+        # 1st check
         steps = json.dumps(
             [
                 {"op": "add_account", "args": ["a1", 500]},
@@ -414,14 +421,17 @@ def test_discovery_expert_server_and_hidden_suite(tmp_path: Path, monkeypatch: p
                 {"op": "balance", "args": ["a1", "2026-03-01"]},
             ]
         )
-        p_chk = subprocess.run([sys.executable, str(cli), "check", steps], capture_output=True, text=True, env=env)
-        chk_data = json.loads(p_chk.stdout)
+        p_chk1 = subprocess.run([sys.executable, str(cli), "check", steps], capture_output=True, text=True, env=env)
+        chk_data = json.loads(p_chk1.stdout)
         assert chk_data["ok"] is True and chk_data["results"][-1]["result"] == 300
+        assert chk_data["budget_remaining"] == 1
 
-        # 3rd query exceeds budget=2
-        p_over = subprocess.run(
-            [sys.executable, str(cli), "ask", "expiry_boundary"], capture_output=True, text=True, env=env
-        )
+        # 2nd check uses remaining budget
+        p_chk2 = subprocess.run([sys.executable, str(cli), "check", steps], capture_output=True, text=True, env=env)
+        assert json.loads(p_chk2.stdout)["budget_remaining"] == 0
+
+        # 3rd check exceeds budget=2
+        p_over = subprocess.run([sys.executable, str(cli), "check", steps], capture_output=True, text=True, env=env)
         assert json.loads(p_over.stdout)["ok"] is False
 
         receipts = srv.receipts()
