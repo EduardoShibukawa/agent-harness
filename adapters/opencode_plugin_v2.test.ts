@@ -73,6 +73,41 @@ function loopFixture(prefix: string, run: string) {
   };
 }
 
+/** Compaction capsule fixture: stub hkit echoes a capsule context and records post payloads. */
+function capsuleFixture(tag: string, context?: string) {
+  const dir = mkdtempSync(join(tmpdir(), `hkit-oc-capsule-${tag}-`)); extraDirs.push(dir);
+  writeFileSync(join(dir, "harness.yaml"), "version: 1\n");
+  const postLog = join(dir, "posts.jsonl");
+  const stubBin = join(dir, "hkit");
+  const echo = context
+    ? `if (input.includes('"compaction":true')) console.log(${JSON.stringify(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }))});`
+    : "";
+  writeFileSync(stubBin, [
+    "#!/usr/bin/env bun",
+    `import { appendFileSync, readFileSync } from "node:fs";`,
+    `const input = readFileSync(0, 'utf8');`,
+    `if (process.argv[3] === 'post') { appendFileSync(${JSON.stringify(postLog)}, input + "\\n"); ${echo} }`,
+  ].join("\n"), { mode: 0o755 });
+  const prevBin = process.env.HKIT_BIN;
+  process.env.HKIT_BIN = stubBin;
+  const queue: unknown[] = [];
+  let wake: (() => void) | null = null;
+  const subscribe = async function* (opts?: { signal?: AbortSignal }) {
+    for (;;) {
+      if (opts?.signal?.aborted) return;
+      const next = queue.shift();
+      if (next !== undefined) { yield next; continue; }
+      await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, 5); });
+    }
+  };
+  return {
+    subscribe,
+    push: async (event: unknown, settle = 20) => { queue.push(event); wake?.(); await new Promise((r) => setTimeout(r, settle)); },
+    posts: () => readFileSync(postLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>),
+    restore: () => { process.env.HKIT_BIN = prevBin!; },
+  };
+}
+
 // Each test owns a fresh plugin load; clear the process-wide load-once marker.
 beforeEach(() => { delete (globalThis as Record<string, unknown>).__hkitOpenCodeLoaded; });
 
@@ -537,5 +572,97 @@ describe("hkit OpenCode plugin v2", () => {
       expect(body.context_model).toBe("cent-ai/deepseek-v4.1-flash-free");
       expect("context_window" in body).toBe(false);
     } finally { restore(); }
+  });
+
+  // SPEC-H34:AC-5
+  it("pre-warms capsule via entry.remove->put on started with one hook and never re-hooks on ended", async () => {
+    const fx = capsuleFixture("prewarm", "[hkit] DOM #id=a; HG-POST-COMPACT");
+    const calls: { op: string; sessionID?: string; key?: string; value?: unknown }[] = [];
+    const entry = {
+      remove: async (i: { sessionID: string; key: string }) => { calls.push({ op: "remove", ...i }); },
+      put: async (i: { sessionID: string; key: string; value: unknown }) => { calls.push({ op: "put", ...i }); },
+    };
+    try {
+      const mod = await freshPlugin();
+      const dispose = await mod.default.setup({ directory: fx.dir, event: { subscribe: fx.subscribe }, session: { instructions: { entry } } });
+      await fx.push({ type: "session.compaction.started", data: { sessionID: "ses_pw" } });
+      expect(fx.posts().filter((p) => p.compaction === true).length).toBe(1);
+      expect(calls.map((c) => c.op)).toEqual(["remove", "put"]);
+      expect(calls[1]).toMatchObject({ op: "put", sessionID: "ses_pw", key: "hkit-capsule", value: "[hkit] DOM #id=a; HG-POST-COMPACT" });
+      await fx.push({ type: "session.compaction.ended", data: { sessionID: "ses_pw" } });
+      expect(fx.posts().filter((p) => p.compaction === true).length).toBe(1);
+      expect(calls.filter((c) => c.op === "put").length).toBe(1);
+      await dispose();
+    } finally { fx.restore(); }
+  });
+
+  // SPEC-H34:AC-5
+  it("buffers capsule without instructions.entry and delivers via synthetic only after ended", async () => {
+    const fx = capsuleFixture("fallback", "[hkit] CAPSULE B");
+    const synth: Record<string, unknown>[] = [];
+    const synthetic = async (input: Record<string, unknown>) => { synth.push(input); };
+    try {
+      const mod = await freshPlugin();
+      const dispose = await mod.default.setup({ directory: fx.dir, event: { subscribe: fx.subscribe }, session: { synthetic } });
+      await fx.push({ type: "session.compaction.started", data: { sessionID: "ses_fb" } });
+      expect(synth.length).toBe(0);
+      await fx.push({ type: "session.compaction.ended", data: { sessionID: "ses_fb" } });
+      expect(synth).toEqual([{ sessionID: "ses_fb", text: "[hkit] CAPSULE B", delivery: "steer", resume: false, metadata: { source: "hkit", rule_id: "HG-POST-COMPACT" } }]);
+      expect(fx.posts().filter((p) => p.compaction === true).length).toBe(1);
+      await dispose();
+    } finally { fx.restore(); }
+  });
+
+  // SPEC-H34:AC-5
+  it("awaits in-flight pre-warm before remove on compaction.failed and never synthesizes", async () => {
+    const fx = capsuleFixture("failed", "[hkit] CAPSULE F");
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const entry = {
+      remove: async () => { calls.push("remove"); },
+      put: async () => { calls.push("put"); await gate; },
+    };
+    const synthetic = async () => { calls.push("synthetic"); };
+    try {
+      const mod = await freshPlugin();
+      const dispose = await mod.default.setup({ directory: fx.dir, event: { subscribe: fx.subscribe }, session: { instructions: { entry }, synthetic } });
+      await fx.push({ type: "session.compaction.started", data: { sessionID: "ses_f" } });
+      expect(calls).toEqual(["remove", "put"]);
+      await fx.push({ type: "session.compaction.failed", data: { sessionID: "ses_f" } }, 25);
+      expect(calls).toEqual(["remove", "put"]); // failed remove is blocked until pre-warm settles
+      release();
+      await new Promise((r) => setTimeout(r, 25));
+      expect(calls).toEqual(["remove", "put", "remove"]);
+      expect(fx.posts().filter((p) => p.compaction === true).length).toBe(1);
+      await dispose();
+    } finally { fx.restore(); }
+  });
+
+  // SPEC-H34:AC-5
+  it("never delivers an empty capsule or one without a target session", async () => {
+    const empty = capsuleFixture("empty");
+    let noSid: ReturnType<typeof capsuleFixture> | undefined;
+    const calls: string[] = [];
+    const entry = {
+      put: async () => { calls.push("put"); },
+      remove: async () => { calls.push("remove"); },
+    };
+    const synthetic = async () => { calls.push("synthetic"); };
+    try {
+      const mod = await freshPlugin();
+      const dispose = await mod.default.setup({ directory: empty.dir, event: { subscribe: empty.subscribe }, session: { instructions: { entry }, synthetic } });
+      await empty.push({ type: "session.compaction.started", data: { sessionID: "ses_empty" } });
+      await empty.push({ type: "session.compaction.ended", data: { sessionID: "ses_empty" } });
+      await dispose();
+      expect(calls).toEqual([]); // hkit returned no capsule context
+      noSid = capsuleFixture("nosid", "[hkit] CAPSULE C");
+      const mod2 = await freshPlugin();
+      const dispose2 = await mod2.default.setup({ directory: noSid.dir, event: { subscribe: noSid.subscribe }, session: { instructions: { entry }, synthetic } });
+      await noSid.push({ type: "session.compaction.started", data: {} });
+      await noSid.push({ type: "session.compaction.ended", data: {} });
+      await dispose2();
+      expect(calls).toEqual([]); // no sessionID and no root session
+    } finally { noSid?.restore(); empty.restore(); }
   });
 });

@@ -4,7 +4,11 @@
 use super::*;
 use crate::cli::{Cli, Commands};
 use clap::Parser;
-use hkit_core::build_symbol_map;
+use hkit_core::{
+    build_symbol_map, extract_capsule_symbols, extract_dom_contract, find_missing_dom_ids,
+    format_post_compact_capsule, CapsuleFileSummary, DomAnchor, DomAnchorKind,
+    PostCompactCapsuleInput,
+};
 
 #[test]
 fn test_symbol_map_header_is_exact() {
@@ -405,4 +409,208 @@ fn test_symbol_map_cli_surface_and_default_out() {
     let raw = fs::read_to_string(&default_out).unwrap_or_default();
     assert!(raw.contains("defaulted:1"), "{raw}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H34:AC-1
+#[test]
+fn test_dom_contract_distinguishes_ids_from_testids_and_skips_svg() {
+    let html = concat!(
+        "<svg><defs><linearGradient id=\"lg\"></defs></svg>\n",
+        "<svg\n",
+        "  <linearGradient id='multi'>\n",
+        "</svg>\n",
+        "<button id=\"new-task\" data-testid=\"new-task\">New</button>\n",
+        "<input data-testid='search-box'>\n",
+    );
+    let anchors = extract_dom_contract("index.html", html);
+    let ids: Vec<&str> = anchors
+        .iter()
+        .filter(|a| a.kind == DomAnchorKind::Id)
+        .map(|a| a.name.as_str())
+        .collect();
+    let testids: Vec<&str> = anchors
+        .iter()
+        .filter(|a| a.kind == DomAnchorKind::TestId)
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(ids, vec!["new-task"], "{anchors:?}");
+    assert_eq!(testids, vec!["new-task", "search-box"], "{anchors:?}");
+    assert!(anchors.iter().any(|a| a.path == "index.html"
+        && a.line == 5
+        && a.kind == DomAnchorKind::Id
+        && a.name == "new-task"));
+}
+
+// SPEC-H34:AC-1
+#[test]
+fn test_dom_contract_normalizes_dynamic_js_testids_and_backticks() {
+    let js = r#"render(`<li data-testid="task-${id}">`);
+render(`<li data-testid="row-" + kind>`);
+const tpl = "<li data-testid=`static-id`>";
+"#;
+    let anchors = extract_dom_contract("views.js", js);
+    let names: Vec<&str> = anchors
+        .iter()
+        .filter(|a| a.kind == DomAnchorKind::TestId)
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["task-*", "row-*", "static-id"], "{anchors:?}");
+}
+
+// SPEC-H34:AC-1
+#[test]
+fn test_capsule_symbols_cover_exports_iife_and_rust_delegation() {
+    let js = concat!(
+        "export async function boot() {}\n",
+        "export class Widget {}\n",
+        "export interface Item {}\n",
+        "export type Id = string;\n",
+        "export let count = 0;\n",
+        "window.Kinetix = (function () {\n",
+        "  function render() {}\n",
+        "    async function load() {}\n",
+        "  class Card {}\n",
+        "      if (ok) { function decoy() {} }\n",
+        "})();\n",
+    );
+    let syms = extract_capsule_symbols("app.js", js);
+    let sigs: Vec<&str> = syms.iter().map(|s| s.signature.as_str()).collect();
+    for expected in [
+        "export async function boot",
+        "export class Widget",
+        "export interface Item",
+        "export type Id",
+        "export let count",
+        "window.Kinetix",
+        "function render",
+        "async function load",
+        "class Card",
+    ] {
+        assert!(sigs.iter().any(|s| s.contains(expected)), "{sigs:?}");
+    }
+    assert!(!sigs.iter().any(|s| s.contains("decoy")), "{sigs:?}");
+    let rust = extract_capsule_symbols("lib.rs", "pub fn foo() {}\nfn bar() {}\n");
+    assert_eq!(rust.len(), 1, "{rust:?}");
+    assert!(rust[0].signature.contains("pub fn foo"), "{rust:?}");
+}
+
+// SPEC-H34:AC-1
+#[test]
+fn test_missing_dom_ids_ignore_js_created_ids_and_flag_testid_only() {
+    let files = vec![
+        (
+            "index.html".to_string(),
+            "<button data-testid=\"new-task\">New</button>\n".to_string(),
+        ),
+        (
+            "views.js".to_string(),
+            concat!(
+                "const tpl = `<button id=\"drawer-copy\">Copy</button>`;\n",
+                "document.getElementById(\"drawer-copy\").textContent = '';\n",
+                "document.getElementById(\"new-task\").addEventListener('click', open);\n",
+                "document.querySelector('#new-task');\n",
+                "document.querySelector('button');\n",
+            )
+            .to_string(),
+        ),
+    ];
+    let anchors: Vec<DomAnchor> = files
+        .iter()
+        .flat_map(|(path, src)| extract_dom_contract(path, src))
+        .collect();
+    let alerts = find_missing_dom_ids(&files, &anchors);
+    assert_eq!(alerts.len(), 2, "{alerts:?}");
+    assert!(
+        alerts.iter().all(|a| !a.contains("drawer-copy")),
+        "{alerts:?}"
+    );
+    assert!(
+        alerts[0].starts_with("WARN dom-missing-id views.js:3 -> #new-task"),
+        "{alerts:?}"
+    );
+    assert!(
+        alerts[0].contains("only data-testid=\"new-task\" exists"),
+        "{alerts:?}"
+    );
+    let js_only = vec![files[1].clone()];
+    assert!(find_missing_dom_ids(&js_only, &anchors).is_empty());
+}
+
+fn capsule_test_input() -> PostCompactCapsuleInput {
+    let mut input = PostCompactCapsuleInput {
+        verdict: Some("PASS".to_string()),
+        summary: Some("ok".to_string()),
+        tree_stale: true,
+        last_fail_log: Some("error[E0308]: mismatched types\n".to_string()),
+        verify_commands: vec!["hkit verify --repo .".to_string()],
+        git_status: vec![" M views.js".to_string()],
+        git_diff_stat: vec![" views.js | 2 +-".to_string()],
+        jit_changed_files: vec!["views.js".to_string()],
+        files: vec![CapsuleFileSummary {
+            path: "index.html".to_string(),
+            lines: 80,
+            anchors: vec![DomAnchor {
+                path: "index.html".to_string(),
+                line: 74,
+                kind: DomAnchorKind::TestId,
+                name: "new-task".to_string(),
+            }],
+            symbols: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    for i in 0..80 {
+        input.files.push(CapsuleFileSummary {
+            path: format!("src/é/module_number_{i}.js"),
+            lines: 100,
+            anchors: Vec::new(),
+            symbols: (0..4)
+                .map(|j| SymbolSignature {
+                    path: format!("src/é/module_number_{i}.js"),
+                    line: j + 1,
+                    kind: "fn".to_string(),
+                    signature: format!("function sym_{i}_{j}() {{}}"),
+                })
+                .collect(),
+        });
+    }
+    input
+}
+
+// SPEC-H34:AC-2
+#[test]
+fn test_capsule_formatter_rolls_spare_bytes_into_dom_map() {
+    let out = format_post_compact_capsule(&capsule_test_input(), 6144);
+    let verify = out.find("[verify]\n").unwrap_or(0);
+    let delta = out.find("[git+jit]\n").unwrap_or(0);
+    let dom = out.find("[dom+symbols]\n").unwrap_or(0);
+    assert!(out.starts_with("[hkit] POST-COMPACT CAPSULE"), "{out:?}");
+    assert!(out.contains("offset/limit"), "{out:?}");
+    assert!(verify > 0 && delta > verify && dom > delta, "{out:?}");
+    assert!(verify <= 280, "header used {verify} B");
+    assert!(delta - verify <= 1400, "verify used {} B", delta - verify);
+    assert!(dom - delta <= 900, "delta used {} B", dom - delta);
+    let section4 = out.len().saturating_sub(dom);
+    assert!(section4 >= 3564, "section 4 got {section4} B");
+    assert!(
+        !out.ends_with("\n\n"),
+        "no trailing newline padding: {out:?}"
+    );
+    assert!(out.len() <= 6144, "capsule used {} B", out.len());
+    assert!(out.contains("verdict=PASS"), "{out:?}");
+    assert!(out.contains("[STALE]"), "{out:?}");
+    assert!(out.contains("mismatched types"), "{out:?}");
+    assert!(out.contains("hkit verify --repo ."), "{out:?}");
+    assert!(out.contains("- `index.html` (80):"), "{out:?}");
+    assert!(out.contains("new-task:74"), "{out:?}");
+    assert!(out.ends_with('\n'), "{out:?}");
+}
+
+// SPEC-H34:AC-2
+#[test]
+fn test_capsule_formatter_caps_small_budgets_on_line_boundaries() {
+    let out = format_post_compact_capsule(&capsule_test_input(), 1024);
+    assert!(out.len() <= 1024, "capsule used {} B", out.len());
+    assert!(out.ends_with('\n'), "{out:?}");
+    assert_eq!(format_post_compact_capsule(&capsule_test_input(), 0), "");
 }
