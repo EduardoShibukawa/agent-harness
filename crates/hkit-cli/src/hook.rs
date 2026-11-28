@@ -253,12 +253,12 @@ fn payload_preview(payload: Option<&Value>) -> Option<String> {
         .filter(|s| s.len() < 500)
 }
 
-struct HookEventInputs<'a> {
-    phase: &'a str,
-    host: HookHost,
-    payload: Option<&'a Value>,
-    tool_name: Option<String>,
-    target_path: Option<String>,
+pub(crate) struct HookEventInputs<'a> {
+    pub(crate) phase: &'a str,
+    pub(crate) host: HookHost,
+    pub(crate) payload: Option<&'a Value>,
+    pub(crate) tool_name: Option<String>,
+    pub(crate) target_path: Option<String>,
 }
 
 fn host_str(host: HookHost) -> &'static str {
@@ -283,7 +283,7 @@ fn stop_inputs<'a>(host: HookHost, payload: Option<&'a Value>) -> HookEventInput
 
 /// Record one append-only hook event for any phase, centralizing the shared
 /// timestamp/host/trace/preview fields and the optional PostToolUse hint.
-fn record_hook_event(
+pub(crate) fn record_hook_event(
     root: &Path,
     inputs: HookEventInputs<'_>,
     decision: &HookDecision,
@@ -431,27 +431,7 @@ pub(crate) fn dispatch_post(
         .as_ref()
         .is_some_and(|n| n.event == HookPhaseEvent::Compact)
     {
-        let session = norm
-            .as_ref()
-            .and_then(|n| n.session_id.clone())
-            .unwrap_or_else(|| "default".to_string());
-        crate::loop_guard_state::with_session_store(&root, &session, |store| {
-            hkit_core::loop_guard::reset_session(store.session_mut(&session));
-        });
-        let decision = HookDecision::allow(
-            "HG-POST-COMPACT",
-            "compaction boundary: loop guard session reset",
-        );
-        let inputs = HookEventInputs {
-            phase: "post",
-            host,
-            payload,
-            tool_name: None,
-            target_path: None,
-        };
-        record_hook_event(&root, inputs, &decision, None);
-        println!("{}", json!({}));
-        return 0;
+        return crate::intel::capsule::dispatch_compact(&root, host, hk, payload, norm.as_ref());
     }
     // PreInvocation fires before every model call: deliver the advisory through
     // agy's injectSteps only, without recording a hook event or running the gate.

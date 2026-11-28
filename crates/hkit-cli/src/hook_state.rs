@@ -109,8 +109,10 @@ pub(crate) fn run_hook_post_for_session(
         .and_then(|n| n.session_id.clone())
         .unwrap_or_else(|| crate::loop_guard_state::session_key(payload));
     let mut loop_warnings: Vec<String> = Vec::new();
+    let mut hint = None;
     if resolved_sig.is_none() {
         let tool = normalized_tool_name(norm.as_ref(), payload);
+        let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
         if norm.as_ref().is_some_and(|n| n.is_compaction())
             || crate::loop_guard_state::is_compaction(payload)
         {
@@ -118,7 +120,6 @@ pub(crate) fn run_hook_post_for_session(
                 hkit_core::loop_guard::reset_session(store.session_mut(&session));
             });
         } else {
-            let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
             if !mutated.is_empty() {
                 crate::loop_guard_state::with_session_store(repo, &session, |store| {
                     let guard = store.session_mut(&session);
@@ -132,20 +133,18 @@ pub(crate) fn run_hook_post_for_session(
                     crate::loop_guard_state::record_post_excluding(repo, payload, &mutated);
             }
         }
-    }
-
-    let mut hint = None;
-    if resolved_sig.is_none() {
-        let tool = normalized_tool_name(norm.as_ref(), payload);
-        if should_refresh_jit(tool.as_deref()) {
+        if !mutated.is_empty() || should_refresh_jit(tool.as_deref()) {
             // One git collection feeds both the hint engine and JIT delta.
             let changed = crate::collect_changed_paths(repo);
             hint = crate::hints::build_post_hint(repo, payload, &changed);
-            let touched = norm
-                .as_ref()
-                .and_then(|n| n.target_path.clone())
-                .or_else(|| extract_touched_path(payload));
-            crate::intel::refresh_jit_delta(repo, touched.as_deref());
+            crate::intel::refresh_jit_delta(
+                repo,
+                norm.as_ref()
+                    .and_then(|n| n.target_path.clone())
+                    .or_else(|| extract_touched_path(payload))
+                    .as_deref()
+                    .or_else(|| mutated.first().map(String::as_str)),
+            );
         } else {
             hint = crate::hints::build_post_hint(repo, payload, &[]);
         }

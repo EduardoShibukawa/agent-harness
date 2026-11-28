@@ -15,13 +15,16 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "capsule.rs"]
+pub(crate) mod capsule;
+
 const MAX_CO_CHANGE: usize = 8;
 const MAX_DIAGNOSTICS: usize = 12;
 const MAX_RUFF_FILES: usize = 20;
 const MAX_MAP_READ_BYTES: usize = 2 * 1024 * 1024;
 const MAP_SOURCE_EXTS: [&str; 6] = ["rs", "py", "ts", "tsx", "js", "jsx"];
 
-fn rel_path(repo: &Path, path: &Path) -> String {
+pub(crate) fn rel_path(repo: &Path, path: &Path) -> String {
     path.strip_prefix(repo)
         .unwrap_or(path)
         .to_string_lossy()
@@ -105,7 +108,7 @@ fn persist_bundle(repo: &Path, bundle: &JitContextBundle) {
     }
 }
 
-fn load_previous_bundle(repo: &Path) -> Option<JitContextBundle> {
+pub(crate) fn load_previous_bundle(repo: &Path) -> Option<JitContextBundle> {
     let raw = fs::read_to_string(repo.join(".storage/jit_context.json")).ok()?;
     serde_json::from_str(&raw).ok()
 }
@@ -159,7 +162,7 @@ pub(crate) fn run_intel(diff_only: bool, repo: &Path, single_file: Option<&Path>
     0
 }
 
-fn map_rel_allowed(repo: &Path, path: &Path) -> bool {
+pub(crate) fn map_rel_allowed(repo: &Path, path: &Path) -> bool {
     let rel = format!("/{}", rel_path(repo, path).replace('\\', "/"));
     ![
         "/.git/",
@@ -180,7 +183,12 @@ fn map_rel_allowed(repo: &Path, path: &Path) -> bool {
     .any(|skip| rel.contains(skip))
 }
 
-fn collect_map_candidates(repo: &Path, dir: &Path, out: &mut Vec<(u64, String, PathBuf)>) {
+pub(crate) fn collect_candidates_with_exts(
+    repo: &Path,
+    dir: &Path,
+    exts: &[&str],
+    out: &mut Vec<(u64, String, PathBuf)>,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -196,7 +204,7 @@ fn collect_map_candidates(repo: &Path, dir: &Path, out: &mut Vec<(u64, String, P
             continue;
         }
         if ft.is_dir() {
-            collect_map_candidates(repo, &path, out);
+            collect_candidates_with_exts(repo, &path, exts, out);
             continue;
         }
         if !ft.is_file() {
@@ -205,7 +213,7 @@ fn collect_map_candidates(repo: &Path, dir: &Path, out: &mut Vec<(u64, String, P
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
             continue;
         };
-        if !MAP_SOURCE_EXTS.contains(&ext) {
+        if !exts.contains(&ext) {
             continue;
         }
         let Ok(meta) = fs::metadata(&path) else {
@@ -215,7 +223,7 @@ fn collect_map_candidates(repo: &Path, dir: &Path, out: &mut Vec<(u64, String, P
     }
 }
 
-fn read_map_source(path: &Path, len: u64) -> Option<String> {
+pub(crate) fn read_map_source(path: &Path, len: u64) -> Option<String> {
     if len <= MAX_MAP_READ_BYTES as u64 {
         return fs::read_to_string(path).ok();
     }
@@ -233,7 +241,7 @@ fn read_map_source(path: &Path, len: u64) -> Option<String> {
 pub(crate) fn run_symbol_map(repo: &Path, out: &Path, max_files: usize, max_chars: usize) -> u8 {
     let repo_abs = canonical_repo(repo);
     let mut candidates = Vec::new();
-    collect_map_candidates(&repo_abs, &repo_abs, &mut candidates);
+    collect_candidates_with_exts(&repo_abs, &repo_abs, &MAP_SOURCE_EXTS, &mut candidates);
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     candidates.truncate(max_files);
 
