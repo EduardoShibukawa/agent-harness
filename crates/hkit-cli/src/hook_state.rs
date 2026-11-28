@@ -395,6 +395,7 @@ fn docs_only_dirty(repo: &Path) -> Option<Vec<String>> {
                     | "ARCHITECTURE.md"
                     | "CONVENTIONS.md"
                     | "VISION_AND_MVP.md"
+                    | "AGENTS.md"
                     | "CLAUDE.md"
             ) || ((path.starts_with("docs/") || path.starts_with("templates/"))
                 && path.ends_with(".md"));
@@ -421,15 +422,17 @@ fn docs_only_stop_decision(repo: &Path, dirty: &[String]) -> HookDecision {
             )
         }
     };
-    if dirty.iter().any(|p| p == "CLAUDE.md") {
-        let text = fs::read_to_string(repo.join("CLAUDE.md")).ok();
-        let count = text.as_deref().map(|t| t.lines().count());
-        if count.is_none_or(|n| n > budget as usize) {
-            return HookDecision::deny(
-                "HG-STOP-DOCS-CLAUDE-MD",
-                format!("CLAUDE.md line count {count:?} exceeds budget {budget}"),
-                "Trim CLAUDE.md to the configured line budget.",
-            );
+    for name in ["AGENTS.md", "CLAUDE.md"] {
+        if dirty.iter().any(|p| p == name) {
+            let text = fs::read_to_string(repo.join(name)).ok();
+            let count = text.as_deref().map(|t| t.lines().count());
+            if count.is_none_or(|n| n > budget as usize) {
+                return HookDecision::deny(
+                    "HG-STOP-DOCS-CLAUDE-MD",
+                    format!("{name} line count {count:?} exceeds budget {budget}"),
+                    "Trim AGENTS.md/CLAUDE.md to the configured line budget.",
+                );
+            }
         }
     }
     if repo.join("docs/tasks").exists() {

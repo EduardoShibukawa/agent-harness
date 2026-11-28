@@ -252,6 +252,65 @@ fn docs_only_claude_md_over_budget_is_denied() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H30:AC-3 — a dirty root AGENTS.md is budgeted and named in the deny.
+#[test]
+fn docs_only_agents_md_over_budget_is_denied_by_name() {
+    let cfg = "version: 1\nproject_name: t\nslop_budget:\n  claude_md_max_lines: 3\n";
+    let dir = git_repo_with("docs-agents-budget", &[("harness.yaml", cfg)]);
+    let _ = fs::write(dir.join("AGENTS.md"), "# a\n# b\n# c\n# d\n");
+    let dirty = vec!["AGENTS.md".to_string()];
+    let d = docs_only_stop_decision(&dir, &dirty);
+    assert_eq!(d.decision, hkit_core::Decision::Deny);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-CLAUDE-MD");
+    assert!(
+        d.reason.contains("AGENTS.md"),
+        "reason must name AGENTS.md: {}",
+        d.reason
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H30:AC-3 — a dirty root CLAUDE.md stays budgeted under the same rule id.
+#[test]
+fn docs_only_claude_md_over_budget_still_denied() {
+    let cfg = "version: 1\nproject_name: t\nslop_budget:\n  claude_md_max_lines: 3\n";
+    let dir = git_repo_with("docs-claude-budget", &[("harness.yaml", cfg)]);
+    let _ = fs::write(dir.join("CLAUDE.md"), "# a\n# b\n# c\n# d\n");
+    let dirty = vec!["CLAUDE.md".to_string()];
+    let d = docs_only_stop_decision(&dir, &dirty);
+    assert_eq!(d.decision, hkit_core::Decision::Deny);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-CLAUDE-MD");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H30:AC-3 — both instruction files within budget keep the docs-only allow.
+#[test]
+fn docs_only_instruction_files_within_budget_are_allowed() {
+    let cfg = "version: 1\nproject_name: t\nslop_budget:\n  claude_md_max_lines: 3\n";
+    let dir = git_repo_with("docs-instr-ok", &[("harness.yaml", cfg)]);
+    let _ = fs::write(dir.join("AGENTS.md"), "# a\n# b\n");
+    let _ = fs::write(dir.join("CLAUDE.md"), "# c\n");
+    let dirty = vec!["AGENTS.md".to_string(), "CLAUDE.md".to_string()];
+    let d = docs_only_stop_decision(&dir, &dirty);
+    assert_eq!(d.decision, hkit_core::Decision::Allow);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-ONLY");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H30:AC-3 — only root instruction files are budgeted; a subdir one is ignored.
+#[test]
+fn docs_only_subdirectory_agents_md_is_not_budgeted() {
+    let cfg = "version: 1\nproject_name: t\nslop_budget:\n  claude_md_max_lines: 3\n";
+    let dir = git_repo_with("docs-agents-sub", &[("harness.yaml", cfg)]);
+    let _ = fs::create_dir_all(dir.join("sub"));
+    let _ = fs::write(dir.join("sub/AGENTS.md"), "# a\n# b\n# c\n# d\n");
+    let dirty = vec!["sub/AGENTS.md".to_string()];
+    let d = docs_only_stop_decision(&dir, &dirty);
+    assert_eq!(d.decision, hkit_core::Decision::Allow);
+    assert_eq!(d.rule_id, "HG-STOP-DOCS-ONLY");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // SPEC-H08:AC-4 — an invalid config denies a docs-only stop.
 #[test]
 fn docs_only_invalid_config_is_denied() {

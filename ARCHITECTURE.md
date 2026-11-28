@@ -10,7 +10,8 @@
 
 ```text
 ~/orca/agent-harness/
-├── CLAUDE.md                 # Minimal entry map & hard invariants (<= 80 lines)
+├── AGENTS.md                 # Canonical entry map & hard invariants (<= 80 lines)
+├── CLAUDE.md                 # One-line @AGENTS.md import stub
 ├── ARCHITECTURE.md           # This physical layout & dependency DAG
 ├── VISION_AND_MVP.md         # Horizon roadmap (MVP-0 -> Visão Ideal)
 ├── CONVENTIONS.md            # Minimalism, anti-test-bloat, and anti-slop rules
