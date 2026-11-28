@@ -509,6 +509,7 @@ fn test_missing_dom_ids_ignore_js_created_ids_and_flag_testid_only() {
                 "document.getElementById(\"drawer-copy\").textContent = '';\n",
                 "document.getElementById(\"new-task\").addEventListener('click', open);\n",
                 "document.querySelector('#new-task');\n",
+                "document.querySelector('button');\n",
             )
             .to_string(),
         ),
@@ -558,17 +559,19 @@ fn capsule_test_input() -> PostCompactCapsuleInput {
         }],
         ..Default::default()
     };
-    for i in 0..40 {
+    for i in 0..80 {
         input.files.push(CapsuleFileSummary {
-            path: format!("src/é/f{i}.js"),
+            path: format!("src/é/module_number_{i}.js"),
             lines: 100,
             anchors: Vec::new(),
-            symbols: vec![SymbolSignature {
-                path: format!("src/é/f{i}.js"),
-                line: 1,
-                kind: "fn".to_string(),
-                signature: format!("function sym{i}() {{}}"),
-            }],
+            symbols: (0..4)
+                .map(|j| SymbolSignature {
+                    path: format!("src/é/module_number_{i}.js"),
+                    line: j + 1,
+                    kind: "fn".to_string(),
+                    signature: format!("function sym_{i}_{j}() {{}}"),
+                })
+                .collect(),
         });
     }
     input
@@ -589,6 +592,10 @@ fn test_capsule_formatter_rolls_spare_bytes_into_dom_map() {
     assert!(dom - delta <= 900, "delta used {} B", dom - delta);
     let section4 = out.len().saturating_sub(dom);
     assert!(section4 >= 3564, "section 4 got {section4} B");
+    assert!(
+        !out.ends_with("\n\n"),
+        "no trailing newline padding: {out:?}"
+    );
     assert!(out.len() <= 6144, "capsule used {} B", out.len());
     assert!(out.contains("verdict=PASS"), "{out:?}");
     assert!(out.contains("[STALE]"), "{out:?}");
