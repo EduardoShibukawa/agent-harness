@@ -180,30 +180,22 @@ Do this in ONE coherent pass, writing the specification FIRST:
    the full suite, not on a staged ritual.
 4. Re-run until green.
 Leave the spec file and implementation in place.""",
-    "egd_judicious": """Use Example-Guided Development JUDICIOUSLY — adapted for an AI agent
-without human-team ceremony or brute-force test bloat:
-1. Clarify via Concrete Examples: Read `domain_spec.md`. If `ask_expert.py` is
-   present in the worktree, design compact, multi-rule boundary scenarios FIRST
-   and run `ask_expert.py check` to pin down every ambiguous business rule BEFORE
-   writing implementation code (stay strictly within its query/step budget).
-2. Judicious Risk-Based Specification: Write ONE concise executable test file
-   `test_{stem}_judicious.py` encoding the confirmed expert scenarios, high-risk
-   boundary transitions, AND negative / edge cases (unknown or invalid inputs,
-   state transitions, rounding ties, caps/floors, idempotent replays), plus 2-3
-   fast, bounded invariants over small representative cases. Do NOT write
-   exhaustive combinatorial grids, and do NOT create `{impl}` yet.
-3. Mandatory RED Gate -> Implement -> GREEN: Immediately execute
-   `python -m pytest -q` BEFORE creating `{impl}` and observe the failing RED
-   output (`ModuleNotFoundError` / `ImportError`). Only AFTER seeing that RED
-   test run output, implement `{fn}` in `{impl}` and iterate until green.
-4. Receipt Audit before DONE: Before replying `DONE`, check every rule and
-   clause in `domain_spec.md` (and every expert `check` result) line-by-line
-   against your executed pytest output — do not treat a partial green test run
-   as proof of full spec compliance.
+    "egd_judicious": """Use Example-Guided Development JUDICIOUSLY (selective, concise, evidence-checked):
+1. Clarify via Examples: Read `domain_spec.md`. If `ask_expert.py` exists,
+   probe every ambiguous rule via `ask_expert.py check` BEFORE writing code.
+2. Selective Risk Spec (`<= 60` lines): Write a tight `test_{stem}_judicious.py`
+   (`<= 60` lines total, 6-10 sharp tests) covering ONLY the expert-confirmed
+   rules, boundary transitions, and negative / edge cases (unknown inputs,
+   caps/floors, rounding ties, idempotent replays). Avoid boilerplate and grids.
+3. RED -> Implement -> GREEN: Run `python -m pytest -q` BEFORE creating
+   `{impl}` to confirm RED failure; THEN implement `{fn}` in `{impl}` until green.
+4. Receipt Audit: Before `DONE`, verify every clause in `domain_spec.md` and
+   every expert `check` result against your executed pytest output.
 Leave `test_{stem}_judicious.py` and `{impl}` in place.""",
     "property": """Use property-based / specification-first testing, strictly:
-1. FIRST write `test_{stem}_property.py` with invariants rather than enumerated
-   examples, e.g. {property}. Use itertools/ranges if Hypothesis is unavailable.
+1. FIRST write a concise `test_{stem}_property.py` (`<= 80` lines) with
+   invariants rather than enumerated examples, e.g. {property}. Use
+   bounded `random` checks or compact `itertools` ranges if Hypothesis is unavailable.
 2. Run `python -m pytest -q` to see them FAIL.
 3. THEN implement `{fn}` in `{impl}`.
 4. Re-run until green.
