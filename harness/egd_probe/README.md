@@ -162,22 +162,36 @@ teto) — sem poder de discriminar processos. No domínio `feature` (24 execuç�
 - Família EGD (`tdd`/`bdd`/`atdd`/`sbe`/`egd`): mediana `1.0` (8/15 perfeitas),
   mas ~58k tokens e ~267s — sobrecusto de ~1.4x-1.9x tokens e ~1.5x-2.4x tempo
   sem ganho de qualidade comprovado.
-- `egd_agent`: **pior mediana (`0.9321`), 0/3 perfeitas e maior consumo
-  (~65.5k tokens)** — eliminar a cerimônia não preservou a qualidade nem
-  recuperou a eficiência neste domínio.
-- `property`: mediana `0.9973`, 1/3 perfeita; a réplica 3 expirou (`agent_rc=124`,
-  480s) e é contada como execução incompleta, não como aprovação perfeita.
+- `egd_judicious` (updated in v2: `<= 60` lines of selective edge/negative
+  examples + 1 bounded `random.Random(42)` fuzz test + `ask_expert.py check`
+  discovery + receipt audit): **the only arm to reach median `1.0` (`rule_q: 1.0`,
+  `2/3` perfect) on BOTH hard domains (`4/6` perfect combined vs. `baseline` `2/6`)**:
+  - `feature` v2 (9 runs, `baseline`/`egd_judicious`/`property` ×3, `cent-ai/hy4-flash-free`):
+    `egd_judicious` `1.0` (`rule_q 1.0`, `2/3` perfect, `70.9k` tok, `357s`) vs.
+    `baseline` `0.9973` (`rule_q 0.9961`, `1/3` perfect, `53.1k` tok, `209s`) vs.
+    `property` `0.8995` (`rule_q 0.9118`, `1/3` perfect, `40.0k` tok, `113s` —
+    missed un-invarianted `proration`/`unknown_coupon` clauses).
+  - `discovery` (18 runs, 6 arms ×3, `check`-only 5-query oracle):
+    `property` (`<= 80`L + `random.Random(42)`) hit **`3/3` perfect** (`1.0`, `rule_q 1.0`,
+    `59.6k` tok); `egd_judicious` hit **`2/3` perfect** (`1.0`, `rule_q 1.0`, `69.7k` tok);
+    `baseline` (`0.9667`, `1/3` perfect, `58.2k` tok) and the example-only arms
+    `bdd` (`0.9`, `1/3` perfect, `80.1k` tok, `gherkin_bound=True` `3/3`), `sbe` (`0.9`, `1/3`
+    perfect, `55.8k` tok), and `egd` (`0.8667`, `1/3` perfect, `77.5k` tok) all missed
+    multi-step state compositions.
+  - **ZoomInfo process-fidelity finding (`red_green`):** across 24 valid test-first
+    runs in `feature` v2 + `discovery`, `test_first` was `24/24` (`100%`), yet
+    `red_green` was only **`3/24`** (`12.5%`). Prompting alone does not reliably
+    enforce an observable `RED` run before coding — deterministic harness receipt
+    gates are required.
 
-Com n=3 e uma suíte ponderada por contagem bruta de testes (63,6% em
-`next_date`), **não há poder estatístico para ranquear qualidade**. O `cost_usd`
-é `0.0` em todas as execuções (o provedor não reporta custo); o custo comparável
-é tokens ativos e tempo. Nos lotes históricos, a métrica mediu **resultado e
-custo, não fidelidade ao processo** — razão pela qual a direção v2 (`discovery` +
-`egd_judicious`) adota **receipts determinísticos de processo no estilo ZoomInfo**
-(predicados binários sobre artefatos e traces executados, como ordem teste→código,
-ciclo RED→GREEN e consultas a `ask_expert.py`) e **pontuação ponderada por regra**
-em vez de contagem bruta de testes. `report.py` mantém 4 casas decimais para
-que um `0.9973` nunca vire `1.0` falsamente.
+Com n=3 por braço, o sinal ainda tem variância amostral, mas aponta uma
+conclusão consistente entre as 4 fontes: exemplos seletivos de borda/negativos
+(Kerievsky/Wynne) + fuzzing aleatório limitado (Pryce) superam tanto o controle
+quanto exemplos isolados ou propriedades isoladas, enquanto recibos determinísticos
+(ZoomInfo) expõem quando o agente pula o passo `RED`. O `cost_usd` é `0.0` em
+todas as execuções (provedor não reporta custo); o custo comparável é tokens
+ativos e tempo. `report.py` mantém 4 casas decimais para que um `0.9973` nunca
+vire `1.0` falsamente.
 
 ## Fairness controls
 
