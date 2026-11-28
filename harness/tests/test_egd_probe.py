@@ -80,6 +80,15 @@ def test_build_prompt_rejects_unknown_approach_and_domain() -> None:
         prompts.build_prompt("tdd", "nope")
 
 
+def test_readme_cites_both_primary_sources() -> None:
+    """The two first-hand EGD histories anchor the report's honest framing."""
+    readme = (PROBE / "README.md").read_text(encoding="utf-8")
+    assert "cucumber.io/blog/bdd/example-guided-development" in readme
+    assert "JoshuaKerievsky/example-guided-a-brief-history" in readme
+    # The cost caveat that justifies weighing overhead, not just quality.
+    assert "judicious in the automation of examples" in readme
+
+
 def test_egd_agent_prompt_drops_the_human_ceremony() -> None:
     text = prompts.build_prompt("egd_agent", "feature")
     assert "ONE" in text

@@ -20,6 +20,20 @@ fuzz/property/metamorphic tests also "guide" development but aren't centered on
 a single example — so the useful abstraction is *specification-first*, of which
 an example is one instance.
 
+[Medium — Example-Guided, A Brief History](https://medium.com/@JoshuaKerievsky/example-guided-a-brief-history-f004ca19a96f)
+(Joshua Kerievsky, 14 Aug 2019). The companion first-hand account: Kerievsky
+coined **Storytest-Driven Development (SDD)** ~2000 (an *outside-in*,
+feature-level TDD; ATDD is "simply a different name for SDD") and credits
+Daniel Terhorst-North with the *example-guided* term (26 Dec 2018 tweet; he
+later preferred *Development* because *Design* can read as planning-only).
+He lists the same family — TDD, EDD, SDD, ATDD, BDD, Specification by Example
+(coined by Fowler, popularised by Adzic) — explicitly noting they "use different
+words" for essentially the same example-guided work. Crucially, he also records
+the **cost caveat**: "I became far more judicious in the automation of examples"
+after practitioners (Shore, Belshee, Hill, Marick) flagged the hidden costs of
+feature-level automation. That is exactly the tradeoff this probe measures: the
+ritual's benefit vs. its ~2x token/time overhead.
+
 ## The approaches — and the honest hierarchy
 
 The article's central point is that **TDD, BDD, ATDD and Specification by
