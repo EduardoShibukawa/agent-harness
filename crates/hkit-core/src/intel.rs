@@ -280,19 +280,199 @@ pub struct DomAnchor {
     pub name: String,
 }
 
+fn has_ext(path: &str, exts: &[&str]) -> bool {
+    exts.iter().any(|ext| path.ends_with(ext))
+}
+
+fn quoted_value(text: &str, hash: bool) -> Option<(&str, usize, bool)> {
+    let bytes = text.as_bytes();
+    let quote = *bytes.first()?;
+    if !matches!(quote, b'"' | b'\'' | b'`') {
+        return None;
+    }
+    let start = 1 + usize::from(hash && bytes.get(1) == Some(&b'#'));
+    let end = (start..bytes.len())
+        .find(|&i| bytes[i] == quote)
+        .unwrap_or(bytes.len());
+    Some((&text[start..end], end, end < bytes.len()))
+}
+
+fn mask_svg(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(start) = rest.find("<svg") {
+        let after = &rest[start + 4..];
+        let end = after.find("</svg>").map_or(after.len(), |i| i + 6);
+        out.push_str(&rest[..start]);
+        for c in rest[start..start + 4].chars().chain(after[..end].chars()) {
+            out.push(if c == '\n' { '\n' } else { ' ' });
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn normalize_testid(raw: &str) -> String {
+    let mut out = raw.to_string();
+    while let Some(start) = out.find("${") {
+        let Some(end) = out[start..].find('}') else {
+            break;
+        };
+        out.replace_range(start..=start + end, "*");
+    }
+    if let Some(start) = out.find("\" +").or_else(|| out.find("' +")) {
+        out.replace_range(start.., "*");
+    }
+    out
+}
+
+#[rustfmt::skip]
+fn scan_attribute(line: &str, attr: &str) -> Vec<String> {
+    let (bytes, mut out, mut off) = (line.as_bytes(), Vec::new(), 0);
+    while let Some(rel) = line[off..].find(attr) {
+        let pos = off + rel; off = pos + attr.len();
+        let prev = pos.checked_sub(1).and_then(|i| bytes.get(i)).copied();
+        if prev.is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':')) { continue; }
+        let mut j = off;
+        while matches!(bytes.get(j), Some(b' ' | b'\t')) { j += 1; }
+        if bytes.get(j) != Some(&b'=') { continue; }
+        j += 1;
+        while matches!(bytes.get(j), Some(b' ' | b'\t')) { j += 1; }
+        let Some((raw, end, closed)) = quoted_value(&line[j..], false) else { continue; };
+        let mut name = if attr == "data-testid" { normalize_testid(raw) } else { raw.trim().to_string() };
+        if closed && line[j + end + 1..].trim_start().starts_with('+') { name.push('*'); }
+        if !name.is_empty() { out.push(name); }
+        off = (j + end + 1).min(line.len());
+    }
+    out
+}
+
 /// Extract `id` / `data-testid` anchors from markup and JS/TS sources.
-pub fn extract_dom_contract(_path: &str, _src: &str) -> Vec<DomAnchor> {
-    Vec::new()
+pub fn extract_dom_contract(path: &str, src: &str) -> Vec<DomAnchor> {
+    if !has_ext(path, &[".html", ".htm", ".jsx", ".tsx", ".js", ".ts"]) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (idx, line) in mask_svg(src).lines().enumerate() {
+        for (kind, name) in [DomAnchorKind::TestId, DomAnchorKind::Id]
+            .into_iter()
+            .flat_map(|kind| {
+                let attr = if kind == DomAnchorKind::Id {
+                    "id"
+                } else {
+                    "data-testid"
+                };
+                scan_attribute(line, attr)
+                    .into_iter()
+                    .map(move |name| (kind, name))
+            })
+        {
+            if seen.insert((idx as u32, kind as u8, name.clone())) {
+                out.push(DomAnchor {
+                    path: path.to_string(),
+                    line: (idx + 1) as u32,
+                    kind,
+                    name,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Extract public and IIFE-local symbols for the capsule symbol map.
-pub fn extract_capsule_symbols(_path: &str, _src: &str) -> Vec<SymbolSignature> {
-    Vec::new()
+pub fn extract_capsule_symbols(path: &str, src: &str) -> Vec<SymbolSignature> {
+    let mut out = crate::verify::extract_public_symbols(path, src);
+    if !has_ext(path, &[".js", ".jsx", ".ts", ".tsx"]) {
+        return out;
+    }
+    for (idx, raw) in src.lines().enumerate() {
+        let trimmed = raw.trim();
+        let indent = raw.len().saturating_sub(raw.trim_start().len());
+        let found = if indent == 0
+            && (trimmed.starts_with("window.") || trimmed.starts_with("globalThis."))
+            && trimmed.contains(" =")
+        {
+            Some("window")
+        } else if trimmed.starts_with("export class ")
+            || trimmed.starts_with("export default class ")
+        {
+            Some("class")
+        } else if trimmed.starts_with("export let ") {
+            Some("let")
+        } else if indent <= 4
+            && (trimmed.starts_with("function ")
+                || trimmed.starts_with("async function ")
+                || trimmed.starts_with("class "))
+        {
+            Some(if trimmed.starts_with("class ") {
+                "class"
+            } else {
+                "fn"
+            })
+        } else {
+            None
+        };
+        if let Some(kind) = found {
+            out.push(SymbolSignature {
+                path: path.to_string(),
+                line: (idx + 1) as u32,
+                kind: kind.to_string(),
+                signature: trimmed.trim_end_matches(';').to_string(),
+            });
+        }
+    }
+    out
+}
+
+fn scan_dom_queries(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (needle, hash) in [("getElementById(", false), ("querySelector(", true)] {
+        let mut off = 0;
+        while let Some(rel) = line[off..].find(needle) {
+            let mut j = off + rel + needle.len();
+            while matches!(line.as_bytes().get(j), Some(b' ' | b'\t')) {
+                j += 1;
+            }
+            let Some((name, end, _)) = quoted_value(&line[j..], hash) else {
+                off = (j + 1).min(line.len());
+                continue;
+            };
+            if !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                out.push(name.to_string());
+            }
+            off = (j + end + 1).min(line.len());
+        }
+    }
+    out
 }
 
 /// Alert on static DOM ids queried in JS/TS but absent from the extracted anchors.
-pub fn find_missing_dom_ids(_files: &[(String, String)], _anchors: &[DomAnchor]) -> Vec<String> {
-    Vec::new()
+#[rustfmt::skip]
+pub fn find_missing_dom_ids(files: &[(String, String)], anchors: &[DomAnchor]) -> Vec<String> {
+    let html = [".html", ".htm"];
+    if !files.iter().any(|(p, _)| has_ext(p, &html)) || !anchors.iter().any(|a| has_ext(&a.path, &html)) { return Vec::new(); }
+    let ids: std::collections::BTreeSet<&str> = anchors.iter().filter(|a| a.kind == DomAnchorKind::Id).map(|a| a.name.as_str()).collect();
+    let testids: std::collections::BTreeSet<&str> = anchors.iter().filter(|a| a.kind == DomAnchorKind::TestId).map(|a| a.name.as_str()).collect();
+    let mut out = Vec::new();
+    'files: for (path, src) in files {
+        if !has_ext(path, &[".jsx", ".tsx", ".js", ".ts"]) { continue; }
+        for (idx, line) in src.lines().enumerate() {
+            for name in scan_dom_queries(line) {
+                if ids.contains(name.as_str()) { continue; }
+                let note = if testids.contains(name.as_str()) { format!("only data-testid=\"{name}\" exists") } else { "not found in extracted DOM ids".to_string() };
+                out.push(format!("WARN dom-missing-id {path}:{} -> #{name} ({note})", idx + 1));
+                if out.len() == 5 { break 'files; }
+            }
+        }
+    }
+    out
 }
 
 /// Prioritized per-file contribution to the capsule DOM/symbol map.
@@ -320,9 +500,112 @@ pub struct PostCompactCapsuleInput {
     pub files: Vec<CapsuleFileSummary>,
 }
 
+#[rustfmt::skip]
+fn bounded_section(lines: &[String], cap: usize) -> String {
+    let mut out = String::new();
+    for line in lines { if out.len() + line.len() + 1 > cap { break; } out.push_str(line); out.push('\n'); }
+    out
+}
+
+fn symbol_name(signature: &str) -> String {
+    const KW: &str =
+        " pub export default async fn struct enum trait const class interface type def function let ";
+    signature
+        .split_whitespace()
+        .find(|token| !KW.contains(&format!(" {token} ")))
+        .map(|token| {
+            token
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Render the capsule with strict section caps and all spare bytes for the DOM map.
-pub fn format_post_compact_capsule(_input: &PostCompactCapsuleInput, _max_bytes: usize) -> String {
-    String::new()
+pub fn format_post_compact_capsule(input: &PostCompactCapsuleInput, max_bytes: usize) -> String {
+    let scale = |base: usize| {
+        if max_bytes >= 6144 {
+            base
+        } else {
+            max_bytes * base / 6144
+        }
+    };
+    let mut out = bounded_section(
+        &[
+            "[hkit] POST-COMPACT CAPSULE (ground truth; overrides prose summary)".to_string(),
+            "Read with `read` using offset/limit; never re-read whole files.".to_string(),
+        ],
+        scale(280),
+    );
+    let mut verify = vec!["[verify]".to_string()];
+    verify.extend(input.verdict.iter().map(|v| format!("verdict={v}")));
+    verify.extend(input.summary.iter().map(|s| format!("summary={s}")));
+    if input.tree_stale {
+        verify.push("[STALE]".to_string());
+    }
+    if let Some(log) = &input.last_fail_log {
+        verify.push(crate::output::extract_failure_essential(log, 900).replace('\n', " | "));
+    }
+    verify.extend(input.verify_commands.iter().cloned());
+    out.push_str(&bounded_section(&verify, scale(1400)));
+
+    let mut delta = vec!["[git+jit]".to_string()];
+    for line in &input.git_status {
+        delta.push(format!("status {line}"));
+    }
+    for line in &input.git_diff_stat {
+        delta.push(format!("diff {line}"));
+    }
+    for path in &input.jit_changed_files {
+        delta.push(format!("jit {path}"));
+    }
+    for d in &input.jit_diagnostics {
+        delta.push(format!(
+            "diag {}:{} [{}] {}",
+            d.path, d.line, d.severity, d.message
+        ));
+    }
+    out.push_str(&bounded_section(&delta, scale(900)));
+
+    let mut dom = vec!["[dom+symbols]".to_string()];
+    let mut missing_bytes = 0;
+    for alert in &input.missing_dom_ids {
+        if missing_bytes + alert.len() + 1 > 400 {
+            break;
+        }
+        dom.push(alert.clone());
+        missing_bytes += alert.len() + 1;
+    }
+    for file in &input.files {
+        let (mut ids, mut testids) = (Vec::new(), Vec::new());
+        for a in &file.anchors {
+            if a.kind == DomAnchorKind::Id {
+                ids.push(format!("#{}:{}", a.name, a.line));
+            } else {
+                testids.push(format!("{}:{}", a.name, a.line));
+            }
+        }
+        let syms: Vec<String> = file
+            .symbols
+            .iter()
+            .map(|s| format!("{}:{}", symbol_name(&s.signature), s.line))
+            .collect();
+        dom.push(format!(
+            "- `{}` ({}): [ids: {}] [testids: {}] [syms: {}]",
+            file.path,
+            file.lines,
+            ids.join(" "),
+            testids.join(" "),
+            syms.join(" ")
+        ));
+    }
+    let budget = max_bytes.saturating_sub(out.len());
+    out.push_str(&bounded_section(&dom, budget));
+    while out.len() < max_bytes {
+        out.push('\n');
+    }
+    out
 }
 
 #[cfg(test)]
