@@ -29,6 +29,7 @@ def test_surface_spec_values() -> None:
         "templates",
         "routing_worker_patch",
         "verify_rules_proposed",
+        "project_skills",
     ]
 
 
@@ -328,3 +329,151 @@ def test_diversity_pairwise_and_blank_lines() -> None:
     assert surface.diversity([a, b]) == pytest.approx([1 / 3])
     assert surface.diversity([{"a": "x"}, {"a": "x\n\n"}]) == [1.0]
     assert surface.diversity([a, b, c]) == pytest.approx([1 / 3, 0.5, 0.5])
+
+
+# --- SPEC-H34 AC-2: project_skills surface -----------------------------------
+
+PROJECT_SKILL = ".hkit/skills/my-skill/SKILL.md"
+VALID_PROJECT_SKILL_TEXT = (
+    "---\nname: my-skill\ndescription: A project skill.\n---\n# My Skill\nDo the project task.\n"
+)
+
+
+def test_valid_project_skill_passes() -> None:
+    tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT}
+    assert surface.validate_tree("project_skills", tree) == []
+    assert surface.validate_tree(surface.SurfaceSpec.PROJECT_SKILLS, tree) == []
+
+
+@pytest.mark.parametrize("slug", ["my-skill", "a1", "my_skill", "abc-123"])
+def test_valid_project_skill_slugs(slug: str) -> None:
+    path = ".hkit/skills/" + slug + "/SKILL.md"
+    assert surface.validate_tree("project_skills", {path: VALID_PROJECT_SKILL_TEXT}) == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ".hkit/harness2.yaml",
+        ".hkit/judge.yaml",
+        ".hkit/state.json",
+        ".hkit/skills/review/SKILL.md",
+        ".hkit/skills/verify/SKILL.md",
+        ".hkit/skills/release/SKILL.md",
+        ".hkit/skills/hkit-review/SKILL.md",
+        ".hkit/skills/hkit-x/SKILL.md",
+        ".hkit/skills/A/SKILL.md",
+        ".hkit/skills/x/SKILL.md",
+        ".hkit/skills/-bad/SKILL.md",
+        ".hkit/skills/bad.slug/SKILL.md",
+        ".hkit/skills/bad slug/SKILL.md",
+        ".hkit/skills/" + "a" * 50 + "/SKILL.md",
+        ".hkit/skills/a/b/SKILL.md",
+        ".hkit/skills/../SKILL.md",
+        ".hkit/skills/my-skill/extra.md",
+        ".hkit/skills/my-skill/scripts/run.sh",
+        ".hkit/skills/my-skill/SKILL.md.bak",
+    ],
+)
+def test_project_skill_bad_paths_rejected(bad: str) -> None:
+    violations = surface.validate_tree("project_skills", {bad: VALID_PROJECT_SKILL_TEXT})
+    assert violations, bad
+
+
+def test_project_skill_path_hard_forbidden_for_other_surfaces() -> None:
+    violations = surface.validate_tree("templates", {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT})
+    assert any("hard-forbidden path" in v for v in violations), violations
+
+
+def test_project_skill_over_line_cap_rejected() -> None:
+    long_text = "---\ndescription: long\n---\n" + "body line\n" * 200
+    violations = surface.validate_tree("project_skills", {PROJECT_SKILL: long_text})
+    assert any("max_skill_lines" in v for v in violations), violations
+    assert (
+        surface.validate_tree("project_skills", {PROJECT_SKILL: long_text}, max_skill_lines=300)
+        == []
+    )
+
+
+def test_project_skill_missing_description_rejected() -> None:
+    tree = {PROJECT_SKILL: "---\nname: my-skill\n---\n# Body\n"}
+    violations = surface.validate_tree("project_skills", tree)
+    assert any("frontmatter description" in v for v in violations), violations
+
+
+@pytest.mark.parametrize("marker", ["{{", "{%"])
+def test_project_skill_jinja_leaks_rejected(marker: str) -> None:
+    tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT + "Use " + marker + " name }}\n"}
+    violations = surface.validate_tree("project_skills", tree)
+    assert any("Jinja leak" in v for v in violations), violations
+
+
+@pytest.mark.parametrize(
+    "token", ["core.hooksPath", "--no-verify", "HG-SECRET-ARGV", "protected_paths"]
+)
+def test_project_skill_banned_tokens_rejected(token: str) -> None:
+    tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT + "Use " + token + " here.\n"}
+    violations = surface.validate_tree("project_skills", tree)
+    assert any("banned token" in v for v in violations), violations
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "sk-abcdefghijklmnop",
+        "ghp_abcdefghijklmnop",
+        "Bearer abcdefghijklmnop",
+        "api_key=abcdefgh",
+        "alice@example.com",
+    ],
+)
+def test_project_skill_raw_secret_rejected(secret: str) -> None:
+    tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT + "Key: " + secret + "\n"}
+    violations = surface.validate_tree("project_skills", tree)
+    assert any("raw secret/PII not redacted" in v for v in violations), violations
+
+
+@pytest.mark.parametrize(
+    "protected",
+    ["opencode.db", "/Users/shibuka/Projetos/alti", "/Users/shibuka/orca/workspaces/alti/grouper"],
+)
+def test_project_skill_protected_paths_rejected(protected: str) -> None:
+    tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT + "Read " + protected + " here.\n"}
+    violations = surface.validate_tree("project_skills", tree)
+    assert any("protected path leaked" in v for v in violations), violations
+
+
+def test_project_skill_write_then_read_roundtrip(tmp_path: object) -> None:
+    tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT}
+    assert surface.write_tree("project_skills", tree, tmp_path) == [PROJECT_SKILL]
+    assert surface.read_tree("project_skills", tmp_path) == tree
+
+
+def test_project_skill_read_tree_filters_invalid_paths(tmp_path: object) -> None:
+    skills = tmp_path / ".hkit" / "skills"
+    for slug in ("review", "hkit-x", "bad.slug", "x"):
+        directory = skills / slug
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(VALID_PROJECT_SKILL_TEXT, encoding="utf-8")
+    (tmp_path / ".hkit" / "harness2.yaml").write_text("x", encoding="utf-8")
+    assert surface.read_tree("project_skills", tmp_path) == {}
+
+
+def test_project_skill_read_tree_rejects_symlink(tmp_path: object) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text("x", encoding="utf-8")
+    directory = tmp_path / ".hkit" / "skills" / "my-skill"
+    directory.mkdir(parents=True)
+    (directory / "SKILL.md").symlink_to(outside)
+    with pytest.raises(ValueError, match="symlink"):
+        surface.read_tree("project_skills", tmp_path)
+
+
+def test_project_skill_write_tree_rejects_symlink(tmp_path: object) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text("x", encoding="utf-8")
+    directory = tmp_path / ".hkit" / "skills" / "my-skill"
+    directory.mkdir(parents=True)
+    (directory / "SKILL.md").symlink_to(outside)
+    with pytest.raises(ValueError, match="symlink"):
+        surface.write_tree("project_skills", {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT}, tmp_path)
