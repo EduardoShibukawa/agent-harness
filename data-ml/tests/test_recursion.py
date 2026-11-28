@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from hkit_data import recursion as rc
+from hkit_data.evidence import Pool
 from hkit_data.worktree_probe import Config, ProbeResult
 
 K = 1
@@ -250,3 +251,72 @@ def test_full_replay_aborts_on_token_budget(tmp_path: Path) -> None:
     assert result["status"] == "error" and result["aborted"]
     assert result["cases"][0]["aborted"]
     assert calls["probe"] == [rc.KEEP_BASE]  # composition never probed
+
+
+PROJECT_SKILL = "---\ndescription: Optimized project skill\n---\nbody\n"
+
+
+def test_default_composer_writes_all_nonempty_pools(tmp_path: Path) -> None:
+    pools = [
+        Pool(
+            label="templates",
+            surface=rc.SurfaceSpec.TEMPLATES,
+            tree={"templates/worker_brief.md": "brief\n"},
+        ),
+        Pool(
+            label="project_skills",
+            surface=rc.SurfaceSpec.PROJECT_SKILLS,
+            tree={".hkit/skills/my-skill/SKILL.md": PROJECT_SKILL},
+        ),
+        Pool(label="empty", surface=rc.SurfaceSpec.VERIFY_RULES_PROPOSED, tree={}),
+    ]
+    rc._default_composer(tmp_path / "context", tmp_path / "versions", pools)
+    composed = tmp_path / "versions" / "composed"
+    assert (composed / "templates" / "worker_brief.md").read_text() == "brief\n"
+    assert (composed / ".hkit" / "skills" / "my-skill" / "SKILL.md").read_text() == PROJECT_SKILL
+    assert not (composed / "proposed_verify_rules.yaml").exists()
+
+
+def test_provenance_and_project_skills_roundtrip(tmp_path: Path) -> None:
+    base = ProbeResult(verify_ok=True, active_tokens=100, cost_usd=0.1, compactions=1)
+    composed = ProbeResult(
+        verify_ok=True,
+        active_tokens=60,
+        cost_usd=0.1,
+        compactions=1,
+        receipt_hash="rcpt-1",
+        run_id="run-1",
+    )
+    repo = _setup(tmp_path)
+    cfg = _cfg(editable_surface=("project_skills",))
+    seen_dims: list[str] = []
+
+    def proposer(dim: str, context: Path, versions: Path, retry_err: str) -> str:
+        seen_dims.append(dim)
+        _write(
+            versions / "project_skills" / ".hkit" / "skills" / "my-skill" / "SKILL.md",
+            PROJECT_SKILL,
+        )
+        return "notes for case r1"
+
+    def probe(**kwargs) -> ProbeResult:
+        return base if kwargs["label"] == rc.KEEP_BASE else composed
+
+    result = rc.run_cycle(
+        repo,
+        cfg,
+        cases=[{"case_id": "r1", "input": "task"}],
+        proposer_fn=proposer,
+        probe_fn=probe,
+    )
+    assert seen_dims == ["INV", "DOM"]  # only DOM has an editable surface here
+    assert rc.SurfaceSpec.PROJECT_SKILLS in rc.DOM_SURFACES
+    case = result["cases"][0]
+    assert case["decision"] == "composed"
+    assert case["receipt_hash"] == "rcpt-1"
+    assert case["run_id"] == "run-1"
+    assert case["surface_tree"] == {".hkit/skills/my-skill/SKILL.md": PROJECT_SKILL}
+    for key in ("receipt_hash", "run_id", "surface_tree"):
+        assert result[key] == case[key]
+    candidate = repo / ".storage" / "harness" / "cycles" / "cycle" / "r1" / "composed-candidate"
+    assert (candidate / ".hkit" / "skills" / "my-skill" / "SKILL.md").read_text() == PROJECT_SKILL
