@@ -178,11 +178,11 @@ teto) — sem poder de discriminar processos. No domínio `feature` (24 execuç�
     `bdd` (`0.9`, `1/3` perfect, `80.1k` tok, `gherkin_bound=True` `3/3`), `sbe` (`0.9`, `1/3`
     perfect, `55.8k` tok), and `egd` (`0.8667`, `1/3` perfect, `77.5k` tok) all missed
     multi-step state compositions.
-  - **ZoomInfo process-fidelity finding (`red_green`):** across 24 valid test-first
-    runs in `feature` v2 + `discovery`, `test_first` was `24/24` (`100%`), yet
-    `red_green` was only **`3/24`** (`12.5%`). Prompting alone does not reliably
-    enforce an observable `RED` run before coding — deterministic harness receipt
-    gates are required.
+  - **ZoomInfo process-fidelity finding (`red_green`):** across 21 valid test-first
+    runs in `feature` v2 (6) + `discovery` (15), `test_first` was `21/21` (`100%`),
+    yet `red_green` was only **`3/21`** (`14.3%`). Prompting alone does not
+    reliably enforce an observable `RED` run before coding — deterministic
+    harness receipt gates are required.
 
 Com n=3 por braço, o sinal ainda tem variância amostral, mas aponta uma
 conclusão consistente entre as 4 fontes: exemplos seletivos de borda/negativos

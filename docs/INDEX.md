@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-11-27T19:00:00Z
+updated: 2026-11-28T20:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -29,6 +29,7 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 - [ADR-H03 — Dynamic Model Pools, Laya, and Mandatory Structs](adr/ADR-H03-dynamic-model-pools-laya-and-mandatory-structs.md)
 - [ADR-H04 — Verification UX, Receipts, and Anti-Slop Ratchet](adr/ADR-H04-verification-ux-receipts-and-anti-slop-ratchet.md)
 - [ADR-H05 — OS-Level Bronze Jail for hkit's Own Readers](adr/ADR-H05-os-level-bronze-jail-for-hkit-readers.md)
+- [ADR-H06 — Stateless Progressive MCP for Project-Evolving Skills (Amends ADR-H04 #1)](adr/ADR-H06-progressive-project-skills-mcp.md)
 
 ## 3. Active & Next-Horizon Specifications (`docs/specs/`)
 
@@ -64,6 +65,8 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H28** | RED Commit Task Lookup | [RED Commit Task Lookup Across Specs](specs/SPEC-H28-red-commit-task-lookup.md) | Implemented on spec-h28 (stacked on spec-h26); RED exception checks every `docs/tasks/*/Tnn.md` and accepts `test(<SPEC> Tnn): RED`; end-gate FAIL reason separator |
 | **SPEC-H29** | Token Reduction | [Token Reduction Without Losing Round-4 Quality](specs/SPEC-H29-token-reduction.md) | Active (PR #26, alti PR #42); kept: word-boundary `sk-`/`ghp_` argv check, `cargo test -q`, brief rules, alti export quiet (lever A); reverted after round 5: shell search hints (D) and the alti CLAUDE.md row (B) |
 | **SPEC-H30** | AGENTS.md Canonical | [AGENTS.md as the Single Instruction File](specs/SPEC-H30-agents-md-canonical.md) | Draft; AGENTS.md canonical + `@AGENTS.md` CLAUDE.md stub; budget counts the larger file; drift ratchet; agent-harness + alti migrate |
+| **SPEC-H34** | **E5** · Project Skills & Progressive MCP | [Project-Scoped Skill Calibration & Stateless 2-Tool MCP](specs/SPEC-H34-project-skill-calibration-and-mcp.md) | Draft; closes E4 `add_entry` schema gap, adds `.hkit/skills/` surface, `hkit-mcp` (2 meta-tools, `<= 400` turn-1 tokens) |
+| **SPEC-H35** | **E5** · EGD Lite & De-Confounded Eval | [EGD-Judicious Lite, Passive RED Telemetry & De-Confounded Probe](specs/SPEC-H35-egd-judicious-and-deconfounded-probe.md) | Draft; fixes `3/21` doc count, adds `test_after` arm + strips hints in `egd_probe`, pilots `egd_judicious` Lite in `worker_brief.md` |
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
