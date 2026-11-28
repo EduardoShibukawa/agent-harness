@@ -140,7 +140,7 @@ class Ref:
         price, interval = self.plans[pid]
         old_price = s["price"]
         k = s["count"] + 1
-        nxt = ref_next_date(s["anchor"], k) if interval == "monthly" else ref_next_date_year(s["anchor"], k)
+        nxt = ref_next_date(s["anchor"], k) if s["interval"] == "monthly" else ref_next_date_year(s["anchor"], k)
         cycle_days = (nxt - s["cycle_start"]).days
         unused = (nxt - effective).days
         credit = rnd(Decimal(old_price) * unused / cycle_days)

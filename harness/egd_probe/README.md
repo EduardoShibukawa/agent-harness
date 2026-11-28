@@ -3,8 +3,9 @@
 **Design Gate (2026-11-28)**
 
 - **Target:** compare CONTROL vs the EGD umbrella practices (TDD/BDD/ATDD/SbE)
-  plus a generic examples-first variant and a beyond-examples extension, on
-  quality, active tokens and wall time.
+  plus generic/agent-adapted EGD variants (`egd`, `egd_agent`, `egd_judicious`)
+  and a beyond-examples extension (`property`), on quality, active tokens and
+  wall time across four domains (`simple`, `complex`, `feature`, `discovery`).
 - **Files:** this directory only (`<= 8` files); all writes under `.storage/harness/egd_probe/` and throwaway temp dirs (`tempfile.mkdtemp`). Nothing in Bronze/core/schemas/packs/bots.
 - **Non-Goals:** no Rust core changes, no new network code (reuses `opencode run`), no commits, no edits to verifiers/judges.
 - **Plan:** one domain task; each approach gets a different *process prompt*; same model/budget/seed; agent edits a fresh temp-dir sandbox; hidden pytest suite grades correctness; `opencode --format json` supplies tokens/latency.
@@ -51,8 +52,13 @@ failures vs. the LLM judge's 294, and caught the repeated fake-email step 876
 times vs. 1. This probe's quality metric is that prescription already: a
 deterministic hidden pytest suite counts tests that actually executed and
 passed — we never ask an LLM "is this correct?" — and `tests_executed > 0` is
-fail-closed. The caution is for any future *process-fidelity* judge: it must be
-evidence-based and shadow-validated against the suite, never "did it do TDD?".
+fail-closed. Extending this ZoomInfo model, the v2 direction pairs
+**deterministic process-receipts** (small yes/no predicates checked directly
+against executed artifacts and tool/command traces — e.g. spec written before
+implementation, RED run observed, `ask_expert.py` consulted when present, final
+green run — rather than asking an LLM "did it do TDD?") with
+**rule-weighted scoring** (weighting each spec rule equally rather than raw test
+count so high-volume helpers do not dominate the score).
 
 ## The approaches — and the honest hierarchy
 
@@ -69,7 +75,7 @@ by *level*, not a flat race:
 |-------|------|---------------|
 | **CONTROL** | `baseline` | no examples-first ritual — implement the spec directly |
 | **EGD umbrella — human rituals** | `tdd`, `bdd`, `atdd`, `sbe`, `egd` | the article's family: examples written first, feedback guides code; only the *ritual* differs |
-| **EGD umbrella — agent-adapted** | `egd_agent` | same 3 big ideas, but ONE spec (examples+acceptance+invariants) then one implementation pass — no staged ceremony |
+| **EGD umbrella — agent-adapted** | `egd_agent`, `egd_judicious` | EGD adapted for a single LLM: `egd_agent` writes one full spec then implements in one pass; `egd_judicious` adds expert discovery (`ask_expert.py`), selective risk/negative/edge examples + 2-3 fast bounded invariants, and a receipt audit before `DONE` |
 | **Beyond examples** | `property` | Pryce's extension: fuzz/metamorphic/property tests written first, not centred on specific examples |
 
 The most important adaptation for an LLM: the four named practices are
@@ -77,53 +83,70 @@ The most important adaptation for an LLM: the four named practices are
 acceptance negotiation, red-green-refactor one step at a time). For a single
 agent those ceremony costs are pure overhead — in the discriminating `feature`
 domain the family used ~1.4x-1.9x tokens and ~1.5x-2.4x time with no proven
-quality gain (see Results). What survives is the 3 big
-ideas, so `egd_agent` writes ONE spec (worked examples + acceptance criteria +
-invariants) first, runs it once to see it fail, then implements in a single
-pass. This tests whether dropping the ceremony keeps the quality benefit.
+quality gain (see Results). What survives is the 3 big ideas: `egd_agent`
+writes ONE spec (worked examples + acceptance criteria + invariants) first, runs
+it once to see it fail, then implements in a single pass. `egd_judicious` refines
+that adaptation across all four primary sources: (1) **Clarify & Discover**
+(Wynne Big Idea #3 + Kerievsky) using `domain_spec.md` and `ask_expert.py` when
+present before coding, (2) **Judicious Risk-Based Specification** (Kerievsky's
+cost caveat + Pryce's anti-positive-test-bias) targeting high-risk rules,
+boundaries, negative/edge cases, and 2-3 fast bounded invariants in
+`test_{stem}_judicious.py` without exhaustive combinatorial grids, (3) **RED ->
+Implement -> GREEN**, and (4) **Receipt Audit before `DONE`** (ZoomInfo / Brian
+Kennedy) checking every spec clause line-by-line against executed pytest
+receipts.
 
-Within the EGD family, the arms are the four practices the article names plus
-one generic variant:
+Within the EGD family and its agent-adapted extensions (9 arms total with
+`baseline` and `property`), the arms are:
 
 | id | prompt shape | maps to |
 |----|--------------|---------|
+| `baseline` | implement `{fn}` directly from the spec without tests first | CONTROL |
 | `tdd` | write unit tests first, then implement to make them pass | TDD (the named practice) |
 | `bdd` | write Given/When/Then scenarios first, then implement | BDD / Gherkin (the named practice) |
 | `atdd` | agree an acceptance criteria checklist with the "domain expert", executable as pytest, then implement | ATDD (the named practice) |
 | `sbe` | agree examples with the "domain expert" fixture, table-drive them, then implement | Specification by Example (the named practice) |
 | `egd` | concrete executable examples first, guide implementation one at a time (no Gherkin / acceptance table / property ritual) | the umbrella made concrete — a generic instance, not the parent |
 | `egd_agent` | write ONE spec file with examples + acceptance criteria + invariants, run it once to see it fail, implement in one pass | same 3 big ideas, ceremony dropped for a single LLM agent |
+| `egd_judicious` | clarify ambiguous rules with `ask_expert.py` (when present), write selective high-risk/boundary/negative tests + 2-3 fast bounded invariants, run RED -> Implement -> GREEN, audit every spec clause against pytest receipts before `DONE` | Kerievsky's "judicious" EGD + Wynne discovery + Pryce negative/edge focus + ZoomInfo receipt audit |
+| `property` | write invariants / property checks first (e.g. ranges/grids), observe RED, then implement | Pryce's "beyond examples" extension |
 
 The `property` arm is NOT EGD proper: the article is non-committal on whether
 Pryce's fuzz/property approach still fits the name. `baseline` is the control.
 `report.py` prints a **by-level** table first, then per-approach detail.
 
-## Three domains (fairness controls)
+## Four domains (fairness controls)
 
 | domain | task | hidden suite |
 |---|---|---|
 | `simple` | `classify_aging(days) -> bucket` (4 rules, 14 boundary tests) | `hidden_test_aging.py` |
 | `complex` | `compute_invoice(base, days, vip, coupon, today)` — coupon %, late-fee tiers, VIP interaction, banker's rounding, min-charge, cap | `hidden_test_billing.py` (oracle grid, ~774 tests) |
 | `feature` | stateful subscription billing: `BillingEngine` + `next_date` — anchor-day drift (Jan31->Feb28->Mar31), idempotency keys, `past_due` 10% fee, `first_only` coupons, proration, yearly clamp, state machine | `hidden_test_billing_feature.py` (independent oracle, 368 tests) |
+| `discovery` | `CreditLedger` in `ledger.py` with `ask_expert.py` domain-expert oracle — underspecified credit-ledger rules (promo-first expiration priority, dispute holds across expiry, refund clawback cap, promo-only rollover cap, inclusive expiry date) requiring expert discovery | deterministic hidden suite + rule-weighted scoring |
 
 EGD family completeness: the article names exactly four practices (TDD, BDD,
-ATDD, SbE). All four now have an arm. Each domain runs **8 arms**
-(`baseline`, `tdd`, `bdd`, `atdd`, `sbe`, `egd`, `egd_agent`, `property`).
+ATDD, SbE). All four now have an arm. The prompt catalogue defines **9 arms**
+(`baseline`, `tdd`, `bdd`, `atdd`, `sbe`, `egd`, `egd_agent`, `egd_judicious`,
+`property`) across **4 domains** (`simple`, `complex`, `feature`, `discovery`).
 `atdd` and `egd_agent` were added after the earlier simple/complex batches, so
-those two frozen batches have 6 arms each; only the `feature` batch (24 runs)
-has all 8.
+those two frozen batches have 6 arms each; the earlier `feature` batch (24 runs)
+has 8 arms, while `egd_judicious` and `discovery` extend the probe to 9 arms and
+4 domains.
 
 Only the process prompt varies *within* a domain; spec, model, timeout and
-hidden suite are identical across arms. (An earlier version leaked a
+hidden suite are identical across arms (including uniform availability of
+`ask_expert.py` in `discovery`). (An earlier version leaked a
 domain-specific `{hint}` cue into `tdd`/`egd_agent` and `{property}` only into
 `property`; this was fixed so only the *process* text differs.) The simple domain is deliberately
 trivial to expose the ceiling effect; the complex domain adds interacting
 rules; the **feature** domain adds state, time and anchor drift so that
 "exemplos pinam, suíte generaliza" can finally discriminate quality — the
 worked examples pin a few cases while the hidden suite generalizes to unseen
-combinations and stateful sequences under a fixed oracle. Run with
-`--domain simple|complex|feature`; results land in `results.json` /
-`results_complex.json` / `results_feature.json`.
+combinations and stateful sequences under a fixed oracle; and the **discovery**
+domain adds intentional spec ambiguity so Wynne's Big Idea #3 (involving the
+domain expert via `ask_expert.py`) becomes directly measurable. Run with
+`--domain simple|complex|feature|discovery`; results land in `results.json` /
+`results_complex.json` / `results_feature.json` / `results_discovery.json`.
 
 Each approach receives the *same* domain spec and the *same* hidden-test grader.
 Only the required process differs. This isolates the **process** as the variable.
@@ -148,10 +171,13 @@ teto) — sem poder de discriminar processos. No domínio `feature` (24 execuç�
 Com n=3 e uma suíte ponderada por contagem bruta de testes (63,6% em
 `next_date`), **não há poder estatístico para ranquear qualidade**. O `cost_usd`
 é `0.0` em todas as execuções (o provedor não reporta custo); o custo comparável
-é tokens ativos e tempo. A métrica mede **resultado e custo, não fidelidade ao
-processo** — não há receipts de ordem de chamadas ou ciclos RED→GREEN (ver
-limitação ZoomInfo acima). `report.py` mantém 4 casas decimais para que um
-`0.9973` nunca vire `1.0` falsamente.
+é tokens ativos e tempo. Nos lotes históricos, a métrica mediu **resultado e
+custo, não fidelidade ao processo** — razão pela qual a direção v2 (`discovery` +
+`egd_judicious`) adota **receipts determinísticos de processo no estilo ZoomInfo**
+(predicados binários sobre artefatos e traces executados, como ordem teste→código,
+ciclo RED→GREEN e consultas a `ask_expert.py`) e **pontuação ponderada por regra**
+em vez de contagem bruta de testes. `report.py` mantém 4 casas decimais para
+que um `0.9973` nunca vire `1.0` falsamente.
 
 ## Fairness controls
 
@@ -177,13 +203,18 @@ uv run python harness/egd_probe/runner.py --reps 3 --model cent-ai/hy4-flash-fre
 # stateful feature domain needs a larger timeout (368 hidden tests)
 uv run python harness/egd_probe/runner.py --domain feature --reps 3 --timeout 480 --model cent-ai/hy4-flash-free
 
-# report (simple / complex / feature / all)
+# discovery domain (CreditLedger + ask_expert.py oracle)
+uv run python harness/egd_probe/runner.py --domain discovery --reps 3 --timeout 480 --model cent-ai/hy4-flash-free
+
+# report (simple / complex / feature / discovery / all)
 uv run python harness/egd_probe/report.py --domain feature
+uv run python harness/egd_probe/report.py --domain discovery
 uv run python harness/egd_probe/report.py --domain all
 ```
 
 Outputs: `.storage/harness/egd_probe/results.json` / `results_complex.json` /
-`results_feature.json` and `report.md` / `report_complex.md` /
-`report_feature.md`. `cent-ai/hy4-flash-free` is the validated model;
+`results_feature.json` / `results_discovery.json` and `report.md` /
+`report_complex.md` / `report_feature.md` / `report_discovery.md`.
+`cent-ai/hy4-flash-free` is the validated model;
 `cent-ai/deepseek-v4.1-flash-free` returned HTTP 404 `model_not_found` and is
 unusable.

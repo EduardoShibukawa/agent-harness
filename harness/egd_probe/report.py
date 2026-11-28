@@ -3,7 +3,7 @@
 
 Fail-closed: runs with tests_executed==0 are flagged INVALID and excluded from
 rankings. Uses deterministic medians (statistics.median), no network.
-Supports --domain simple|complex|feature and --all (all three).
+Supports --domain simple|complex|feature|discovery and --all (all four).
 
 Honesty rules (from the independent audit):
   * medians keep 4 decimals — rounding to 2 turned 0.9973 into a false 1.0;
@@ -65,9 +65,23 @@ def _perfect(run: dict) -> bool:
     return run.get("tests_failed", 0) == 0 and run.get("agent_rc", 0) == 0
 
 
-def _rc_label(run: dict) -> str:
-    rc = run.get("agent_rc", 0)
-    return f"rc={rc}" if rc not in (0, None) else "rc=0"
+def _receipt_cells(valid: list[dict]) -> tuple[str, str, str]:
+    """Return (rule_q, test_first, red_green) summary strings for valid runs."""
+    if not valid:
+        return "-", "-", "-"
+    rule_vals = [x["rule_quality"] for x in valid if x.get("rule_quality") is not None]
+    rule_q = f"{_med(rule_vals)}" if rule_vals else "-"
+    test_first = (
+        f"{sum(1 for x in valid if x.get('test_before_impl'))}/{len(valid)}"
+        if any("test_before_impl" in x for x in valid)
+        else "-"
+    )
+    red_green = (
+        f"{sum(1 for x in valid if x.get('red_before_green'))}/{len(valid)}"
+        if any("red_before_green" in x for x in valid)
+        else "-"
+    )
+    return rule_q, test_first, red_green
 
 
 def _results_path(domain: str) -> Path:
@@ -80,9 +94,9 @@ def _fmt(rows: list[dict]) -> str:
         by.setdefault(r["approach"], []).append(r)
     header = (
         "| approach | n | valid | quality | tok_active | tok_in | tok_out "
-        "| wall_s | llm | cost_usd | perfect | nonzero_rc |"
+        "| wall_s | llm | cost_usd | rule_q | test_first | red_green | perfect | nonzero_rc |"
     )
-    sep = "|---|---|---|---|---|---|---|---|---|---|---|---|"
+    sep = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     lines = [header, sep]
     for ap in ORDER + sorted(set(by) - set(ORDER)):
         items = by.get(ap, [])
@@ -95,12 +109,13 @@ def _fmt(rows: list[dict]) -> str:
             else ["-"] * len(FIELDS[1:])
         )
         quality = _med([x["quality"] for x in valid]) if valid else 0.0
+        rule_q, test_first, red_green = _receipt_cells(valid)
         perfect = sum(1 for x in valid if _perfect(x))
         nonzero_rc = sum(1 for x in items if x.get("agent_rc", 0) not in (0, None))
         lines.append(
             f"| {ap} | {len(items)} | {len(valid)} | {quality} | "
             + " | ".join(cells)
-            + f" | {perfect}/{len(valid)} | {nonzero_rc} |"
+            + f" | {rule_q} | {test_first} | {red_green} | {perfect}/{len(valid)} | {nonzero_rc} |"
         )
     return "\n".join(lines)
 
@@ -113,22 +128,24 @@ def _level_summary(rows: list[dict]) -> str:
     """
     valid = [r for r in rows if r.get("tests_executed", 0) > 0]
     lines = [
-        "| level | approaches | n | quality | perfect | nonzero_rc | tok_active | wall_s | cost_usd |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| level | approaches | n | quality | rule_q | perfect | nonzero_rc "
+        "| tok_active | wall_s | cost_usd | test_first | red_green |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for label, members in LEVELS:
         items = [r for r in valid if r.get("approach") in members]
         if not items:
             continue
         q = _med([r["quality"] for r in items])
+        rule_q, test_first, red_green = _receipt_cells(items)
         perfect = sum(1 for r in items if _perfect(r))
         nonzero = sum(1 for r in items if r.get("agent_rc", 0) not in (0, None))
         tok = _med([r["tokens_active"] for r in items if r.get("tokens_active") is not None])
         wall = _med([r["wall_sec"] for r in items if r.get("wall_sec") is not None])
         cost = _med([r["cost_usd"] for r in items if r.get("cost_usd") is not None])
         lines.append(
-            f"| {label} | {', '.join(members)} | {len(items)} | {q} "
-            f"| {perfect}/{len(items)} | {nonzero} | {tok} | {wall} | {cost} |"
+            f"| {label} | {', '.join(members)} | {len(items)} | {q} | {rule_q} "
+            f"| {perfect}/{len(items)} | {nonzero} | {tok} | {wall} | {cost} | {test_first} | {red_green} |"
         )
     return "\n".join(lines)
 
@@ -147,6 +164,19 @@ def _report(domain: str, rows: list[dict]) -> str:
         if nonzero
         else "\n\n"
     )
+    has_receipts = any("test_before_impl" in r for r in valid)
+    fidelity_note = (
+        "Deterministic process receipts (`test_first`, `red_green`) and "
+        "rule-weighted quality (`rule_q`) are recorded from tool-call traces "
+        "and JUnitXML grading (ZoomInfo-style binary receipt checks).\n"
+        if has_receipts
+        else (
+            "With n=3 and no process-receipt instrumentation (no tool-call order or "
+            "RED→GREEN cycle logs) these numbers measure **outcome and cost, not "
+            "process fidelity** — a limitation shared with the ZoomInfo judge "
+            "caution documented in the README.\n"
+        )
+    )
     return (
         f"# EGD Probe — {domain} domain\n\n"
         f"Generated from `{path.relative_to(ROOT)}` "
@@ -157,12 +187,11 @@ def _report(domain: str, rows: list[dict]) -> str:
         f"medians keep 4 decimals (a 0.9973 must not render as 1.0).{rc_note}"
         "## Comparison by EGD level (the honest framing)\n\n"
         "Per Matt Wynne's article, **TDD/BDD/ATDD/SbE are all the SAME umbrella "
-        "practice**. Those rituals align *human teams*; `egd_agent` is the same "
-        "3 big ideas adapted for an LLM — write ONE spec with examples+acceptance+"
-        "invariants first, then implement in one pass (no staged ceremony). "
-        "`property` is Pryce's beyond-examples extension. The real question is "
-        "control vs. human-ritual EGD vs. agent-adapted EGD vs. beyond-examples "
-        "— NOT tdd vs. egd.\n\n"
+        "practice**. Those rituals align *human teams*; `egd_agent` / `egd_judicious` "
+        "adapt those 3 big ideas for an LLM — write ONE spec first, then implement "
+        "(no staged ceremony). `property` is Pryce's beyond-examples extension. "
+        "The real question is control vs. human-ritual EGD vs. agent-adapted EGD "
+        "vs. beyond-examples — NOT tdd vs. egd.\n\n"
         f"{_level_summary(rows)}\n\n"
         "## Per-approach detail (cosmetic differences within the family)\n\n"
         f"{table}\n\n"
@@ -170,6 +199,9 @@ def _report(domain: str, rows: list[dict]) -> str:
         "- **quality** = hidden-test pass rate; the median keeps 4 decimals so a "
         "0.9973 run is never disguised as a perfect 1.0. Differences of ~0.07 "
         "with n=3 are one escaped bug, not a reliable ranking.\n"
+        "- **rule_q** = mean pass rate across spec rules (avoids raw-count dominance).\n"
+        "- **test_first** / **red_green** = ZoomInfo-style deterministic receipts "
+        "from `tool_use` traces (`test` written before `impl`; non-zero `pytest` before pass).\n"
         "- **perfect** = runs with `tests_failed==0 AND agent_rc==0` out of valid "
         "runs; a partial/timeout run is never a perfect pass.\n"
         "- **nonzero_rc** = runs whose agent exited non-zero (e.g. `124` timeout); "
@@ -180,22 +212,19 @@ def _report(domain: str, rows: list[dict]) -> str:
         "Within a domain all arms share the same model, timeout, domain spec and "
         "hidden suite; only the development *process prompt* differs. Within the "
         "EGD family the approaches differ only in ritual (Gherkin, explicit RED "
-        "step, formal acceptance table, or none). `egd_agent` tests whether "
-        "preserving the examples/acceptance/invariants ideas while dropping the "
-        "human ceremony keeps quality but recovers the control's efficiency.\n"
-        "With n=3 and no process-receipt instrumentation (no tool-call order or "
-        "RED→GREEN cycle logs) these numbers measure **outcome and cost, not "
-        "process fidelity** — a limitation shared with the ZoomInfo judge "
-        "caution documented in the README.\n"
+        "step, formal acceptance table, or none). `egd_agent` / `egd_judicious` test "
+        "whether preserving the core EGD ideas while dropping the human ceremony "
+        "and addressing positive-test bias improves quality and efficiency.\n"
+        f"{fidelity_note}"
     )
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Aggregate egd_probe results")
-    ap.add_argument("--domain", choices=["simple", "complex", "feature", "all"], default="simple")
+    ap.add_argument("--domain", choices=["simple", "complex", "feature", "discovery", "all"], default="simple")
     args = ap.parse_args()
 
-    domains = ["simple", "complex", "feature"] if args.domain == "all" else [args.domain]
+    domains = ["simple", "complex", "feature", "discovery"] if args.domain == "all" else [args.domain]
     parts = []
     for domain in domains:
         path = _results_path(domain)

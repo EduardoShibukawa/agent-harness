@@ -36,7 +36,7 @@ import runner  # noqa: E402
 # ---------------------------------------------------------------------------
 # Prompt catalogue + EGD hierarchy
 # ---------------------------------------------------------------------------
-def test_approach_catalogue_is_exactly_the_declared_eight() -> None:
+def test_approach_catalogue_is_exactly_the_declared_nine() -> None:
     assert prompts.APPROACHES == (
         "baseline",
         "tdd",
@@ -45,6 +45,7 @@ def test_approach_catalogue_is_exactly_the_declared_eight() -> None:
         "sbe",
         "egd",
         "egd_agent",
+        "egd_judicious",
         "property",
     )
 
@@ -53,7 +54,7 @@ def test_hierarchy_partitions_the_approaches_without_overlap() -> None:
     """EGD is the umbrella for TDD/BDD/ATDD/SbE — not a sibling to them."""
     assert prompts.CONTROL == ("baseline",)
     assert prompts.EGD_FAMILY == ("tdd", "bdd", "atdd", "sbe", "egd")
-    assert prompts.EGD_AGENT == ("egd_agent",)
+    assert prompts.EGD_AGENT == ("egd_agent", "egd_judicious")
     assert prompts.BEYOND_EXAMPLES == ("property",)
 
     levels = prompts.CONTROL + prompts.EGD_FAMILY + prompts.EGD_AGENT + prompts.BEYOND_EXAMPLES
@@ -134,6 +135,16 @@ def test_egd_agent_is_distinct_from_property() -> None:
     assert "generated grids" not in a
     assert "itertools" not in a
     assert "metamorphic" in p or "invariants" in p
+
+
+def test_egd_judicious_aligns_with_all_four_sources() -> None:
+    text = prompts.build_prompt("egd_judicious", "discovery").lower()
+    assert "ask_expert.py" in text
+    assert "negative" in text
+    assert "receipt" in text
+    assert "metamorphic" not in text
+    assert "generated grids" not in text
+    assert "itertools" not in text
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +262,7 @@ def test_fmt_excludes_invalid_runs_from_medians() -> None:
     # n=2 but valid=1; median must come only from the valid run.
     assert line.startswith("| baseline | 2 | 1 | 1.0 | 100 |")
     assert "999999" not in line
-    assert line.endswith("| 1/1 | 0 |")
+    assert line.endswith("| - | - | - | 1/1 | 0 |")
 
 
 def test_level_summary_groups_by_hierarchy_not_flat_name() -> None:
@@ -292,3 +303,163 @@ def test_every_declared_domain_fixture_exists() -> None:
     for domain, (spec, hidden, _impl, _hidden_name) in runner.DOMAINS.items():
         assert (runner.FIXTURES / spec).is_file(), f"{domain}: missing spec {spec}"
         assert (runner.FIXTURES / hidden).is_file(), f"{domain}: missing hidden suite {hidden}"
+
+
+# ---------------------------------------------------------------------------
+# Process receipts, JUnitXML grader, discovery domain & v2 report
+# ---------------------------------------------------------------------------
+def _tool(tool: str, inp: dict, *, exit_code: int = 0) -> str:
+    return json.dumps(
+        {
+            "type": "tool_use",
+            "part": {
+                "tool": tool,
+                "state": {
+                    "status": "error" if exit_code else "completed",
+                    "input": inp,
+                    "metadata": {"metadata": {"exit": exit_code}},
+                },
+            },
+        }
+    )
+
+
+def test_process_receipts_detects_test_first_red_green_and_expert() -> None:
+    jsonl = "\n".join(
+        [
+            _tool("shell", {"command": "python ask_expert.py ask consumption_order"}),
+            _tool("write", {"path": "test_ledger_judicious.py"}),
+            _tool("shell", {"command": "python -m pytest -q"}, exit_code=1),
+            _tool("write", {"path": "ledger.py"}),
+            _tool("shell", {"command": "python -m pytest -q"}, exit_code=0),
+        ]
+    )
+    got = runner._process_receipts(jsonl, "ledger.py")
+    assert got["tool_calls"] == 5
+    assert got["test_files_written"] == ["test_ledger_judicious.py"]
+    assert got["test_before_impl"] is True
+    assert got["saw_red"] is True
+    assert got["red_before_green"] is True
+    assert got["final_local_pytest_pass"] is True
+    assert got["ask_expert_calls"] == 1
+    assert got["ask_expert_before_impl"] is True
+
+    # Baseline: writes impl directly without tests or expert.
+    base_got = runner._process_receipts(_tool("write", {"path": "ledger.py"}), "ledger.py")
+    assert base_got["test_before_impl"] is False
+    assert base_got["saw_red"] is False
+    assert base_got["red_before_green"] is False
+    assert base_got["ask_expert_before_impl"] is False
+
+
+def test_grade_isolates_conftest_and_marks_collection_error_fail_closed(tmp_path: Path) -> None:
+    # Hostile conftest in sandbox would break collection unless --noconftest is passed.
+    (tmp_path / "conftest.py").write_text("raise RuntimeError('hostile conftest')\n", encoding="utf-8")
+    (tmp_path / "aging.py").write_text(
+        "def classify_aging(days, today):\n"
+        "    if days <= 0: return 'current'\n"
+        "    if days <= 30: return '1-30'\n"
+        "    if days <= 60: return '31-60'\n"
+        "    return '61+'\n",
+        encoding="utf-8",
+    )
+    ok = runner._grade(tmp_path, "simple")
+    assert ok["tests_executed"] == 14
+    assert ok["quality"] == 1.0
+    assert ok["collection_error"] is False
+    assert ok["all_rules_pass"] is True
+
+    # Syntax error in billing.py triggers collection error -> fail-closed tests_executed=0.
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    (bad_dir / "billing.py").write_text("def broken(:\n", encoding="utf-8")
+    bad = runner._grade(bad_dir, "feature")
+    assert bad["collection_error"] is True
+    assert bad["tests_executed"] == 0
+    assert bad["quality"] == 0.0
+    assert bad["rule_quality"] == 0.0
+    assert bad["all_rules_pass"] is False
+
+
+def test_discovery_expert_server_and_hidden_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import subprocess
+
+    import discovery
+
+    discovery.setup_discovery_sandbox(tmp_path)
+    cli = tmp_path / "ask_expert.py"
+    assert cli.is_file()
+    # Oracle code must never be embedded inside the sandbox client.
+    assert "RefLedger" not in cli.read_text(encoding="utf-8")
+
+    with discovery.ExpertServer(max_queries=2) as srv:
+        env = {**os.environ, "EXPERT_SOCK": srv.socket_path}
+        # topics is free
+        p_topics = subprocess.run([sys.executable, str(cli), "topics"], capture_output=True, text=True, env=env)
+        assert p_topics.returncode == 0
+        assert json.loads(p_topics.stdout)["ok"] is True
+
+        # 1st query: ask
+        p_ask = subprocess.run(
+            [sys.executable, str(cli), "ask", "consumption_order"], capture_output=True, text=True, env=env
+        )
+        assert json.loads(p_ask.stdout)["budget_remaining"] == 1
+
+        # 2nd query: check
+        steps = json.dumps(
+            [
+                {"op": "add_account", "args": ["a1", 500]},
+                {"op": "grant_credits", "args": ["a1", "g1", 300, "2026-03-01", "promo"]},
+                {"op": "balance", "args": ["a1", "2026-03-01"]},
+            ]
+        )
+        p_chk = subprocess.run([sys.executable, str(cli), "check", steps], capture_output=True, text=True, env=env)
+        chk_data = json.loads(p_chk.stdout)
+        assert chk_data["ok"] is True and chk_data["results"][-1]["result"] == 300
+
+        # 3rd query exceeds budget=2
+        p_over = subprocess.run(
+            [sys.executable, str(cli), "ask", "expiry_boundary"], capture_output=True, text=True, env=env
+        )
+        assert json.loads(p_over.stdout)["ok"] is False
+
+        receipts = srv.receipts()
+        assert receipts["expert_queries_used"] == 2
+        assert receipts["expert_budget_exceeded"] is True
+
+    # Authoritative RefLedger passes 100% of the discovery hidden suite via _grade.
+    grade_dir = tmp_path / "grade_ok"
+    grade_dir.mkdir()
+    (grade_dir / "ledger.py").write_text(
+        "import sys\nsys.path.insert(0, %r)\nfrom discovery import RefLedger as CreditLedger\n" % str(PROBE),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    graded = runner._grade(grade_dir, "discovery")
+    assert graded["tests_executed"] > 0
+    assert graded["tests_failed"] == 0
+    assert graded["rule_quality"] == 1.0
+    assert graded["all_rules_pass"] is True
+
+
+def test_report_renders_v2_receipt_columns_and_rule_quality() -> None:
+    rows = [
+        {
+            **_row("egd_judicious", 1.0),
+            "rule_quality": 1.0,
+            "test_before_impl": True,
+            "red_before_green": True,
+        },
+        {
+            **_row("baseline", 0.8),
+            "rule_quality": 0.75,
+            "test_before_impl": False,
+            "red_before_green": False,
+        },
+    ]
+    text = report._report("discovery", rows)
+    assert "| rule_q |" in text
+    assert "| test_first |" in text
+    assert "| red_green |" in text
+    assert "Deterministic process receipts" in text

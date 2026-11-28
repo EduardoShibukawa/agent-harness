@@ -5,7 +5,7 @@ quality (hidden pytest), active tokens and wall time.
 Fail-closed: a run with no tests executed, a missing implementation, or a
 non-zero pytest exit produces quality=0 and is still recorded (so the report
 can show it). Only the model call is opt-in; all writes go to .storage/ and
-throwaway git worktrees.
+throwaway temp dirs.
 """
 
 from __future__ import annotations
@@ -13,17 +13,25 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+from discovery import (  # noqa: E402
+    DISCOVERY_DOMAIN_ENTRY,
+    DISCOVERY_RULE_MAP,
+    ExpertServer,
+    setup_discovery_sandbox,
+)
 from prompts import APPROACHES, build_prompt  # noqa: E402
 
 STORAGE = ROOT / ".storage" / "harness" / "egd_probe"
@@ -34,7 +42,26 @@ DOMAINS = {
     "simple": ("domain_spec.md", "hidden_test_aging.py", "aging.py", "test_hidden.py"),
     "complex": ("complex_spec.md", "hidden_test_billing.py", "billing.py", "test_hidden_billing.py"),
     "feature": ("billing_spec.md", "hidden_test_billing_feature.py", "billing.py", "test_hidden_feature.py"),
+    "discovery": DISCOVERY_DOMAIN_ENTRY,
 }
+
+DOMAIN_RULE_MAP: dict[str, tuple[tuple[str, str], ...]] = {
+    "feature": (
+        ("test_next_date_", "anchor_recurrence"),
+        ("test_unknown_coupon", "coupons"),
+        ("test_coupon_", "coupons"),
+        ("test_stateful_renew", "late_fee_idempotency"),
+        ("test_unknown_subscription", "late_fee_idempotency"),
+        ("test_proration_", "proration"),
+        ("test_composition", "composition"),
+        ("test_yearly_", "yearly_recurrence"),
+        ("test_worked_sequence", "worked_sequence"),
+    ),
+    "discovery": tuple(DISCOVERY_RULE_MAP.items()),
+}
+
+_WRITE_TOOLS = frozenset({"write", "edit", "apply_patch", "create_file"})
+_SHELL_TOOLS = frozenset({"shell", "bash"})
 
 
 def _results(domain: str) -> Path:
@@ -80,6 +107,86 @@ def _summary(stdout: str) -> dict:
     }
 
 
+def _tool_exit_code(state: dict) -> int:
+    meta = state.get("metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    inner = meta.get("metadata")
+    inner = inner if isinstance(inner, dict) else {}
+    raw = inner.get("exit")
+    if raw is None:
+        raw = meta.get("exit")
+    if raw is None:
+        return 1 if state.get("status") == "error" else 0
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 1 if state.get("status") == "error" else 0
+
+
+def _process_receipts(stdout: str, impl: str) -> dict:
+    """Parse opencode JSONL tool_use events into process-fidelity receipts."""
+    tool_calls = 0
+    test_files: set[str] = set()
+    first_test_idx: int | None = None
+    first_impl_idx: int | None = None
+    first_expert_idx: int | None = None
+    expert_calls = 0
+    pytest_runs: list[tuple[int, int]] = []
+
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict) or ev.get("type") != "tool_use":
+            continue
+        idx = tool_calls
+        tool_calls += 1
+        part = ev.get("part")
+        part = part if isinstance(part, dict) else {}
+        tool = part.get("tool")
+        state = part.get("state")
+        state = state if isinstance(state, dict) else {}
+        inp = state.get("input")
+        inp = inp if isinstance(inp, dict) else {}
+
+        if tool in _WRITE_TOOLS:
+            raw_path = str(inp.get("path") or inp.get("filePath") or inp.get("file_path") or "")
+            if raw_path:
+                name = Path(raw_path).name
+                if name == impl:
+                    if first_impl_idx is None:
+                        first_impl_idx = idx
+                elif name.startswith("test_") or name.endswith(".feature") or "test_" in raw_path:
+                    test_files.add(name)
+                    if first_test_idx is None:
+                        first_test_idx = idx
+        elif tool in _SHELL_TOOLS:
+            cmd = str(inp.get("command", "") or "")
+            if "pytest" in cmd:
+                pytest_runs.append((idx, _tool_exit_code(state)))
+            if "ask_expert.py" in cmd:
+                expert_calls += 1
+                if first_expert_idx is None:
+                    first_expert_idx = idx
+
+    first_red = next((i for i, rc in pytest_runs if rc != 0), None)
+    return {
+        "tool_calls": tool_calls,
+        "test_files_written": sorted(test_files),
+        "test_before_impl": first_test_idx is not None and (first_impl_idx is None or first_test_idx < first_impl_idx),
+        "saw_red": any(rc != 0 for _, rc in pytest_runs),
+        "red_before_green": first_red is not None and any(rc == 0 and i > first_red for i, rc in pytest_runs),
+        "final_local_pytest_pass": bool(pytest_runs) and pytest_runs[-1][1] == 0,
+        "ask_expert_calls": expert_calls,
+        "ask_expert_before_impl": first_expert_idx is not None
+        and (first_impl_idx is None or first_expert_idx < first_impl_idx),
+    }
+
+
 def _make_sandbox(domain: str) -> Path:
     """Standalone temp dir OUTSIDE the repo so hkit hooks/context-budget shims
     (which discover harness.yaml upward) cannot intercept the agent's edits."""
@@ -89,7 +196,13 @@ def _make_sandbox(domain: str) -> Path:
     return base
 
 
-def _run_agent(workdir: Path, prompt: str, model: str, timeout: int) -> tuple[str, int, float]:
+def _run_agent(
+    workdir: Path,
+    prompt: str,
+    model: str,
+    timeout: int,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[str, int, float]:
     # Bypass the host-level `hkit run wrap` shim: call the real opencode binary
     # so the probe measures the model, not the harness wrapper's overhead.
     default_real = str(Path.home() / ".opencode" / "bin" / "opencode.real")
@@ -117,6 +230,8 @@ def _run_agent(workdir: Path, prompt: str, model: str, timeout: int) -> tuple[st
     # Orca session), not getcwd(). Without this the agent writes into the repo
     # root instead of the sandbox. See harness/egd_probe/README.md.
     env["PWD"] = str(workdir)
+    if extra_env:
+        env.update(extra_env)
     t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=workdir, env=env)
@@ -134,47 +249,172 @@ def _run_agent(workdir: Path, prompt: str, model: str, timeout: int) -> tuple[st
     return stdout, rc, elapsed
 
 
-def _grade(workdir: Path, domain: str) -> dict:
-    """Inject hidden suite and grade. Fail-closed when nothing ran."""
-    _, hidden, impl, hidden_name = DOMAINS[domain]
-    if not (workdir / impl).is_file():
-        return {"tests_executed": 0, "tests_passed": 0, "tests_failed": 0, "quality": 0.0, "error": f"no {impl}"}
-    shutil.copy(FIXTURES / hidden, workdir / hidden_name)
-    try:
-        p = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", hidden_name],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            cwd=workdir,
-        )
-    except subprocess.TimeoutExpired:
-        return {"tests_executed": 0, "tests_passed": 0, "tests_failed": 0, "quality": 0.0, "error": "pytest timeout"}
-    # Parse "12 passed" / "12 passed, 1 failed"
-    import re
+def _rule_for_test(domain: str, tc_name: str) -> str | None:
+    for prefix, rule in DOMAIN_RULE_MAP.get(domain, ()):
+        if tc_name.startswith(prefix):
+            return rule
+    return None
 
-    m_pass = re.search(r"(\d+) passed", p.stdout)
-    m_fail = re.search(r"(\d+) failed", p.stdout)
-    m_err = re.search(r"(\d+) error", p.stdout)
-    passed = int(m_pass.group(1)) if m_pass else 0
-    failed = int(m_fail.group(1)) if m_fail else 0
-    failed += int(m_err.group(1)) if m_err else 0
-    total = passed + failed
-    return {
-        "tests_executed": total,
+
+def _parse_junit_xml(xml_path: Path, domain: str) -> dict | None:
+    if not xml_path.is_file():
+        return None
+    try:
+        root = ET.parse(xml_path).getroot()
+    except (ET.ParseError, OSError):
+        return None
+
+    suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
+    if not suites:
+        return None
+
+    tests = sum(int(s.attrib.get("tests", 0) or 0) for s in suites)
+    failures = sum(int(s.attrib.get("failures", 0) or 0) for s in suites)
+    errors = sum(int(s.attrib.get("errors", 0) or 0) for s in suites)
+    skipped = sum(int(s.attrib.get("skipped", 0) or 0) for s in suites)
+    testcases = [tc for s in suites for tc in s.findall("testcase")]
+
+    executed = max(0, tests - skipped)
+    passed = max(0, executed - failures - errors)
+    failed = failures + errors
+
+    all_errored = errors > 0 and (not testcases or all(tc.find("error") is not None for tc in testcases))
+    collection_error = (errors > 0 and (all_errored or executed == 0)) or (passed == 0 and errors > 0 and failures == 0)
+    if collection_error and passed == 0 and failures == 0:
+        executed = 0
+
+    quality = round(passed / executed, 4) if executed else 0.0
+    out: dict = {
+        "tests_executed": executed,
         "tests_passed": passed,
         "tests_failed": failed,
-        "quality": round(passed / total, 4) if total else 0.0,
-        "pytest_rc": p.returncode,
-        "pytest_tail": p.stdout.strip()[-300:],
+        "quality": quality,
+        "collection_error": collection_error,
+    }
+
+    rules_spec = DOMAIN_RULE_MAP.get(domain)
+    if rules_spec:
+        rules_ordered = list(dict.fromkeys(r for _, r in rules_spec))
+        rule_pass = {r: 0 for r in rules_ordered}
+        rule_total = {r: 0 for r in rules_ordered}
+        if executed > 0:
+            for tc in testcases:
+                if tc.find("skipped") is not None:
+                    continue
+                rule = _rule_for_test(domain, tc.attrib.get("name", ""))
+                if rule is None:
+                    continue
+                rule_total[rule] += 1
+                if tc.find("failure") is None and tc.find("error") is None:
+                    rule_pass[rule] += 1
+        rule_scores = {r: round(rule_pass[r] / rule_total[r], 4) if rule_total[r] else 0.0 for r in rules_ordered}
+        out["rule_scores"] = rule_scores
+        out["rule_quality"] = round(sum(rule_scores.values()) / len(rule_scores), 4) if executed else 0.0
+        out["all_rules_pass"] = bool(
+            executed > 0 and all(rule_total[r] > 0 and rule_pass[r] == rule_total[r] for r in rules_ordered)
+        )
+    else:
+        out["rule_quality"] = quality
+        out["all_rules_pass"] = bool(executed > 0 and failed == 0)
+    return out
+
+
+def _parse_pytest_stdout(stdout: str) -> dict:
+    m_pass = re.search(r"(\d+) passed", stdout)
+    m_fail = re.search(r"(\d+) failed", stdout)
+    m_err = re.search(r"(\d+) error", stdout)
+    passed = int(m_pass.group(1)) if m_pass else 0
+    failures = int(m_fail.group(1)) if m_fail else 0
+    errors = int(m_err.group(1)) if m_err else 0
+    failed = failures + errors
+    collection_error = passed == 0 and errors > 0 and failures == 0
+    executed = 0 if collection_error else passed + failed
+    quality = round(passed / executed, 4) if executed else 0.0
+    return {
+        "tests_executed": executed,
+        "tests_passed": passed,
+        "tests_failed": failed,
+        "quality": quality,
+        "collection_error": collection_error,
+        "rule_quality": quality,
+        "all_rules_pass": bool(executed > 0 and failed == 0),
     }
 
 
+def _grade(workdir: Path, domain: str) -> dict:
+    """Inject hidden suite and grade via JUnitXML. Fail-closed when nothing ran."""
+    _, hidden, impl, hidden_name = DOMAINS[domain]
+    if not (workdir / impl).is_file():
+        return {
+            "tests_executed": 0,
+            "tests_passed": 0,
+            "tests_failed": 0,
+            "quality": 0.0,
+            "rule_quality": 0.0,
+            "all_rules_pass": False,
+            "collection_error": False,
+            "error": f"no {impl}",
+        }
+    shutil.copy(FIXTURES / hidden, workdir / hidden_name)
+    fd, xml_raw = tempfile.mkstemp(prefix="egd_junit_", suffix=".xml")
+    os.close(fd)
+    xml_path = Path(xml_raw)
+    try:
+        try:
+            p = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "--noconftest",
+                    "-o",
+                    "cache_dir=/tmp/egd_pytest_cache",
+                    f"--junitxml={xml_path}",
+                    "-q",
+                    hidden_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                cwd=workdir,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "tests_executed": 0,
+                "tests_passed": 0,
+                "tests_failed": 0,
+                "quality": 0.0,
+                "rule_quality": 0.0,
+                "all_rules_pass": False,
+                "collection_error": False,
+                "error": "pytest timeout",
+            }
+        parsed = _parse_junit_xml(xml_path, domain) or _parse_pytest_stdout(p.stdout)
+        return {
+            **parsed,
+            "pytest_rc": p.returncode,
+            "pytest_tail": p.stdout.strip()[-300:],
+        }
+    finally:
+        xml_path.unlink(missing_ok=True)
+
+
 def run_one(approach: str, domain: str, model: str, timeout: int, keep: bool = False) -> dict:
+    _, _, impl, _ = DOMAINS[domain]
     sandbox = _make_sandbox(domain)
     prompt = build_prompt(approach, domain)
-    stdout, agent_rc, elapsed = _run_agent(sandbox, prompt, model, timeout)
+    expert_receipts: dict = {}
+    if domain == "discovery":
+        setup_discovery_sandbox(sandbox)
+        with ExpertServer() as expert:
+            stdout, agent_rc, elapsed = _run_agent(
+                sandbox, prompt, model, timeout, extra_env={"EXPERT_SOCK": expert.socket_path}
+            )
+            expert_receipts = expert.receipts()
+    else:
+        stdout, agent_rc, elapsed = _run_agent(sandbox, prompt, model, timeout)
     stats = _summary(stdout)
+    receipts = _process_receipts(stdout, impl)
     grade = _grade(sandbox, domain)
     if str(grade.get("error", "")).startswith("no "):
         (STORAGE / f"last_failure_{domain}.jsonl").write_text(stdout, encoding="utf-8")
@@ -188,6 +428,8 @@ def run_one(approach: str, domain: str, model: str, timeout: int, keep: bool = F
         "wall_sec": round(elapsed, 2),
         "prompt_chars": len(prompt),
         **stats,
+        **receipts,
+        **expert_receipts,
         **grade,
     }
     print(json.dumps(result))
