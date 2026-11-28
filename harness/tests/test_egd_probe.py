@@ -1,7 +1,7 @@
 """Contract tests for the EGD probe (harness/egd_probe/).
 
-The probe compares development *processes* (TDD/BDD/ATDD/SbE/EGD/property)
-under a shared model, spec and hidden suite. These tests guard the parts that
+The probe compares development *processes* (TDD/BDD/ATDD/SbE/EGD/EGD-agent/
+property) under a shared model, spec and hidden suite. These tests guard the parts that
 can be checked without spending LLM calls:
 
   * the prompt catalogue + the honest EGD hierarchy (TDD is EGD, not its peer),
@@ -107,6 +107,35 @@ def test_egd_agent_prompt_drops_the_human_ceremony() -> None:
     assert "one at a time" not in text.lower() or "do not drip-feed" in text.lower()
 
 
+def test_domain_hints_do_not_leak_between_arms() -> None:
+    """Only the process differs: no arm may receive a hint/property cue that
+    another arm lacks. The auditor found {hint} in tdd/egd_agent and {property}
+    only in property, which contaminated the comparison (ZoomInfo-style defect:
+    the judge/arm saw information the others did not)."""
+    for domain in prompts.DOMAIN_CFG:
+        cfg = prompts.DOMAIN_CFG[domain]
+        hint = cfg["hint"]
+        prop = cfg["property"]
+        for approach in prompts.APPROACHES:
+            text = prompts.build_prompt(approach, domain)
+            if approach == "property":
+                assert prop in text, "property arm must carry the property cue"
+            else:
+                assert hint not in text, f"{approach}/{domain} leaked the domain hint"
+                assert prop not in text, f"{approach}/{domain} leaked the property cue"
+
+
+def test_egd_agent_is_distinct_from_property() -> None:
+    """egd_agent (one-pass spec with examples+acceptance+invariants) must not
+    borrow property's generated-grid/metamorphic vocabulary."""
+    a = prompts.build_prompt("egd_agent", "feature").lower()
+    p = prompts.build_prompt("property", "feature").lower()
+    assert "metamorphic" not in a
+    assert "generated grids" not in a
+    assert "itertools" not in a
+    assert "metamorphic" in p or "invariants" in p
+
+
 # ---------------------------------------------------------------------------
 # JSONL step_finish summariser
 # ---------------------------------------------------------------------------
@@ -185,6 +214,33 @@ def test_median_is_deterministic_and_empty_safe() -> None:
     assert report._med([]) == 0.0
 
 
+def test_median_keeps_four_decimals_so_09973_is_not_rounded_to_1() -> None:
+    """The auditor proved round(0.9973, 2) rendered a false perfect 1.0."""
+    assert report._med([0.9973]) == 0.9973
+    assert report._med([0.9973, 0.9973, 0.9973]) == 0.9973
+    assert report._med([1.0]) == 1.0
+
+
+def test_perfect_requires_both_all_tests_and_clean_rc() -> None:
+    assert report._perfect({"tests_failed": 0, "agent_rc": 0})
+    assert not report._perfect({"tests_failed": 1, "agent_rc": 0})
+    assert not report._perfect({"tests_failed": 0, "agent_rc": 124})
+    assert not report._perfect({"tests_failed": 0, "agent_rc": None})
+
+
+def test_report_marks_nonzero_rc_timeout_explicitly() -> None:
+    rows = [
+        _row("property", 0.9973),
+        _row("property", 1.0),
+        {**_row("property", 0.9973), "agent_rc": 124},
+    ]
+    text = report._report("feature", rows)
+    assert "0.9973" in text, "median must not be disguised as 1.0"
+    assert "nonzero_rc" in text
+    assert "`124` = timeout" in text
+    assert "incomplete executions" in text
+
+
 def test_fmt_excludes_invalid_runs_from_medians() -> None:
     rows = [
         _row("baseline", 1.0, active=100),
@@ -195,6 +251,7 @@ def test_fmt_excludes_invalid_runs_from_medians() -> None:
     # n=2 but valid=1; median must come only from the valid run.
     assert line.startswith("| baseline | 2 | 1 | 1.0 | 100 |")
     assert "999999" not in line
+    assert line.endswith("| 1/1 | 0 |")
 
 
 def test_level_summary_groups_by_hierarchy_not_flat_name() -> None:
@@ -225,6 +282,7 @@ def test_report_renders_honest_framing_and_fail_closed_rule() -> None:
     assert "Fail-closed rule" in text
     assert "TDD/BDD/ATDD/SbE are all the SAME umbrella" in text
     assert "Per-approach detail" in text
+    assert "outcome and cost, not" in text and "process fidelity" in text
 
 
 # ---------------------------------------------------------------------------

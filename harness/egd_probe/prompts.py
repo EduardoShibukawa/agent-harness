@@ -80,7 +80,8 @@ _PROCESS = {
     "baseline": """Implement the function directly from the spec. Do not write tests
 first — just produce the smallest correct implementation.""",
     "tdd": """Use Test-Driven Development, strictly:
-1. FIRST write `test_{stem}.py` with pytest unit cases covering {hint}.
+1. FIRST write `test_{stem}.py` with pytest unit cases derived from
+   `domain_spec.md` (the domain expert's statement of the rule).
 2. Run `python -m pytest -q` and observe them FAIL (no implementation yet).
 3. THEN implement `{fn}` in `{impl}`.
 4. Re-run the tests until they pass.
@@ -136,9 +137,8 @@ Do this in ONE coherent pass, writing the specification FIRST:
    together, in one file:
    - concrete worked examples (specific input/output pairs from the spec),
    - acceptance criteria for each rule (observable customer-visible contract),
-   - invariants / metamorphic properties that must hold across generated grids
-     (use itertools; Hypothesis may be unavailable).
-   Treat every nuance in {hint} as a check. Do NOT split this into a ceremony of
+   - invariants that must hold for the rules (derived from `domain_spec.md`).
+   Treat every nuance in the spec as a check. Do NOT split this into a ceremony of
    adding one example, running, then adding the next — write the whole spec at once.
 2. Run `python -m pytest -q` ONCE to see the spec FAIL against the (absent) code.
 3. THEN implement `{fn}` in `{impl}` in one pass to satisfy the WHOLE spec —

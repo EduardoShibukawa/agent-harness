@@ -5,7 +5,7 @@
 - **Target:** compare CONTROL vs the EGD umbrella practices (TDD/BDD/ATDD/SbE)
   plus a generic examples-first variant and a beyond-examples extension, on
   quality, active tokens and wall time.
-- **Files:** this directory only (`<= 8` files); all writes under `.storage/harness/egd_probe/` and disposable git worktrees. Nothing in Bronze/core/schemas/packs/bots.
+- **Files:** this directory only (`<= 8` files); all writes under `.storage/harness/egd_probe/` and throwaway temp dirs (`tempfile.mkdtemp`). Nothing in Bronze/core/schemas/packs/bots.
 - **Non-Goals:** no Rust core changes, no new network code (reuses `opencode run`), no commits, no edits to verifiers/judges.
 - **Plan:** one domain task; each approach gets a different *process prompt*; same model/budget/seed; agent edits a fresh worktree; hidden pytest suite grades correctness; `opencode --format json` supplies tokens/latency.
 
@@ -17,8 +17,11 @@ are one practice seen from different angles — (1) express understanding as
 executable examples, (2) write them before the code and let feedback guide it,
 (3) involve domain experts. The post's most interesting passage is Nat Pryce's:
 fuzz/property/metamorphic tests also "guide" development but aren't centered on
-a single example — so the useful abstraction is *specification-first*, of which
-an example is one instance.
+a single example — so Pryce's point is about what *guides* development, not a
+claim that TDD is defined by examples. A natural abstraction is
+*specification-first* (our interpretation, **not** a phrase Wynne or Pryce use):
+examples, acceptance criteria and invariants are all specifications, and an
+example is one instance.
 
 [Medium — Example-Guided, A Brief History](https://medium.com/@JoshuaKerievsky/example-guided-a-brief-history-f004ca19a96f)
 (Joshua Kerievsky, 14 Aug 2019). The companion first-hand account: Kerievsky
@@ -31,8 +34,9 @@ He lists the same family — TDD, EDD, SDD, ATDD, BDD, Specification by Example
 words" for essentially the same example-guided work. Crucially, he also records
 the **cost caveat**: "I became far more judicious in the automation of examples"
 after practitioners (Shore, Belshee, Hill, Marick) flagged the hidden costs of
-feature-level automation. That is exactly the tradeoff this probe measures: the
-ritual's benefit vs. its ~2x token/time overhead.
+feature-level automation. That is the tradeoff this probe measures: the ritual's
+benefit vs. its overhead. The observed ~1.4x-1.9x token and ~1.5x-2.4x time
+overhead is **domain-specific** (see Results), not a universal constant.
 
 On grading: *Your LLM Judge Is Hallucinating Too* — talk by Brian Kennedy
 (ZoomInfo, Agent Teams). A second-model judge approved an agent's claim that
@@ -55,7 +59,11 @@ evidence-based and shadow-validated against the suite, never "did it do TDD?".
 The article's central point is that **TDD, BDD, ATDD and Specification by
 Example are one umbrella practice (EGD)** — "almost indistinguishable from
 each other" when done well. They are NOT sibling techniques to be pitted
-against `egd`. The honest comparison is therefore by *level*, not a flat race:
+against `egd` (i.e. **TDD ⊂ EGD**, not TDD vs. EGD). The one caveat is Pryce's
+point: a TDD practitioner can also be led by fuzz/property tests that are not
+centred on a single example, so the umbrella is about *specifications that guide
+code*, not about a mandatory example shape. The honest comparison is therefore
+by *level*, not a flat race:
 
 | level | arms | what it tests |
 |-------|------|---------------|
@@ -98,12 +106,16 @@ Pryce's fuzz/property approach still fits the name. `baseline` is the control.
 | `feature` | stateful subscription billing: `BillingEngine` + `next_date` — anchor-day drift (Jan31->Feb28->Mar31), idempotency keys, `past_due` 10% fee, `first_only` coupons, proration, yearly clamp, state machine | `hidden_test_billing_feature.py` (independent oracle, 368 tests) |
 
 EGD family completeness: the article names exactly four practices (TDD, BDD,
-ATDD, SbE). All four now have an arm; `atdd` was added after the earlier
-simple/complex batches, so those two domains have 6 arms and `feature` will
-have 7 once the batch is re-run with the new arm.
+ATDD, SbE). All four now have an arm. Each domain runs **8 arms**
+(`baseline`, `tdd`, `bdd`, `atdd`, `sbe`, `egd`, `egd_agent`, `property`).
+`atdd` and `egd_agent` were added after the earlier simple/complex batches, so
+those two frozen batches have 6 arms each; only the `feature` batch (24 runs)
+has all 8.
 
 Only the process prompt varies *within* a domain; spec, model, timeout and
-hidden suite are identical across arms. The simple domain is deliberately
+hidden suite are identical across arms. (An earlier version leaked a
+domain-specific `{hint}` cue into `tdd`/`egd_agent` and `{property}` only into
+`property`; this was fixed so only the *process* text differs.) The simple domain is deliberately
 trivial to expose the ceiling effect; the complex domain adds interacting
 rules; the **feature** domain adds state, time and anchor drift so that
 "exemplos pinam, suíte generaliza" can finally discriminate quality — the
@@ -115,10 +127,35 @@ combinations and stateful sequences under a fixed oracle. Run with
 Each approach receives the *same* domain spec and the *same* hidden-test grader.
 Only the required process differs. This isolates the **process** as the variable.
 
+## Results (what the data actually says)
+
+Nos domínios `simple` e `complex` (n=3) todos atingiram `quality: 1.0` (efeito
+teto) — sem poder de discriminar processos. No domínio `feature` (24 execuções,
+8 braços), os números honestos são:
+
+- `baseline` (controle): mediana `1.0`, 2/3 perfeitas, ~33.7k tokens, ~128s —
+  o mais barato e rápido.
+- Família EGD (`tdd`/`bdd`/`atdd`/`sbe`/`egd`): mediana `1.0` (8/15 perfeitas),
+  mas ~58k tokens e ~267s — sobrecusto de ~1.4x-1.9x tokens e ~1.5x-2.4x tempo
+  sem ganho de qualidade comprovado.
+- `egd_agent`: **pior mediana (`0.9321`), 0/3 perfeitas e maior consumo
+  (~65.5k tokens)** — eliminar a cerimônia não preservou a qualidade nem
+  recuperou a eficiência neste domínio.
+- `property`: mediana `0.9973`, 1/3 perfeita; a réplica 3 expirou (`agent_rc=124`,
+  480s) e é contada como execução incompleta, não como aprovação perfeita.
+
+Com n=3 e uma suíte ponderada por contagem bruta de testes (63,6% em
+`next_date`), **não há poder estatístico para ranquear qualidade**. O `cost_usd`
+é `0.0` em todas as execuções (o provedor não reporta custo); o custo comparável
+é tokens ativos e tempo. A métrica mede **resultado e custo, não fidelidade ao
+processo** — não há receipts de ordem de chamadas ou ciclos RED→GREEN (ver
+limitação ZoomInfo acima). `report.py` mantém 4 casas decimais para que um
+`0.9973` nunca vire `1.0` falsamente.
+
 ## Fairness controls
 
-- Same model (`--model`), same timeout, same worktree base commit.
-- `--archived`, `--auto` (no permission prompts), fresh worktree per arm.
+- Same model (`--model`), same timeout, same base commit.
+- `--archived`, `--auto` (no permission prompts), a fresh temp-dir sandbox per arm (via `tempfile.mkdtemp`, not a git worktree).
 - The hidden test file is injected **after** the agent finishes — the agent never sees it.
 - Tokens/latency come from `opencode` `step_finish` events (same as `harness/ab_test.py`).
 - `tests_executed > 0` is fail-closed: a run with no tests is invalid.
@@ -133,10 +170,19 @@ Only the required process differs. This isolates the **process** as the variable
 # smoke (1 approach, fast)
 uv run python harness/egd_probe/runner.py --approach baseline --reps 1
 
-# full comparison
+# full comparison (simple; default timeout 240s)
 uv run python harness/egd_probe/runner.py --reps 3 --model cent-ai/hy4-flash-free
-# report
-uv run python harness/egd_probe/report.py
+
+# stateful feature domain needs a larger timeout (368 hidden tests)
+uv run python harness/egd_probe/runner.py --domain feature --reps 3 --timeout 480 --model cent-ai/hy4-flash-free
+
+# report (simple / complex / feature / all)
+uv run python harness/egd_probe/report.py --domain feature
+uv run python harness/egd_probe/report.py --domain all
 ```
 
-Outputs: `.storage/harness/egd_probe/results.json` and `report.md`.
+Outputs: `.storage/harness/egd_probe/results.json` / `results_complex.json` /
+`results_feature.json` and `report.md` / `report_complex.md` /
+`report_feature.md`. `cent-ai/hy4-flash-free` is the validated model;
+`cent-ai/deepseek-v4.1-flash-free` returned HTTP 404 `model_not_found` and is
+unusable.
