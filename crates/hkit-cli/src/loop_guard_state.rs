@@ -8,7 +8,7 @@ mod shell;
 use crate::state_store::{self, with_locked_json_or_default};
 use crate::{canonical_repo, hook_state, rel};
 use chrono::Utc;
-use hkit_core::loop_guard::{LoopGuardStore, ReadSignature};
+use hkit_core::loop_guard::{LoopGuardStore, ReadSignature, WriteSignature};
 use hkit_core::{HookDecision, NormalizedHookPayload};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -276,6 +276,87 @@ fn tool_args(val: &Value) -> &Value {
         .unwrap_or(val)
 }
 
+/// Raw-arg content fields in the required precedence order. Missing
+/// content is fail-open: no signature, no write-thrash denial.
+fn write_content_from_args(args: &Value) -> Option<String> {
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| {
+                args.get(*key)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_string)
+    };
+    text(&[
+        "patch_text",
+        "patchText",
+        "patch",
+        "content",
+        "text",
+        "new_string",
+        "new_str",
+        "newString",
+    ])
+    .or_else(|| {
+        args.get("edits")
+            .map(Value::to_string)
+            .filter(|s| s != "null")
+    })
+    .or_else(|| text(&["new_source", "newSource"]))
+}
+
+/// Extract an identical-write signature from a mutating tool payload. The
+/// content hash comes from raw args (not the normalized payload) so host-specific
+/// field spellings all collapse to the same `(tool, path, content)` key.
+pub(crate) fn write_signature_from_payload(
+    repo: &Path,
+    payload: Option<&Value>,
+) -> Option<WriteSignature> {
+    let val = payload?;
+    let norm = hkit_core::normalize_hook_payload(val);
+    let tool = norm.tool_name;
+    if tool.is_empty() || !hook_state::is_mutating_tool(&tool) {
+        return None;
+    }
+    let content = write_content_from_args(tool_args(val))?;
+    let raw_path = norm
+        .target_path
+        .or_else(|| hook_state::extract_touched_path(Some(val)))
+        .or_else(|| {
+            let args = tool_args(val);
+            ["patch_text", "patchText", "patch"]
+                .iter()
+                .find_map(|key| args.get(*key).and_then(Value::as_str))
+                .and_then(|text| parse_apply_patch_paths(repo, text).into_iter().next())
+        })?;
+    let path = rel(repo, Path::new(raw_path.trim_start_matches("./")));
+    if path.is_empty() {
+        return None;
+    }
+    let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
+    Some(WriteSignature::new(tool, path, hash))
+}
+
+/// Clear write-thrash counters in every session shard after a verifying PASS.
+pub(crate) fn reset_all_write_thrash(repo: &Path) {
+    let Ok(entries) = fs::read_dir(state_store::sessions_root(repo)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path().join("loop_guard.json");
+        if !path.is_file() {
+            continue;
+        }
+        let _ = with_locked_json_or_default::<LoopGuardStore, ()>(&path, &mut |store| {
+            for state in store.sessions.values_mut() {
+                state.write_thrash_counts.clear();
+                state.write_block_counts.clear();
+            }
+        });
+    }
+}
+
 fn is_shell_tool(tool: &str) -> bool {
     matches!(
         tool.to_ascii_lowercase().as_str(),
@@ -427,14 +508,31 @@ pub(crate) fn pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookD
     if is_shell_tool(&tool) && shell_mode() != LoopShellMode::Deny {
         return None;
     }
+    let write_sig = write_signature_from_payload(root, payload);
     let sigs = signatures_from_payload(root, payload);
-    if sigs.is_empty() {
+    if write_sig.is_none() && sigs.is_empty() {
         return None;
     }
     let session = session_key(payload);
     with_session_store(root, &session, |store| {
         let state = store.session_mut(&session);
         hkit_core::loop_guard::ensure_day(state, &Utc::now().format("%Y-%m-%d").to_string());
+        // SPEC-H33: identical-write thrash is counted and checked before reads.
+        if let Some(write) = &write_sig {
+            hkit_core::loop_guard::record_write(state, write);
+            if hkit_core::loop_guard::should_deny_write(state, write) {
+                let path = write.path.clone();
+                hkit_core::loop_guard::record_write_deny(state, write);
+                return Some(HookDecision::deny(
+                    hkit_core::loop_guard::LOOP_WRITE_RULE_ID,
+                    format!(
+                        "'{}' was written 3x with identical content since your last verify/last change",
+                        path
+                    ),
+                    "Run 'hkit verify --diff --repo .' to clear the loop, or write genuinely different content.",
+                ));
+            }
+        }
         let blocked = sigs
             .iter()
             .find(|sig| hkit_core::loop_guard::should_deny(state, sig))?;
