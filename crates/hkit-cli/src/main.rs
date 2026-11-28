@@ -115,6 +115,19 @@ fn main() -> ExitCode {
             rename: rename.as_deref(),
             apply,
         }),
+        // T02: `--setup` is accepted but inert; AC-5 lands in T03.
+        Commands::SymbolMap {
+            repo,
+            out,
+            max_files,
+            max_chars,
+            setup: _,
+        } => intel::run_symbol_map(
+            &repo,
+            &out.unwrap_or_else(|| repo.join(".storage/h30_map.md")),
+            max_files,
+            max_chars,
+        ),
         Commands::Route {
             pool,
             failed_slugs,
