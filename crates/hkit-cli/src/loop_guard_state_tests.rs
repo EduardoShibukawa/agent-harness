@@ -407,3 +407,173 @@ fn context_budget_model_window() -> Result<(), String> {
     let _ = fs::remove_dir_all(&windows_dir);
     Ok(())
 }
+
+// Write-thrash behavior via raw tool payloads.
+fn write_payload(session: &str, path: &str, content: &str) -> Value {
+    json!({
+        "session_id": session,
+        "tool_name": "write",
+        "tool_input": {"filePath": path, "content": content}
+    })
+}
+
+// Deny reason and remediation.
+#[test]
+fn third_identical_write_is_denied_with_exact_rule_reason_and_remediation() {
+    let dir = repo("write-deny");
+    let p = write_payload("s1", "src/a.rs", "pub fn alpha() {}\n");
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    let denied = pre_decision(&dir, Some(&p));
+    assert!(denied.is_some());
+    if let Some(d) = denied {
+        assert_eq!(d.rule_id, "HG-LOOP-WRITE-3X");
+        assert_eq!(
+            d.reason,
+            "'src/a.rs' was written 3x with identical content since your last verify/last change"
+        );
+        assert_eq!(
+            d.remediation.as_deref(),
+            Some("Run 'hkit verify --diff --repo .' to clear the loop, or write genuinely different content.")
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Write-thrash behavior via raw tool payloads.
+#[test]
+fn different_content_or_path_or_missing_content_does_not_deny_writes() {
+    let dir = repo("write-variants");
+    let a = write_payload("s1", "src/a.rs", "alpha");
+    let b = write_payload("s1", "src/a.rs", "beta");
+    assert!(pre_decision(&dir, Some(&a)).is_none());
+    assert!(pre_decision(&dir, Some(&b)).is_none());
+    assert!(pre_decision(&dir, Some(&a)).is_none());
+    let other_path = write_payload("s1", "src/b.rs", "alpha");
+    assert!(pre_decision(&dir, Some(&other_path)).is_none());
+    let no_content = json!({
+        "session_id": "s1",
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs"}
+    });
+    assert!(write_signature_from_payload(&dir, Some(&no_content)).is_none());
+    assert!(pre_decision(&dir, Some(&no_content)).is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Signature extraction from raw args.
+fn assert_write_sig(root: &Path, payload: &Value, expected_path: &str, expected_content: &str) {
+    let sig = write_signature_from_payload(root, Some(payload));
+    assert!(sig.is_some(), "expected write signature for {payload}");
+    if let Some(sig) = sig {
+        assert_eq!(sig.path, expected_path);
+        assert_eq!(
+            sig.content_hash,
+            blake3::hash(expected_content.as_bytes())
+                .to_hex()
+                .to_string()
+        );
+        assert_eq!(
+            hkit_core::loop_guard::write_signature_key(&sig),
+            format!("{}|{}|{}", sig.tool, sig.path, sig.content_hash)
+        );
+    }
+}
+
+// Signature extraction from raw args.
+#[test]
+fn write_signature_extraction_covers_all_mutating_content_sources() {
+    let root = Path::new("/repo");
+    let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-old\n+new\n*** End Patch";
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "apply_patch", "tool_input": {"patch_text": patch}}),
+        "src/a.rs",
+        patch,
+    );
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "write", "tool_input": {"filePath": "src/a.rs", "content": "c1"}}),
+        "src/a.rs",
+        "c1",
+    );
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "write_file", "tool_input": {"file_path": "src/a.rs", "text": "c2"}}),
+        "src/a.rs",
+        "c2",
+    );
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "edit", "tool_input": {"filePath": "src/a.rs", "new_string": "c3"}}),
+        "src/a.rs",
+        "c3",
+    );
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "replace_file_content", "tool_input": {"filePath": "src/a.rs", "new_str": "c4"}}),
+        "src/a.rs",
+        "c4",
+    );
+    let edits = json!([{"old_string": "a", "new_string": "b"}]);
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "multiedit", "tool_input": {"filePath": "src/a.rs", "edits": edits}}),
+        "src/a.rs",
+        &edits.to_string(),
+    );
+    assert_write_sig(
+        root,
+        &json!({"tool_name": "notebookedit", "tool_input": {"notebook_path": "src/a.rs", "new_source": "c5"}}),
+        "src/a.rs",
+        "c5",
+    );
+    assert!(write_signature_from_payload(
+        root,
+        Some(
+            &json!({"tool_name": "read", "tool_input": {"filePath": "src/a.rs", "content": "c1"}})
+        )
+    )
+    .is_none());
+}
+
+// Escape hatch after consecutive denials.
+#[test]
+fn two_write_denies_grant_escape_then_lock_reengages() {
+    let dir = repo("write-escape");
+    let p = write_payload("s1", "src/a.rs", "alpha");
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p)).is_some());
+    assert!(pre_decision(&dir, Some(&p)).is_some());
+    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p)).is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Write-thrash counters are cleared in every session shard on a PASS.
+#[test]
+fn reset_all_write_thrash_clears_every_session_shard() {
+    let dir = repo("write-reset");
+    let p1 = write_payload("s1", "src/a.rs", "alpha");
+    let p2 = write_payload("s2", "src/b.rs", "beta");
+    let _ = pre_decision(&dir, Some(&p1));
+    let _ = pre_decision(&dir, Some(&p2));
+    let counts = |dir: &Path| -> Vec<usize> {
+        ["s1", "s2"]
+            .iter()
+            .map(|s| {
+                with_session_store(dir, s, |store| {
+                    store.session_mut(s).write_thrash_counts.len()
+                })
+            })
+            .collect()
+    };
+    assert_eq!(counts(&dir), vec![1, 1]);
+    reset_all_write_thrash(&dir);
+    assert_eq!(counts(&dir), vec![0, 0]);
+    let _ = pre_decision(&dir, Some(&p1));
+    let _ = pre_decision(&dir, Some(&p1));
+    assert!(pre_decision(&dir, Some(&p1)).is_some());
+    let _ = fs::remove_dir_all(&dir);
+}

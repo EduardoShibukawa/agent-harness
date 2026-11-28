@@ -13,6 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// a two-step read cycle is detected.
 pub const LOOP_GUARD_RULE_ID: &str = "HG-LOOP-READ-3X";
 
+/// Rule id emitted when an identical write is attempted a third time.
+pub const LOOP_WRITE_RULE_ID: &str = "HG-LOOP-WRITE-3X";
+
 /// File-reading tools tracked for cumulative per-file warnings.
 const FILE_READ_TOOLS: &[&str] = &[
     "read",
@@ -125,6 +128,31 @@ impl ReadSignature {
     }
 }
 
+/// A normalized write call: which tool wrote which path with what content.
+/// The CLI computes `content_hash` from raw tool args before calling the core,
+/// so this module stays Sans-IO and never sees file contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriteSignature {
+    pub tool: String,
+    pub path: String,
+    pub content_hash: String,
+}
+
+impl WriteSignature {
+    pub fn new(tool: impl Into<String>, path: impl Into<String>, hash: impl Into<String>) -> Self {
+        Self {
+            tool: tool.into(),
+            path: path.into(),
+            content_hash: hash.into(),
+        }
+    }
+}
+
+/// Canonical key for a write signature: `"tool|path|hash"`.
+pub fn write_signature_key(sig: &WriteSignature) -> String {
+    format!("{}|{}|{}", sig.tool, sig.path, sig.content_hash)
+}
+
 /// Persisted loop-guard store keyed by `session_id` so concurrent or
 /// sequential sessions on the same day never poison each other.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +182,13 @@ pub struct LoopGuardState {
     pub file_read_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub block_counts: BTreeMap<String, u32>,
+    /// Identical-write attempts keyed by `write_signature_key`; cleared by a
+    /// verifying PASS or by an edit to the same path.
+    #[serde(default)]
+    pub write_thrash_counts: BTreeMap<String, u32>,
+    /// Consecutive write denials per signature, used for the escape hatch.
+    #[serde(default)]
+    pub write_block_counts: BTreeMap<String, u32>,
     /// Exact signatures decayed by compaction whose first refresh read should not
     /// emit the "Already ran identical ... reuse existing context" warning.
     #[serde(default)]
@@ -272,6 +307,44 @@ pub fn record_deny(state: &mut LoopGuardState, sig: &ReadSignature) {
     }
 }
 
+/// Extract the path field (`index 1`) from a write signature key.
+fn write_key_path(key: &str) -> &str {
+    key.split('|').nth(1).unwrap_or("")
+}
+
+/// Whether an incoming write must be denied: the third identical attempt for
+/// this `(tool, path, content_hash)` signature since the last verify/edit.
+pub fn should_deny_write(state: &LoopGuardState, sig: &WriteSignature) -> bool {
+    state
+        .write_thrash_counts
+        .get(&write_signature_key(sig))
+        .copied()
+        .unwrap_or(0)
+        >= 3
+}
+
+/// Count a write attempt, including one that is denied.
+pub fn record_write(state: &mut LoopGuardState, sig: &WriteSignature) {
+    let key = write_signature_key(sig);
+    let count = state.write_thrash_counts.entry(key).or_insert(0);
+    *count = count.saturating_add(1);
+}
+
+/// Record a write denial. After 2 blocks on the same signature, grant one
+/// escape: drop stale signatures for the path and reset this one to `1`.
+pub fn record_write_deny(state: &mut LoopGuardState, sig: &WriteSignature) {
+    let key = write_signature_key(sig);
+    let blocks = state.write_block_counts.entry(key.clone()).or_insert(0);
+    *blocks = blocks.saturating_add(1);
+    if *blocks >= 2 {
+        *blocks = 0;
+        state
+            .write_thrash_counts
+            .retain(|k, _| write_key_path(k) != sig.path);
+        state.write_thrash_counts.insert(key, 1);
+    }
+}
+
 /// Clear exact/cycle state for a single path after a mutating edit.
 pub fn reset_path(state: &mut LoopGuardState, path: &str) {
     state.exact_counts.retain(|key, _| key_path(key) != path);
@@ -280,6 +353,12 @@ pub fn reset_path(state: &mut LoopGuardState, path: &str) {
         .post_compact_refresh
         .retain(|key| key_path(key) != path);
     state.block_counts.remove(path);
+    state
+        .write_thrash_counts
+        .retain(|key, _| write_key_path(key) != path);
+    state
+        .write_block_counts
+        .retain(|key, _| write_key_path(key) != path);
 }
 
 /// Decay exact loop state on context compaction: grant one quiet refresh read

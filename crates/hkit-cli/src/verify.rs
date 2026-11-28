@@ -488,6 +488,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
             }
             crate::output::emit_verify_result(&repo_abs, mode, true, "", &r.receipt_hash);
             reset_hook_state_on_pass(&repo_abs);
+            crate::loop_guard_state::reset_all_write_thrash(&repo_abs);
             return 0;
         }
     }
@@ -698,6 +699,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
     if passed {
         reset_hook_state_on_pass(&repo_abs);
+        crate::loop_guard_state::reset_all_write_thrash(&repo_abs);
         0
     } else {
         1
