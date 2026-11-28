@@ -7,7 +7,7 @@
   quality, active tokens and wall time.
 - **Files:** this directory only (`<= 8` files); all writes under `.storage/harness/egd_probe/` and throwaway temp dirs (`tempfile.mkdtemp`). Nothing in Bronze/core/schemas/packs/bots.
 - **Non-Goals:** no Rust core changes, no new network code (reuses `opencode run`), no commits, no edits to verifiers/judges.
-- **Plan:** one domain task; each approach gets a different *process prompt*; same model/budget/seed; agent edits a fresh worktree; hidden pytest suite grades correctness; `opencode --format json` supplies tokens/latency.
+- **Plan:** one domain task; each approach gets a different *process prompt*; same model/budget/seed; agent edits a fresh temp-dir sandbox; hidden pytest suite grades correctness; `opencode --format json` supplies tokens/latency.
 
 ## The article
 
@@ -75,8 +75,9 @@ by *level*, not a flat race:
 The most important adaptation for an LLM: the four named practices are
 **human-team coordination rituals** (Gherkin for stakeholders, face-to-face
 acceptance negotiation, red-green-refactor one step at a time). For a single
-agent those ceremony costs are pure overhead — the data shows the family uses
-~2x tokens/time for the same quality as control. What survives is the 3 big
+agent those ceremony costs are pure overhead — in the discriminating `feature`
+domain the family used ~1.4x-1.9x tokens and ~1.5x-2.4x time with no proven
+quality gain (see Results). What survives is the 3 big
 ideas, so `egd_agent` writes ONE spec (worked examples + acceptance criteria +
 invariants) first, runs it once to see it fail, then implements in a single
 pass. This tests whether dropping the ceremony keeps the quality benefit.
