@@ -2,7 +2,7 @@
 name = "agent-harness"
 version = "0.1.0"
 description = "hkit agent harness: OTel observability, eval pipeline"
-readme = "CLAUDE.md"
+readme = "AGENTS.md"
 requires-python = ">=3.11"
 dependencies = []
 

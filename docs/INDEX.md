@@ -15,7 +15,7 @@ updated: 2026-11-27T19:00:00Z
 
 # Documentation Index — `agent-harness` (`hkit`)
 
-Start with [CLAUDE.md](../CLAUDE.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and [CONVENTIONS.md](../CONVENTIONS.md) for active invariants and module boundaries.
+Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and [CONVENTIONS.md](../CONVENTIONS.md) for active invariants and module boundaries.
 
 ## 1. Vision & Architecture
 
