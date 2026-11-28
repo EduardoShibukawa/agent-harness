@@ -72,8 +72,8 @@ DOMAIN_CFG = {
             "survives plan changes; first_only coupon stops after first "
             "successful renew; past_due fee is exactly 10% of the "
             "discounted price; next_date recomputes from the ORIGINAL "
-            "anchor for every n and never drifts after a clamp (use "
-            "itertools grids; Hypothesis may be unavailable)"
+            "anchor for every n and never drifts after a clamp (use bounded "
+            "random.Random(42) sequences over ~50 trials; avoid giant cartesian grids)"
         ),
     },
     "discovery": {
@@ -184,9 +184,9 @@ Leave the spec file and implementation in place.""",
 1. Clarify via Examples: Read `domain_spec.md`. If `ask_expert.py` exists,
    probe every ambiguous rule via `ask_expert.py check` BEFORE writing code.
 2. Selective Risk Spec (`<= 60` lines): Write a tight `test_{stem}_judicious.py`
-   (`<= 60` lines total, 6-10 sharp tests) covering ONLY the expert-confirmed
-   rules, boundary transitions, and negative / edge cases (unknown inputs,
-   caps/floors, rounding ties, idempotent replays). Avoid boilerplate and grids.
+   (`<= 60` lines total) combining 5-8 sharp negative / boundary examples
+   (unknown inputs, caps/floors, rounding ties, idempotent replays) PLUS 1 small
+   `random.Random(42)` invariant fuzz test (~25 random sequences). No boilerplate.
 3. RED -> Implement -> GREEN: Run `python -m pytest -q` BEFORE creating
    `{impl}` to confirm RED failure; THEN implement `{fn}` in `{impl}` until green.
 4. Receipt Audit: Before `DONE`, verify every clause in `domain_spec.md` and
