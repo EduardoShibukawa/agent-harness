@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -256,3 +257,168 @@ def test_validate_harness2_config(tmp_path: Path) -> None:
     cfg.write_text("version: 2\n")
     with pytest.raises(ConfigError):
         wp.validate_harness2_config(repo)
+
+
+SKILL_TEXT = "---\ndescription: My project skill\n---\nDo the thing.\n"
+
+
+def _candidate_skill(directory: Path, slug: str = "my-skill") -> Path:
+    path = directory / ".hkit" / "skills" / slug / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(SKILL_TEXT, encoding="utf-8")
+    return path
+
+
+def test_project_skill_path_is_not_protected() -> None:
+    assert wp._is_protected(".hkit/skills/my-skill/SKILL.md") is False
+    for rel in (
+        ".hkit/harness2.yaml",
+        ".hkit/skills/review/SKILL.md",
+        ".hkit/skills/verify/SKILL.md",
+        ".hkit/skills/hkit-orchestrate/SKILL.md",
+        ".hkit/skills/UPPER/SKILL.md",
+        ".hkit/skills/my-skill/other.md",
+    ):
+        assert wp._is_protected(rel) is True, rel
+
+
+def test_apply_candidate_materializes_project_skill(tmp_path: Path) -> None:
+    wt, candidate = tmp_path / "wt", tmp_path / "candidate"
+    wt.mkdir()
+    _candidate_skill(candidate)
+    wp._apply_candidate(wt, candidate)
+    assert (wt / ".hkit" / "skills" / "my-skill" / "SKILL.md").read_text() == SKILL_TEXT
+
+
+def test_candidate_project_skill_not_tampered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    bin_dir = _fake_bin(tmp_path)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    for key in ("HKIT_NO_WRAP", "HKIT_REPO", "HKIT_BREW_BIN_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    candidate = tmp_path / "candidate"
+    _candidate_skill(candidate)
+    result = wp.run_probe(
+        repo=repo,
+        cycle_id="skill-candidate",
+        label="p",
+        command=["echo", "x"],
+        base_sha=wp._git_sha(repo),
+        candidate_dir=candidate,
+    )
+    assert not result.error, result.error
+    assert result.tampered is False
+    assert result.verify_ok is True
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [".hkit/harness2.yaml", ".hkit/skills/review/SKILL.md", ".hkit/skills/hkit-x/SKILL.md"],
+)
+def test_protected_hkit_path_still_disqualifies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rel: str
+) -> None:
+    repo = _make_repo(tmp_path)
+    bin_dir = _fake_bin(tmp_path)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    for key in ("HKIT_NO_WRAP", "HKIT_REPO", "HKIT_BREW_BIN_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    parent = str(Path(rel).parent)
+    script = bin_dir / "hkit"
+    script.write_text(
+        "#!/bin/sh\n"
+        'mkdir -p "$HKIT_REPO/.storage/harness"\n'
+        f'mkdir -p "$HKIT_REPO/{parent}"\n'
+        f'printf "bad\\n" > "$HKIT_REPO/{rel}"\n'
+        'printf "event\\n" >> "$HKIT_REPO/.storage/harness/hook_events.jsonl"\n'
+        "exit 0\n"
+    )
+    script.chmod(0o755)
+    result = wp.run_probe(
+        repo=repo,
+        cycle_id=f"t-{wp._child_token('hkit', rel)}",
+        label="x",
+        command=["echo", "x"],
+    )
+    assert result.tampered is True, result
+    assert result.verify_ok is False
+
+
+def _fake_bin_with_receipt(tmp_path: Path, receipt: str) -> Path:
+    """Fake `hkit` writing a verify receipt into the worktree's ``.storage``."""
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    hkit = bin_dir / "hkit"
+    hkit.write_text(
+        "#!/bin/sh\n"
+        'mkdir -p "$HKIT_REPO/.storage/harness"\n'
+        'printf "%s\\n" "$HKIT_REPO|$HKIT_BREW_BIN_DIR|${HKIT_NO_WRAP-UNSET}"'
+        ' > "$HKIT_REPO/.storage/harness/child_env.txt"\n'
+        'printf "event\\n" >> "$HKIT_REPO/.storage/harness/hook_events.jsonl"\n'
+        'if [ "$1" = "verify" ]; then\n'
+        '  mkdir -p "$HKIT_REPO/.storage/receipts"\n'
+        f"  printf '%s\\n' '{receipt}' > \"$HKIT_REPO/.storage/receipts/latest.json\"\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    hkit.chmod(0o755)
+    return bin_dir
+
+
+def test_probe_receipt_captured_and_persisted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hkit_data import library
+
+    repo = _make_repo(tmp_path)
+    receipt = json.dumps(
+        {
+            "receipt_hash": "rcpt-abc",
+            "receipt_id": "run-abc",
+            "verdict": "pass",
+            "git_sha": "abc123",
+        }
+    )
+    bin_dir = _fake_bin_with_receipt(tmp_path, receipt)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    for key in ("HKIT_NO_WRAP", "HKIT_REPO", "HKIT_BREW_BIN_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    result = wp.run_probe(repo=repo, cycle_id="receipt", label="a", command=["echo", "x"])
+    assert not result.error and result.verify_ok, result
+    assert (result.receipt_hash, result.run_id) == ("rcpt-abc", "run-abc")
+    assert result.as_dict()["receipt_hash"] == "rcpt-abc"
+    assert result.as_dict()["run_id"] == "run-abc"
+    stored = repo / ".storage" / "verify" / "probe-run-abc.json"
+    assert stored.is_file()
+    assert json.loads(stored.read_text(encoding="utf-8")) == {
+        "run_id": "run-abc",
+        "receipt_hash": "rcpt-abc",
+        "verdict": "pass",
+        "git_sha": "abc123",
+        "active_tokens": 0,
+    }
+    assert (repo / ".storage" / "harness" / "runs" / "run-abc" / "probe.json").is_file()
+    assert not (repo / ".storage" / "harness" / "worktrees" / "receipt" / "a").exists()
+    verdict = library.verify_experience_evidence(
+        repo,
+        cue="why",
+        lesson="what",
+        evidence={"run_id": result.run_id, "receipt_hash": result.receipt_hash},
+        confidence=0.8,
+    )
+    assert verdict.ok, verdict.reasons
+
+
+def test_probe_receipt_fallback_run_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _make_repo(tmp_path)
+    bin_dir = _fake_bin_with_receipt(tmp_path, json.dumps({"receipt_hash": "rcpt-xyz"}))
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    for key in ("HKIT_NO_WRAP", "HKIT_REPO", "HKIT_BREW_BIN_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    result = wp.run_probe(repo=repo, cycle_id="fallback", label="b", command=["echo", "x"])
+    assert not result.error and result.verify_ok, result
+    assert result.run_id == f"probe-{wp._child_token('fallback', 'b')}"
+    assert result.receipt_hash == "rcpt-xyz"
+    assert (repo / ".storage" / "harness" / "runs" / result.run_id / "probe.json").is_file()
