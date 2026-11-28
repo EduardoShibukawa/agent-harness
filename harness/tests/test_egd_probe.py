@@ -36,9 +36,10 @@ import runner  # noqa: E402
 # ---------------------------------------------------------------------------
 # Prompt catalogue + EGD hierarchy
 # ---------------------------------------------------------------------------
-def test_approach_catalogue_is_exactly_the_declared_nine() -> None:
+def test_approach_catalogue_is_exactly_the_declared_ten() -> None:
     assert prompts.APPROACHES == (
         "baseline",
+        "test_after",
         "tdd",
         "bdd",
         "atdd",
@@ -52,7 +53,7 @@ def test_approach_catalogue_is_exactly_the_declared_nine() -> None:
 
 def test_hierarchy_partitions_the_approaches_without_overlap() -> None:
     """EGD is the umbrella for TDD/BDD/ATDD/SbE — not a sibling to them."""
-    assert prompts.CONTROL == ("baseline",)
+    assert prompts.CONTROL == ("baseline", "test_after")
     assert prompts.EGD_FAMILY == ("tdd", "bdd", "atdd", "sbe", "egd")
     assert prompts.EGD_AGENT == ("egd_agent", "egd_judicious")
     assert prompts.BEYOND_EXAMPLES == ("property",)
@@ -145,6 +146,60 @@ def test_egd_judicious_aligns_with_all_four_sources() -> None:
     assert "metamorphic" not in text
     assert "generated grids" not in text
     assert "itertools" not in text
+
+
+def test_test_after_control_writes_tests_only_after_implementation() -> None:
+    """AC-1: the second control isolates test-writing from test-first EGD."""
+    assert "test_after" in prompts.CONTROL
+    text = prompts.build_prompt("test_after", "simple")
+    cfg = prompts.DOMAIN_CFG["simple"]
+    assert cfg["impl"] in text and cfg["fn"] in text
+    assert "domain_spec.md" in text
+    assert "FIRST" in text and "THEN" in text
+    assert "<= 60" in text
+    assert "test_aging_after.py" in text
+    assert "python -m pytest -q" in text
+    assert "test-first" in text.lower()
+
+
+@pytest.mark.parametrize("domain", tuple(prompts.DOMAIN_CFG))
+def test_egd_judicious_has_no_domain_shaped_rule_examples(domain: str) -> None:
+    """AC-1: no implicit domain rule checklist (caps/floors, rounding ties,
+    idempotent replays, unknown inputs) may bias this arm."""
+    text = prompts.build_prompt("egd_judicious", domain).lower()
+    for phrase in ("caps/floors", "rounding ties", "idempotent replays", "unknown inputs"):
+        assert phrase not in text, f"egd_judicious/{domain} leaked {phrase!r}"
+    # De-confounded essentials must survive the edit.
+    assert "ask_expert.py" in text
+    assert "negative" in text
+    assert "random.random(42)" in text
+    assert "python -m pytest -q" in text
+    assert "receipt audit" in text
+
+
+def test_property_cue_is_identical_and_domain_agnostic() -> None:
+    """AC-1: the property cue is one shared, domain-agnostic instruction —
+    never an itemized hidden-rule checklist for a single domain."""
+    expected = (
+        "conservation, monotonicity, idempotency, and boundary invariants "
+        "over the public API using bounded random.Random(42) sequences"
+    )
+    props = {domain: cfg["property"] for domain, cfg in prompts.DOMAIN_CFG.items()}
+    assert len(set(props.values())) == 1, "property cue must be identical across domains"
+    for domain, prop in props.items():
+        assert prop == expected, f"{domain}: property cue must be domain-agnostic"
+        for leak in ("days<=0", "coupon", "vip", "promo", "invoice", "ledger", "anchor_day"):
+            assert leak not in prop.lower(), f"{domain}: property cue leaked {leak!r}"
+
+
+def test_no_domain_rule_checklist_leaks_into_any_arm() -> None:
+    """AC-1: zero domain-rule leakage across *all* arms, not just property."""
+    leaks = ("caps/floors", "rounding ties", "idempotent replays", "unknown inputs")
+    for domain in prompts.DOMAIN_CFG:
+        for approach in prompts.APPROACHES:
+            text = prompts.build_prompt(approach, domain).lower()
+            for phrase in leaks:
+                assert phrase not in text, f"{approach}/{domain} leaked {phrase!r}"
 
 
 # ---------------------------------------------------------------------------

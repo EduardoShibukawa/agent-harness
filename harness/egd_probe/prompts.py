@@ -7,9 +7,11 @@ from __future__ import annotations
 # The article's EGD umbrella names FOUR practices: TDD, BDD, ATDD and SbE.
 # `egd` is a generic examples-first instance (the umbrella made concrete),
 # `egd_agent` / `egd_judicious` adapt EGD for an AI agent, and
-# `property` is Pryce's "beyond examples" extension. `baseline` is the control.
+# `property` is Pryce's "beyond examples" extension. `baseline` / `test_after`
+# are the two controls: the latter isolates test-writing from test-first.
 APPROACHES = (
     "baseline",
+    "test_after",
     "tdd",
     "bdd",
     "atdd",
@@ -21,10 +23,19 @@ APPROACHES = (
 )
 
 # Honest taxonomy for the report: which arms belong to the EGD umbrella.
-CONTROL = ("baseline",)
+# `test_after` isolates *writing self-tests* from EGD's test-first ritual.
+CONTROL = ("baseline", "test_after")
 EGD_FAMILY = ("tdd", "bdd", "atdd", "sbe", "egd")  # human-team rituals
 EGD_AGENT = ("egd_agent", "egd_judicious")  # EGD adapted for an LLM
 BEYOND_EXAMPLES = ("property",)
+
+# Shared, domain-agnostic property cue. Itemized hidden-rule checklists leaked
+# domain shape into `property`, confounding the process comparison; every domain
+# now receives exactly this same instruction (see SPEC-H35 AC-1).
+_DOMAIN_AGNOSTIC_PROPERTY = (
+    "conservation, monotonicity, idempotency, and boundary invariants "
+    "over the public API using bounded random.Random(42) sequences"
+)
 
 # Domain-specific identifiers substituted into the templates below.
 DOMAIN_CFG = {
@@ -33,11 +44,7 @@ DOMAIN_CFG = {
         "impl": "aging.py",
         "stem": "aging",
         "hint": "boundary partitions (days<=0, 1..30, 31..60, >=61)",
-        "property": (
-            "monotonicity of buckets, exact boundary partitions, "
-            "`days<=0 -> current`, `days>=61 -> 61+`, and that every int "
-            "maps to exactly one of the four labels"
-        ),
+        "property": _DOMAIN_AGNOSTIC_PROPERTY,
     },
     "complex": {
         "fn": "compute_invoice",
@@ -48,13 +55,7 @@ DOMAIN_CFG = {
             "banker's rounding at exact .5 cases, minimum-charge edge, "
             "cap and negative base"
         ),
-        "property": (
-            "invariants over base/days/vip/coupon: coupon never increases "
-            "total, VIP never pays a late fee, total is capped at 100000, "
-            "minimum charge applies iff base>0, and the reference rules "
-            "hold across a generated grid (use itertools; Hypothesis may "
-            "be unavailable)"
-        ),
+        "property": _DOMAIN_AGNOSTIC_PROPERTY,
     },
     "feature": {
         "fn": "BillingEngine and next_date",
@@ -66,15 +67,7 @@ DOMAIN_CFG = {
             "first_only vs recurring, proration credit, yearly clamp, "
             "and state transitions"
         ),
-        "property": (
-            "metamorphic invariants: idempotent renew replays are "
-            "byte-identical and never advance the counter; anchor_day "
-            "survives plan changes; first_only coupon stops after first "
-            "successful renew; past_due fee is exactly 10% of the "
-            "discounted price; next_date recomputes from the ORIGINAL "
-            "anchor for every n and never drifts after a clamp (use bounded "
-            "random.Random(42) sequences over ~50 trials; avoid giant cartesian grids)"
-        ),
+        "property": _DOMAIN_AGNOSTIC_PROPERTY,
     },
     "discovery": {
         "fn": "CreditLedger",
@@ -84,12 +77,7 @@ DOMAIN_CFG = {
             "promo-first expiration priority, dispute holds across expiry, "
             "refund clawback cap, promo-only rollover cap, inclusive expiry date"
         ),
-        "property": (
-            "conservation of credits across consume/refund/dispute, "
-            "available <= balance, promo balance <= rollover_cap, "
-            "and monotonic expiry across dates (use bounded random.Random(42) "
-            "fuzzing over ~50 sequences; avoid giant cartesian grids)"
-        ),
+        "property": _DOMAIN_AGNOSTIC_PROPERTY,
     },
 }
 
@@ -105,6 +93,11 @@ PROCESS:
 _PROCESS = {
     "baseline": """Implement `{fn}` directly from the spec. Do not write tests
 first — just produce the smallest correct implementation.""",
+    "test_after": """Implement `{fn}` in `{impl}` directly from `domain_spec.md`
+FIRST, before writing any tests. THEN write `<= 60` lines of self-tests in
+`test_{stem}_after.py` and run `python -m pytest -q`, iterating until they pass.
+Do NOT use examples-first or test-first development — tests come strictly AFTER
+the implementation. Leave both `{impl}` and `test_{stem}_after.py` in place.""",
     "tdd": """Use Test-Driven Development, strictly:
 1. FIRST write `test_{stem}.py` with pytest unit cases derived from
    `domain_spec.md` (the domain expert's statement of the rule; if a domain
@@ -185,8 +178,8 @@ Leave the spec file and implementation in place.""",
    probe every ambiguous rule via `ask_expert.py check` BEFORE writing code.
 2. Selective Risk Spec (`<= 60` lines): Write a tight `test_{stem}_judicious.py`
    (`<= 60` lines total) combining 5-8 sharp negative / boundary examples
-   (unknown inputs, caps/floors, rounding ties, idempotent replays) PLUS 1 small
-   `random.Random(42)` invariant fuzz test (~25 random sequences). No boilerplate.
+   derived from `domain_spec.md` PLUS 1 small `random.Random(42)` invariant
+   fuzz test (~25 random sequences). No boilerplate.
 3. RED -> Implement -> GREEN: Run `python -m pytest -q` BEFORE creating
    `{impl}` to confirm RED failure; THEN implement `{fn}` in `{impl}` until green.
 4. Receipt Audit: Before `DONE`, verify every clause in `domain_spec.md` and
