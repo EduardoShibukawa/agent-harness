@@ -629,3 +629,150 @@ fn claude_stop_owner_context() -> Result<(), String> {
     let _ = fs::remove_dir_all(&outside);
     Ok(())
 }
+
+fn compact_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let host_id = match host {
+        HookHost::Claude => "claude",
+        HookHost::Codex => "codex",
+        HookHost::Antigravity => "antigravity",
+        _ => "standard",
+    };
+    let done = std::process::Command::new(exe)
+        .arg("capsule_stdout_child")
+        .arg("--nocapture")
+        .env("HKIT_CAPSULE_CHILD", "1")
+        .env("HKIT_CAPSULE_REPO", repo.as_os_str())
+        .env("HKIT_CAPSULE_HOST", host_id)
+        .env("HKIT_CAPSULE_PAYLOAD", payload.to_string())
+        .output()
+        .ok();
+    done.map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+        .unwrap_or_default()
+}
+
+fn compact_doc(repo: &Path, host: HookHost, payload: &Value) -> Value {
+    let out = compact_stdout(repo, host, payload);
+    let line = out
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with('{'))
+        .unwrap_or_default();
+    serde_json::from_str(line).unwrap_or_default()
+}
+
+#[test]
+fn capsule_stdout_child() {
+    if std::env::var("HKIT_CAPSULE_CHILD").as_deref() != Ok("1") {
+        return;
+    }
+    let repo = PathBuf::from(std::env::var("HKIT_CAPSULE_REPO").unwrap_or_default());
+    let payload: Value =
+        serde_json::from_str(&std::env::var("HKIT_CAPSULE_PAYLOAD").unwrap_or_default())
+            .unwrap_or_default();
+    let host = match std::env::var("HKIT_CAPSULE_HOST").as_deref() {
+        Ok("claude") => HookHost::Claude,
+        Ok("codex") => HookHost::Codex,
+        Ok("antigravity") => HookHost::Antigravity,
+        _ => HookHost::Standard,
+    };
+    let _ = dispatch_post(None, true, &repo, host, false, Some(&payload));
+}
+
+// SPEC-H34:AC-3
+#[test]
+fn test_post_compact_capsule_standard_emits_dom_ground_truth() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let dir = temp_repo("capsule-standard");
+    let _ = fs::create_dir_all(dir.join("web"));
+    let _ = fs::write(
+        dir.join("index.html"),
+        "<button class=\"btn primary\" data-testid=\"new-task\">New</button>\n",
+    );
+    let _ = fs::write(
+        dir.join("web/views.js"),
+        "document.getElementById(\"new-task\").addEventListener('click', handler);\n",
+    );
+    let payload = json!({"event": "session.compacted", "session_id": "s-cap"});
+    let doc = compact_doc(&dir, HookHost::Standard, &payload);
+    assert_eq!(
+        doc["hookSpecificOutput"]["hookEventName"].as_str(),
+        Some("PostToolUse")
+    );
+    let ctx = doc["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    for needle in [
+        "POST-COMPACT CAPSULE",
+        "dom-missing-id",
+        "#new-task",
+        "new-task",
+    ] {
+        assert!(ctx.contains(needle), "missing {needle}: {ctx}");
+    }
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("HG-POST-COMPACT"), "{events}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H34:AC-4
+#[test]
+fn test_post_compact_host_output_contract() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let dir = temp_repo("capsule-hosts");
+    let agy = json!({"hookEventName": "PostCompact", "conversationId": "s-agy"});
+    let codex = json!({"hook_event_name": "PostCompact", "session_id": "s-codex", "turn_id": "t"});
+    let claude = json!({"hook_event_name": "PostCompact", "session_id": "s-claude"});
+    assert_eq!(compact_doc(&dir, HookHost::Antigravity, &agy), json!({}));
+    assert_eq!(compact_doc(&dir, HookHost::Codex, &codex), json!({}));
+    assert_eq!(compact_doc(&dir, HookHost::Claude, &claude), json!({}));
+    let start = json!({
+        "hook_event_name": "SessionStart",
+        "source": "compact",
+        "session_id": "s-claude"
+    });
+    let doc = compact_doc(&dir, HookHost::Claude, &start);
+    assert_eq!(
+        doc["hookSpecificOutput"]["hookEventName"].as_str(),
+        Some("SessionStart")
+    );
+    let ctx = doc["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("POST-COMPACT CAPSULE"), "{ctx}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H34:AC-3
+#[test]
+fn test_shell_post_refreshes_jit_from_mutated_path() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let dir = temp_repo("capsule-shell");
+    let _ = fs::write(dir.join("app.js"), "window.ready = true;\n");
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "s-shell",
+        "tool_name": "Bash",
+        "tool_input": {"command": "cat > app.js <<'EOF'\nwindow.ready = true;\nEOF"}
+    });
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Standard, false, Some(&payload)),
+        0
+    );
+    let jit = fs::read_to_string(dir.join(".storage/jit_context.json")).unwrap_or_default();
+    assert!(
+        jit.contains("app.js"),
+        "jit_context must record mutated shell path: {jit}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
