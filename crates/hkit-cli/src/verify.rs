@@ -10,9 +10,9 @@ use crate::{
 };
 use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
-    evaluate_slop_ratchet_with_budget, is_scope_changed, is_stale_tree, is_test_path,
-    validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack, OutputMode,
-    SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
+    evaluate_instruction_files, evaluate_slop_ratchet_with_budget, is_scope_changed, is_stale_tree,
+    is_test_path, validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack,
+    OutputMode, SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -137,6 +137,28 @@ fn check_slop_ratchet(
     update_baseline: bool,
 ) -> (bool, String) {
     let metrics = collect_slop_metrics(repo, packs);
+    let agents_text = fs::read_to_string(repo.join("AGENTS.md")).ok();
+    let claude_text = fs::read_to_string(repo.join("CLAUDE.md")).ok();
+    let mut log = String::new();
+    // A symlinked CLAUDE.md is the same file, not a drifted copy.
+    let guard_claude = if fs::canonicalize(repo.join("AGENTS.md")).ok()
+        == fs::canonicalize(repo.join("CLAUDE.md")).ok()
+    {
+        None
+    } else {
+        claude_text.as_deref()
+    };
+    if let Some(drift) = evaluate_instruction_files(agents_text.as_deref(), guard_claude) {
+        log.push_str(&format!(
+            "\n[{}] {} (hint: {})\n",
+            drift.rule_id,
+            drift.reason,
+            drift.remediation.unwrap_or_default()
+        ));
+        if enforce {
+            return (false, log);
+        }
+    }
     let baseline_path = repo.join(".storage/slop-baseline.json");
     let baseline = baseline_path
         .exists()
@@ -167,7 +189,6 @@ fn check_slop_ratchet(
         || rebase
         || (stale_tree && decision.decision == Decision::Allow)
         || (update_baseline && (!enforce || decision.decision == Decision::Allow));
-    let mut log = String::new();
     if should_write {
         let _ = fs::create_dir_all(repo.join(".storage"));
         if let Ok(json) = serde_json::to_string_pretty(&metrics) {
@@ -185,11 +206,25 @@ fn check_slop_ratchet(
     if allowed {
         return (true, log);
     }
+    let suffix = if decision.rule_id == "HG-RATCHET-CLAUDE-MD" {
+        let a = agents_text.as_deref().map_or(0, |s| s.lines().count()) as u32;
+        format!(
+            " (largest: {})",
+            if a >= metrics.claude_md_lines {
+                "AGENTS.md"
+            } else {
+                "CLAUDE.md"
+            }
+        )
+    } else {
+        String::new()
+    };
     log.push_str(&format!(
-        "\n[{}] {} (hint: {})\n",
+        "\n[{}] {} (hint: {}){}\n",
         decision.rule_id,
         decision.reason,
-        decision.remediation.unwrap_or_default()
+        decision.remediation.unwrap_or_default(),
+        suffix
     ));
     (false, log)
 }
@@ -242,8 +277,11 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         Ok(Some(cfg)) => cfg.slop_budget.scan_roots,
         _ => Vec::new(),
     };
-    let claude_md_lines = fs::read_to_string(repo.join("CLAUDE.md"))
+    let claude_md_lines = ["AGENTS.md", "CLAUDE.md"]
+        .iter()
+        .filter_map(|name| fs::read_to_string(repo.join(name)).ok())
         .map(|s| s.lines().count() as u32)
+        .max()
         .unwrap_or(0);
     let mut crate_count = 0u32;
     if let Ok(entries) = fs::read_dir(repo.join("crates")) {

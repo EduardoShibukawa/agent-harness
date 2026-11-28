@@ -171,6 +171,23 @@ pub fn is_scope_changed(baseline: Option<&SlopMetrics>, current: &SlopMetrics) -
     baseline.is_some_and(|b| !b.scope_hash.is_empty() && b.scope_hash != current.scope_hash)
 }
 
+/// Drift guard: both root files must exist and `CLAUDE.md` must import `@AGENTS.md` exactly.
+pub fn evaluate_instruction_files(
+    agents: Option<&str>,
+    claude: Option<&str>,
+) -> Option<HookDecision> {
+    match (agents, claude) {
+        (Some(_), Some(c)) if !c.lines().any(|l| l.trim_end() == "@AGENTS.md") => {
+            Some(HookDecision::deny(
+                "HG-RATCHET-INSTRUCTIONS-DRIFT",
+                "CLAUDE.md does not import AGENTS.md",
+                "Replace CLAUDE.md with the single line @AGENTS.md.",
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Fail-closed anti-slop ratchet enforcing CLAUDE.md <= 80 lines, crate_count <= 2,
 /// and non-increasing lint/type suppressions vs baseline.
 pub fn evaluate_slop_ratchet(
@@ -190,10 +207,10 @@ pub fn evaluate_slop_ratchet_with_budget(
         return HookDecision::deny(
             "HG-RATCHET-CLAUDE-MD",
             format!(
-                "CLAUDE.md has {} lines (budget <= {})",
+                "instruction file has {} lines (budget <= {})",
                 current.claude_md_lines, budget.claude_md_max_lines
             ),
-            "Trim CLAUDE.md back within budget; keep details in ARCHITECTURE.md or docs/.",
+            "Trim AGENTS.md/CLAUDE.md back within budget; keep details in ARCHITECTURE.md or docs/.",
         );
     }
     if current.crate_count > budget.max_crates {

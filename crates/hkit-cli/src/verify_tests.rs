@@ -575,3 +575,61 @@ fn test_verify_span_carries_real_verify_duration() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H30:AC-1
+#[test]
+fn test_instruction_budget_counts_larger_root_file() {
+    let dir = temp_dir("h30-budget");
+    let packs: &[ActivePack] = &[];
+    let budget = SlopBudget::default();
+    write_file(&dir, "CLAUDE.md", "@AGENTS.md\n");
+    write_file(&dir, "AGENTS.md", &"x\n".repeat(81));
+    assert_eq!(collect_slop_metrics(&dir, packs).claude_md_lines, 81);
+    let (ok, log) = check_slop_ratchet(&dir, packs, &budget, true, false);
+    assert!(!ok && log.contains("HG-RATCHET-CLAUDE-MD"), "deny: {log}");
+    assert!(log.contains("(largest: AGENTS.md)"), "suffix: {log}");
+    write_file(&dir, "AGENTS.md", &"x\n".repeat(80));
+    assert_eq!(collect_slop_metrics(&dir, packs).claude_md_lines, 80);
+    assert!(check_slop_ratchet(&dir, packs, &budget, true, false).0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H30:AC-2
+#[test]
+fn test_instruction_drift_guard_enforced_then_advisory() {
+    let dir = temp_dir("h30-drift");
+    let packs: &[ActivePack] = &[];
+    let budget = SlopBudget::default();
+    write_file(&dir, "AGENTS.md", "# rules\n");
+    write_file(&dir, "CLAUDE.md", "# stale Claude-only rules\n");
+    let (ok, log) = check_slop_ratchet(&dir, packs, &budget, true, false);
+    assert!(
+        !ok && log.contains("HG-RATCHET-INSTRUCTIONS-DRIFT"),
+        "drift deny: {log}"
+    );
+    assert!(!dir.join(".storage/slop-baseline.json").exists());
+    let (ok2, log2) = check_slop_ratchet(&dir, packs, &budget, false, false);
+    assert!(
+        ok2 && log2.contains("HG-RATCHET-INSTRUCTIONS-DRIFT"),
+        "advisory: {log2}"
+    );
+    write_file(&dir, "CLAUDE.md", " @AGENTS.md\n");
+    assert!(
+        !check_slop_ratchet(&dir, packs, &budget, true, false).0,
+        "indented @AGENTS.md is a code block, not an import"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_instruction_drift_symlink_accepted() {
+    let dir = temp_dir("h30-symlink");
+    let packs: &[ActivePack] = &[];
+    let budget = SlopBudget::default();
+    write_file(&dir, "AGENTS.md", "# rules\n");
+    let linked = std::os::unix::fs::symlink(dir.join("AGENTS.md"), dir.join("CLAUDE.md"));
+    assert!(linked.is_ok(), "symlink setup: {linked:?}");
+    assert!(check_slop_ratchet(&dir, packs, &budget, true, false).0);
+    let _ = fs::remove_dir_all(&dir);
+}
