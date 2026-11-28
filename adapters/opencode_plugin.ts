@@ -248,9 +248,113 @@ export class OpencodeTracer {
 type ToolBeforeInput = { tool: string; callID?: string; sessionID?: string };
 type ToolAfterInput = { tool: string; callID?: string; error?: string; sessionID?: string };
 type ToolOutput = { title?: string; output?: string; metadata?: unknown };
+type CapsuleEntry = {
+  put?: (input: { sessionID: string; key: string; value: unknown }) => Promise<unknown>;
+  remove?: (input: { sessionID: string; key: string }) => Promise<unknown>;
+};
+type CapsuleSession = {
+  instructions?: { entry?: CapsuleEntry };
+  synthetic?: (input: Record<string, unknown>) => Promise<unknown>;
+};
+const CAPSULE_KEY = "hkit-capsule";
+const CAPSULE_META = { source: "hkit", rule_id: "HG-POST-COMPACT" };
+/** Own compaction-cycle state and deliver the capsule with at most one hook per cycle. */
+function createCompactionCapsule(deps: {
+  hook: (phase: string, payload: unknown) => HookResult;
+  noteSession: (sid?: string) => void;
+  rootSid: () => string | undefined;
+  session: () => CapsuleSession | undefined;
+  lastInBySess: Map<string, number>;
+}) {
+  const active = new Set<string>(), pending = new Set<string>(), msgs = new Set<string>(), inCycle = new Set<string>();
+  const prewarmed = new Map<string, Promise<unknown>>(), buffered = new Map<string, string>(), lastAt = new Map<string, number>();
+  const keyOf = (sid?: string) => sid || "__root";
+  const target = (sid?: string) => sid || deps.rootSid();
+  const post = (sid?: string) => deps.hook("post", { event: "session.compacted", compaction: true, session_id: sid });
+  const cool = (key: string) => Date.now() - (lastAt.get(key) ?? 0) < 5_000;
+
+  const deliver = async (sid: string | undefined, text: string | undefined, meta: boolean) => {
+    const tid = target(sid);
+    if (!tid || !text?.trim()) return;
+    const entry = deps.session()?.instructions?.entry;
+    if (typeof entry?.put === "function") {
+      try { await entry.put({ sessionID: tid, key: CAPSULE_KEY, value: text }); } catch { /* Best-effort. */ }
+    } else {
+      try { await deps.session()?.synthetic?.({ sessionID: tid, text, delivery: "steer", resume: false, ...(meta ? { metadata: CAPSULE_META } : {}) }); } catch { /* Best-effort. */ }
+    }
+  };
+
+  const prewarm = (key: string, sid: string | undefined, res: HookResult) => {
+    const tid = target(sid);
+    if (!res.context?.trim() || !tid) return;
+    const entry = deps.session()?.instructions?.entry;
+    if (typeof entry?.put !== "function") { buffered.set(key, res.context); return; }
+    prewarmed.set(key, (async () => {
+      try { await entry.remove?.({ sessionID: tid, key: CAPSULE_KEY }); } catch { /* Best-effort. */ }
+      try { await entry.put({ sessionID: tid, key: CAPSULE_KEY, value: res.context }); } catch { /* Best-effort. */ }
+    })());
+  };
+
+  const fallback = async (sid?: string) => {
+    const res = post(sid);
+    lastAt.set(keyOf(sid), Date.now());
+    await deliver(sid, res.context, false);
+  };
+
+  const emit = async (sid: string | undefined, stage: "legacy" | "started" | "ended") => {
+    deps.noteSession(sid);
+    const key = keyOf(sid);
+    if (stage === "started") {
+      if (active.has(key)) return;
+      active.add(key); inCycle.add(key);
+      prewarm(key, sid, post(sid));
+      return;
+    }
+    if (stage === "ended") {
+      active.delete(key); pending.add(key);
+      if (!inCycle.delete(key)) { await fallback(sid); return; }
+      const p = prewarmed.get(key);
+      if (p) { prewarmed.delete(key); await p.catch(() => {}); return; }
+      const text = buffered.get(key);
+      buffered.delete(key);
+      if (text) await deliver(sid, text, true);
+      return;
+    }
+    if (!active.has(key) && !cool(key)) await fallback(sid);
+  };
+
+  const clear = async (sid?: string) => {
+    const key = keyOf(sid);
+    active.delete(key); pending.delete(key); inCycle.delete(key); buffered.delete(key);
+    const p = prewarmed.get(key);
+    if (p) { prewarmed.delete(key); await p.catch(() => {}); }
+    const tid = target(sid);
+    if (!tid) return;
+    try { await deps.session()?.instructions?.entry?.remove?.({ sessionID: tid, key: CAPSULE_KEY }); } catch { /* Best-effort. */ }
+  };
+
+  const maybeCompact = (sid: string | undefined, msgId: string, ctxTokens: number, info?: Record<string, unknown>) => {
+    deps.noteSession(sid);
+    const key = keyOf(sid);
+    if (active.has(key) || pending.delete(key) || cool(key)) {
+      if (ctxTokens >= 1000) deps.lastInBySess.set(key, ctxTokens);
+      return;
+    }
+    const prev = deps.lastInBySess.get(key) ?? 0;
+    const explicit = info?.summary === true || info?.mode === "compaction" || info?.type === "compaction";
+    const dropped = ctxTokens >= 1000 && prev >= 20_000 && ctxTokens <= prev * 0.55;
+    if ((explicit || dropped) && (!msgId || !msgs.has(msgId))) {
+      if (msgId) msgs.add(msgId);
+      void fallback(sid);
+    }
+    if (ctxTokens >= 1000) deps.lastInBySess.set(key, ctxTokens);
+  };
+
+  return { emit, clear, maybeCompact };
+}
 /** Create the shared tracer, hook runner, and v1 handler map for a workspace directory. */
 
-function createPluginRuntime(directory: string) {
+function createPluginRuntime(directory: string, ctxSession?: CapsuleSession) {
   const root = findHarnessRoot(directory);
   let tracer: OpencodeTracer | null = null;
   if (root) {
@@ -262,7 +366,6 @@ function createPluginRuntime(directory: string) {
   const lastInBySess = new Map<string, number>();
   const lastModelBySess = new Map<string, string>();
   const lastWindowBySess = new Map<string, number>();
-  const compactedMsgs = new Set<string>(), compactedPending = new Set<string>(), activeCompactions = new Set<string>();
   const noteSession = (sid?: string) => { if (!rootSessionID && sid) rootSessionID = sid; };
   /** When an active experimental.idle hook owns the stop gate, passive idle only flushes telemetry. */
   let idleHookActive = false;
@@ -275,28 +378,11 @@ function createPluginRuntime(directory: string) {
   };
   const hook = (phase: string, payload: unknown): HookResult =>
     root ? runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload) : { block: false };
-  const emitCompaction = (sid: string | undefined, stage: "legacy" | "started" | "ended") => {
-    noteSession(sid);
-    const key = sid || "__root";
-    if (stage === "started") { if (activeCompactions.has(key)) return; activeCompactions.add(key); }
-    else if (stage === "ended") { const hadStarted = activeCompactions.delete(key); compactedPending.add(key); if (hadStarted) return; }
-    compactedPending.add(key);
-    hook("post", { event: "session.compacted", compaction: true, session_id: sid });
-  };
-  const maybeCompact = (sid: string | undefined, msgId: string, ctxTokens: number, info?: Record<string, unknown>) => {
-    noteSession(sid);
-    const key = sid || "__root";
-    if (activeCompactions.has(key)) { if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens); return; }
-    if (compactedPending.delete(key)) { if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens); return; }
-    const prev = lastInBySess.get(key) ?? 0;
-    const explicit = info?.summary === true || info?.mode === "compaction" || info?.type === "compaction";
-    const dropped = ctxTokens >= 1000 && prev >= 20_000 && ctxTokens <= prev * 0.55;
-    if ((explicit || dropped) && (!msgId || !compactedMsgs.has(msgId))) {
-      if (msgId) compactedMsgs.add(msgId);
-      hook("post", { event: "session.compacted", compaction: true, session_id: sid });
-    }
-    if (ctxTokens >= 1000) lastInBySess.set(key, ctxTokens);
-  };
+  const capsule = createCompactionCapsule({
+    hook, noteSession, lastInBySess,
+    rootSid: () => rootSessionID,
+    session: () => ctxSession,
+  });
   /** Remember the session's current model; a model switch drops any stale window. */
   const noteModel = (sid: string | undefined, model: string) => {
     const key = sid || "__root";
@@ -344,9 +430,8 @@ function createPluginRuntime(directory: string) {
       if (!idleHookActive) hook("stop", { session_id: input?.sessionID, require_dirty: true });
     },
     "session.compacted": async (input?: { sessionID?: string; clearOnly?: boolean; stage?: "legacy" | "started" | "ended" }) => {
-      const key = input?.sessionID || "__root";
-      if (input?.clearOnly) { activeCompactions.delete(key); compactedPending.delete(key); return; }
-      emitCompaction(input?.sessionID, input?.stage ?? "legacy");
+      if (input?.clearOnly) { await capsule.clear(input.sessionID); return; }
+      await capsule.emit(input?.sessionID, input?.stage ?? "legacy");
     },
     event: async ({ event }: { event: { type: string; properties?: { info?: Record<string, unknown>; sessionID?: string } } }) => {
       try {
@@ -357,11 +442,11 @@ function createPluginRuntime(directory: string) {
         const usage = llmUsageFromEvent(info);
         const rawTokens = asRecord(info?.tokens);
         const ctxTok = rawTokens ? totalContextTokens(rawTokens, usage?.extra ?? extractExtraTokens(rawTokens)) : 0;
-        maybeCompact(sid, String(info?.id ?? ""), ctxTok, info);
+        capsule.maybeCompact(sid, String(info?.id ?? ""), ctxTok, info);
         if (usage && tracer) tracer.llmUsage(usage.id, usage.model, usage.input, usage.output, usage.extra);
       } catch { /* Never let telemetry fail the event stream. */ }
     },
-    checkCompaction: (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) => maybeCompact(sid, msgId, inputTokens, info),
+    checkCompaction: (sid: string | undefined, msgId: string, inputTokens: number, info?: Record<string, unknown>) => capsule.maybeCompact(sid, msgId, inputTokens, info),
     checkStop: (sid?: string): HookResult => hook("stop", { session_id: sid, require_dirty: true }),
     activateIdleHook: () => { idleHookActive = true; },
     getRootSessionID: () => rootSessionID,
@@ -394,6 +479,7 @@ type OpenCode2Context = {
   session?: {
     hook?: (name: string, handler: (event: Record<string, unknown>) => Promise<void> | void, opts?: Record<string, unknown>) => Promise<OpenCode2Registration> | OpenCode2Registration;
     synthetic?: (input: Record<string, unknown>) => Promise<unknown>;
+    instructions?: { entry?: CapsuleEntry };
   };
 };
 const isTuiContext = (ctx: OpenCode2Context | undefined): boolean =>
@@ -584,7 +670,7 @@ async function setupHkitOpenCodeV2(ctx?: OpenCode2Context): Promise<() => Promis
   if (typeof ctx.tool?.hook !== "function" && typeof ctx.event?.subscribe !== "function") return noop;
   const directory = (typeof ctx.directory === "string" && ctx.directory) || (typeof ctx.worktree === "string" && ctx.worktree) || process.cwd();
   if (!claimLoad(directory)) return noop;
-  const { tracer, handlers, noteModel, noteWindow, hasHarnessRoot } = createPluginRuntime(directory);
+  const { tracer, handlers, noteModel, noteWindow, hasHarnessRoot } = createPluginRuntime(directory, ctx.session);
   const models: V2ModelHooks = { noteModel, noteWindow, lookupWindow: createWindowLookup(ctx) };
   const registrations = await registerV2ToolHooks(ctx, handlers);
   const hasToolHook = typeof ctx.tool?.hook === "function";
