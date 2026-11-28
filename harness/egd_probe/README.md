@@ -34,6 +34,22 @@ after practitioners (Shore, Belshee, Hill, Marick) flagged the hidden costs of
 feature-level automation. That is exactly the tradeoff this probe measures: the
 ritual's benefit vs. its ~2x token/time overhead.
 
+On grading: *Your LLM Judge Is Hallucinating Too* — talk by Brian Kennedy
+(ZoomInfo, Agent Teams). A second-model judge approved an agent's claim that
+it "scheduled an email" when the tool receipts showed the create failed and no
+send tool even existed. On 500 hand-checked production steps the judge was right
+only **65%** of the time and wrongly accepted 118 steps (>1 in 4 of its
+acceptances); a "looks done?" verdict trusted the agent's story over the
+receipts. The fix was to replace one big generative question with a short list of
+small yes/no questions answerable from the receipts (a type decision model,
+shipped in shadow mode): on 37k shadow decisions it caught 623/728 clear tool
+failures vs. the LLM judge's 294, and caught the repeated fake-email step 876
+times vs. 1. This probe's quality metric is that prescription already: a
+deterministic hidden pytest suite counts tests that actually executed and
+passed — we never ask an LLM "is this correct?" — and `tests_executed > 0` is
+fail-closed. The caution is for any future *process-fidelity* judge: it must be
+evidence-based and shadow-validated against the suite, never "did it do TDD?".
+
 ## The approaches — and the honest hierarchy
 
 The article's central point is that **TDD, BDD, ATDD and Specification by

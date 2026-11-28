@@ -89,6 +89,17 @@ def test_readme_cites_both_primary_sources() -> None:
     assert "judicious in the automation of examples" in readme
 
 
+def test_readme_cites_judge_hallucination_talk() -> None:
+    """The ZoomInfo talk justifies our deterministic, receipt-based grader."""
+    readme = (PROBE / "README.md").read_text(encoding="utf-8")
+    assert "Your LLM Judge Is Hallucinating Too" in readme
+    assert "Brian Kennedy" in readme
+    assert "ZoomInfo" in readme
+    # The 65% judge accuracy is the measured caution that motivates fail-closed
+    # grading from executed tests, never an LLM verdict.
+    assert "65%" in readme
+
+
 def test_egd_agent_prompt_drops_the_human_ceremony() -> None:
     text = prompts.build_prompt("egd_agent", "feature")
     assert "ONE" in text
