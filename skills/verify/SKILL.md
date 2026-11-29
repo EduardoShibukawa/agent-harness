@@ -37,5 +37,9 @@ hkit hook stop
 - Invalid `harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree → non-zero exit; do not proceed.
 - Never write to Bronze (host session dirs, `opencode.db`, `alti/grouper`).
 
-## 6. Report
+## 6. Post-implementation audit
+- Map each brief AC to an executed test receipt (command, exit code, tests run > 0); an AC without one is unproven.
+- When the diff touches risky logic, run `hkit verify --diff --tier3` and record the kill rate.
+
+## 7. Report
 Record each command + exit code in a `worker_result` JSON validated against `schemas/worker_result.schema.json`, and commit with a real SHA (never `--no-verify`).
