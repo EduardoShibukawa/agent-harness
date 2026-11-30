@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-11-27T19:00:00Z
+updated: 2026-11-28T20:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -29,6 +29,7 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 - [ADR-H03 — Dynamic Model Pools, Laya, and Mandatory Structs](adr/ADR-H03-dynamic-model-pools-laya-and-mandatory-structs.md)
 - [ADR-H04 — Verification UX, Receipts, and Anti-Slop Ratchet](adr/ADR-H04-verification-ux-receipts-and-anti-slop-ratchet.md)
 - [ADR-H05 — OS-Level Bronze Jail for hkit's Own Readers](adr/ADR-H05-os-level-bronze-jail-for-hkit-readers.md)
+- [ADR-H06 — Stateless Progressive MCP for Project-Evolving Skills (Amends ADR-H04 #1)](adr/ADR-H06-progressive-project-skills-mcp.md)
 
 ## 3. Active & Next-Horizon Specifications (`docs/specs/`)
 
@@ -68,8 +69,10 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H32** | Symbol-map filter | [Exclude virtualenv and caches from the generated symbol map](specs/SPEC-H32-symbol-map-filter.md) | Active (owner approved 2026-11-28 closeout, item 1 of 2) |
 | **SPEC-H33** | Write-loop guard (pre-hook) | [Bloquear loops de escrita idêntica no pre-hook](specs/SPEC-H33-write-loop-guard.md) | Active (owner approved; PRs #30/#31 merged); spec file still on branch `spec-h31`, not yet on `main` |
 | **SPEC-H34** | Post-compaction capsule | [Deterministic Post-Compaction Capsule for OpenCode and CLI Hooks](specs/SPEC-H34-post-compact-capsule.md) | Implemented (PR #33) |
+| **SPEC-H36** | **E5** · Project Skills & Progressive MCP | [Project-Scoped Skill Calibration & Stateless 2-Tool MCP](specs/SPEC-H36-project-skill-calibration-and-mcp.md) | Draft; closes E4 `add_entry` schema gap, adds `.hkit/skills/` surface, `hkit-mcp` (2 meta-tools, `<= 400` turn-1 tokens) |
+| **SPEC-H35** | **E5** · EGD Lite & De-Confounded Eval | [EGD-Judicious Lite, Passive RED Telemetry & De-Confounded Probe](specs/SPEC-H35-egd-judicious-and-deconfounded-probe.md) | Draft; fixes `3/21` doc count, adds `test_after` arm + strips hints in `egd_probe`, pilots `egd_judicious` Lite in `worker_brief.md` |
 
-> **ID collision note (2026-11-29):** `SPEC-H34` on `main` is this Post-Compact Capsule spec, while the `e5-orchestrator` worktree carries `docs/specs/SPEC-H34-project-skill-calibration-and-mcp.md` (E5 skill-calibration / MCP); both declare `id: SPEC-H34`. Per owner decision, the E5 document will be renamed to **SPEC-H36** and its physical files moved by another worker — this index only records the decision and keeps `SPEC-H34` = Post-Compact Capsule, the file already on this branch.
+> **ID collision note (2026-11-29, resolved):** `SPEC-H34` on `main` is the Post-Compact Capsule spec (PR #33), while the E5 skill-calibration / MCP document was renamed to **SPEC-H36** (commits `d0af6b3` + `f1c1e0a`) before this merge, so no duplicate ID remains. ADR-H06 is **Proposed** pending measured H35 AC-4 evidence.
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 

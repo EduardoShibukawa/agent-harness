@@ -25,6 +25,8 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
+from hkit_data import surface
+from hkit_data.medallion import redact_text
 from hkit_data.surface import SurfaceSpec
 from hkit_data.verify_common import load_schema
 
@@ -160,6 +162,8 @@ class ProbeResult:
     cost_usd: float = 0.0
     wall_s: float = 0.0
     error: str = ""
+    receipt_hash: str = ""
+    run_id: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -173,6 +177,8 @@ class ProbeResult:
             "cost_usd": self.cost_usd,
             "wall_s": self.wall_s,
             "error": self.error,
+            "receipt_hash": self.receipt_hash,
+            "run_id": self.run_id,
         }
 
 
@@ -225,7 +231,15 @@ def _child_token(cycle_id: str, label: str) -> str:
 
 
 def _is_protected(rel: str) -> bool:
-    """Match a POSIX-relative path against ``PROTECTED_PROBE_PATHS`` globs."""
+    """Match a POSIX-relative path against ``PROTECTED_PROBE_PATHS`` globs.
+
+    Valid project skills are the one deliberate exception inside ``.hkit/``:
+    candidate-authored ``.hkit/skills/<slug>/SKILL.md`` files are editable,
+    while every other ``.hkit/**`` path (including grader and ``hkit-*``
+    slugs) stays strictly protected.
+    """
+    if surface._valid_project_skill_path(rel):
+        return False
     parts = Path(rel).parts
     for pattern in PROTECTED_PROBE_PATHS:
         pat = pattern
@@ -286,6 +300,11 @@ def _apply_candidate(wt: Path, candidate_dir: Path | None) -> None:
         target = wt / "templates" / "worker_brief.md"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(brief, target)
+    # Materialize project skills before the pre-rollout snapshot commit so the
+    # candidate's own skill files never trip ``_tampered_paths`` later.
+    project_skills = surface.read_tree(SurfaceSpec.PROJECT_SKILLS, candidate_dir)
+    if project_skills:
+        surface.write_tree(SurfaceSpec.PROJECT_SKILLS, project_skills, wt)
 
 
 AUTH_CONFIGS = (
@@ -390,6 +409,58 @@ def _read_child_env(wt: Path, sandbox: Path) -> dict[str, str]:
     }
 
 
+def _capture_probe_receipt(
+    repo: Path, wt: Path, result: ProbeResult, cycle_id: str, label: str
+) -> None:
+    """Copy the child's verify receipt into ``repo/.storage`` before ``wt`` is removed.
+
+    ``hkit verify`` writes a receipt inside the disposable worktree; the
+    calibration library verifies ``run_id``/``receipt_hash`` against persistent
+    ``.storage/`` artifacts, so the receipt must be duplicated out of the
+    worktree before the ``finally:`` cleanup.
+    """
+    path = wt / ".storage" / "receipts" / "latest.json"
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    result.receipt_hash = str(data.get("receipt_hash") or "")
+    result.run_id = str(data.get("receipt_id") or "")
+    if result.receipt_hash and not result.run_id:
+        result.run_id = f"probe-{_child_token(cycle_id, label)}"
+    if not (result.run_id and result.receipt_hash):
+        return
+    # Fail closed before using an untrusted receipt id as a directory name.
+    if Path(result.run_id).name != result.run_id or ".." in Path(result.run_id).parts:
+        return
+
+    def clean(value: Any) -> str:
+        return redact_text(str(value or ""))[0]
+
+    receipt = {
+        "run_id": clean(result.run_id),
+        "receipt_hash": clean(result.receipt_hash),
+        "verdict": clean(data.get("verdict", "")),
+        "git_sha": clean(data.get("git_sha", "")),
+        "active_tokens": result.active_tokens,
+    }
+    text = json.dumps(receipt, sort_keys=True) + "\n"
+    targets = (
+        repo / ".storage" / "harness" / "runs" / result.run_id / "probe.json",
+        repo / ".storage" / "verify" / f"probe-{result.run_id}.json",
+    )
+    for target in targets:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.write_text(text, encoding="utf-8")
+        except OSError:
+            return
+
+
 def _restore_protected(wt: Path, snapshot_sha: str, changed: list[str]) -> None:
     """Restore protected paths from the pre-rollout snapshot."""
     if not changed:
@@ -490,6 +561,7 @@ def run_probe(
         result.ok = result.verify_ok
         if not result.verify_ok:
             result.error = (verify.stderr or verify.stdout).strip()[:500]
+        _capture_probe_receipt(repo, wt, result, cycle_id, label)
         return result
     except ProbeError as exc:
         result.error = str(exc)
