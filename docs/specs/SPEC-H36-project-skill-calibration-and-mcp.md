@@ -1,6 +1,6 @@
 ---
 type: Spec
-id: SPEC-H34
+id: SPEC-H36
 title: Project-Scoped Skill Calibration and Stateless 2-Tool Progressive MCP
 description: "Close E4 library/calibration admission gaps (thread receipt_hash/run_id/surface_tree through Probe->Recursion->Calibrate->Landing), add project_skills surface for git-tracked .hkit/skills/<slug>/SKILL.md landed via draft_pr, and deliver deterministic project-optimized skills via stdlib stateless 2026-07-28 2-meta-tool MCP + CLI."
 rag_index: false
@@ -30,7 +30,7 @@ acs:
   - AC-5
 ---
 
-# SPEC-H34 — Project-Scoped Skill Calibration & Progressive 2-Tool MCP
+# SPEC-H36 — Project-Scoped Skill Calibration & Progressive 2-Tool MCP
 
 ## 1. Context & Problem
 
