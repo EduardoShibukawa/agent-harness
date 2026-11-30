@@ -63,7 +63,13 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H27** | Claude LLM Spans & AGY trace_id | [Claude LLM Spans and Antigravity Hook trace_id](specs/SPEC-H27-claude-llm-spans-and-agy-trace-id.md) | Draft placeholder (carried from SPEC-H24 Non-Goals) |
 | **SPEC-H28** | RED Commit Task Lookup | [RED Commit Task Lookup Across Specs](specs/SPEC-H28-red-commit-task-lookup.md) | Implemented on spec-h28 (stacked on spec-h26); RED exception checks every `docs/tasks/*/Tnn.md` and accepts `test(<SPEC> Tnn): RED`; end-gate FAIL reason separator |
 | **SPEC-H29** | Token Reduction | [Token Reduction Without Losing Round-4 Quality](specs/SPEC-H29-token-reduction.md) | Active (PR #26, alti PR #42); kept: word-boundary `sk-`/`ghp_` argv check, `cargo test -q`, brief rules, alti export quiet (lever A); reverted after round 5: shell search hints (D) and the alti CLAUDE.md row (B) |
-| **SPEC-H30** | AGENTS.md Canonical | [AGENTS.md as the Single Instruction File](specs/SPEC-H30-agents-md-canonical.md) | Draft; AGENTS.md canonical + `@AGENTS.md` CLAUDE.md stub; budget counts the larger file; drift ratchet; agent-harness + alti migrate |
+| **SPEC-H30** | AGENTS.md Canonical | [AGENTS.md as the Single Instruction File](specs/SPEC-H30-agents-md-canonical.md) | Active (PR #27 merged 2026-11-28, `b39b22a`; alti branch `spec-h30-alti` @ `49289cd`); AGENTS.md canonical + `@AGENTS.md` CLAUDE.md stub; budget counts the larger file; drift ratchet; agent-harness + alti migrate |
+| **SPEC-H31** | Token Reduction (symbol map) | [Generated Symbol Map as an opencode Root Instruction](specs/SPEC-H31-symbol-map.md) | Active (T01–T03 via PR #28; T04 measurement on alti) |
+| **SPEC-H32** | Symbol-map filter | [Exclude virtualenv and caches from the generated symbol map](specs/SPEC-H32-symbol-map-filter.md) | Active (owner approved 2026-11-28 closeout, item 1 of 2) |
+| **SPEC-H33** | Write-loop guard (pre-hook) | [Bloquear loops de escrita idêntica no pre-hook](specs/SPEC-H33-write-loop-guard.md) | Active (owner approved; PRs #30/#31 merged); spec file still on branch `spec-h31`, not yet on `main` |
+| **SPEC-H34** | Post-compaction capsule | [Deterministic Post-Compaction Capsule for OpenCode and CLI Hooks](specs/SPEC-H34-post-compact-capsule.md) | Implemented (PR #33) |
+
+> **ID collision note (2026-11-29):** `SPEC-H34` on `main` is this Post-Compact Capsule spec, while the `e5-orchestrator` worktree carries `docs/specs/SPEC-H34-project-skill-calibration-and-mcp.md` (E5 skill-calibration / MCP); both declare `id: SPEC-H34`. Per owner decision, the E5 document will be renamed to **SPEC-H36** and its physical files moved by another worker — this index only records the decision and keeps `SPEC-H34` = Post-Compact Capsule, the file already on this branch.
 
 ## 4. Delivered & Legacy Engineering Specs (`specs/`)
 
