@@ -1,4 +1,4 @@
-"""SPEC-H34 AC-3..AC-5: stateless 2-tool MCP, bounded payloads, fail-closed reads."""
+"""SPEC-H36 AC-3..AC-5: stateless 2-tool MCP, bounded payloads, fail-closed reads."""
 
 from __future__ import annotations
 

@@ -133,7 +133,7 @@ flowchart TD
 
 ## 6. Post-`E4` Extension (`E5`): Project-Evolving Skills & Stateless Progressive MCP
 
-Once `E1–E4` establish deterministic per-project calibration, `agent-harness` cleanly separates **portable execution floor** from **project-specific workflow evolution** (`VISION_AND_MVP.md` `E5`, [ADR-H06](../adr/ADR-H06-progressive-project-skills-mcp.md), [SPEC-H34](../specs/SPEC-H34-project-skill-calibration-and-mcp.md), [SPEC-H35](../specs/SPEC-H35-egd-judicious-and-deconfounded-probe.md)):
+Once `E1–E4` establish deterministic per-project calibration, `agent-harness` cleanly separates **portable execution floor** from **project-specific workflow evolution** (`VISION_AND_MVP.md` `E5`, [ADR-H06](../adr/ADR-H06-progressive-project-skills-mcp.md), [SPEC-H36](../specs/SPEC-H36-project-skill-calibration-and-mcp.md), [SPEC-H35](../specs/SPEC-H35-egd-judicious-and-deconfounded-probe.md)):
 
 1. **`hkit` Stays the Portable Base (`Degrau 0`):** Rust hooks (`Pre/Post/Stop`), `loop_guard`, `hkit verify --diff`, `blake3` `EvidenceReceipt`, `packs/*.json`, and immutable grader skills (`review`, `verify`, `release`) remain synchronous, deterministic CLI/hook code with zero MCP dependency and zero per-project edits in `crates/hkit-cli/src/skills.rs`.
 2. **Each Project Evolves Its Own Skills Offline (`Degrau 2`):** `E4` (`calibrate.py` + `worktree_probe.py` + `library.py`) mines per-project pain (`$0` Gold + `hkit-judge`), optimizes candidate workflow skills (such as `egd_judicious` boundaries + bounded fuzzing tuned to the project's stack), verifies receipts, and lands them **only via human-reviewed `draft_pr`** into git-tracked `.hkit/skills/<slug>/SKILL.md` (never runtime LLM synthesis, never unreviewed `.storage/` prompt injection).

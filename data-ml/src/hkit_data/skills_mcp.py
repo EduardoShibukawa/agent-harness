@@ -1,4 +1,4 @@
-"""Stateless 2026-07-28 2-tool progressive skills MCP + ``hkit-skills`` CLI (SPEC-H34).
+"""Stateless 2026-07-28 2-tool progressive skills MCP + ``hkit-skills`` CLI (SPEC-H36).
 
 Stdlib-only: ``hkit_data.*`` imports are deferred until a repo actually has skills.
 Each request carries its own ``repo``: no sessions, no host config, no LLMs.

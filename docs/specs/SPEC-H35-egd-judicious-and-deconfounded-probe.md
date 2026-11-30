@@ -9,7 +9,7 @@ related:
   - docs/INDEX.md
   - docs/architecture/ARQ-H01-adaptive-harness-vision.md
   - docs/adr/ADR-H06-progressive-project-skills-mcp.md
-  - docs/specs/SPEC-H34-project-skill-calibration-and-mcp.md
+  - docs/specs/SPEC-H36-project-skill-calibration-and-mcp.md
   - harness/egd_probe/README.md
   - harness/egd_probe/prompts.py
   - templates/worker_brief.md
@@ -47,7 +47,7 @@ acs:
   - Because `crates/hkit-cli/src/tool_spans.rs:206-229` omits `target_path`/`command`, extract passive `test_first` and `red_observed` telemetry in a dedicated `data-ml/src/hkit_data/` helper (`<= 750L`, avoiding overflow in `connectors.py` `697L` / `medallion.py` `675L`) by reading existing `.storage/harness/hook_events.jsonl` + Bronze session connectors (`opencode`/`claude`/`pi`) and writing a session projection that **preserves `pain_score == 0` sessions** (no survivorship bias from `medallion.py:583`).
 - **AC-4 (Settlement A/B Pilot for `ADR-H06`):**
   - **Phase A (Probe):** `n >= 10` reps × `>= 2` models comparing `baseline`, `test_after`, `egd_judicious`, and `property` on `feature` + `discovery`.
-  - **Phase B (Orca Worktrees):** `n >= 6` paired real slices (`Control` vs `egd_judicious` Lite vs `egd_judicious` Lite + `SPEC-H34` `hkit-mcp` via pilot host config), measuring `active_tokens`, `wall_sec`, `mutation.rs --tier3` kill rate, Gate 0/1/2 escapes, and passive `red_observed`. Promote `ADR-H06` only if defect escape drops `>= 5%` with `active_tokens <= +10%` and zero `thrash_count`/`HG-STOP-UNSATISFIED` regressions.
+  - **Phase B (Orca Worktrees):** `n >= 6` paired real slices (`Control` vs `egd_judicious` Lite vs `egd_judicious` Lite + `SPEC-H36` `hkit-mcp` via pilot host config), measuring `active_tokens`, `wall_sec`, `mutation.rs --tier3` kill rate, Gate 0/1/2 escapes, and passive `red_observed`. Promote `ADR-H06` only if defect escape drops `>= 5%` with `active_tokens <= +10%` and zero `thrash_count`/`HG-STOP-UNSATISFIED` regressions.
 
 ## 3. Non-Goals
 

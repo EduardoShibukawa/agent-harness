@@ -331,7 +331,7 @@ def test_diversity_pairwise_and_blank_lines() -> None:
     assert surface.diversity([a, b, c]) == pytest.approx([1 / 3, 0.5, 0.5])
 
 
-# --- SPEC-H34 AC-2: project_skills surface -----------------------------------
+# --- SPEC-H36 AC-2: project_skills surface -----------------------------------
 
 PROJECT_SKILL = ".hkit/skills/my-skill/SKILL.md"
 VALID_PROJECT_SKILL_TEXT = (
