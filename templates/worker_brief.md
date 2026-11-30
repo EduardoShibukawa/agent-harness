@@ -34,6 +34,7 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 1. **Edit / Delete:** `<what changes and what gets deleted>`
 2. **Simplest Deep Module:** `<how to avoid single-caller wrappers/traits/files>`
 3. **Open Ambiguities:** `<none or exact question>`
+4. **Judicious tests (EGD Lite):** ask open ambiguities via `orca orchestration ask` before coding; write <= 60 lines of boundary/negative tests plus 1 bounded `random.Random(42)` property check; map every AC to an executed test receipt before `worker_done`.
 
 ## 5. High-Risk Invariants to Prove
 - `<negative test / conservation / security canary / mutation sanity check>`

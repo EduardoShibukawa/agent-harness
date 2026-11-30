@@ -25,7 +25,7 @@ from hkit_data.worktree_probe import Config, ConfigError, ProbeResult
 KEEP_BASE = "KEEP_BASE"
 DIMS = ("INV", "DOM")
 INV_SURFACES = (SurfaceSpec.TEMPLATES, SurfaceSpec.ROUTING_WORKER_PATCH)
-DOM_SURFACES = (SurfaceSpec.SKILLS_AGENT_GUIDANCE,)
+DOM_SURFACES = (SurfaceSpec.SKILLS_AGENT_GUIDANCE, SurfaceSpec.PROJECT_SKILLS)
 OPTIONAL_INV = SurfaceSpec.VERIFY_RULES_PROPOSED
 ALL_SURFACES = tuple(SurfaceSpec)
 _RUN_RE = re.compile(r"run[-_ ]?[a-z0-9]+", re.I)
@@ -205,11 +205,11 @@ def _default_proposer(dim: str, context_dir: Path, versions_dir: Path, retry_err
 
 
 def _default_composer(context_dir: Path, versions_dir: Path, pools: Sequence[Pool]) -> None:
-    """Default composer: keep the first pool's tree as ``versions/composed/``."""
+    """Default composer: keep every non-empty pool tree under ``versions/composed/``."""
     dest = versions_dir / "composed"
-    if not pools or pools[0].tree is None:
-        return
-    surface.write_tree(pools[0].surface, pools[0].tree, dest)
+    for pool in pools:
+        if pool.tree:
+            surface.write_tree(pool.surface, pool.tree, dest)
 
 
 def _validate_candidate(
@@ -341,6 +341,8 @@ def run_task_recursion(
     versions_dir.mkdir(parents=True, exist_ok=True)
     decision = KEEP_BASE
     reason = "no candidate proposed"
+    composed: ProbeResult | None = None
+    composed_tree: dict[str, str] = {}
     base_tree = _read_merged_tree(repo)
     base_harness = repo / "harness.yaml"
     base_harness_yaml = base_harness.read_text(encoding="utf-8") if base_harness.is_file() else None
@@ -420,7 +422,14 @@ def run_task_recursion(
             base_harness_yaml=base_harness_yaml,
         )
         decision = "composed" if ok else KEEP_BASE
-    return _out(case_id, decision, reason, ledger)
+    outcome = _out(case_id, decision, reason, ledger)
+    if decision == "composed" and composed is not None:
+        outcome.update(
+            receipt_hash=composed.receipt_hash,
+            run_id=composed.run_id,
+            surface_tree=composed_tree,
+        )
+    return outcome
 
 
 def run_cycle(
@@ -471,7 +480,7 @@ def run_cycle(
     spent = round(sum(float(r.get("usd", 0.0)) for r in results), 6)
     tokens = sum(int(r.get("active_tokens", 0)) for r in results)
     status = "error" if aborted else "completed"
-    return {
+    top: dict[str, Any] = {
         "status": status,
         "cycle_id": cycle_id,
         "cases": results,
@@ -479,6 +488,12 @@ def run_cycle(
         "active_tokens": tokens,
         **({"aborted": aborted} if aborted else {}),
     }
+    provenance = next((r for r in results if "receipt_hash" in r or "run_id" in r), None)
+    if provenance:
+        for key in ("receipt_hash", "run_id", "surface_tree"):
+            if key in provenance:
+                top[key] = provenance[key]
+    return top
 
 
 if __name__ == "__main__":  # pragma: no cover

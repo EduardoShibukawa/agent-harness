@@ -21,10 +21,11 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-from hkit_data import recursion
+from hkit_data import recursion, surface
 from hkit_data.evidence import assert_no_protected_paths
 from hkit_data.library import Library
 from hkit_data.medallion import redact_text
+from hkit_data.surface import SurfaceSpec
 from hkit_data.verify_common import load_schema
 
 CONFIG_REL = Path(".hkit") / "harness2.yaml"
@@ -302,6 +303,41 @@ def _git(args: Sequence[str], cwd: Path, runner: Callable[..., Any]) -> str:
     return out
 
 
+def _landable_surface_tree(evidence: Mapping[str, Any]) -> dict[str, str]:
+    """Scope a composed surface tree to landable project skills, failing closed.
+
+    Other surfaces (templates, routing patch, agent skills) travel via the
+    ``harness.diff`` patch, so only ``.hkit/**`` paths are landable here. Any
+    invalid ``.hkit`` path is rejected by the canonical surface validator.
+    """
+    raw = evidence.get("surface_tree")
+    if not raw:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ConfigError("surface_tree must be a path->text mapping")
+    tree: dict[str, str] = {}
+    for path, text in raw.items():
+        rel = str(path)
+        if not rel or rel.startswith("/") or "\\" in rel or ".." in Path(rel).parts:
+            raise ConfigError(f"invalid surface_tree path: {rel!r}")
+        if rel.startswith(".hkit/"):
+            tree[rel] = text
+    violations = surface.validate_tree(SurfaceSpec.PROJECT_SKILLS, tree)
+    if violations:
+        raise ConfigError("invalid surface_tree: " + "; ".join(violations))
+    return tree
+
+
+def _commit_staged(staging: Path, runner: Callable[..., Any]) -> bool:
+    """Commit the patch / surface_tree staged in the disposable worktree."""
+    _git(["add", "-A"], staging, runner)
+    clean = runner(["git", "diff", "--cached", "--quiet"], cwd=staging)
+    if getattr(clean, "returncode", 1) == 0:
+        return False
+    _git(["commit", "-qm", "chore(harness): land weekly calibration"], staging, runner)
+    return True
+
+
 def apply_landing(
     repo: str | Path,
     evidence: Mapping[str, Any],
@@ -330,6 +366,7 @@ def apply_landing(
         raise ConfigError(f"unsupported landing.mode: {chosen!r}")
     stamp, runner = _stamp(date), run_fn or _run_default
     patch = str(evidence.get("harness_diff", "")).strip()
+    surface_tree = _landable_surface_tree(evidence)
     reports = root / REPORTS_REL
     reports.mkdir(parents=True, exist_ok=True)
     report_path = reports / f"weekly-{stamp}.md"
@@ -355,6 +392,9 @@ def apply_landing(
     try:
         if patch:
             _atomic_write(staging / "harness.diff", redact_text(patch)[0] + "\n")
+        if surface_tree:
+            surface.write_tree(SurfaceSpec.PROJECT_SKILLS, surface_tree, staging)
+        _commit_staged(staging, runner)
         verify_fn = verify_fn or (lambda wt, **kw: runner(_verify_command(wt), cwd=wt))
         verified = verify_fn(staging, ratchet=True, mode=chosen)
         result["verify"] = verified if isinstance(verified, dict) else {"status": str(verified)}
@@ -364,14 +404,14 @@ def apply_landing(
             )
             judged = judge_fn(list(JUDGE_ARGV) + [str(staging)], repo=staging)
             result["judge"] = judged if isinstance(judged, dict) else {"status": str(judged)}
-        if chosen == "draft_pr" and patch:
+        if chosen == "draft_pr" and (patch or surface_tree):
             push_fn = push_fn or (
                 lambda br, **kw: runner(["git", "push", "origin", br], cwd=kw.get("repo", staging))
             )
             push_fn(branch, repo=staging)
             pr_fn = pr_fn or (
                 lambda br, **kw: runner(
-                    ["git", "pr", "create", "--draft", "--head", br], cwd=kw.get("repo", staging)
+                    ["gh", "pr", "create", "--draft", "--head", br], cwd=kw.get("repo", staging)
                 )
             )
             created = pr_fn(branch, repo=staging)
@@ -466,23 +506,36 @@ def weekly_calibrate(
     judge_runner = run_fn or _run_default
     argv = list(judge_argv) if judge_argv is not None else list(JUDGE_ARGV) + [str(root)]
     evidence: dict[str, Any] = {"case_id": str(cases[0].get("case_id", "case")), **outcome}
+    case_outcome = outcome["cases"][0] if outcome.get("cases") else {}
+    if not isinstance(case_outcome, Mapping):
+        case_outcome = {}
+    raw_run_id = evidence.get("run_id") or case_outcome.get("run_id") or ""
+    receipt_hash = str(evidence.get("receipt_hash") or case_outcome.get("receipt_hash") or "")
+    run_id = str(raw_run_id or outcome.get("cycle_id") or "weekly")
+    surface_tree = evidence.get("surface_tree") or case_outcome.get("surface_tree") or {}
+    if raw_run_id:
+        evidence["run_id"] = str(raw_run_id)
+    if receipt_hash:
+        evidence["receipt_hash"] = receipt_hash
+    if surface_tree:
+        evidence["surface_tree"] = surface_tree
     if any(arg == "hkit-judge" for arg in argv):
         evidence["judge"] = {"argv": argv}
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             judge_runner(argv, cwd=root)
     if cfg.library_enabled and cfg.library_add_entry:
         lib = Library(root, root=(cfg.raw.get("library") or {}).get("root"))
-        # Never write an unverified experience entry.
-        with contextlib.suppress(ValueError):
+        # Never write an unverified experience entry: surface the rejection.
+        try:
             lib.add_entry(
                 str(cases[0].get("case_id", "case")),
                 cue=str(evidence.get("cue") or cases[0].get("input", "")),
                 lesson=str(evidence.get("lesson") or decision),
-                evidence={
-                    "run_id": str(evidence.get("run_id") or outcome.get("cycle_id") or "weekly"),
-                    "receipt_hash": str(evidence.get("receipt_hash") or ""),
-                },
+                evidence={"run_id": run_id, "receipt_hash": receipt_hash},
+                **({"surface_tree": surface_tree} if surface_tree else {}),
             )
+        except ValueError as exc:
+            result["library_rejected"] = str(exc)
     landed = (apply_landing_fn or apply_landing)(
         root, evidence, config=cfg, date=date, mode=cfg.landing_mode, run_fn=run_fn
     )

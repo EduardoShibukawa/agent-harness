@@ -21,6 +21,7 @@ class SurfaceSpec(Enum):
     TEMPLATES = "templates"
     ROUTING_WORKER_PATCH = "routing_worker_patch"
     VERIFY_RULES_PROPOSED = "verify_rules_proposed"
+    PROJECT_SKILLS = "project_skills"
 
 
 ALLOWED_FILES: dict[SurfaceSpec, frozenset[str]] = {
@@ -30,6 +31,8 @@ ALLOWED_FILES: dict[SurfaceSpec, frozenset[str]] = {
     SurfaceSpec.TEMPLATES: frozenset({"templates/worker_brief.md"}),
     SurfaceSpec.ROUTING_WORKER_PATCH: frozenset({"routing_patch.yaml"}),
     SurfaceSpec.VERIFY_RULES_PROPOSED: frozenset({"proposed_verify_rules.yaml"}),
+    # PROJECT_SKILLS uses a dynamic glob (see ``_valid_project_skill_path``).
+    SurfaceSpec.PROJECT_SKILLS: frozenset(),
 }
 
 ADVISORY_SURFACES = frozenset({SurfaceSpec.VERIFY_RULES_PROPOSED})
@@ -63,6 +66,9 @@ BANNED_TOKENS = (
 JINJA_MARKERS = ("{{", "{%")
 DEFAULT_MAX_SKILL_LINES = 200
 DEFAULT_ALWAYS_ON_MAX = 4000
+PROJECT_SKILL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,48}$")
+PROJECT_SKILL_PATH_RE = re.compile(r"^\.hkit/skills/([^/]+)/SKILL\.md$")
+GRADER_SKILL_SLUGS = frozenset({"review", "verify", "release"})
 
 
 def _coerce_surface(surface: SurfaceSpec | str) -> SurfaceSpec:
@@ -89,6 +95,17 @@ def _path_violation(path: object) -> str | None:
     if ".." in PurePosixPath(path).parts:
         return f"traversal path: {path}"
     return None
+
+
+def _valid_project_skill_path(path: str) -> bool:
+    """Only ``.hkit/skills/<slug>/SKILL.md`` with a non-grader, non-``hkit-`` slug."""
+    match = PROJECT_SKILL_PATH_RE.fullmatch(path)
+    if match is None:
+        return False
+    slug = match.group(1)
+    if PROJECT_SKILL_SLUG_RE.fullmatch(slug) is None:
+        return False
+    return slug not in GRADER_SKILL_SLUGS and not slug.startswith("hkit-")
 
 
 def _symlink_violation(root: Path, rel: str) -> str | None:
@@ -356,7 +373,8 @@ def validate_tree(
         if issue:
             violations.append(issue)
             continue
-        if path not in allowed:
+        project_skill = spec is SurfaceSpec.PROJECT_SKILLS and _valid_project_skill_path(path)
+        if path not in allowed and not project_skill:
             hard = any(path.startswith(p) or path == p for p in HARD_FORBIDDEN_PATHS)
             kind = "hard-forbidden path" if hard else "outside allowlist"
             violations.append(f"{path}: {kind} for {spec.value}")
@@ -380,15 +398,42 @@ def validate_tree(
         violations.extend(validate_routing_patch(patch, base_harness_yaml, free_only_models))
     elif spec is SurfaceSpec.VERIFY_RULES_PROPOSED:
         violations.extend(_validate_verify_rules(clean.get("proposed_verify_rules.yaml")))
+    elif spec is SurfaceSpec.PROJECT_SKILLS:
+        violations.extend(_validate_skills(clean, base_tree or {}, max_skill_lines))
+        # Lazy imports: evidence.py imports surface.py at module top level.
+        from hkit_data.evidence import assert_no_protected_paths
+        from hkit_data.medallion import redact_text
+
+        for path, text in clean.items():
+            if redact_text(text)[1] != 0:
+                violations.append(f"{path}: raw secret/PII not redacted")
+            try:
+                assert_no_protected_paths(text)
+            except ValueError as exc:
+                violations.append(f"{path}: {exc}")
     return violations
 
 
 def read_tree(surface: SurfaceSpec | str, root_dir: str | Path) -> dict[str, str]:
-    """Read allowlisted files present under ``root_dir``; missing files are skipped."""
+    """Read allowlisted files present under ``root_dir``; missing files are skipped.
+
+    ``PROJECT_SKILLS`` deliberately skips the (empty) static allowlist and globs
+    every valid ``.hkit/skills/<slug>/SKILL.md`` instead.
+    """
     spec = _coerce_surface(surface)
     root = Path(root_dir)
     tree: dict[str, str] = {}
-    for rel in sorted(ALLOWED_FILES[spec]):
+    paths: Sequence[str]
+    if spec is SurfaceSpec.PROJECT_SKILLS:
+        skills_root = root / ".hkit" / "skills"
+        paths = (
+            candidate.relative_to(root).as_posix()
+            for candidate in sorted(skills_root.glob("*/SKILL.md"))
+            if _valid_project_skill_path(candidate.relative_to(root).as_posix())
+        )
+    else:
+        paths = sorted(ALLOWED_FILES[spec])
+    for rel in paths:
         target = root / rel
         if not target.is_file():
             continue

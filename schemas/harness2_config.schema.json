@@ -18,7 +18,8 @@
           "skills_agent_guidance",
           "templates",
           "routing_worker_patch",
-          "verify_rules_proposed"
+          "verify_rules_proposed",
+          "project_skills"
         ]
       }
     },
@@ -49,7 +50,8 @@
             { "type": "array", "items": { "type": "string", "enum": ["by_project"] } }
           ]
         },
-        "inject_in_propose": { "type": "boolean", "default": false }
+        "inject_in_propose": { "type": "boolean", "default": false },
+        "add_entry": { "type": "boolean", "default": false }
       }
     },
     "schedule": {

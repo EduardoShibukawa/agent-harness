@@ -336,3 +336,140 @@ def test_recursion_cli_forwards_calibration(
     monkeypatch.setattr(sys, "argv", ["hkit-recursion", "daily-mine", "--repo", str(repo)])
     assert recursion.main() == 0
     assert calls[-1] == ["daily-mine", "--repo", str(repo)]
+
+
+PROJECT_SKILL = "---\ndescription: My skill\n---\nbody\n"
+PROJECT_TREE = {".hkit/skills/my-skill/SKILL.md": PROJECT_SKILL}
+
+
+def test_library_rejection_is_recorded(tmp_path: Path) -> None:
+    root = str(tmp_path / "lib")
+    repo = _repo(
+        tmp_path,
+        schedule={"weekly_calibrate": {"enabled": True, "cadence_days": 7}},
+        library={"enabled": True, "root": root, "scope": "by_project", "add_entry": True},
+    )
+    cfg = calibrate.load_calibration_config(repo)
+    assert cfg is not None and cfg.library_add_entry
+    _queue(repo, [_case()])
+    tampered = calibrate.weekly_calibrate(
+        repo,
+        config=cfg,
+        cycle_fn=lambda **k: _outcome(run_id="run-1", receipt_hash="tampered"),
+        apply_landing_fn=_no_landing,
+    )
+    assert "library_rejected" in tampered
+    assert "receipt_hash not found" in tampered["library_rejected"]
+    assert not (tmp_path / "lib").exists()  # never write an unverified entry
+    _queue(repo, [_case("c2")])
+    missing = calibrate.weekly_calibrate(
+        repo, config=cfg, cycle_fn=lambda **k: _outcome(), apply_landing_fn=_no_landing
+    )
+    assert "receipt_hash must be a non-empty string" in missing["library_rejected"]
+
+
+def test_weekly_calibrate_forwards_provenance_to_landing(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, schedule={"weekly_calibrate": True})
+    cfg = calibrate.load_calibration_config(repo)
+    seen: list[dict[str, Any]] = []
+
+    def landing(_repo: Any, evidence: dict[str, Any], **k: Any) -> dict[str, Any]:
+        seen.append(evidence)
+        return {"status": "disabled"}
+
+    _queue(repo, [_case()])
+    calibrate.weekly_calibrate(
+        repo,
+        config=cfg,
+        cycle_fn=lambda **k: _outcome(
+            run_id="run-9", receipt_hash="rcpt-9", surface_tree=PROJECT_TREE
+        ),
+        apply_landing_fn=landing,
+    )
+    assert seen[0]["run_id"] == "run-9"
+    assert seen[0]["receipt_hash"] == "rcpt-9"
+    assert seen[0]["surface_tree"] == PROJECT_TREE
+    _queue(repo, [_case("c2")])
+    outcome = {
+        "decision": "COMPOSE",
+        "cases": [
+            {
+                "decision": "COMPOSE",
+                "run_id": "run-10",
+                "receipt_hash": "rcpt-10",
+                "surface_tree": PROJECT_TREE,
+            }
+        ],
+    }
+    calibrate.weekly_calibrate(
+        repo, config=cfg, cycle_fn=lambda **k: outcome, apply_landing_fn=landing
+    )
+    assert seen[1]["run_id"] == "run-10"
+    assert seen[1]["receipt_hash"] == "rcpt-10"
+    assert seen[1]["surface_tree"] == PROJECT_TREE
+
+
+def test_apply_landing_commits_surface_tree_and_gh_pr(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, landing={"mode": "draft_pr"}, schedule={"weekly_calibrate": True})
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD").stdout
+    commands: list[list[str]] = []
+
+    def runner(argv: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
+        commands.append([str(a) for a in argv])
+        if str(argv[0]) == "gh":
+            return subprocess.CompletedProcess(argv, 0, "draft", "")
+        return R(
+            [str(a) for a in argv],
+            cwd=kw.get("cwd"),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    seen: dict[str, Any] = {}
+
+    def verify(wt: Path, **kw: Any) -> dict[str, Any]:
+        seen["files"] = _git(wt, "show", "--pretty=format:", "--name-only", "HEAD").stdout.split()
+        seen["branch"] = _git(wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        seen["content"] = (wt / ".hkit" / "skills" / "my-skill" / "SKILL.md").read_text()
+        return {"status": "pass"}
+
+    result = calibrate.apply_landing(
+        repo,
+        {**_rich("L"), "surface_tree": PROJECT_TREE},
+        date="20260101",
+        run_fn=runner,
+        verify_fn=verify,
+        push_fn=lambda br, **k: {"status": "ok"},
+    )
+    assert result["status"] == "completed" and result["draft_pr_count"] == 1
+    assert seen["branch"] == "chore/harness-weekly-20260101"
+    assert ".hkit/skills/my-skill/SKILL.md" in seen["files"]
+    assert seen["content"] == PROJECT_SKILL
+    assert any(cmd[:4] == ["gh", "pr", "create", "--draft"] for cmd in commands)
+    assert not (repo / calibrate.STAGING_REL / "weekly-20260101").exists()
+    assert _git(repo, "rev-parse", "HEAD").stdout == head
+    assert _git(repo, "status", "--porcelain").stdout == ""
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../evil.md",
+        ".hkit/harness2.yaml",
+        ".hkit/skills/review/SKILL.md",
+        ".hkit/skills/hkit-x/SKILL.md",
+    ],
+)
+def test_apply_landing_rejects_invalid_surface_tree(tmp_path: Path, path: str) -> None:
+    repo = _repo(tmp_path, landing={"mode": "staging_branch"}, schedule={"weekly_calibrate": True})
+    _init(repo)
+    with pytest.raises(ConfigError):
+        calibrate.apply_landing(
+            repo,
+            {**_rich("L"), "surface_tree": {path: "text\n"}},
+            date="20260101",
+            verify_fn=lambda wt, **k: {"status": "pass"},
+        )
+    assert _git(repo, "status", "--porcelain").stdout == ""
