@@ -1,0 +1,176 @@
+diff --git a/harness/README.md b/harness/README.md
+index 067d716..0a1b642 100644
+--- a/harness/README.md
++++ b/harness/README.md
+@@ -9,6 +9,7 @@ Every task runs through `mise` (no Makefile); see `mise.toml`.
+ |---|---|
+ | `eval.py`, `eval_fixtures.py`, `golden/`, `queries/`, `report/` | Eval pipeline over OTLP/JSON traces (`mise run eval-pipeline`, `mise run ci-gate`). |
+ | `efficiency_eval.py` | Efficiency ratchet over offline runs (`mise run eval-efficiency`). |
++| `trigger_rates.py`, `tests/test_trigger_rates.py` | Summarize hkit hook event logs into per-rule allow/deny/shadow-deny rates (`uv run python -m harness.trigger_rates --events PATH`). |
+ | `self_improve.py`, `propose.py`, `ab_test.py`, `promote.py` | One self-improvement cycle, `--once` only (`mise run self-improve-once`). |
+ | `agent-catalogs/` | Orca agent session catalogs (`mise run test-catalogs`). |
+ | `otelcol/` | Collector config rendered by `mise run otelcol`. |
+diff --git a/harness/tests/test_trigger_rates.py b/harness/tests/test_trigger_rates.py
+new file mode 100644
+index 0000000..f5dfb7c
+--- /dev/null
++++ b/harness/tests/test_trigger_rates.py
+@@ -0,0 +1,89 @@
++"""Visible tests for the hook event trigger-rate summarizer."""
++
++from __future__ import annotations
++
++import json
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT))
++
++from harness import trigger_rates
++
++
++def _write(tmp_path: Path, lines: list[str], name: str = "events.jsonl") -> Path:
++    path = tmp_path / name
++    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
++    return path
++
++
++def test_load_events_skips_blanks(tmp_path: Path) -> None:
++    path = _write(tmp_path, ["", '{"rule_id":"HG-X","decision":"allow"}', ""])
++    assert trigger_rates.load_events(path) == [{"rule_id": "HG-X", "decision": "allow"}]
++
++
++def test_load_events_rejects_bad_line_with_number(tmp_path: Path) -> None:
++    path = _write(tmp_path, ['{"rule_id":"HG-X","decision":"allow"}', "oops"])
++    with pytest.raises(ValueError, match=r"line 2"):
++        trigger_rates.load_events(path)
++
++
++def test_load_events_rejects_non_object(tmp_path: Path) -> None:
++    path = _write(tmp_path, ["[1]"])
++    with pytest.raises(ValueError, match=r"line 1"):
++        trigger_rates.load_events(path)
++
++
++def test_trigger_rates_counts_decisions_and_shadow_deny() -> None:
++    events = [
++        {"rule_id": "HG-X", "decision": "deny"},
++        {"rule_id": "HG-X", "decision": "allow", "shadow_of": "deny"},
++        {"rule_id": "HG-Y", "decision": "allow", "shadow_of": None},
++    ]
++    assert trigger_rates.trigger_rates(events) == {
++        "total": 3,
++        "rules": {
++            "HG-X": {"allow": 1, "deny": 1, "shadow_deny": 1},
++            "HG-Y": {"allow": 1, "deny": 0, "shadow_deny": 0},
++        },
++    }
++
++
++def test_trigger_rates_rejects_invalid_event() -> None:
++    with pytest.raises(ValueError):
++        trigger_rates.trigger_rates([{"rule_id": "HG-X"}])
++    with pytest.raises(ValueError):
++        trigger_rates.trigger_rates([{"rule_id": "HG-X", "decision": "warn"}])
++
++
++def test_main_merges_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
++    first = _write(tmp_path, ['{"rule_id":"HG-A","decision":"allow"}'], "a.jsonl")
++    second = _write(tmp_path, ['{"rule_id":"HG-A","decision":"deny"}'], "b.jsonl")
++    assert trigger_rates.main(["--events", str(first), "--events", str(second)]) == 0
++    assert json.loads(capsys.readouterr().out) == {
++        "total": 2,
++        "rules": {"HG-A": {"allow": 1, "deny": 1, "shadow_deny": 0}},
++    }
++
++
++def test_main_missing_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
++    assert trigger_rates.main(["--events", str(tmp_path / "absent.jsonl")]) == 2
++    assert capsys.readouterr().out == ""
++
++
++def test_cli_module_entrypoint(tmp_path: Path) -> None:
++    import subprocess
++
++    path = _write(tmp_path, ['{"rule_id":"HG-X","decision":"allow"}'])
++    result = subprocess.run(
++        [sys.executable, "-m", "harness.trigger_rates", "--events", str(path)],
++        cwd=ROOT,
++        capture_output=True,
++        text=True,
++        timeout=30,
++    )
++    assert result.returncode == 0, result.stderr
++    assert json.loads(result.stdout)["total"] == 1
+diff --git a/harness/trigger_rates.py b/harness/trigger_rates.py
+new file mode 100644
+index 0000000..c7c1bf6
+--- /dev/null
++++ b/harness/trigger_rates.py
+@@ -0,0 +1,63 @@
++"""Summarize hkit hook event logs into per-rule allow/deny/shadow-deny rates."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++
++def load_events(path: Path) -> list[dict]:
++    """Read a JSONL hook event log, skipping blank lines and rejecting non-object lines."""
++    events: list[dict] = []
++    with Path(path).open(encoding="utf-8") as handle:
++        for number, line in enumerate(handle, start=1):
++            if not line.strip():
++                continue
++            try:
++                event = json.loads(line)
++            except (TypeError, ValueError) as exc:
++                raise ValueError(f"line {number}: invalid JSON ({exc})") from exc
++            if not isinstance(event, dict):
++                raise ValueError(f"line {number}: expected a JSON object")
++            events.append(event)
++    return events
++
++
++def trigger_rates(events: list[dict]) -> dict:
++    """Aggregate events into a total and per-rule allow/deny/shadow_deny counts."""
++    rules: dict[str, dict[str, int]] = {}
++    for event in events:
++        rule_id = event.get("rule_id")
++        decision = event.get("decision")
++        if not isinstance(rule_id, str) or not rule_id:
++            raise ValueError("event is missing rule_id")
++        if decision not in ("allow", "deny"):
++            raise ValueError(f"event has an invalid decision: {decision!r}")
++        counts = rules.setdefault(rule_id, {"allow": 0, "deny": 0, "shadow_deny": 0})
++        counts[decision] += 1
++        if event.get("shadow_of") == "deny":
++            counts["shadow_deny"] += 1
++    return {"total": len(events), "rules": rules}
++
++
++def main(argv: list[str] | None = None) -> int:
++    """Merge one or more --events files and print sorted rates as JSON to stdout."""
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--events", action="append", required=True, type=Path, metavar="PATH")
++    args = parser.parse_args(argv)
++    try:
++        events: list[dict] = []
++        for path in args.events:
++            events.extend(load_events(path))
++        result = trigger_rates(events)
++    except (OSError, ValueError) as exc:
++        print(f"error: {exc}", file=sys.stderr)
++        return 2
++    print(json.dumps(result, indent=2, sort_keys=True))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
