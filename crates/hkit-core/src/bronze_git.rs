@@ -113,6 +113,12 @@ pub(super) fn git_args(tokens: &[LexToken]) -> Vec<&str> {
     args
 }
 
+/// A relative value with a `..` component cannot be resolved without the cwd, so it counts as Bronze.
+fn names_bronze_repo(value: &str, protected: &[String]) -> bool {
+    path_hits_protected(&collapse(value), protected)
+        || (!value.starts_with('/') && value.split('/').any(|part| part == ".."))
+}
+
 pub(crate) fn check_read_only_git(
     cmd_name: &str,
     tokens: &[LexToken],
@@ -147,19 +153,19 @@ pub(crate) fn check_read_only_git(
                 let Some(dir) = tokens.get(i + 1) else {
                     return Some(git_deny());
                 };
-                bronze_repo |= path_hits_protected(&collapse(&dir.text), protected);
+                bronze_repo |= names_bronze_repo(&dir.text, protected);
                 i += 2;
             }
             "--git-dir" | "--work-tree" => {
                 let Some(dir) = tokens.get(i + 1) else {
                     return Some(git_deny());
                 };
-                bronze_repo |= path_hits_protected(&collapse(&dir.text), protected);
+                bronze_repo |= names_bronze_repo(&dir.text, protected);
                 i += 2;
             }
             arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => {
                 let value = arg.split_once('=').map_or("", |(_, v)| v);
-                bronze_repo |= path_hits_protected(&collapse(value), protected);
+                bronze_repo |= names_bronze_repo(value, protected);
                 i += 1;
             }
             arg if arg.starts_with('-') => return Some(git_deny()),
@@ -206,5 +212,39 @@ pub(crate) fn check_read_only_git(
         None
     } else {
         Some(git_deny())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{evaluate_pre_tool_use, Decision, PreToolInput};
+
+    const ALTI: &str = "/Users/shibuka/Projetos/alti";
+
+    fn decision(cmd: &str) -> Result<Decision, String> {
+        let input: PreToolInput =
+            serde_json::from_value(serde_json::json!({"tool_name": "Bash", "command": cmd}))
+                .map_err(|e| e.to_string())?;
+        Ok(evaluate_pre_tool_use(&input).decision)
+    }
+
+    #[test]
+    fn relative_dotdot_repo_denies_add_and_commit() -> Result<(), String> {
+        for cmd in [
+            format!("git -C ../..{ALTI} commit -m x"),
+            format!("git -C /tmp --git-dir=..{ALTI}/.git commit -m x"),
+            format!("git --git-dir=../..{ALTI}/.git commit -m x"),
+            format!("git --work-tree=../..{ALTI} add ."),
+        ] {
+            assert_eq!(decision(&cmd)?, Decision::Deny, "cmd={cmd}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn relative_dotdot_repo_keeps_read_subcommands() -> Result<(), String> {
+        let cmd = format!("git --git-dir=..{ALTI}/.git log");
+        assert_eq!(decision(&cmd)?, Decision::Allow, "cmd={cmd}");
+        Ok(())
     }
 }
