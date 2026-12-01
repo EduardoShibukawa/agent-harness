@@ -237,7 +237,7 @@ pub(crate) fn dispatch_pre(
         }
         (d, sh)
     } else {
-        match parse_pre_tool_input(cmd, tool.clone(), path.clone(), payload) {
+        match parse_pre_tool_input(cmd, tool.clone(), path.clone(), host, payload) {
             Ok(input) => evaluate_pre(input, &root),
             Err(err) => (bad_input(err), None),
         }
@@ -561,7 +561,7 @@ pub(crate) fn run_hook_pre(
     repo: &Path,
 ) -> HookDecision {
     let repo_abs = canonical_repo(repo);
-    match parse_pre_tool_input(cmd, tool, path, None) {
+    match parse_pre_tool_input(cmd, tool, path, HookHost::Auto, None) {
         Ok(input) => evaluate_pre(input, &repo_abs).0,
         Err(err) => bad_input(err),
     }
@@ -624,6 +624,7 @@ fn parse_pre_tool_input(
     cmd: Option<String>,
     tool: Option<String>,
     path: Option<String>,
+    host: HookHost,
     payload: Option<&Value>,
 ) -> Result<PreToolInput, String> {
     if cmd.is_some() || tool.is_some() || path.is_some() {
@@ -632,14 +633,18 @@ fn parse_pre_tool_input(
             command: cmd,
             target_path: path,
             protected_paths: Vec::new(),
-            host: None,
+            host: Some(host_kind(host, payload)),
         });
     }
     let payload = payload.ok_or_else(|| "empty stdin payload in PreToolUse hook".to_string())?;
-    Ok(agy_pre_input(Some(payload)))
+    Ok(PreToolInput {
+        host: Some(host_kind(host, Some(payload))),
+        ..agy_pre_input(Some(payload))
+    })
 }
 
-/// Extract the Antigravity `toolCall` shape into the shared PreToolUse input.
+/// Extract the Antigravity `toolCall` shape into the shared PreToolUse input; callers outside
+/// the agy branch of `dispatch_pre` override `host`.
 fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
     let Some(val) = payload else {
         return PreToolInput {
@@ -647,7 +652,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             command: None,
             target_path: None,
             protected_paths: Vec::new(),
-            host: None,
+            host: Some(HostKind::Agy),
         };
     };
     let norm = normalize_hook_payload(val);
@@ -662,7 +667,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
         protected_paths: Vec::new(),
-        host: None,
+        host: Some(HostKind::Agy),
     }
 }
 
