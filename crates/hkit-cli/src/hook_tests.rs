@@ -1208,3 +1208,39 @@ fn ac3_post_checks_honour_code_quality() {
         );
     }
 }
+
+#[test]
+fn spec_h38_t03c_stop_completion_proof_modes() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let payload = json!({"session_id": "s-c"});
+    for (feat, shadowed) in [("shadow", true), ("off", false)] {
+        let cfg = format!("version: 1\nproject_name: t\nfeatures:\n  completion_proof: {feat}\n");
+        let dir = config_repo(&format!("t03c-{feat}"), &cfg);
+        std::env::set_var("HKIT_AUTO_VERIFY", "1");
+        let code = dispatch_stop(&dir, 3600, HookHost::Claude, true, None, Some(&payload));
+        std::env::remove_var("HKIT_AUTO_VERIFY");
+        assert_eq!(code, 0, "{feat}: dirty tree without receipt must not block");
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        let counterfactual = ev.lines().any(|l| {
+            l.contains("HG-STOP-NO-RECEIPT")
+                && l.contains("\"shadow_of\":\"deny\"")
+                && l.contains("\"shadow_basis\":\"receipt_only\"")
+        });
+        assert_eq!(counterfactual, shadowed, "{feat}: {ev}");
+        assert_eq!(ev.contains("HG-STOP-NO-RECEIPT"), shadowed, "{feat}: {ev}");
+        let gate = crate::state_store::session_dir(&dir, "s-c").join("stop_gate.json");
+        assert!(!gate.exists(), "{feat}: stop_gate.json");
+        assert!(!dir.join(".storage/receipts/end-gate.log").exists());
+    }
+    let bad = config_repo(
+        "t03c-invalid",
+        "version: 1\nproject_name: t\nfeatures:\n  safety: off\n",
+    );
+    let code = dispatch_stop(&bad, 3600, HookHost::Claude, true, None, Some(&payload));
+    assert_ne!(code, 0);
+    let ev = fs::read_to_string(bad.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(ev.contains("HG-CONFIG-INVALID"), "{ev}");
+}

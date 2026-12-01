@@ -86,7 +86,13 @@ fn git_repo_with(tag: &str, files: &[(&str, &str)]) -> PathBuf {
 fn stop_cap_clean_tree_scoped_allows_without_receipt() {
     let dir = git_repo("cap-clean");
     let payload = json!({"require_dirty": true, "session_id": "s1"});
-    let d = evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&payload)), 3600);
+    let d = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload)),
+        3600,
+        &Default::default(),
+    )
+    .0;
     assert_eq!(d.decision, hkit_core::Decision::Allow);
     assert_eq!(d.rule_id, "HG-STOP-CLEAN-TREE");
     let _ = fs::remove_dir_all(&dir);
@@ -96,7 +102,13 @@ fn stop_cap_clean_tree_scoped_allows_without_receipt() {
 fn stop_cap_unscoped_preserves_deny() {
     let dir = git_repo("cap-unscoped");
     let _ = fs::write(dir.join("new.txt"), "dirty\n");
-    let d = evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&json!({}))), 3600);
+    let d = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&json!({}))),
+        3600,
+        &Default::default(),
+    )
+    .0;
     assert_eq!(d.decision, hkit_core::Decision::Deny);
     assert_eq!(d.rule_id, "HG-STOP-NO-RECEIPT");
     let _ = fs::remove_dir_all(&dir);
@@ -108,10 +120,22 @@ fn stop_cap_exhaustion_allows_after_three_denies() {
     let _ = fs::write(dir.join("new.txt"), "dirty\n");
     let payload = json!({"session_id": "s-exhaust"});
     for expected in ["HG-STOP-NO-RECEIPT", "HG-STOP-NO-RECEIPT"] {
-        let d = evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&payload)), 3600);
+        let d = evaluate_stop_with_cap(
+            &dir,
+            Some(&normalize_hook_payload(&payload)),
+            3600,
+            &Default::default(),
+        )
+        .0;
         assert_eq!(d.rule_id, expected);
     }
-    let d = evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&payload)), 3600);
+    let d = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload)),
+        3600,
+        &Default::default(),
+    )
+    .0;
     assert_eq!(d.decision, hkit_core::Decision::Allow);
     assert_eq!(d.rule_id, "HG-STOP-UNSATISFIED");
     let _ = fs::remove_dir_all(&dir);
@@ -126,10 +150,10 @@ fn stop_cap_consecutive_active_streak_survives_tree_churn() {
         // Changing content changes tree_hash, resetting the per-tree cap but
         // not the consecutive active streak.
         let _ = fs::write(dir.join("new.txt"), format!("dirty {i}\n"));
-        let d = evaluate_stop_with_cap(&dir, Some(&norm), 3600);
+        let d = evaluate_stop_with_cap(&dir, Some(&norm), 3600, &Default::default()).0;
         assert_eq!(d.rule_id, "HG-STOP-NO-RECEIPT", "active stop {i}");
     }
-    let d = evaluate_stop_with_cap(&dir, Some(&norm), 3600);
+    let d = evaluate_stop_with_cap(&dir, Some(&norm), 3600, &Default::default()).0;
     assert_eq!(d.decision, hkit_core::Decision::Allow);
     assert_eq!(d.rule_id, "HG-STOP-UNSATISFIED");
     assert!(d.reason.contains("consecutive stop_hook_active=6/5"));
@@ -668,7 +692,7 @@ fn tree_hash_binds_content_not_commits() {
     assert!(ok, "git commit failed: {out}");
     assert!(is_working_tree_dirty(&dir), "untracked file must remain");
     let norm = normalize_hook_payload(&json!({"session_id": "s1"}));
-    let decision = evaluate_stop_with_cap(&dir, Some(&norm), 3600);
+    let decision = evaluate_stop_with_cap(&dir, Some(&norm), 3600, &Default::default()).0;
     assert_eq!(decision.rule_id, "HG-STOP-OK", "{}", decision.reason);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -755,4 +779,42 @@ fn context_budget_other_hosts() -> Result<(), String> {
     );
     let _ = fs::remove_dir_all(&dir);
     Ok(())
+}
+
+#[test]
+fn spec_h38_t03c_stop_safety_and_unknown_ignore_every_mode() {
+    use hkit_core::features::{rule_mode, FeatureModes, Mode};
+    let dir = git_repo("t03c-tamper");
+    let _ = fs::create_dir_all(dir.join(".storage/receipts"));
+    let receipt = r#"{"receipt_id":"r","git_sha":"abc","working_tree_hash":"blake3:tree","receipt_hash":"blake3:wrong","verdict":"PASS","tests_run":1,"tests_passed":1,"tests_failed":0,"stacks_checked":[],"layers_checked":[],"ratchet_status":"PASS","timestamp_utc":"x","epoch_secs":1000,"command":"hkit verify --diff","summary":"x"}"#;
+    let _ = fs::write(dir.join(".storage/receipts/latest.json"), receipt);
+    let _ = fs::write(dir.join("new.txt"), "dirty\n");
+    let setters: [fn(&mut FeatureModes, Mode); 5] = [
+        |m, v| m.completion_proof = v,
+        |m, v| m.anti_loop = v,
+        |m, v| m.sdlc_discipline = v,
+        |m, v| m.code_quality = v,
+        |m, v| m.context_economy = v,
+    ];
+    for (i, (mode, set)) in [Mode::Off, Mode::Shadow, Mode::Deny]
+        .into_iter()
+        .flat_map(|m| setters.iter().map(move |s| (m, s)))
+        .enumerate()
+    {
+        let mut modes = FeatureModes::default();
+        set(&mut modes, mode);
+        let norm = normalize_hook_payload(&json!({"session_id": format!("s-t{i}")}));
+        let (d, shadowed) = evaluate_stop_with_cap(&dir, Some(&norm), 3600, &modes);
+        assert_eq!(d.rule_id, "HG-STOP-TAMPERED-RECEIPT", "{mode:?} #{i}");
+        assert!(d.decision == hkit_core::Decision::Deny && shadowed.is_none());
+    }
+    let off = FeatureModes {
+        completion_proof: Mode::Off,
+        anti_loop: Mode::Off,
+        sdlc_discipline: Mode::Off,
+        code_quality: Mode::Off,
+        context_economy: Mode::Off,
+    };
+    assert_eq!(rule_mode(&off, "HG-STOP-NOT-A-RULE"), Mode::Deny);
+    let _ = fs::remove_dir_all(&dir);
 }
