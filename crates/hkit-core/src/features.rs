@@ -13,6 +13,16 @@ pub enum Mode {
     Deny,
 }
 
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Off => "off",
+            Mode::Shadow => "shadow",
+            Mode::Deny => "deny",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Safety,
@@ -162,6 +172,22 @@ pub fn effective(modes: &FeatureModes) -> BTreeMap<&'static str, Mode> {
     m.insert("code_quality", modes.code_quality);
     m.insert("context_economy", modes.context_economy);
     m
+}
+
+/// Short blake3 of the effective modes plus the caller-read env overrides (Sans-IO).
+pub fn profile_hash(modes: &FeatureModes, env: &[(&str, Option<&str>)]) -> String {
+    let modes_part: Vec<String> = effective(modes)
+        .iter()
+        .map(|(g, m)| format!("{g}={}", m.as_str()))
+        .collect();
+    let mut sorted = env.to_vec();
+    sorted.sort_by_key(|(name, _)| *name);
+    let env_part: Vec<String> = sorted
+        .iter()
+        .map(|(name, v)| format!("{name}={}", v.unwrap_or("-")))
+        .collect();
+    let canonical = format!("{}|{}", modes_part.join(";"), env_part.join(";"));
+    blake3::hash(canonical.as_bytes()).to_hex()[..16].to_string()
 }
 
 #[cfg(test)]

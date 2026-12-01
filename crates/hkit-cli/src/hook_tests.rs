@@ -1277,8 +1277,7 @@ fn h38_t04_event_profile_opencode_host_and_old_lines() {
         Some(&payload),
     );
     assert_eq!(code, 0);
-    let ev =
-        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let ev = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
     let line = ev.lines().next().unwrap_or_default();
     assert!(line.contains("\"host\":\"opencode\""), "{line}");
     let event: Option<hkit_core::HookEvent> = serde_json::from_str(line).ok();

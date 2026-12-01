@@ -19,6 +19,23 @@ pub(crate) fn modes(repo: &Path) -> features::FeatureModes {
         .unwrap_or_default()
 }
 
+pub(crate) fn profile(repo: &Path) -> String {
+    let env = |k: &str| std::env::var(k).ok();
+    let (auto, hints, shell) = (
+        env("HKIT_AUTO_VERIFY"),
+        env("HKIT_HINTS"),
+        env("HKIT_LOOP_SHELL"),
+    );
+    features::profile_hash(
+        &modes(repo),
+        &[
+            ("HKIT_AUTO_VERIFY", auto.as_deref()),
+            ("HKIT_HINTS", hints.as_deref()),
+            ("HKIT_LOOP_SHELL", shell.as_deref()),
+        ],
+    )
+}
+
 pub(crate) fn record(
     root: &Path,
     inputs: &crate::hook::HookEventInputs<'_>,

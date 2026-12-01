@@ -439,7 +439,10 @@ fn h38_t04_receipt_features_profile_hash_binding() {
         old.summary
     );
     let legacy_hash = format!("blake3:{}", blake3::hash(legacy.as_bytes()).to_hex());
-    assert_eq!(old.receipt_hash, legacy_hash, "pre-H38 hash must not change");
+    assert_eq!(
+        old.receipt_hash, legacy_hash,
+        "pre-H38 hash must not change"
+    );
 
     let mut r = receipt("PASS");
     r.features_profile = Some("x".to_string());

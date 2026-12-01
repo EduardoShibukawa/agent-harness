@@ -377,7 +377,7 @@ function createPluginRuntime(directory: string, ctxSession?: CapsuleSession) {
     return id ? { id, model: String(info.modelID ?? "unknown"), input: tokens.input, output: tokens.output, extra: extractExtraTokens(tokens) } : null;
   };
   const hook = (phase: string, payload: unknown): HookResult =>
-    root ? runHkit(["hook", phase, "--repo", directory, "--require-harness-yaml"], payload) : { block: false };
+    root ? runHkit(["hook", phase, "--host", "opencode", "--repo", directory, "--require-harness-yaml"], payload) : { block: false };
   const capsule = createCompactionCapsule({
     hook, noteSession, lastInBySess,
     rootSid: () => rootSessionID,
