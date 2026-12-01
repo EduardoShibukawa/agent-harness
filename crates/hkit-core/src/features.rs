@@ -258,6 +258,5 @@ mod tests {
             };
             assert_eq!(rule_mode(&modes, id), expected);
         }
-        let _ = seed;
     }
 }
