@@ -222,7 +222,7 @@ fn redact_command(cmd: &str) -> String {
 
 /// Allowlisted preview (R2): identity plus a redacted command only. Raw tool
 /// args/outputs are never copied into the append-only event log.
-pub(crate) fn payload_preview(payload: Option<&Value>) -> Option<String> {
+fn payload_preview(payload: Option<&Value>) -> Option<String> {
     let raw = payload?;
     let norm = normalize_hook_payload(raw);
     let mut safe = serde_json::Map::new();
@@ -262,7 +262,7 @@ pub(crate) struct HookEventInputs<'a> {
     pub(crate) target_path: Option<String>,
 }
 
-pub(crate) fn host_str(host: HookHost) -> &'static str {
+fn host_str(host: HookHost) -> &'static str {
     match host {
         HookHost::Auto => "auto",
         HookHost::Standard => "standard",
@@ -284,12 +284,12 @@ fn stop_inputs<'a>(host: HookHost, payload: Option<&'a Value>) -> HookEventInput
 
 /// Record one append-only hook event for any phase, centralizing the shared
 /// timestamp/host/trace/preview fields and the optional PostToolUse hint.
-pub(crate) fn record_hook_event(
+pub(crate) fn build_hook_event(
     root: &Path,
     inputs: HookEventInputs<'_>,
     decision: &HookDecision,
     hint: Option<Value>,
-) {
+) -> HookEvent {
     let HookEventInputs {
         phase,
         host,
@@ -297,7 +297,7 @@ pub(crate) fn record_hook_event(
         tool_name,
         target_path,
     } = inputs;
-    let event = HookEvent {
+    HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),
         phase: phase.to_string(),
         tool_name,
@@ -315,10 +315,17 @@ pub(crate) fn record_hook_event(
         hint,
         shadow_of: None,
         shadow_basis: None,
-    };
+    }
+}
+pub(crate) fn record_hook_event(
+    root: &Path,
+    inputs: HookEventInputs<'_>,
+    decision: &HookDecision,
+    hint: Option<Value>,
+) {
+    let event = build_hook_event(root, inputs, decision, hint);
     append_hook_event(root, &event);
 }
-
 pub(crate) fn dispatch_pre(
     flags: (Option<String>, Option<String>, Option<String>),
     repo: &Path,
@@ -407,7 +414,6 @@ pub(crate) fn dispatch_pre(
     }
     crate::hook_state::emit_decision(&decision, host_kind(host, payload))
 }
-
 pub(crate) fn dispatch_post(
     failure_sig: Option<String>,
     ok: bool,
@@ -496,7 +502,6 @@ pub(crate) fn dispatch_post(
     }
     code
 }
-
 pub(crate) fn dispatch_stop(
     repo: &Path,
     max_age_secs: u64,
@@ -614,7 +619,6 @@ pub(crate) fn run_hook_pre(
         Err(err) => bad_input(err),
     }
 }
-
 fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> HookDecision {
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,
