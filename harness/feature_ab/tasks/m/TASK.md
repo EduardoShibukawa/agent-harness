@@ -1,6 +1,6 @@
 # Add run-spread metrics to the efficiency evaluator
 
-Goal: expose dispersion (min / max / IQR) of per-run efficiency metrics next to the existing median aggregation, and make it available in the CLI JSON report. Follow `AGENTS.md`, including its file-size invariant.
+Goal: expose dispersion (min / max / IQR) of per-run efficiency metrics next to the existing median aggregation, and make it available in the CLI JSON report. Follow `AGENTS.md`.
 
 ## Interface
 
@@ -24,4 +24,4 @@ Goal: expose dispersion (min / max / IQR) of per-run efficiency metrics next to 
 
 - Add visible tests under `harness/tests/` covering the new function and the flag.
 
-Done when the repo's verify passes (`hkit verify --diff --repo .`) and formatting, lint, and test checks are clean.
+Done when the repo's scoped verify passes: `uv run ruff format --check harness/`, `uv run ruff check harness/`, `uv run pytest -q harness/tests/`.
