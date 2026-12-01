@@ -2,7 +2,7 @@
   "tier": "z",
   "pinned_commit": "d0bd20dea23b197e05f0130107d77282ebf7f126",
   "timeout_s": 900,
-  "groups": ["sdlc_discipline", "context_economy", "completion_proof"],
+  "groups": ["context_economy", "completion_proof"],
   "hidden_tests": [
     {
       "src": "hidden_test_trigger_rates.py",
