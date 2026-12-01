@@ -63,14 +63,14 @@ fn test_agy_pre_denies_protected_write_records_deny_and_allows_read() {
     let state = read_state(&dir, "default");
     assert_eq!((state.total_denies, state.recent_denies), (1, 1));
     assert_eq!(
-        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir), "deny")["decision"],
+        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir).0, "deny")["decision"],
         "deny"
     );
 
     let read = agy_payload(&dir, "read_file", "data/bronze.csv");
     assert_eq!(pre(&read, HookHost::Auto), 0);
     assert_eq!(
-        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir), "deny")["decision"],
+        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir).0, "deny")["decision"],
         "allow"
     );
     assert_eq!(
@@ -91,7 +91,14 @@ fn test_agy_stop_continuation_only_for_no_tool_call_dirty_non_continuation() {
     let dir = temp_repo("agy-stop");
     let decide = |reason: &str, active: bool| {
         let ev = json!({"terminationReason": reason, "continuationActive": active});
-        agy_stop_decision(&dir, Some(&normalize_hook_payload(&ev)), Some(&ev), 3600)
+        agy_stop_decision(
+            &dir,
+            Some(&normalize_hook_payload(&ev)),
+            Some(&ev),
+            3600,
+            &Default::default(),
+        )
+        .0
     };
     assert_eq!(decide("NO_TOOL_CALL", false).decision, Decision::Allow);
     let _ = fs::write(dir.join("dirgy.txt"), "uncommitted\n");
@@ -120,7 +127,9 @@ fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
         "tool_input": {"filePath": dir.join("data/bronze.csv").display().to_string()}
     });
     assert_eq!(
-        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir).decision,
+        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir)
+            .0
+            .decision,
         Decision::Deny,
         "OpenCode camelCase filePath must be enforced by HG-BRONZE-READONLY"
     );
@@ -198,7 +207,7 @@ fn test_compaction_post_resets_only_loop_guard() {
     let _ = fs::create_dir_all(dir.join("src"));
     let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
     let session = "s-compact";
-    crate::loop_guard_state::with_session_store(&dir, session, |store| {
+    crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
         let guard = store.session_mut(session);
         hkit_core::loop_guard::ensure_day(
             guard,
@@ -207,7 +216,7 @@ fn test_compaction_post_resets_only_loop_guard() {
         let sig = hkit_core::loop_guard::ReadSignature::new("read", "src/a.rs", None, None, None);
         let _ = hkit_core::loop_guard::record_read_with_cycle(guard, &sig, true);
     });
-    let before = crate::loop_guard_state::with_session_store(&dir, session, |store| {
+    let before = crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
         store
             .session_mut(session)
             .file_read_counts
@@ -232,7 +241,7 @@ fn test_compaction_post_resets_only_loop_guard() {
             .exists(),
         "compaction must not claim hints"
     );
-    let after = crate::loop_guard_state::with_session_store(&dir, session, |store| {
+    let after = crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
         store
             .session_mut(session)
             .file_read_counts
@@ -302,9 +311,9 @@ fn test_config_error_recovery_allowlist() {
         "cfg-invalid",
         "version: 1\nproject_name: dogfood\nfuture_key: 1\n",
     );
-    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir);
+    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir).0;
 
-    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir);
+    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir).0;
     assert_eq!(read.rule_id, "HG-CONFIG-RECOVERY", "{}", read.reason);
     assert_eq!(read.decision, Decision::Allow);
     for cmd in [
@@ -338,14 +347,15 @@ fn test_config_error_recovery_allowlist() {
             d.remediation
         );
     }
-    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir);
+    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir).0;
     assert_eq!(write.rule_id, "HG-CONFIG-INVALID", "{}", write.reason);
 
     // Bronze deny runs before the recovery allowlist even when the config is invalid.
     let bronze = evaluate_pre(
         cli_input("Write", None, Some("/Users/u/.claude/projects/p/s.jsonl")),
         &dir,
-    );
+    )
+    .0;
     assert_eq!(bronze.rule_id, "HG-BRONZE-READONLY", "{}", bronze.reason);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -360,13 +370,13 @@ fn test_configured_protected_path_memory_carveout() {
     let memory = "/Users/u/.claude/projects/p/memory/note.md";
     let transcript = "/Users/u/.claude/projects/p/s.jsonl";
 
-    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir);
+    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir).0;
     assert_eq!(note.decision, Decision::Allow, "{}", note.reason);
 
-    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir);
+    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir).0;
     assert_eq!(trans.rule_id, "HG-BRONZE-READONLY", "{}", trans.reason);
 
-    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir);
+    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir).0;
     assert_eq!(rm.rule_id, "HG-BRONZE-READONLY", "{}", rm.reason);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -508,7 +518,7 @@ fn agy_pre_invocation_advisory() -> Result<(), String> {
         )
     };
     let warned = || {
-        crate::loop_guard_state::with_session_store(&dir, "agy-pre-inv", |store| {
+        crate::loop_guard_state::with_session_store(&dir, "agy-pre-inv", false, |store| {
             store.session_mut("agy-pre-inv").context_warned
         })
     };
@@ -561,12 +571,12 @@ fn claude_stop_owner_context() -> Result<(), String> {
         "transcript_path": transcript.to_string_lossy()
     });
     let shown = |session: &str| -> u8 {
-        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
             store.session_mut(session).context_shown
         })
     };
     let warned = |session: &str| -> u8 {
-        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
             store.session_mut(session).context_warned
         })
     };
@@ -615,7 +625,7 @@ fn claude_stop_owner_context() -> Result<(), String> {
         "other hosts never consume an owner level"
     );
 
-    crate::loop_guard_state::with_session_store(&dir, "stop-owner", |store| {
+    crate::loop_guard_state::with_session_store(&dir, "stop-owner", false, |store| {
         hkit_core::loop_guard::reset_session(store.session_mut("stop-owner"));
     });
     assert_eq!(
@@ -775,4 +785,507 @@ fn test_shell_post_refreshes_jit_from_mutated_path() {
         "jit_context must record mutated shell path: {jit}"
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ac2_anti_loop_pre_gates_honour_modes() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let dir = config_repo(
+        "ac2-shadow",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let session = "s-ac2";
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": dir.to_string_lossy(),
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs", "content": "x"}
+    });
+    let real = crate::state_store::session_dir(&dir, session).join("loop_guard.json");
+    let before = std::fs::read(&real).ok();
+    let c1 = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Claude,
+        true,
+        Some(&payload),
+    );
+    let c2 = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Claude,
+        true,
+        Some(&payload),
+    );
+    let c3 = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Claude,
+        true,
+        Some(&payload),
+    );
+    assert_eq!((c1, c2, c3), (0, 0, 0));
+    assert_eq!(std::fs::read(&real).ok(), before);
+    let shard = crate::state_store::session_dir(&dir, session);
+    let shadow = dir
+        .join(".storage/harness/shadow")
+        .join(shard.file_name().unwrap_or_default())
+        .join("loop_guard.json");
+    assert!(shadow.exists());
+    let events =
+        std::fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("\"rule_id\":\"HG-LOOP-WRITE-3X\""));
+    assert!(events.contains("\"decision\":\"allow\""));
+    assert!(events.contains("\"shadow_of\":\"deny\""));
+    assert_eq!(read_state(&dir, session).total_denies, 0);
+
+    let off = config_repo(
+        "ac2-off",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: off\n",
+    );
+    let poff = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": off.to_string_lossy(),
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs", "content": "x"}
+    });
+    for _ in 0..3 {
+        let _ = dispatch_pre(
+            (None, None, None),
+            &off,
+            HookHost::Claude,
+            true,
+            Some(&poff),
+        );
+    }
+    let eoff =
+        std::fs::read_to_string(off.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(!eoff.contains("HG-LOOP-WRITE-3X"));
+    let shoff = off.join(".storage/harness/shadow");
+    assert!(!shoff.exists());
+
+    let deny = config_repo("ac2-deny", "version: 1\nproject_name: t\n");
+    let pdeny = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": deny.to_string_lossy(),
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs", "content": "x"}
+    });
+    let d1 = dispatch_pre(
+        (None, None, None),
+        &deny,
+        HookHost::Claude,
+        true,
+        Some(&pdeny),
+    );
+    let d2 = dispatch_pre(
+        (None, None, None),
+        &deny,
+        HookHost::Claude,
+        true,
+        Some(&pdeny),
+    );
+    let d3 = dispatch_pre(
+        (None, None, None),
+        &deny,
+        HookHost::Claude,
+        true,
+        Some(&pdeny),
+    );
+    assert_eq!(d3, 2);
+
+    std::env::set_var("ORCA_TERMINAL_HANDLE", "structworker_ac2");
+    let hl = config_repo(
+        "ac2-hl",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let phl = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": hl.to_string_lossy(),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"question": "hi"}
+    });
+    let code = dispatch_pre((None, None, None), &hl, HookHost::Claude, true, Some(&phl));
+    assert_eq!(code, 0);
+    let ehl =
+        std::fs::read_to_string(hl.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(ehl.contains("HG-HEADLESS-NO-QUESTION"));
+    assert!(ehl.contains("\"shadow_of\":\"deny\""));
+    std::env::remove_var("ORCA_TERMINAL_HANDLE");
+    let _ = (dir, off, deny, hl, c1, c2, c3, d1, d2);
+}
+
+#[test]
+fn ac2_receipt_gate_after_shadowed_pre_gate() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let dir = temp_repo("ac2-receipt");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  anti_loop: shadow\n  completion_proof: deny\n",
+    );
+    let _ = fs::write(dir.join("README.md"), "changed\n");
+    let cmd = "while true; do sleep 5; done; git commit -m x".to_string();
+    let code = dispatch_pre(
+        (Some(cmd), Some("Bash".into()), None),
+        &dir,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("HG-NO-SLEEP-POLL"));
+
+    let dir2 = temp_repo("ac2-shadow-receipt");
+    let _ = fs::write(
+        dir2.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  completion_proof: shadow\n",
+    );
+    let _ = fs::write(dir2.join("README.md"), "changed\n");
+    std::env::set_var("HKIT_AUTO_VERIFY", "1");
+    let code = dispatch_pre(
+        (
+            Some("orca orchestration send --type worker_done --outcome succeeded --body x".into()),
+            Some("Bash".into()),
+            None,
+        ),
+        &dir2,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    std::env::remove_var("HKIT_AUTO_VERIFY");
+    assert_eq!(code, 0);
+    let events =
+        fs::read_to_string(dir2.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.lines().any(|l| {
+        l.contains("HG-DONE-NO-RECEIPT")
+            && l.contains("\"decision\":\"allow\"")
+            && l.contains("\"shadow_of\":\"deny\"")
+            && l.contains("\"shadow_basis\":\"receipt_only\"")
+    }));
+    assert!(!dir2.join(".storage/receipts/end-gate.log").exists());
+
+    let dir3 = temp_repo("ac2-tampered");
+    let _ = fs::write(
+        dir3.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  completion_proof: off\n",
+    );
+    let _ = fs::write(dir3.join("README.md"), "changed\n");
+    let _ = fs::create_dir_all(dir3.join(".storage/receipts"));
+    let _ = fs::write(
+        dir3.join(".storage/receipts/latest.json"),
+        r#"{"receipt_id":"r","git_sha":"abc","working_tree_hash":"blake3:tree","receipt_hash":"blake3:wrong","verdict":"PASS","tests_run":1,"tests_passed":1,"tests_failed":0,"stacks_checked":[],"layers_checked":[],"ratchet_status":"PASS","timestamp_utc":"x","epoch_secs":1000,"command":"hkit verify --diff","summary":"x"}"#,
+    );
+    let code = dispatch_pre(
+        (Some("git commit -m x".into()), Some("Bash".into()), None),
+        &dir3,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let _ = (dir, dir2, dir3);
+}
+
+#[test]
+fn spec_h38_t03a_post_anti_loop_modes() {
+    let dir = config_repo(
+        "t03a-sh",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let session = "s1";
+    let payload = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    let real = crate::hook_state::hook_state_path(&dir, session);
+    let before = fs::read(&real).ok();
+    for _ in 0..3 {
+        assert_eq!(
+            dispatch_post(None, false, &dir, HookHost::Standard, true, Some(&payload)),
+            0
+        );
+    }
+    assert_eq!(fs::read(&real).ok(), before);
+    let shard = crate::state_store::session_dir(&dir, session);
+    let shadow = dir
+        .join(".storage/harness/shadow")
+        .join(shard.file_name().unwrap_or_default())
+        .join("hook_state.json");
+    assert!(shadow.exists());
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.lines().any(|l| l.contains("HG-CIRCUIT-BREAKER-3X")
+        && l.contains("\"decision\":\"allow\"")
+        && l.contains("\"shadow_of\":\"deny\"")));
+
+    let off = config_repo(
+        "t03a-off",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: off\n",
+    );
+    let poff = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    for _ in 0..3 {
+        let _ = dispatch_post(None, false, &off, HookHost::Standard, true, Some(&poff));
+    }
+    let eoff =
+        fs::read_to_string(off.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(!eoff.contains("HG-CIRCUIT-BREAKER-3X"));
+    assert!(!eoff.contains("HG-POST-RECORDED"));
+
+    let deny = config_repo("t03a-deny", "version: 1\nproject_name: t\n");
+    let pdeny = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        codes.push(dispatch_post(
+            None,
+            false,
+            &deny,
+            HookHost::Standard,
+            true,
+            Some(&pdeny),
+        ));
+    }
+    assert_eq!(codes[2], 2);
+
+    let inv = config_repo("t03a-inv", "version: 2\nproject_name: t\n");
+    let pinv = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    assert_eq!(
+        dispatch_post(None, false, &inv, HookHost::Standard, true, Some(&pinv)),
+        2
+    );
+    let einf =
+        fs::read_to_string(inv.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(einf.contains("HG-CONFIG-INVALID"));
+
+    let rdir = config_repo(
+        "t03a-read",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let rpost =
+        json!({"session_id": session, "tool_name": "Read", "tool_input": {"file_path": "a.txt"}});
+    let real_shard = crate::state_store::session_dir(&rdir, session).join("loop_guard.json");
+    let rbefore = fs::read(&real_shard).ok();
+    for _ in 0..3 {
+        assert_eq!(
+            dispatch_post(None, true, &rdir, HookHost::Standard, true, Some(&rpost)),
+            0
+        );
+    }
+    let rpre =
+        json!({"session_id": session, "tool_name": "Read", "tool_input": {"file_path": "a.txt"}});
+    assert_eq!(
+        dispatch_pre(
+            (None, None, None),
+            &rdir,
+            HookHost::Standard,
+            true,
+            Some(&rpre)
+        ),
+        0
+    );
+    let revents =
+        fs::read_to_string(rdir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(revents
+        .lines()
+        .any(|l| l.contains("HG-LOOP-READ-3X") && l.contains("\"shadow_of\":\"deny\"")));
+    assert_eq!(fs::read(&real_shard).ok(), rbefore);
+    let _ = (dir, off, deny, inv, rdir);
+}
+
+fn ac3_repo(tag: &str, features: &str, extra: &str) -> PathBuf {
+    let cfg = format!("version: 1\nproject_name: t\n{extra}{features}");
+    let dir = config_repo(tag, &cfg).canonicalize().unwrap_or_default();
+    let _ = fs::create_dir_all(dir.join("src"));
+    let mut body =
+        String::from("from fastapi import APIRouter\nrouter = APIRouter(prefix=\"/v1\")\n@router.get(\"/overdue\")\ndef overdue_summary():\n    return {\"buckets\": []}\n");
+    (0..220).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir.join("src/overdue.py"), body);
+    dir
+}
+
+#[test]
+fn ac3_post_hint_honours_context_economy() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("HKIT_HINTS");
+    for (tag, feat) in [("deny", ""), ("shadow", "shadow"), ("off", "off")] {
+        let f = if feat.is_empty() {
+            String::new()
+        } else {
+            format!("features:\n  context_economy: {feat}\n")
+        };
+        let dir = ac3_repo(&format!("ac3-hint-{tag}"), &f, "");
+        let abs = dir.join("src/overdue.py").display().to_string();
+        let resp = format!("Found 1 matches\n{abs}:\n  Line 4: def overdue_summary():\n");
+        let sid = format!("ac3-{tag}");
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": sid, "tool_name": "Grep",
+            "tool_input": {"pattern": "overdue_summary"}, "tool_response": resp});
+        let out = compact_stdout(&dir, HookHost::Claude, &p);
+        assert_eq!(
+            out.contains("additionalContext"),
+            feat.is_empty(),
+            "{tag}: {out}"
+        );
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert_eq!(
+            ev.contains("\"shadow\":true"),
+            feat == "shadow",
+            "{tag}: {ev}"
+        );
+        assert_eq!(
+            ev.contains("\"kind\":\"search\""),
+            feat != "off",
+            "{tag}: {ev}"
+        );
+        let slot = crate::state_store::session_dir(&dir, &sid).join("hints.json");
+        assert_eq!(slot.exists(), feat.is_empty(), "{tag}: hints.json");
+    }
+}
+
+#[test]
+fn ac3_compact_capsule_honours_context_economy() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for (feat, capsule, logged) in [
+        ("deny", true, true),
+        ("shadow", false, true),
+        ("off", false, false),
+    ] {
+        let dir = config_repo(
+            &format!("ac3-cap-{feat}"),
+            &format!("version: 1\nproject_name: t\nfeatures:\n  context_economy: {feat}\n"),
+        );
+        let p = json!({"event": "session.compacted", "session_id": "s-ac3"});
+        let out = compact_stdout(&dir, HookHost::Standard, &p);
+        assert_eq!(
+            out.contains("POST-COMPACT CAPSULE"),
+            capsule,
+            "{feat}: {out}"
+        );
+        assert!(
+            capsule || compact_doc(&dir, HookHost::Standard, &p) == json!({}),
+            "{feat}: {out}"
+        );
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert_eq!(
+            ev.lines().any(|l| l.contains("HG-POST-COMPACT")),
+            logged,
+            "{feat}: {ev}"
+        );
+        assert_eq!(
+            ev.contains("\"shadow_of\":\"allow\""),
+            feat == "shadow",
+            "{feat}: {ev}"
+        );
+    }
+}
+
+#[test]
+fn ac3_post_checks_honour_code_quality() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let rule = "post_checks:\n  - paths: [\"src/**\"]\n    run: [\"true\"]\n";
+    for (feat, ran) in [("deny", true), ("shadow", false), ("off", false)] {
+        let f = format!("features:\n  code_quality: {feat}\n");
+        let dir = ac3_repo(&format!("ac3-pc-{feat}"), &f, rule);
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-pc", "tool_name": "Write",
+            "tool_input": {"file_path": "src/overdue.py", "content": "x"}});
+        assert_eq!(
+            dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+            0
+        );
+        assert_eq!(
+            dir.join(".storage/post_check_cache.json").exists(),
+            ran,
+            "{feat}"
+        );
+    }
+}
+
+#[test]
+fn spec_h38_t03c_stop_completion_proof_modes() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let payload = json!({"session_id": "s-c"});
+    for (feat, shadowed) in [("shadow", true), ("off", false)] {
+        let cfg = format!("version: 1\nproject_name: t\nfeatures:\n  completion_proof: {feat}\n");
+        let dir = config_repo(&format!("t03c-{feat}"), &cfg);
+        std::env::set_var("HKIT_AUTO_VERIFY", "1");
+        let code = dispatch_stop(&dir, 3600, HookHost::Claude, true, None, Some(&payload));
+        std::env::remove_var("HKIT_AUTO_VERIFY");
+        assert_eq!(code, 0, "{feat}: dirty tree without receipt must not block");
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        let counterfactual = ev.lines().any(|l| {
+            l.contains("HG-STOP-NO-RECEIPT")
+                && l.contains("\"shadow_of\":\"deny\"")
+                && l.contains("\"shadow_basis\":\"receipt_only\"")
+        });
+        assert_eq!(counterfactual, shadowed, "{feat}: {ev}");
+        assert_eq!(ev.contains("HG-STOP-NO-RECEIPT"), shadowed, "{feat}: {ev}");
+        let gate = crate::state_store::session_dir(&dir, "s-c").join("stop_gate.json");
+        assert!(!gate.exists(), "{feat}: stop_gate.json");
+        assert!(!dir.join(".storage/receipts/end-gate.log").exists());
+    }
+    let bad = config_repo(
+        "t03c-invalid",
+        "version: 1\nproject_name: t\nfeatures:\n  safety: off\n",
+    );
+    let code = dispatch_stop(&bad, 3600, HookHost::Claude, true, None, Some(&payload));
+    assert_ne!(code, 0);
+    let ev = fs::read_to_string(bad.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(ev.contains("HG-CONFIG-INVALID"), "{ev}");
+}
+
+// SPEC-H38:AC-4 — every event carries features_profile; opencode is a labelled host.
+#[test]
+fn h38_t04_event_profile_opencode_host_and_old_lines() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let parsed = <HookHost as clap::ValueEnum>::from_str("opencode", false);
+    assert!(parsed.is_ok_and(|h| h == HookHost::Opencode));
+    let dir = config_repo("t04-profile", "version: 1\nproject_name: t\n");
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s-t04",
+        "cwd": dir.to_string_lossy(),
+        "tool_name": "read",
+        "tool_input": {"filePath": "src/a.rs"}
+    });
+    let code = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Opencode,
+        true,
+        Some(&payload),
+    );
+    assert_eq!(code, 0);
+    let ev = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let line = ev.lines().next().unwrap_or_default();
+    assert!(line.contains("\"host\":\"opencode\""), "{line}");
+    let event: Option<hkit_core::HookEvent> = serde_json::from_str(line).ok();
+    let profile = event.and_then(|e| e.features_profile).unwrap_or_default();
+    assert_eq!(profile.len(), 16, "{line}");
+    assert!(profile.chars().all(|c| c.is_ascii_hexdigit()), "{line}");
+
+    let old = r#"{"timestamp_utc":"2026-11-01T00:00:00Z","phase":"pre","tool_name":null,"target_path":null,"decision":"allow","rule_id":"HG-PRE-OK","reason":"ok","remediation":null,"host":"auto","repo_root":"/r","payload_preview":null,"trace_id":null}"#;
+    let old: Option<hkit_core::HookEvent> = serde_json::from_str(old).ok();
+    assert!(old.is_some_and(|e| e.features_profile.is_none() && e.shadow_of.is_none()));
 }

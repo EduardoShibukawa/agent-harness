@@ -260,6 +260,7 @@ pub(crate) enum HookHost {
     Claude,
     Codex,
     Antigravity,
+    Opencode,
 }
 
 #[derive(Subcommand)]
