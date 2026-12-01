@@ -574,13 +574,14 @@ pub(crate) fn pre_decision(
 
 #[cfg(test)]
 pub(crate) fn record_post(root: &Path, payload: Option<&Value>) -> Vec<String> {
-    record_post_excluding(root, payload, &[])
+    record_post_excluding(root, payload, &[], false)
 }
 
 pub(crate) fn record_post_excluding(
     root: &Path,
     payload: Option<&Value>,
     exclude_paths: &[String],
+    shadow: bool,
 ) -> Vec<String> {
     let sigs: Vec<ReadSignature> = signatures_from_payload(root, payload)
         .into_iter()
@@ -590,7 +591,7 @@ pub(crate) fn record_post_excluding(
         return Vec::new();
     }
     let session = session_key(payload);
-    with_session_store(root, &session, false, |store| {
+    with_session_store(root, &session, shadow, |store| {
         let guard = store.session_mut(&session);
         hkit_core::loop_guard::ensure_day(guard, &Utc::now().format("%Y-%m-%d").to_string());
         let mut warnings = Vec::new();

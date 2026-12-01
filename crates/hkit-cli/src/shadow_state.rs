@@ -73,3 +73,40 @@ pub(crate) fn anti_loop_gate(
     };
     (applied, shadows)
 }
+
+pub(crate) fn ensure_post_config(
+    root: &Path,
+    host: crate::HookHost,
+    payload: Option<&serde_json::Value>,
+    hk: hkit_core::HostKind,
+) -> Result<features::FeatureModes, u8> {
+    match crate::config::load_harness_config(root) {
+        Ok(cfg) => Ok(cfg.map(|c| c.features).unwrap_or_default()),
+        Err(err) => {
+            let decision = hkit_core::HookDecision::deny(
+                "HG-CONFIG-INVALID",
+                err,
+                "Run `hkit doctor --repo .` and fix harness.yaml.".to_string(),
+            );
+            let inputs = crate::hook::HookEventInputs {
+                phase: "post",
+                host,
+                payload,
+                tool_name: None,
+                target_path: None,
+            };
+            crate::hook::record_hook_event(root, inputs, &decision, None);
+            Err(crate::hook_state::emit_decision(&decision, hk))
+        }
+    }
+}
+
+pub(crate) fn record_shadows(
+    root: &Path,
+    inputs: &crate::hook::HookEventInputs<'_>,
+    shadows: &[(hkit_core::HookDecision, Option<String>)],
+) {
+    for (sh, basis) in shadows {
+        record(root, inputs, sh, basis.as_deref());
+    }
+}
