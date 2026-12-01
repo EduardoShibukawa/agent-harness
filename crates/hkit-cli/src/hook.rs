@@ -231,7 +231,13 @@ pub(crate) fn dispatch_pre(
     let (decision, eval_shadow) = if let Some(d) = anti_loop_applied {
         (d, None)
     } else if agy {
-        let (d, sh) = evaluate_pre(agy_pre_input(payload), &root);
+        let (d, sh) = evaluate_pre(
+            PreToolInput {
+                host: Some(HostKind::Agy),
+                ..agy_pre_input(payload)
+            },
+            &root,
+        );
         if d.decision == Decision::Deny {
             crate::hook_state::record_deny(&root, session_id);
         }
@@ -643,8 +649,8 @@ fn parse_pre_tool_input(
     })
 }
 
-/// Extract the Antigravity `toolCall` shape into the shared PreToolUse input; callers outside
-/// the agy branch of `dispatch_pre` override `host`.
+/// Extract the Antigravity `toolCall` shape into the shared PreToolUse input; `host` stays
+/// `None` so callers must set it after proving the host.
 fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
     let Some(val) = payload else {
         return PreToolInput {
@@ -652,7 +658,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             command: None,
             target_path: None,
             protected_paths: Vec::new(),
-            host: Some(HostKind::Agy),
+            host: None,
         };
     };
     let norm = normalize_hook_payload(val);
@@ -667,7 +673,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
         protected_paths: Vec::new(),
-        host: Some(HostKind::Agy),
+        host: None,
     }
 }
 
