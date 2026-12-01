@@ -244,11 +244,17 @@ def _flaky_check(clone: Path, env: dict, events: list[dict], row: dict) -> None:
         row["flaky"] = r["rc"] == 0
 
 
-def _diff_and_hidden(clone: Path, task_dir: Path, spec: dict, env: dict, art: Path, row: dict) -> None:
+def diff_vs_base(clone: Path, base: str) -> tuple[int, str, int]:
+    """(changed_files, patch, agent_commits) of the working tree vs the arm base (agents may commit)."""
     untracked = _git(clone, "ls-files", "--others", "--exclude-standard").splitlines()
-    tracked = _git(clone, "diff", "--numstat", "HEAD").splitlines()
-    row["changed_files"] = len(tracked) + len(untracked)
-    patch = _git(clone, "diff", "HEAD") + "\n# untracked files:\n" + "\n".join(untracked) + "\n"
+    tracked = _git(clone, "diff", "--numstat", base).splitlines()
+    patch = _git(clone, "diff", base) + "\n# untracked files:\n" + "\n".join(untracked) + "\n"
+    commits = int(_git(clone, "rev-list", "--count", f"{base}..HEAD").strip())
+    return len(tracked) + len(untracked), patch, commits
+
+
+def _diff_and_hidden(clone: Path, task_dir: Path, spec: dict, env: dict, art: Path, row: dict) -> None:
+    row["changed_files"], patch, row["agent_commits"] = diff_vs_base(clone, row["base_sha"])
     (art / "diff.patch").write_text(patch)
     for h in spec.get("hidden_tests", []):
         dest = clone / h["dest"]
@@ -321,6 +327,7 @@ def run_one(repo: Path, task: str, arm: str, rep: int, model: str, runs_dir: Pat
         clone = make_clone(repo, spec["pinned_commit"], tmp)
         assert_no_leak(clone)
         _prepare_arm(clone, arm)
+        row["base_sha"] = _git(clone, "rev-parse", "HEAD").strip()
         xdg = make_xdg(Path.home(), tmp / "xdg", with_hkit=arm != "noharness")
         env = build_env(clone, xdg)
         prompt = (task_dir / "TASK.md").read_text()

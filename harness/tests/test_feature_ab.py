@@ -181,3 +181,15 @@ def test_noharness_guard_flags_existing_events(tmp_path):
     assert runner.noharness_violation(clone) is True
     assert runner.arm_status("noharness", clone) == "invalid_noharness"
     assert runner.arm_status("deny", clone) == "ok"
+
+
+def test_diff_vs_base_counts_agent_commits(tmp_path):
+    src = _src_repo(tmp_path)
+    base = _git(src, "rev-parse", "HEAD").strip()
+    (src / "new.py").write_text("x")
+    _git(src, "add", "-A")
+    _git(src, "commit", "-qm", "agent work")
+    (src / "untracked.txt").write_text("u")
+    n, patch, commits = runner.diff_vs_base(src, base)
+    assert (n, commits) == (2, 1)
+    assert "new.py" in patch and "untracked.txt" in patch
