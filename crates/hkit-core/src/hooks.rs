@@ -58,6 +58,13 @@ pub fn append_hook_event(repo_root: &Path, event: &HookEvent) {
 /// Evaluate PreToolUse policies for shell parser safety, Bronze RO protection,
 /// CLI secret exposure, and blocked sleep polling loops.
 pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
+    evaluate_pre_tool_use_modes(input, &crate::features::FeatureModes::default()).0
+}
+
+pub fn evaluate_pre_tool_use_modes(
+    input: &PreToolInput,
+    modes: &crate::features::FeatureModes,
+) -> (HookDecision, Option<HookDecision>) {
     let protected = collect_protected_paths(&input.protected_paths);
     if let Some(target) = input.target_path.as_deref() {
         if !crate::loop_guard::is_read_only_tool(&input.tool_name)
@@ -67,35 +74,60 @@ pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
                 && crate::hook_payload::is_mutating_tool(&input.tool_name)
                 && crate::shell_policy::is_agent_memory_path(target);
             if !memory_write {
-                return HookDecision::deny(
-                    "HG-BRONZE-READONLY",
-                    format!(
-                        "blocked mutating tool '{}' on protected Bronze path '{target}'",
-                        input.tool_name
+                return (
+                    HookDecision::deny(
+                        "HG-BRONZE-READONLY",
+                        format!(
+                            "blocked mutating tool '{}' on protected Bronze path '{target}'",
+                            input.tool_name
+                        ),
+                        "External Bronze sources are strictly READ-ONLY; use a detached worktree outside Bronze.",
                     ),
-                    "External Bronze sources are strictly READ-ONLY; use a detached worktree outside Bronze.",
+                    None,
                 );
             }
         }
     }
     let Some(cmd) = input.command.as_deref() else {
-        return HookDecision::allow("HG-PRE-OK", "no shell command to inspect");
+        return (
+            HookDecision::allow("HG-PRE-OK", "no shell command to inspect"),
+            None,
+        );
     };
     if let Some(reason) = detect_cli_secret_exposure(cmd) {
-        return HookDecision::deny(
-            "HG-SECRET-ARGV",
-            reason,
-            "Pass secrets via stdin, file descriptor, or secret manager rather than CLI argv literals.",
+        return (
+            HookDecision::deny(
+                "HG-SECRET-ARGV",
+                reason,
+                "Pass secrets via stdin, file descriptor, or secret manager rather than CLI argv literals.",
+            ),
+            None,
         );
     }
     let segments = split_shell_segments(strip_inert_heredoc(cmd));
-    if is_sleep_polling_loop(&segments) {
-        return HookDecision::deny(
+    let anti_mode = crate::features::mode(modes, crate::features::Group::AntiLoop);
+    let mut shadowed: Option<HookDecision> = None;
+    let sleep_deny = if anti_mode != crate::features::Mode::Off && is_sleep_polling_loop(&segments)
+    {
+        Some(HookDecision::deny(
             "HG-NO-SLEEP-POLL",
             "blocked sleep polling loop in shell command",
             "Use event-driven orchestration/monitor or deterministic CLI checks instead of sleep polling loops",
-        );
+        ))
+    } else {
+        None
+    };
+    if anti_mode == crate::features::Mode::Deny {
+        if let Some(d) = sleep_deny {
+            return (d, None);
+        }
     }
+    if anti_mode == crate::features::Mode::Shadow {
+        if let Some(d) = sleep_deny {
+            shadowed = Some(d);
+        }
+    }
+    // Off: do not call is_sleep_polling_loop at all.
     for seg in &segments {
         let tokens = tokenize_shell(seg);
         let Some((cmd_idx, cmd_name)) = find_command_head(&tokens) else {
@@ -103,19 +135,22 @@ pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
         };
         if cmd_name == "git" {
             if let Some(decision) = check_git_segment(&tokens[cmd_idx + 1..]) {
-                return decision;
+                return (decision, None);
             }
         }
         if let Some(decision) = check_worktree_removal(cmd_name, &tokens[cmd_idx + 1..]) {
-            return decision;
+            return (decision, None);
         }
         if let Some(decision) =
             check_protected_shell_mutation(cmd_name, seg, &tokens[cmd_idx..], &protected)
         {
-            return decision;
+            return (decision, None);
         }
     }
-    HookDecision::allow("HG-PRE-OK", "command satisfies PreToolUse invariants")
+    (
+        HookDecision::allow("HG-PRE-OK", "command satisfies PreToolUse invariants"),
+        shadowed,
+    )
 }
 
 /// Canonical blake3 hash over the security-relevant EvidenceReceipt fields.
@@ -331,6 +366,42 @@ mod hook_tests {
         let stale = evaluate_stop_gate(Some(&r), "blake3:other", 600, 1200);
         assert_eq!(stale.rule_id, "HG-STOP-STALE-TREE");
         assert!(!stale.reason.contains("verdict=PASS"), "{}", stale.reason);
+    }
+
+    #[test]
+    fn spec_h38_t02b_sleep_poll_modes() {
+        let bash = |c: &str| PreToolInput {
+            tool_name: "Bash".into(),
+            command: Some(c.into()),
+            target_path: None,
+            protected_paths: vec![],
+        };
+        let sleep = "while true; do sleep 5; done";
+        let shadow = crate::features::FeatureModes {
+            anti_loop: crate::features::Mode::Shadow,
+            ..Default::default()
+        };
+        let (d, sh) = evaluate_pre_tool_use_modes(&bash(sleep), &shadow);
+        assert_eq!(d.rule_id, "HG-PRE-OK");
+        assert_eq!(
+            sh.as_ref().map(|d| d.rule_id.as_str()),
+            Some("HG-NO-SLEEP-POLL")
+        );
+        let off = crate::features::FeatureModes {
+            anti_loop: crate::features::Mode::Off,
+            ..Default::default()
+        };
+        let (d, sh) = evaluate_pre_tool_use_modes(&bash(sleep), &off);
+        assert_eq!(d.rule_id, "HG-PRE-OK");
+        assert!(sh.is_none());
+        let deny = crate::features::FeatureModes::default();
+        let (d, _) = evaluate_pre_tool_use_modes(&bash(sleep), &deny);
+        assert_eq!(d.rule_id, "HG-NO-SLEEP-POLL");
+        let (d, _) = evaluate_pre_tool_use_modes(
+            &bash("while true; do sleep 5; done; git commit --no-verify -m x"),
+            &off,
+        );
+        assert_eq!(d.rule_id, "HG-NO-VERIFY-BYPASS");
     }
 
     #[test]

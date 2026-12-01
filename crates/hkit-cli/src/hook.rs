@@ -3,16 +3,19 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::loop_guard_state::{self, ContextSlot};
 use crate::{agy_allow_json, canonical_repo, run_cmd_in, HookHost};
-use chrono::Utc;
 use hkit_core::{
-    append_hook_event, evaluate_pre_tool_use, normalize_hook_payload, should_agy_stop_continue,
-    validate_struct_decision, Decision, HookDecision, HookEvent, HookPhaseEvent, HostKind,
-    NormalizedHookPayload, PreToolInput,
+    evaluate_pre_tool_use, evaluate_pre_tool_use_modes, normalize_hook_payload,
+    should_agy_stop_continue, validate_struct_decision, Decision, HookDecision, HookPhaseEvent,
+    HostKind, NormalizedHookPayload, PreToolInput,
 };
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+
+#[path = "hook_event.rs"]
+mod hook_event;
+pub(crate) use hook_event::*;
 
 /// Dispatch a hook phase and return the process exit code (2 on standard deny, 0 on AGY).
 pub(crate) fn run_hook(phase: crate::HookPhase) -> u8 {
@@ -195,137 +198,6 @@ fn no_harness(
     Some(0)
 }
 
-/// Mask obvious credential literals before a command enters the append-only log.
-fn redact_command(cmd: &str) -> String {
-    cmd.split_whitespace()
-        .map(|token| {
-            let lower = token.to_ascii_lowercase();
-            let sensitive = lower.starts_with("sk-")
-                || lower.starts_with("ghp_")
-                || lower.starts_with("bearer")
-                || lower.contains("_token=")
-                || lower.contains("_key=")
-                || lower.contains("secret=")
-                || lower.contains("password=");
-            if sensitive {
-                "[REDACTED]".to_string()
-            } else {
-                token.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(200)
-        .collect()
-}
-
-/// Allowlisted preview (R2): identity plus a redacted command only. Raw tool
-/// args/outputs are never copied into the append-only event log.
-fn payload_preview(payload: Option<&Value>) -> Option<String> {
-    let raw = payload?;
-    let norm = normalize_hook_payload(raw);
-    let mut safe = serde_json::Map::new();
-    if !norm.tool_name.is_empty() {
-        safe.insert("tool_name".to_string(), json!(norm.tool_name));
-    }
-    if let Some(path) = norm
-        .target_path
-        .or_else(|| crate::hook_state::extract_touched_path(Some(raw)))
-    {
-        safe.insert("path".to_string(), json!(path));
-    }
-    if let Some(cmd) = norm
-        .command
-        .or_else(|| crate::hook_state::extract_pre_command(None, Some(raw)))
-    {
-        let redacted = redact_command(&cmd);
-        if !redacted.is_empty() {
-            safe.insert("redacted_cmd".to_string(), json!(redacted));
-        }
-    }
-    if let Some(session_id) = norm.session_id {
-        safe.insert("session_id".to_string(), json!(session_id));
-    }
-    safe.insert("event".to_string(), json!(norm.event.as_str()));
-    serde_json::to_string(&Value::Object(safe))
-        .ok()
-        .filter(|s| s.len() < 500)
-}
-
-#[derive(Clone)]
-pub(crate) struct HookEventInputs<'a> {
-    pub(crate) phase: &'a str,
-    pub(crate) host: HookHost,
-    pub(crate) payload: Option<&'a Value>,
-    pub(crate) tool_name: Option<String>,
-    pub(crate) target_path: Option<String>,
-}
-
-fn host_str(host: HookHost) -> &'static str {
-    match host {
-        HookHost::Auto => "auto",
-        HookHost::Standard => "standard",
-        HookHost::Claude => "claude",
-        HookHost::Codex => "codex",
-        HookHost::Antigravity => "antigravity",
-    }
-}
-
-fn stop_inputs<'a>(host: HookHost, payload: Option<&'a Value>) -> HookEventInputs<'a> {
-    HookEventInputs {
-        phase: "stop",
-        host,
-        payload,
-        tool_name: None,
-        target_path: None,
-    }
-}
-
-/// Record one append-only hook event for any phase, centralizing the shared
-/// timestamp/host/trace/preview fields and the optional PostToolUse hint.
-pub(crate) fn build_hook_event(
-    root: &Path,
-    inputs: HookEventInputs<'_>,
-    decision: &HookDecision,
-    hint: Option<Value>,
-) -> HookEvent {
-    let HookEventInputs {
-        phase,
-        host,
-        payload,
-        tool_name,
-        target_path,
-    } = inputs;
-    HookEvent {
-        timestamp_utc: Utc::now().to_rfc3339(),
-        phase: phase.to_string(),
-        tool_name,
-        target_path,
-        decision: decision.decision,
-        rule_id: decision.rule_id.clone(),
-        reason: decision.reason.clone(),
-        remediation: decision.remediation.clone(),
-        host: host_str(host).to_string(),
-        repo_root: root.display().to_string(),
-        payload_preview: payload_preview(payload),
-        trace_id: std::env::var("TRACEPARENT")
-            .ok()
-            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
-        hint,
-        shadow_of: None,
-        shadow_basis: None,
-    }
-}
-pub(crate) fn record_hook_event(
-    root: &Path,
-    inputs: HookEventInputs<'_>,
-    decision: &HookDecision,
-    hint: Option<Value>,
-) {
-    let event = build_hook_event(root, inputs, decision, hint);
-    append_hook_event(root, &event);
-}
 pub(crate) fn dispatch_pre(
     flags: (Option<String>, Option<String>, Option<String>),
     repo: &Path,
@@ -353,32 +225,47 @@ pub(crate) fn dispatch_pre(
         return code;
     }
     crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
-    let (anti_loop_applied, shadows) =
-        crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload);
-    let decision = if let Some(d) = anti_loop_applied {
-        d
+    let modes = crate::loop_guard_state::shadow_state::modes(&root);
+    let (anti_loop_applied, mut shadows) =
+        crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload, &modes);
+    let (decision, eval_shadow) = if let Some(d) = anti_loop_applied {
+        (d, None)
     } else if agy {
-        let d = evaluate_pre(agy_pre_input(payload), &root);
+        let (d, sh) = evaluate_pre(agy_pre_input(payload), &root);
         if d.decision == Decision::Deny {
             crate::hook_state::record_deny(&root, session_id);
         }
-        d
+        (d, sh)
     } else {
         match parse_pre_tool_input(cmd, tool.clone(), path.clone(), payload) {
             Ok(input) => evaluate_pre(input, &root),
-            Err(err) => bad_input(err),
+            Err(err) => (bad_input(err), None),
         }
     };
+    if let Some(sh) = eval_shadow {
+        shadows.push((sh, None));
+    }
     let decision = if decision.decision == Decision::Allow {
-        receipt_cmd
-            .as_deref()
-            .and_then(|text| crate::hook_state::pre_receipt_gate(&root, text))
-            .map_or(decision, |gated| {
-                if gated.decision == Decision::Deny {
-                    crate::hook_state::record_deny(&root, session_id);
+        if let Some(text) = receipt_cmd.as_deref() {
+            if let Some(gated) = crate::hook_state::pre_receipt_gate(&root, text) {
+                let rm = hkit_core::features::rule_mode(&modes, &gated.rule_id);
+                match rm {
+                    hkit_core::features::Mode::Deny => {
+                        crate::hook_state::record_deny(&root, session_id);
+                        gated
+                    }
+                    hkit_core::features::Mode::Shadow => {
+                        shadows.push((gated, Some("receipt_only".to_string())));
+                        decision
+                    }
+                    hkit_core::features::Mode::Off => decision,
                 }
-                gated
-            })
+            } else {
+                decision
+            }
+        } else {
+            decision
+        }
     } else {
         decision
     };
@@ -403,8 +290,13 @@ pub(crate) fn dispatch_pre(
     };
     let inputs_for_shadow = inputs.clone();
     record_hook_event(&root, inputs, &decision, None);
-    for sh in &shadows {
-        crate::loop_guard_state::shadow_state::record(&root, &inputs_for_shadow, sh, None);
+    for (sh, basis) in &shadows {
+        crate::loop_guard_state::shadow_state::record(
+            &root,
+            &inputs_for_shadow,
+            sh,
+            basis.as_deref(),
+        );
     }
     crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
     if decision.decision == Decision::Allow {
@@ -615,41 +507,48 @@ pub(crate) fn run_hook_pre(
 ) -> HookDecision {
     let repo_abs = canonical_repo(repo);
     match parse_pre_tool_input(cmd, tool, path, None) {
-        Ok(input) => evaluate_pre(input, &repo_abs),
+        Ok(input) => evaluate_pre(input, &repo_abs).0,
         Err(err) => bad_input(err),
     }
 }
-fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> HookDecision {
+fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<HookDecision>) {
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,
         Err(err) => {
             // Config unreadable: only built-in protected paths are known here.
             let guard = evaluate_pre_tool_use(&input);
             if guard.decision == Decision::Deny {
-                return guard;
+                return (guard, None);
             }
             if hkit_core::shell_policy::recovery_allowed(&input.tool_name, input.command.as_deref())
             {
-                return HookDecision::allow(
-                    "HG-CONFIG-RECOVERY",
-                    "harness.yaml is invalid; only recovery commands are allowed",
+                return (
+                    HookDecision::allow(
+                        "HG-CONFIG-RECOVERY",
+                        "harness.yaml is invalid; only recovery commands are allowed",
+                    ),
+                    None,
                 );
             }
-            return HookDecision::deny(
-                "HG-CONFIG-INVALID",
-                err,
-                "Run `hkit doctor --repo .`; if harness.yaml uses keys this hkit does not know, rebuild with `cargo build --release -p hkit-cli`.",
+            return (
+                HookDecision::deny(
+                    "HG-CONFIG-INVALID",
+                    err,
+                    "Run `hkit doctor --repo .`; if harness.yaml uses keys this hkit does not know, rebuild with `cargo build --release -p hkit-cli`.",
+                ),
+                None,
             );
         }
     };
-    if let Some(harness_cfg) = cfg {
-        for p in harness_cfg.protected_paths {
-            if !input.protected_paths.iter().any(|existing| existing == &p) {
-                input.protected_paths.push(p);
+    if let Some(harness_cfg) = cfg.as_ref() {
+        for p in &harness_cfg.protected_paths {
+            if !input.protected_paths.iter().any(|existing| existing == p) {
+                input.protected_paths.push(p.clone());
             }
         }
     }
-    evaluate_pre_tool_use(&input)
+    let modes = cfg.map(|c| c.features).unwrap_or_default();
+    evaluate_pre_tool_use_modes(&input, &modes)
 }
 
 /// Read stdin only when it is piped (not a terminal), returning `None` for empty input.

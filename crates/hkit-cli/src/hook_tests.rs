@@ -63,14 +63,14 @@ fn test_agy_pre_denies_protected_write_records_deny_and_allows_read() {
     let state = read_state(&dir, "default");
     assert_eq!((state.total_denies, state.recent_denies), (1, 1));
     assert_eq!(
-        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir), "deny")["decision"],
+        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir).0, "deny")["decision"],
         "deny"
     );
 
     let read = agy_payload(&dir, "read_file", "data/bronze.csv");
     assert_eq!(pre(&read, HookHost::Auto), 0);
     assert_eq!(
-        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir), "deny")["decision"],
+        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir).0, "deny")["decision"],
         "allow"
     );
     assert_eq!(
@@ -120,7 +120,9 @@ fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
         "tool_input": {"filePath": dir.join("data/bronze.csv").display().to_string()}
     });
     assert_eq!(
-        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir).decision,
+        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir)
+            .0
+            .decision,
         Decision::Deny,
         "OpenCode camelCase filePath must be enforced by HG-BRONZE-READONLY"
     );
@@ -302,9 +304,9 @@ fn test_config_error_recovery_allowlist() {
         "cfg-invalid",
         "version: 1\nproject_name: dogfood\nfuture_key: 1\n",
     );
-    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir);
+    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir).0;
 
-    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir);
+    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir).0;
     assert_eq!(read.rule_id, "HG-CONFIG-RECOVERY", "{}", read.reason);
     assert_eq!(read.decision, Decision::Allow);
     for cmd in [
@@ -338,14 +340,15 @@ fn test_config_error_recovery_allowlist() {
             d.remediation
         );
     }
-    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir);
+    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir).0;
     assert_eq!(write.rule_id, "HG-CONFIG-INVALID", "{}", write.reason);
 
     // Bronze deny runs before the recovery allowlist even when the config is invalid.
     let bronze = evaluate_pre(
         cli_input("Write", None, Some("/Users/u/.claude/projects/p/s.jsonl")),
         &dir,
-    );
+    )
+    .0;
     assert_eq!(bronze.rule_id, "HG-BRONZE-READONLY", "{}", bronze.reason);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -360,13 +363,13 @@ fn test_configured_protected_path_memory_carveout() {
     let memory = "/Users/u/.claude/projects/p/memory/note.md";
     let transcript = "/Users/u/.claude/projects/p/s.jsonl";
 
-    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir);
+    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir).0;
     assert_eq!(note.decision, Decision::Allow, "{}", note.reason);
 
-    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir);
+    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir).0;
     assert_eq!(trans.rule_id, "HG-BRONZE-READONLY", "{}", trans.reason);
 
-    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir);
+    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir).0;
     assert_eq!(rm.rule_id, "HG-BRONZE-READONLY", "{}", rm.reason);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -910,4 +913,81 @@ fn ac2_anti_loop_pre_gates_honour_modes() {
     assert!(ehl.contains("\"shadow_of\":\"deny\""));
     std::env::remove_var("ORCA_TERMINAL_HANDLE");
     let _ = (dir, off, deny, hl, c1, c2, c3, d1, d2);
+}
+
+#[test]
+fn ac2_receipt_gate_after_shadowed_pre_gate() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let dir = temp_repo("ac2-receipt");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  anti_loop: shadow\n  completion_proof: deny\n",
+    );
+    let _ = fs::write(dir.join("README.md"), "changed\n");
+    let cmd = "while true; do sleep 5; done; git commit -m x".to_string();
+    let code = dispatch_pre(
+        (Some(cmd), Some("Bash".into()), None),
+        &dir,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("HG-NO-SLEEP-POLL"));
+
+    let dir2 = temp_repo("ac2-shadow-receipt");
+    let _ = fs::write(
+        dir2.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  completion_proof: shadow\n",
+    );
+    let _ = fs::write(dir2.join("README.md"), "changed\n");
+    std::env::set_var("HKIT_AUTO_VERIFY", "1");
+    let code = dispatch_pre(
+        (
+            Some("orca orchestration send --type worker_done --outcome succeeded --body x".into()),
+            Some("Bash".into()),
+            None,
+        ),
+        &dir2,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    std::env::remove_var("HKIT_AUTO_VERIFY");
+    assert_eq!(code, 0);
+    let events =
+        fs::read_to_string(dir2.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.lines().any(|l| {
+        l.contains("HG-DONE-NO-RECEIPT")
+            && l.contains("\"decision\":\"allow\"")
+            && l.contains("\"shadow_of\":\"deny\"")
+            && l.contains("\"shadow_basis\":\"receipt_only\"")
+    }));
+    assert!(!dir2.join(".storage/receipts/end-gate.log").exists());
+
+    let dir3 = temp_repo("ac2-tampered");
+    let _ = fs::write(
+        dir3.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  completion_proof: off\n",
+    );
+    let _ = fs::write(dir3.join("README.md"), "changed\n");
+    let _ = fs::create_dir_all(dir3.join(".storage/receipts"));
+    let _ = fs::write(
+        dir3.join(".storage/receipts/latest.json"),
+        r#"{"receipt_id":"r","git_sha":"abc","working_tree_hash":"blake3:tree","receipt_hash":"blake3:wrong","verdict":"PASS","tests_run":1,"tests_passed":1,"tests_failed":0,"stacks_checked":[],"layers_checked":[],"ratchet_status":"PASS","timestamp_utc":"x","epoch_secs":1000,"command":"hkit verify --diff","summary":"x"}"#,
+    );
+    let code = dispatch_pre(
+        (Some("git commit -m x".into()), Some("Bash".into()), None),
+        &dir3,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let _ = (dir, dir2, dir3);
 }
