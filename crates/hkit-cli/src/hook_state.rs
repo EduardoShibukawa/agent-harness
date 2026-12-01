@@ -3,6 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::run_cmd_in;
 use crate::state_store::{self, with_locked_json};
+use hkit_core::features::{self, mode, FeatureModes, Group, Mode};
 use hkit_core::{
     normalize_hook_payload, update_circuit_breaker, Decision, HookDecision, HookState, HostKind,
     NormalizedHookPayload,
@@ -66,7 +67,7 @@ pub(crate) fn run_hook_post_for_session(
     ok: bool,
     payload: Option<&Value>,
     hk: HostKind,
-    modes: &hkit_core::features::FeatureModes,
+    modes: &FeatureModes,
 ) -> PostHookResult {
     let state_path = hook_state_path(repo, session_id);
     let norm = payload.map(normalize_hook_payload);
@@ -100,15 +101,14 @@ pub(crate) fn run_hook_post_for_session(
             .and_then(|n| n.failure_sig.clone())
             .or_else(|| payload.and_then(extract_post_failure_sig))
     };
-    use hkit_core::features::{mode, Group, Mode};
     let (al, ce, cq) = (
         mode(modes, Group::AntiLoop),
         mode(modes, Group::ContextEconomy),
         mode(modes, Group::CodeQuality),
     );
-    let shadow = al == hkit_core::features::Mode::Shadow;
+    let shadow = al == Mode::Shadow;
     let mut shadows: Vec<(HookDecision, Option<String>)> = Vec::new();
-    let decision = if al == hkit_core::features::Mode::Off {
+    let decision = if al == Mode::Off {
         HookDecision::allow(
             "HG-POST-RESET",
             "anti_loop off: circuit breaker not evaluated",
@@ -163,7 +163,7 @@ pub(crate) fn run_hook_post_for_session(
     if resolved_sig.is_none() {
         let tool = normalized_tool_name(norm.as_ref(), payload);
         let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
-        if al != hkit_core::features::Mode::Off {
+        if al != Mode::Off {
             if norm.as_ref().is_some_and(|n| n.is_compaction())
                 || crate::loop_guard_state::is_compaction(payload)
             {
@@ -576,33 +576,66 @@ pub(crate) fn is_working_tree_dirty(repo: &Path) -> bool {
     !status.trim().is_empty()
 }
 
+/// SPEC-H38: a stop deny whose rule group is `off`/`shadow` becomes an allow; only
+/// `shadow` keeps the denial as the counterfactual. `None` means enforce as usual,
+/// which includes safety and unknown rules (they resolve to `Mode::Deny`).
+pub(crate) fn stop_rule_mode(
+    modes: &FeatureModes,
+    raw: &HookDecision,
+) -> Option<(HookDecision, Option<HookDecision>)> {
+    let mode = features::rule_mode(modes, &raw.rule_id);
+    if raw.decision != Decision::Deny || mode == Mode::Deny {
+        return None;
+    }
+    let group = features::group_for_rule(&raw.rule_id).as_str();
+    let shadow = mode == Mode::Shadow;
+    let label = if shadow { "shadow" } else { "off" };
+    let allow = HookDecision::allow(
+        "HG-STOP-OK",
+        format!("{group} {label}: stop rule not applied"),
+    );
+    Some((allow, shadow.then(|| raw.clone())))
+}
+
 /// Evaluate the stop gate with two independent caps (SPEC-H05 R4):
 /// 2 denials per (session, tree hash) and 5 consecutive `stop_hook_active` stops.
+/// Returns `(applied, shadowed)`; the mode is checked per returned rule.
 pub(crate) fn evaluate_stop_with_cap(
     repo: &Path,
     norm: Option<&NormalizedHookPayload>,
     max_age_secs: u64,
-) -> HookDecision {
+    modes: &FeatureModes,
+) -> (HookDecision, Option<HookDecision>) {
     let (require_dirty, stop_hook_active, session_id) = match norm {
         Some(n) => (n.require_dirty, n.stop_hook_active, n.session_id.as_deref()),
         None => (false, false, None),
     };
     let scoped = require_dirty || stop_hook_active || session_id.is_some();
     if scoped && !is_working_tree_dirty(repo) {
-        return HookDecision::allow(
-            "HG-STOP-CLEAN-TREE",
-            "working tree is clean; verification not required",
+        return (
+            HookDecision::allow(
+                "HG-STOP-CLEAN-TREE",
+                "working tree is clean; verification not required",
+            ),
+            None,
         );
     }
-    let decision = end_gate::resolve_default(repo, run_hook_stop(repo, max_age_secs), "HG-STOP");
+    let raw = run_hook_stop(repo, max_age_secs);
+    if let Some(skipped) = stop_rule_mode(modes, &raw) {
+        return skipped;
+    }
+    if features::mode(modes, Group::CompletionProof) != Mode::Deny {
+        return (raw, None);
+    }
+    let decision = end_gate::resolve_default(repo, raw, "HG-STOP");
     if !scoped {
-        return decision;
+        return (decision, None);
     }
     let key = session_id.unwrap_or("__default");
     let path = state_store::session_dir(repo, key).join("stop_gate.json");
     if decision.decision == Decision::Allow {
         let _ = fs::remove_file(&path);
-        return decision;
+        return (decision, None);
     }
     let tree_hash = compute_working_tree_hash(repo);
     let (attempts, active_streak) =
@@ -632,7 +665,7 @@ pub(crate) fn evaluate_stop_with_cap(
         })
         .unwrap_or((1, u64::from(stop_hook_active)));
     if attempts <= 2 && active_streak <= 5 {
-        return decision;
+        return (decision, None);
     }
     let repaired = decision.reason.clone();
     let mut mapped = decision;
@@ -643,7 +676,7 @@ pub(crate) fn evaluate_stop_with_cap(
         "stop gate retry cap exhausted (attempts={attempts}/2, consecutive stop_hook_active={active_streak}/5): {repaired}"
     );
     mapped.remediation = None;
-    mapped
+    (mapped, None)
 }
 
 /// Extract a shell command from a PreToolUse `--cmd` flag or payload shape.

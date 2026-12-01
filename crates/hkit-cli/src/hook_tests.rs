@@ -91,7 +91,14 @@ fn test_agy_stop_continuation_only_for_no_tool_call_dirty_non_continuation() {
     let dir = temp_repo("agy-stop");
     let decide = |reason: &str, active: bool| {
         let ev = json!({"terminationReason": reason, "continuationActive": active});
-        agy_stop_decision(&dir, Some(&normalize_hook_payload(&ev)), Some(&ev), 3600)
+        agy_stop_decision(
+            &dir,
+            Some(&normalize_hook_payload(&ev)),
+            Some(&ev),
+            3600,
+            &Default::default(),
+        )
+        .0
     };
     assert_eq!(decide("NO_TOOL_CALL", false).decision, Decision::Allow);
     let _ = fs::write(dir.join("dirgy.txt"), "uncommitted\n");

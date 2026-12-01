@@ -319,11 +319,17 @@ pub(crate) fn dispatch_post(
     ) {
         return code;
     }
-    let modes =
-        match crate::loop_guard_state::shadow_state::ensure_post_config(&root, host, payload, hk) {
-            Ok(m) => m,
-            Err(code) => return code,
-        };
+    let modes = match crate::loop_guard_state::shadow_state::ensure_config(
+        &root,
+        host,
+        payload,
+        hk,
+        "post",
+        crate::hook_state::emit_decision,
+    ) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
     let norm = payload.map(normalize_hook_payload);
     // A completed compaction is a boundary event: reset only the session's loop
     // guard shard and return before breaker, hints or post-checks can fire.
@@ -431,6 +437,17 @@ pub(crate) fn dispatch_stop(
     }
     let norm = payload.map(normalize_hook_payload);
     let hk = host_kind(host, payload);
+    let modes = match crate::loop_guard_state::shadow_state::ensure_config(
+        &root,
+        host,
+        payload,
+        hk,
+        "stop",
+        crate::hook_state::emit_stop,
+    ) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
     let awaiting = norm
         .as_ref()
         .and_then(|n| n.session_id.as_deref())
@@ -453,23 +470,41 @@ pub(crate) fn dispatch_stop(
             return crate::hook_state::emit_stop(&decision, hk);
         }
     }
-    let decision = if awaiting {
-        HookDecision::allow(
-            "HG-STOP-AWAITING-ANSWER",
-            "turn ended after `orca orchestration ask`; waiting for the coordinator reply",
-        )
+    let awaiting_allow = HookDecision::allow(
+        "HG-STOP-AWAITING-ANSWER",
+        "turn ended after `orca orchestration ask`; waiting for the coordinator reply",
+    );
+    let anti_loop = hkit_core::features::mode(&modes, hkit_core::features::Group::AntiLoop);
+    let short_circuit = awaiting && anti_loop == hkit_core::features::Mode::Deny;
+    if awaiting && anti_loop == hkit_core::features::Mode::Shadow {
+        crate::loop_guard_state::shadow_state::record(
+            &root,
+            &stop_inputs(host, payload),
+            &awaiting_allow,
+            None,
+        );
+    }
+    let (decision, shadowed) = if short_circuit {
+        (awaiting_allow, None)
     } else if hk == HostKind::Agy {
-        agy_stop_decision(&root, norm.as_ref(), payload, max_age_secs)
+        agy_stop_decision(&root, norm.as_ref(), payload, max_age_secs, &modes)
     } else {
-        crate::hook_state::evaluate_stop_with_cap(&root, norm.as_ref(), max_age_secs)
+        crate::hook_state::evaluate_stop_with_cap(&root, norm.as_ref(), max_age_secs, &modes)
     };
     record_hook_event(&root, stop_inputs(host, payload), &decision, None);
+    if let Some(sh) = &shadowed {
+        crate::loop_guard_state::shadow_state::record(
+            &root,
+            &stop_inputs(host, payload),
+            sh,
+            Some("receipt_only"),
+        );
+    }
     crate::tool_spans::on_stop(&root);
     if hk == HostKind::Claude {
         if let (Some(rendered), 0) = crate::hook_state::stop_render(&decision, hk) {
             if rendered == json!({}) {
                 let session = loop_guard_state::session_key(payload);
-                let modes = crate::loop_guard_state::shadow_state::modes(&root);
                 let text = norm
                     .as_ref()
                     .filter(|_| context_economy_on(&modes))
@@ -491,19 +526,19 @@ fn agy_stop_decision(
     norm: Option<&NormalizedHookPayload>,
     payload: Option<&Value>,
     max_age_secs: u64,
-) -> HookDecision {
+    modes: &hkit_core::features::FeatureModes,
+) -> (HookDecision, Option<HookDecision>) {
     let Some(n) = norm else {
-        return run_hook_stop(root, max_age_secs);
+        let raw = run_hook_stop(root, max_age_secs);
+        return crate::hook_state::stop_rule_mode(modes, &raw).unwrap_or((raw, None));
     };
     let idle_false = payload
         .and_then(|val| val.get("fullyIdle"))
         .and_then(Value::as_bool)
         == Some(false);
+    let allow = |reason| (HookDecision::allow("HG-AGY-STOP-ALLOW", reason), None);
     if idle_false || n.agy_termination_reason.as_deref() == Some("MAX_FORCED_INVOCATIONS") {
-        return HookDecision::allow(
-            "HG-AGY-STOP-ALLOW",
-            "fully idle or forced-invocation termination: not eligible for continuation",
-        );
+        return allow("fully idle or forced-invocation termination: not eligible for continuation");
     }
     let (ok, out) = run_cmd_in(root, "git", &["status", "--porcelain"]);
     let dirty = ok && !out.trim().is_empty();
@@ -512,9 +547,9 @@ fn agy_stop_decision(
         n.agy_continuation_active,
         dirty,
     ) {
-        return HookDecision::allow("HG-AGY-STOP-ALLOW", "stop is not eligible for continuation");
+        return allow("stop is not eligible for continuation");
     }
-    crate::hook_state::evaluate_stop_with_cap(root, norm, max_age_secs)
+    crate::hook_state::evaluate_stop_with_cap(root, norm, max_age_secs, modes)
 }
 
 /// Evaluate PreToolUse hook after loading optional `harness.yaml` `protected_paths`.
