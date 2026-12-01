@@ -75,10 +75,10 @@ pub fn evaluate_pre_tool_use_modes(
         {
             let own_artifact = input.command.is_none()
                 && ((crate::hook_payload::is_mutating_tool(&input.tool_name)
-                    && crate::shell_policy::is_agent_memory_path(target))
+                    && crate::allowlist::is_agent_memory_path_in(target, &protected))
                     || (input.host == Some(crate::hook_payload::HostKind::Agy)
                         && crate::hook_payload::is_single_file_write_tool(&input.tool_name)
-                        && crate::allowlist::is_agy_brain_artifact(target)));
+                        && crate::allowlist::is_agy_brain_artifact(target, &protected)));
             if !own_artifact {
                 return (
                     HookDecision::deny(
