@@ -776,3 +776,138 @@ fn test_shell_post_refreshes_jit_from_mutated_path() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ac2_anti_loop_pre_gates_honour_modes() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let dir = config_repo(
+        "ac2-shadow",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let session = "s-ac2";
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": dir.to_string_lossy(),
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs", "content": "x"}
+    });
+    let real = crate::state_store::session_dir(&dir, session).join("loop_guard.json");
+    let before = std::fs::read(&real).ok();
+    let c1 = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Claude,
+        true,
+        Some(&payload),
+    );
+    let c2 = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Claude,
+        true,
+        Some(&payload),
+    );
+    let c3 = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Claude,
+        true,
+        Some(&payload),
+    );
+    assert_eq!((c1, c2, c3), (0, 0, 0));
+    assert_eq!(std::fs::read(&real).ok(), before);
+    let shard = crate::state_store::session_dir(&dir, session);
+    let shadow = dir
+        .join(".storage/harness/shadow")
+        .join(shard.file_name().unwrap_or_default())
+        .join("loop_guard.json");
+    assert!(shadow.exists());
+    let events =
+        std::fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("\"rule_id\":\"HG-LOOP-WRITE-3X\""));
+    assert!(events.contains("\"decision\":\"allow\""));
+    assert!(events.contains("\"shadow_of\":\"deny\""));
+    assert_eq!(read_state(&dir, session).total_denies, 0);
+
+    let off = config_repo(
+        "ac2-off",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: off\n",
+    );
+    let poff = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": off.to_string_lossy(),
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs", "content": "x"}
+    });
+    for _ in 0..3 {
+        let _ = dispatch_pre(
+            (None, None, None),
+            &off,
+            HookHost::Claude,
+            true,
+            Some(&poff),
+        );
+    }
+    let eoff =
+        std::fs::read_to_string(off.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(!eoff.contains("HG-LOOP-WRITE-3X"));
+    let shoff = off.join(".storage/harness/shadow");
+    assert!(!shoff.exists());
+
+    let deny = config_repo("ac2-deny", "version: 1\nproject_name: t\n");
+    let pdeny = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": deny.to_string_lossy(),
+        "tool_name": "write",
+        "tool_input": {"filePath": "src/a.rs", "content": "x"}
+    });
+    let d1 = dispatch_pre(
+        (None, None, None),
+        &deny,
+        HookHost::Claude,
+        true,
+        Some(&pdeny),
+    );
+    let d2 = dispatch_pre(
+        (None, None, None),
+        &deny,
+        HookHost::Claude,
+        true,
+        Some(&pdeny),
+    );
+    let d3 = dispatch_pre(
+        (None, None, None),
+        &deny,
+        HookHost::Claude,
+        true,
+        Some(&pdeny),
+    );
+    assert_eq!(d3, 2);
+
+    std::env::set_var("ORCA_TERMINAL_HANDLE", "structworker_ac2");
+    let hl = config_repo(
+        "ac2-hl",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let phl = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": hl.to_string_lossy(),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"question": "hi"}
+    });
+    let code = dispatch_pre((None, None, None), &hl, HookHost::Claude, true, Some(&phl));
+    assert_eq!(code, 0);
+    let ehl =
+        std::fs::read_to_string(hl.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(ehl.contains("HG-HEADLESS-NO-QUESTION"));
+    assert!(ehl.contains("\"shadow_of\":\"deny\""));
+    std::env::remove_var("ORCA_TERMINAL_HANDLE");
+    let _ = (dir, off, deny, hl, c1, c2, c3, d1, d2);
+}
