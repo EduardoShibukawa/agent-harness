@@ -1,7 +1,6 @@
 //! Hook state persistence, circuit-breaker updates, and working-tree hashing.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::hook::{agy_json, deny_reason, emit_standard};
 use crate::run_cmd_in;
 use crate::state_store::{self, with_locked_json};
 use hkit_core::{
@@ -15,6 +14,9 @@ use std::path::{Path, PathBuf};
 #[path = "end_gate.rs"]
 mod end_gate;
 
+#[path = "hook_emit.rs"]
+mod hook_emit;
+pub(crate) use hook_emit::{emit_decision, emit_stop, stop_render};
 /// Circuit-breaker shard for one session. R5: workers on a shared worktree
 /// must never trip each other's breaker.
 pub(crate) fn hook_state_path(repo: &Path, session_id: &str) -> PathBuf {
@@ -577,106 +579,6 @@ pub(crate) fn evaluate_stop_with_cap(
     );
     mapped.remediation = None;
     mapped
-}
-
-/// Emit host-schema-valid Pre/Post responses (Codex: no rule_id/exit_code).
-pub(crate) fn emit_decision(decision: &HookDecision, hk: HostKind) -> u8 {
-    match hk {
-        HostKind::Agy => {
-            println!("{}", agy_json(decision, "deny"));
-            0
-        }
-        HostKind::Codex => {
-            if decision.decision == Decision::Deny {
-                println!(
-                    "{}",
-                    json!({"decision": "block", "reason": deny_reason(decision)})
-                );
-                eprintln!("{}", deny_reason(decision));
-                2
-            } else {
-                0
-            }
-        }
-        HostKind::Claude => {
-            if decision.decision == Decision::Deny {
-                eprintln!("{}", deny_reason(decision));
-                2
-            } else {
-                0
-            }
-        }
-        HostKind::Standard => {
-            if decision.decision == Decision::Deny {
-                emit_standard(decision)
-            } else {
-                0
-            }
-        }
-    }
-}
-
-/// Build the Stop response using only host-allowed JSON keys (SPEC-H05 R4).
-pub(crate) fn stop_render(decision: &HookDecision, hk: HostKind) -> (Option<Value>, u8) {
-    let unsatisfied = decision.rule_id == "HG-STOP-UNSATISFIED";
-    let message = format!("[hkit] HG-STOP-UNSATISFIED: {}", decision.reason);
-    match hk {
-        HostKind::Agy => (Some(agy_json(decision, "continue")), 0),
-        HostKind::Codex => {
-            if unsatisfied {
-                (Some(json!({"continue": true, "systemMessage": message})), 0)
-            } else if decision.decision == Decision::Deny {
-                (
-                    Some(json!({"decision": "block", "reason": deny_reason(decision)})),
-                    2,
-                )
-            } else {
-                (Some(json!({})), 0)
-            }
-        }
-        HostKind::Claude => {
-            if unsatisfied {
-                // Claude Stop rejects hookSpecificOutput; systemMessage only.
-                (Some(json!({"systemMessage": message})), 0)
-            } else if decision.decision == Decision::Deny {
-                (None, 2)
-            } else {
-                (Some(json!({})), 0)
-            }
-        }
-        HostKind::Standard => {
-            let out = serde_json::to_value(decision).ok();
-            if unsatisfied {
-                (
-                    Some(
-                        json!({"rule_id": "HG-STOP-UNSATISFIED", "hookSpecificOutput": {"additionalContext": message}}),
-                    ),
-                    0,
-                )
-            } else {
-                (
-                    out,
-                    if decision.decision == Decision::Deny {
-                        2
-                    } else {
-                        0
-                    },
-                )
-            }
-        }
-    }
-}
-
-/// Write the host-valid Stop response to stdout/stderr and return its exit code.
-pub(crate) fn emit_stop(decision: &HookDecision, hk: HostKind) -> u8 {
-    let (out, code) = stop_render(decision, hk);
-    if let Some(out) = out {
-        println!("{out}");
-    }
-    if code == 2 {
-        eprintln!("{}", deny_reason(decision));
-    }
-    code
 }
 
 /// Extract a shell command from a PreToolUse `--cmd` flag or payload shape.
