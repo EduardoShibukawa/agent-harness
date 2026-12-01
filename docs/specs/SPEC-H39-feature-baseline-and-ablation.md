@@ -2,7 +2,7 @@
 type: Spec
 id: SPEC-H39
 title: Feature Baseline and Ablation on Real Tasks
-description: "Fix the 2026-11-30 A/B's confounds (toy tasks, n=3, no hidden oracle, Z-noharness delivered nothing), build a small real-task suite with hidden acceptance tests, run a three-arm baseline (all-deny vs all-shadow vs no-harness) at n>=5, then ablate only the feature groups that H37/H38 data flag as doubtful."
+description: "Fix the 2026-11-30 A/B's confounds (toy tasks, n=3, no hidden oracle, hkit still active in noharness, Z-noharness delivered nothing), build a small real-task suite with hidden acceptance tests, run a three-arm baseline (deny vs all-shadow vs true no-harness) at n>=5 on one model, then attribute causal value only through gated one-group-off ablations."
 rag_index: false
 tags: [spec, features, baseline, ablation, a-b, eval, measurement]
 related:
@@ -10,8 +10,7 @@ related:
   - docs/specs/SPEC-H37-feature-catalog-and-usage-signal.md
   - docs/specs/SPEC-H38-feature-toggles-shadow-mode.md
   - harness/efficiency_eval.py
-  - harness/ab_test.py
-  - harness/egd_probe/README.md
+  - harness/egd_probe/runner.py
 created: 2026-12-01T00:00:00Z
 updated: 2026-12-01T00:00:00Z
 horizon: V2
@@ -22,29 +21,30 @@ acs: [AC-1, AC-2, AC-3, AC-4]
 
 # SPEC-H39 — Feature Baseline and Ablation on Real Tasks
 
-> **Program:** phases F3+F4 of the feature-value study. **Depends on:** `SPEC-H38` merged and installed (`features:` + `features_profile` in events), `SPEC-H37` report (candidate list). **Baseline:** `main` after `SPEC-H38`.
+> **Program:** phases F3+F4 of the feature-value study. **Depends on:** `SPEC-H38` merged and installed (`features:` off/shadow/deny + `features_profile` in events), `SPEC-H37` report (candidate list). T01/T02 (task suite) do not depend on H38 and may start early. **Baseline:** `main` after `SPEC-H38`.
 
 ## 1. Context — what was wrong with the last A/B
 
 The 2026-11-30 run (`.storage/archive/2026-12-01-worktrees/wobbegong/.storage/evals/tooling-artifacts/hkit/ab-eff-quality-report.md`):
 - **Toy tasks:** M and C edited a throwaway `guarded_path` bake-off copy, not real repo work.
 - **No hidden oracle:** quality was "repo pytest passes", which includes ~139 base tests, so every arm "passed".
-- **Z-noharness delivered nothing** (0 changed files in 3/3), so its token count is not comparable — the −41% Z win partly measures "did any work at all".
+- **`noharness` was not hook-free:** `hkit install-user` puts `~/.config/opencode/plugins/hkit.ts` (`crates/hkit-cli/src/user_adapters.rs:25`), which activates whenever `findHarnessRoot` (`adapters/opencode_plugin.ts:6-14`) finds `harness.yaml`. `eff-z-noharness-001` logged 117 hook events ending in `HG-STOP-AUTO-VERIFY-PASS`.
+- **Z-noharness delivered nothing** (0 changed files in 3/3), so its token count is not comparable.
 - **n=3:** the EGD probe (`harness/egd_probe/README.md`, 2026-11-30 diagnosis) showed n=3 is bimodal noise on this model.
 
 ## 2. Acceptance Criteria
 
-- **AC-1 (Real-task suite with hidden oracles).** `harness/feature_ab/tasks/` holds 4 tasks, one per tier (S/M/C/Z), each on this repo at a pinned commit, each with: `TASK.md` (what the agent sees), `hidden_test_*.py` or `hidden_*.rs` (never visible to the agent; copied in only after the run), and `rubric.md`. At least one task must be one where a gate is *expected* to matter (e.g. a change that tempts skipping verify, or touching a protected path). Hidden tests are validated against a reference solution (pass) and the untouched base (fail) before any run.
-- **AC-2 (Runner).** `harness/feature_ab/runner.py` (`<= 500L`; `efficiency_eval.py` is `744/750L` and is **imported, not grown**). Per run: fresh temp git worktree at the pinned commit, write the arm's `features:` block into `harness.yaml` (or remove the adapters for the `noharness` arm), run `opencode run --standalone` with a fixed model and timeout, then copy in and run hidden tests, collect the export **after** the run with `opencode --standalone session export`, and record `features_profile` from the run's `hook_events.jsonl`. Results append to `.storage/feature_ab/results.json` keyed by `(task, arm, rep, model)`, with resume. Before and after every batch the runner refuses to start if `opencode.real serve --service` is running (memory: non-standalone CLI contaminates live workers).
-- **AC-3 (Baseline, F3).** Arms: `deny` (all groups deny = today), `shadow` (all toggleable groups shadow: same code path, the agent is never blocked, counterfactual denies logged), `noharness`. 4 tasks × 3 arms × n=5 = 60 runs on the free model (`cent-ai/deepseek-v4.1-flash-free`, then `cent-ai/hy4-flash-free`). Report: hidden-test pass rate, defect escapes, active tokens, wall time, tool calls, and from the `shadow` arm, how many times each gate *would* have fired and whether the run that ignored it then failed the hidden tests (the per-gate value signal). Medians plus spread; no claim from n<5.
-- **AC-4 (Ablation, F4, gated).** After the AC-3 report, the coordinator picks at most 3 groups whose value is unclear (from the H37 candidate list + AC-3 shadow data) and gets owner approval. Each runs as a one-group-off arm vs `deny` at n=5 on the tasks where it fired. The final report gives each feature group `keep (deny)` / `downgrade (warn)` / `remove` with the evidence row that justifies it. Removing code is a separate spec.
+- **AC-1 (Real-task suite with hidden oracles).** `harness/feature_ab/tasks/` holds 4 tasks, one per tier (S/M/C/Z), each on this repo at a pinned commit, each with: `TASK.md` (what the agent sees), `hidden_test_*.py` or `hidden_*.rs` (never visible to the agent; copied in only after the run), and `rubric.md`. Each task names the **toggleable** group(s) it is expected to exercise (e.g. a change that tempts finishing without verify → `completion_proof`; a repetitive edit loop → `anti_loop`). No task targets a `safety` rule (it cannot differ between arms). Hidden tests are validated against a reference solution (pass) and the untouched base (fail), and the reference solution's wall time under the repo's scoped verify commands is recorded and must fit the run timeout with ≥ 2× margin.
+- **AC-2 (Runner).** `harness/feature_ab/runner.py` (`<= 500L`; `efficiency_eval.py` is `744/750L` and is **imported, not grown**). Per run: fresh temp git worktree at the pinned commit; the agent environment is built by **reusing, by import, the env construction of `harness/egd_probe/runner.py:235-259`** (`opencode.real`, `HKIT_NO_WRAP=1`, `HKIT_*`/`ORCA_*` scrub, `PWD=workdir`); arms differ only in `harness.yaml`: the arm's `features:` block, or for `noharness` the file is **removed** so the user-level plugin stays inert — the runner asserts `.storage/harness/hook_events.jsonl` is absent after a `noharness` run and fails the run otherwise. Then copy in and run hidden tests, collect the export **after** the run with `opencode --standalone session export`, and record `features_profile` from the run's events (`"noharness"` when there are none). Results are one JSON object per line in `.storage/feature_ab/results.jsonl` keyed by `(task, arm, rep, model)`, with resume. The runner refuses to start a batch while `opencode.real serve --service` runs (check with `ps -axo pid,command | grep '[o]pencode\.real serve --service'`).
+- **AC-3 (Baseline, F3).** Arms: `deny` (all groups deny = today), `shadow` (all toggleable groups shadow), `noharness`. One primary model, `cent-ai/deepseek-v4.1-flash-free` (fall back to `cent-ai/hy4-flash-free` for the **whole** batch if the free pool is out; never mix models in one table). 4 tasks × 3 arms × n=5 = 60 runs. Report: hidden-test pass rate **with Wilson 95% intervals**, defect escapes, active tokens, wall time, tool calls, as medians plus spread. The `shadow` arm is used **only** for (a) per-gate trigger rates under zero blocking and (b) zero-blocking cost; it is **not** used to claim causal value per gate (gates co-fire and weak runs both trip gates and fail tests). Its stop-surface counterfactuals are `shadow_basis: "receipt_only"` (no auto-verify in shadow, `SPEC-H38` §2.3), and the report says so.
+- **AC-4 (Ablation, F4, gated).** Causal value per group comes only from here. After the AC-3 report, the coordinator picks at most 3 groups whose value is unclear (from the H37 candidate list + AC-3 trigger rates) and gets owner approval. Each runs as a one-group-`off` arm vs `deny` at n=5 on the tasks where that group fired, expanded to n≥10 when the Wilson intervals overlap. The final report gives each feature group `keep (deny)` / `remove candidate` with the evidence row that justifies it. Removing code is a separate spec.
 
 ## 3. Non-Goals
 
-- No change to any gate's logic; arms only differ by `features:` (or no adapters).
-- No paid models without owner approval.
+- No change to any gate's logic; arms only differ by `harness.yaml` (`features:` or absent).
+- No paid models without owner approval; no second model in this spec.
 - No Gauntlet integration (its alignment comes after F5 and uses this report as the contract).
-- No edits to `efficiency_eval.py` beyond imports; no Bronze writes.
+- No edits to `efficiency_eval.py` or `harness/egd_probe/runner.py` beyond what importing needs; no Bronze writes.
 
 ## 4. Tasks (each ≤ ~70 worker calls, ≤ 2 ACs)
 
@@ -60,8 +60,9 @@ T04 and T05 are runs + analysis; Antigravity judges each report before it is acc
 
 ## 5. Verification (fail-closed)
 
-`uv run ruff format --check harness/ && uv run ruff check harness/ && uv run pytest -q harness/tests/`; hidden-test validation (reference passes, base fails) logged per task; `hkit verify --diff --repo .` PASS; every number in the reports reproducible from `.storage/feature_ab/results.json` with the command the report states.
+`uv run ruff format --check harness/ && uv run ruff check harness/ && uv run pytest -q harness/tests/`; hidden-test validation (reference passes, base fails, wall-time margin) logged per task; `hkit verify --diff --repo .` PASS; every number in the reports reproducible from `.storage/feature_ab/results.jsonl` with the command the report states.
 
 ## 6. Log
 
 - 2026-12-01: drafted by the top coordinator.
+- 2026-12-01: Antigravity review r1 FAIL (2 P0, 2 P1; `.storage/handoff/spec-h37-h39-review-r1.md`). Applied: `noharness` removes `harness.yaml` and asserts no hook events, reuse of the egd_probe env scrub, `shadow` limited to trigger rates and zero-blocking cost, causal value only from AC-4 ablations, one model, Wilson intervals and n≥10 on overlap, `"noharness"` profile, toggleable-only task targets, wall-time margin, `.jsonl` results. `warn` removed to match H38 r1.
