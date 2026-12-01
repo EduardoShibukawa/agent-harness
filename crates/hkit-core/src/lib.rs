@@ -28,6 +28,9 @@ pub mod route;
 pub mod shell_policy;
 pub mod verify;
 
+#[cfg(test)]
+mod feature_catalog_tests;
+
 pub use comment::*;
 pub use complexity::*;
 pub use config::*;
