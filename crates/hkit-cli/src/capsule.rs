@@ -3,6 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::hook::{record_hook_event, HookEventInputs};
 use crate::{canonical_repo, run_cmd_in, HookHost};
+use hkit_core::features::{self, FeatureModes, Group, Mode};
 use hkit_core::{
     extract_capsule_symbols, extract_dom_contract, find_missing_dom_ids,
     format_post_compact_capsule, CapsuleFileSummary, EvidenceReceipt, HookDecision, HostKind,
@@ -129,27 +130,37 @@ pub(crate) fn dispatch_compact(
     hk: HostKind,
     payload: Option<&Value>,
     norm: Option<&NormalizedHookPayload>,
+    modes: &FeatureModes,
 ) -> u8 {
     let session = norm
         .and_then(|n| n.session_id.as_deref())
         .unwrap_or("default")
         .to_string();
-    crate::loop_guard_state::with_session_store(root, &session, false, |store| {
-        hkit_core::loop_guard::reset_session(store.session_mut(&session));
-    });
+    let anti_loop = features::mode(modes, Group::AntiLoop);
+    if anti_loop != Mode::Off {
+        let shadow = anti_loop == Mode::Shadow;
+        crate::loop_guard_state::with_session_store(root, &session, shadow, |store| {
+            hkit_core::loop_guard::reset_session(store.session_mut(&session));
+        });
+    }
     let decision = HookDecision::allow("HG-POST-COMPACT", "compaction boundary: capsule delivered");
-    record_hook_event(
-        root,
-        HookEventInputs {
-            phase: "post",
-            host,
-            payload,
-            tool_name: None,
-            target_path: None,
-        },
-        &decision,
-        None,
-    );
+    let inputs = HookEventInputs {
+        phase: "post",
+        host,
+        payload,
+        tool_name: None,
+        target_path: None,
+    };
+    match features::mode(modes, Group::ContextEconomy) {
+        Mode::Deny => record_hook_event(root, inputs, &decision, None),
+        mode => {
+            if mode == Mode::Shadow {
+                crate::loop_guard_state::shadow_state::record(root, &inputs, &decision, None);
+            }
+            println!("{}", json!({}));
+            return 0;
+        }
+    }
     let capsule = format_post_compact_capsule(&build_input(root), 6144);
     let event_name = payload
         .and_then(|p| p.get("hook_event_name").and_then(Value::as_str))

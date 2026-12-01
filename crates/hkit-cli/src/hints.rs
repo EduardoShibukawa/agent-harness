@@ -22,6 +22,17 @@ pub(crate) struct HintDelivery {
     pub paths: Vec<String>,
 }
 
+impl HintDelivery {
+    /// Metadata logged in the post event; `shadow` marks a hint that was suppressed.
+    pub(crate) fn log_value(&self, shadow: bool) -> Value {
+        let mut value = serde_json::json!({"id": self.id, "kind": self.kind, "paths": self.paths});
+        if shadow {
+            value["shadow"] = Value::Bool(true);
+        }
+        value
+    }
+}
+
 const MAX_SESSION_HINTS: u32 = 6;
 const MAX_SEARCH_HINTS: u32 = 2;
 const MAX_SESSION_BYTES: usize = 1536;
@@ -59,7 +70,15 @@ fn session_key(p: &Value) -> String {
 }
 
 /// Claim one hint slot: max 6 hints (<= 2 search, reserving >= 4 for edits) and 1536 bytes/session/day.
-fn claim(repo: &Path, session: &str, key: &str, bytes: usize, is_search: bool) -> bool {
+/// `dry_run` evaluates the claim against the stored state without writing it.
+fn claim(
+    repo: &Path,
+    session: &str,
+    key: &str,
+    bytes: usize,
+    is_search: bool,
+    dry_run: bool,
+) -> bool {
     let path = crate::state_store::session_dir(repo, session).join("hints.json");
     let day = now_epoch_secs() / 86_400;
     let key = key.to_string();
@@ -85,6 +104,13 @@ fn claim(repo: &Path, session: &str, key: &str, bytes: usize, is_search: bool) -
         slot.bytes += bytes;
         true
     };
+    if dry_run {
+        let mut state: HintState = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        return claim(&mut state);
+    }
     crate::state_store::with_locked_json_or_default::<HintState, _>(&path, &mut claim)
         .unwrap_or(false)
 }
@@ -210,7 +236,7 @@ fn hotspot_warning_text(hotspot: &Value) -> String {
     crate::util::truncate_utf8(text, 200, "...")
 }
 
-fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String> {
+fn curator_note(repo: &Path, session: &str, changed: &[String], dry_run: bool) -> Option<String> {
     let raw = fs::read_to_string(repo.join(".storage/curator_hotspots.json")).ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
     let hotspots = value.get("hotspots")?.as_array()?;
@@ -229,6 +255,7 @@ fn curator_note(repo: &Path, session: &str, changed: &[String]) -> Option<String
                 &format!("hotspot|{module}"),
                 note.len(),
                 false,
+                dry_run,
             ) {
                 return Some(note);
             }
@@ -256,7 +283,12 @@ pub(crate) fn is_noise_partner(path: &str) -> bool {
     )
 }
 
-fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, Vec<String>) {
+fn edit_lines(
+    repo: &Path,
+    session: &str,
+    changed: &[String],
+    dry_run: bool,
+) -> (Vec<String>, Vec<String>) {
     let changed_set: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
     let is_test = |s: &str| s.contains("test") || s.contains("spec");
     let mut co: Vec<_> = codeintel::git_co_change_partners(repo, changed)
@@ -285,7 +317,7 @@ fn edit_lines(repo: &Path, session: &str, changed: &[String]) -> (Vec<String>, V
         }
         out.push(line);
     }
-    if let Some(note) = curator_note(repo, session, changed) {
+    if let Some(note) = curator_note(repo, session, changed, dry_run) {
         out.push(note);
     }
     (out, partner_paths)
@@ -296,6 +328,7 @@ pub(crate) fn build_post_hint(
     repo: &Path,
     payload: Option<&Value>,
     changed: &[String],
+    dry_run: bool,
 ) -> Option<HintDelivery> {
     let payload = payload?;
     let mode = hint_mode(std::env::var("HKIT_HINTS").ok().as_deref());
@@ -333,7 +366,7 @@ pub(crate) fn build_post_hint(
             .collect();
         files.sort();
         files.dedup();
-        let (lines, partners) = edit_lines(repo, &session, &files);
+        let (lines, partners) = edit_lines(repo, &session, &files, dry_run);
         let hint_paths = if partners.is_empty() {
             files.into_iter().take(5).collect()
         } else {
@@ -343,7 +376,7 @@ pub(crate) fn build_post_hint(
     };
     let text = render_post_hint(&lines, 1536)?;
     let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
-    if !claim(repo, &session, &id, text.len(), search) {
+    if !claim(repo, &session, &id, text.len(), search, dry_run) {
         return None;
     }
     let kind = if search { "search" } else { "edit" };

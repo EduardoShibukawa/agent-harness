@@ -331,7 +331,14 @@ pub(crate) fn dispatch_post(
         .as_ref()
         .is_some_and(|n| n.event == HookPhaseEvent::Compact)
     {
-        return crate::intel::capsule::dispatch_compact(&root, host, hk, payload, norm.as_ref());
+        return crate::intel::capsule::dispatch_compact(
+            &root,
+            host,
+            hk,
+            payload,
+            norm.as_ref(),
+            &modes,
+        );
     }
     // PreInvocation fires before every model call: deliver the advisory through
     // agy's injectSteps only, without recording a hook event or running the gate.
@@ -343,11 +350,12 @@ pub(crate) fn dispatch_post(
         let session = loop_guard_state::session_key(payload);
         let text = norm
             .as_ref()
+            .filter(|_| context_economy_on(&modes))
             .and_then(|n| loop_guard_state::context_line(&root, &session, n, ContextSlot::Agent));
         println!("{}", agy_invocation_output(text.as_deref()));
         return 0;
     }
-    let (decision, hint, shadows) = crate::hook_state::run_hook_post_for_session(
+    let (decision, hint, shadows, shadow_hint) = crate::hook_state::run_hook_post_for_session(
         &root,
         &loop_guard_state::session_key(payload),
         failure_sig,
@@ -368,7 +376,8 @@ pub(crate) fn dispatch_post(
     let hint_value = hint
         .as_ref()
         .filter(|h| h.kind != "loop_guard")
-        .map(|h| json!({"id": h.id, "kind": h.kind, "paths": h.paths}));
+        .map(|h| h.log_value(false))
+        .or(shadow_hint);
     let inputs = HookEventInputs {
         phase: "post",
         host,
@@ -395,6 +404,12 @@ pub(crate) fn dispatch_post(
     }
     code
 }
+/// `context_economy: deny` is the only mode that lets advisories reach the agent.
+fn context_economy_on(modes: &hkit_core::features::FeatureModes) -> bool {
+    hkit_core::features::mode(modes, hkit_core::features::Group::ContextEconomy)
+        == hkit_core::features::Mode::Deny
+}
+
 pub(crate) fn dispatch_stop(
     repo: &Path,
     max_age_secs: u64,
@@ -454,9 +469,13 @@ pub(crate) fn dispatch_stop(
         if let (Some(rendered), 0) = crate::hook_state::stop_render(&decision, hk) {
             if rendered == json!({}) {
                 let session = loop_guard_state::session_key(payload);
-                let text = norm.as_ref().and_then(|n| {
-                    loop_guard_state::context_line(&root, &session, n, ContextSlot::Owner)
-                });
+                let modes = crate::loop_guard_state::shadow_state::modes(&root);
+                let text = norm
+                    .as_ref()
+                    .filter(|_| context_economy_on(&modes))
+                    .and_then(|n| {
+                        loop_guard_state::context_line(&root, &session, n, ContextSlot::Owner)
+                    });
                 if let Some(text) = text {
                     println!("{}", json!({"systemMessage": text}));
                     return 0;
