@@ -991,3 +991,105 @@ fn ac2_receipt_gate_after_shadowed_pre_gate() {
     assert_eq!(code, 2);
     let _ = (dir, dir2, dir3);
 }
+
+#[test]
+fn spec_h38_t03a_post_anti_loop_modes() {
+    let dir = config_repo(
+        "t03a-sh",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let session = "s1";
+    let payload = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    let real = crate::hook_state::hook_state_path(&dir, session);
+    let before = fs::read(&real).ok();
+    for _ in 0..3 {
+        assert_eq!(
+            dispatch_post(None, false, &dir, HookHost::Standard, true, Some(&payload)),
+            0
+        );
+    }
+    assert_eq!(fs::read(&real).ok(), before);
+    let shard = crate::state_store::session_dir(&dir, session);
+    let shadow = dir
+        .join(".storage/harness/shadow")
+        .join(shard.file_name().unwrap_or_default())
+        .join("hook_state.json");
+    assert!(shadow.exists());
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.lines().any(|l| l.contains("HG-CIRCUIT-BREAKER-3X")
+        && l.contains("\"decision\":\"allow\"")
+        && l.contains("\"shadow_of\":\"deny\"")));
+
+    let off = config_repo(
+        "t03a-off",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: off\n",
+    );
+    let poff = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    for _ in 0..3 {
+        let _ = dispatch_post(None, false, &off, HookHost::Standard, true, Some(&poff));
+    }
+    let eoff =
+        fs::read_to_string(off.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(!eoff.contains("HG-CIRCUIT-BREAKER-3X"));
+    assert!(!eoff.contains("HG-POST-RECORDED"));
+
+    let deny = config_repo("t03a-deny", "version: 1\nproject_name: t\n");
+    let pdeny = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        codes.push(dispatch_post(
+            None,
+            false,
+            &deny,
+            HookHost::Standard,
+            true,
+            Some(&pdeny),
+        ));
+    }
+    assert_eq!(codes[2], 2);
+
+    let inv = config_repo("t03a-inv", "version: 2\nproject_name: t\n");
+    let pinv = json!({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "x"}, "exit_code": 1, "error": "same error"});
+    assert_eq!(
+        dispatch_post(None, false, &inv, HookHost::Standard, true, Some(&pinv)),
+        2
+    );
+    let einf =
+        fs::read_to_string(inv.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(einf.contains("HG-CONFIG-INVALID"));
+
+    let rdir = config_repo(
+        "t03a-read",
+        "version: 1\nproject_name: t\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let rpost =
+        json!({"session_id": session, "tool_name": "Read", "tool_input": {"file_path": "a.txt"}});
+    let real_shard = crate::state_store::session_dir(&rdir, session).join("loop_guard.json");
+    let rbefore = fs::read(&real_shard).ok();
+    for _ in 0..3 {
+        assert_eq!(
+            dispatch_post(None, true, &rdir, HookHost::Standard, true, Some(&rpost)),
+            0
+        );
+    }
+    let rpre =
+        json!({"session_id": session, "tool_name": "Read", "tool_input": {"file_path": "a.txt"}});
+    assert_eq!(
+        dispatch_pre(
+            (None, None, None),
+            &rdir,
+            HookHost::Standard,
+            true,
+            Some(&rpre)
+        ),
+        0
+    );
+    let revents =
+        fs::read_to_string(rdir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(revents
+        .lines()
+        .any(|l| l.contains("HG-LOOP-READ-3X") && l.contains("\"shadow_of\":\"deny\"")));
+    assert_eq!(fs::read(&real_shard).ok(), rbefore);
+    let _ = (dir, off, deny, inv, rdir);
+}
