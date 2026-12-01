@@ -5,7 +5,9 @@
     "HG-COMMIT": "HG-STOP"
   },
   "informational": [
+    "HG-AGY-STOP-ALLOW",
     "HG-CONFIG-OK",
+    "HG-CONFIG-RECOVERY",
     "HG-CURATE-OK",
     "HG-LAYER-ETL-OK",
     "HG-LAYER-SURFACE-OK",
@@ -137,7 +139,7 @@
       "rule_ids": ["HG-STOP-NO-RECEIPT", "HG-STOP-EXPIRED-RECEIPT", "HG-STOP-ZERO-TESTS", "HG-STOP-VERDICT-FAIL", "HG-STOP-VERIFY-ERROR", "HG-STOP-VERIFY-TIMEOUT", "HG-STOP-UNSATISFIED", "HG-STOP-AUTO-VERIFY-PASS"],
       "surface": "stop",
       "code": ["crates/hkit-cli/src/end_gate.rs:128", "crates/hkit-cli/src/end_gate.rs:130", "crates/hkit-cli/src/end_gate.rs:132", "crates/hkit-cli/src/end_gate.rs:131", "crates/hkit-cli/src/end_gate.rs:166", "crates/hkit-cli/src/end_gate.rs:159", "crates/hkit-cli/src/hook_state.rs:572", "crates/hkit-cli/src/end_gate.rs:178"],
-      "current_toggle": "HKIT_AUTO_VERIFY",
+      "current_toggle": "none (HKIT_AUTO_VERIFY=1 only auto-runs verify at stop, end_gate.rs:267)",
       "metric": "Per-code deny counts at stop; auto-verify PASS count on HG-STOP-AUTO-VERIFY-PASS.",
       "toggleable": true
     },
@@ -252,17 +254,6 @@
       "toggleable": true
     },
     {
-      "id": "config_recovery",
-      "group": "sdlc_discipline",
-      "job": "Prevents invalid config from trapping a worker with no way to run recovery commands.",
-      "rule_ids": ["HG-CONFIG-RECOVERY"],
-      "surface": "pre",
-      "code": ["crates/hkit-cli/src/hook.rs:626"],
-      "current_toggle": "none",
-      "metric": "Allow count with HG-CONFIG-RECOVERY while harness.yaml is invalid.",
-      "toggleable": true
-    },
-    {
       "id": "slop_ratchet",
       "group": "code_quality",
       "job": "Prevents line, crate, nesting, duplication, comment and suppression bloat from accumulating.",
@@ -313,7 +304,7 @@
       "rule_ids": ["HG-POST-COMPACT"],
       "surface": "post",
       "code": ["crates/hkit-cli/src/capsule.rs:140"],
-      "current_toggle": "HKIT_COMPACT",
+      "current_toggle": "none",
       "metric": "HG-POST-COMPACT allow count per compaction boundary with a delivered capsule.",
       "toggleable": true
     },
@@ -322,9 +313,9 @@
       "group": "routing",
       "job": "Prevents token-tax hotspots from being auto-merged before a human reviews the de-slop plan.",
       "rule_ids": ["HG-CURATE-HOTSPOT"],
-      "surface": "pre",
+      "surface": "offline",
       "code": ["crates/hkit-core/src/route.rs:250"],
-      "current_toggle": "harness.yaml slop_budget",
+      "current_toggle": "none",
       "metric": "HG-CURATE-HOTSPOT deny count versus HG-CURATE-OK allow count on curation routes.",
       "toggleable": true
     },
@@ -337,17 +328,6 @@
       "code": ["crates/hkit-cli/src/agent_shim.rs:154", "crates/hkit-cli/src/user_adapters.rs:516"],
       "current_toggle": "HKIT_AGENT_SHIM",
       "metric": "Count of FAIL [HG-INSTALL-USER]/[HG-UNINSTALL-USER] lines in install logs.",
-      "toggleable": true
-    },
-    {
-      "id": "agent_stop",
-      "group": "offline_tools",
-      "job": "Prevents redundant Antigravity continuation when the host is idle or forced to terminate.",
-      "rule_ids": ["HG-AGY-STOP-ALLOW"],
-      "surface": "stop",
-      "code": ["crates/hkit-cli/src/hook.rs:583"],
-      "current_toggle": "none",
-      "metric": "HG-AGY-STOP-ALLOW allow count on idle or forced-invocation stop events.",
       "toggleable": true
     }
   ]
