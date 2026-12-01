@@ -33,6 +33,12 @@ pub struct HookEvent {
     /// Metadata of an append-only PostToolUse hint (`id`, `kind`, `paths`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<serde_json::Value>,
+    /// Rule whose deny was shadowed (present only on shadow events).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_of: Option<Decision>,
+    /// Basis label for shadow counterfactuals (e.g. "receipt_only").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_basis: Option<String>,
 }
 
 /// Append a hook event to the append-only JSONL log.

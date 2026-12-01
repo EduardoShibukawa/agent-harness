@@ -198,7 +198,7 @@ fn test_compaction_post_resets_only_loop_guard() {
     let _ = fs::create_dir_all(dir.join("src"));
     let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
     let session = "s-compact";
-    crate::loop_guard_state::with_session_store(&dir, session, |store| {
+    crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
         let guard = store.session_mut(session);
         hkit_core::loop_guard::ensure_day(
             guard,
@@ -207,7 +207,7 @@ fn test_compaction_post_resets_only_loop_guard() {
         let sig = hkit_core::loop_guard::ReadSignature::new("read", "src/a.rs", None, None, None);
         let _ = hkit_core::loop_guard::record_read_with_cycle(guard, &sig, true);
     });
-    let before = crate::loop_guard_state::with_session_store(&dir, session, |store| {
+    let before = crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
         store
             .session_mut(session)
             .file_read_counts
@@ -232,7 +232,7 @@ fn test_compaction_post_resets_only_loop_guard() {
             .exists(),
         "compaction must not claim hints"
     );
-    let after = crate::loop_guard_state::with_session_store(&dir, session, |store| {
+    let after = crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
         store
             .session_mut(session)
             .file_read_counts
@@ -508,7 +508,7 @@ fn agy_pre_invocation_advisory() -> Result<(), String> {
         )
     };
     let warned = || {
-        crate::loop_guard_state::with_session_store(&dir, "agy-pre-inv", |store| {
+        crate::loop_guard_state::with_session_store(&dir, "agy-pre-inv", false, |store| {
             store.session_mut("agy-pre-inv").context_warned
         })
     };
@@ -561,12 +561,12 @@ fn claude_stop_owner_context() -> Result<(), String> {
         "transcript_path": transcript.to_string_lossy()
     });
     let shown = |session: &str| -> u8 {
-        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
             store.session_mut(session).context_shown
         })
     };
     let warned = |session: &str| -> u8 {
-        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
             store.session_mut(session).context_warned
         })
     };
@@ -615,7 +615,7 @@ fn claude_stop_owner_context() -> Result<(), String> {
         "other hosts never consume an owner level"
     );
 
-    crate::loop_guard_state::with_session_store(&dir, "stop-owner", |store| {
+    crate::loop_guard_state::with_session_store(&dir, "stop-owner", false, |store| {
         hkit_core::loop_guard::reset_session(store.session_mut("stop-owner"));
     });
     assert_eq!(

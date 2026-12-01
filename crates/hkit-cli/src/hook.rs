@@ -222,7 +222,7 @@ fn redact_command(cmd: &str) -> String {
 
 /// Allowlisted preview (R2): identity plus a redacted command only. Raw tool
 /// args/outputs are never copied into the append-only event log.
-fn payload_preview(payload: Option<&Value>) -> Option<String> {
+pub(crate) fn payload_preview(payload: Option<&Value>) -> Option<String> {
     let raw = payload?;
     let norm = normalize_hook_payload(raw);
     let mut safe = serde_json::Map::new();
@@ -253,6 +253,7 @@ fn payload_preview(payload: Option<&Value>) -> Option<String> {
         .filter(|s| s.len() < 500)
 }
 
+#[derive(Clone)]
 pub(crate) struct HookEventInputs<'a> {
     pub(crate) phase: &'a str,
     pub(crate) host: HookHost,
@@ -261,7 +262,7 @@ pub(crate) struct HookEventInputs<'a> {
     pub(crate) target_path: Option<String>,
 }
 
-fn host_str(host: HookHost) -> &'static str {
+pub(crate) fn host_str(host: HookHost) -> &'static str {
     match host {
         HookHost::Auto => "auto",
         HookHost::Standard => "standard",
@@ -312,6 +313,8 @@ pub(crate) fn record_hook_event(
             .ok()
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
         hint,
+        shadow_of: None,
+        shadow_basis: None,
     };
     append_hook_event(root, &event);
 }
@@ -343,12 +346,9 @@ pub(crate) fn dispatch_pre(
         return code;
     }
     crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
-    let decision = if let Some(d) = crate::loop_guard_state::headless_question_decision(payload)
-        .or_else(|| crate::loop_guard_state::pre_decision(&root, payload))
-    {
-        if d.decision == Decision::Deny {
-            crate::hook_state::record_deny(&root, session_id);
-        }
+    let (anti_loop_applied, shadows) =
+        crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload);
+    let decision = if let Some(d) = anti_loop_applied {
         d
     } else if agy {
         let d = evaluate_pre(agy_pre_input(payload), &root);
@@ -394,7 +394,11 @@ pub(crate) fn dispatch_pre(
         tool_name,
         target_path,
     };
+    let inputs_for_shadow = inputs.clone();
     record_hook_event(&root, inputs, &decision, None);
+    for sh in &shadows {
+        crate::loop_guard_state::shadow_state::record(&root, &inputs_for_shadow, sh, None);
+    }
     crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
     if decision.decision == Decision::Allow {
         if let Some(text) = receipt_cmd.as_deref() {

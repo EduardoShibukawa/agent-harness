@@ -134,7 +134,7 @@ pub(crate) fn dispatch_compact(
         .and_then(|n| n.session_id.as_deref())
         .unwrap_or("default")
         .to_string();
-    crate::loop_guard_state::with_session_store(root, &session, |store| {
+    crate::loop_guard_state::with_session_store(root, &session, false, |store| {
         hkit_core::loop_guard::reset_session(store.session_mut(&session));
     });
     let decision = HookDecision::allow("HG-POST-COMPACT", "compaction boundary: capsule delivered");
