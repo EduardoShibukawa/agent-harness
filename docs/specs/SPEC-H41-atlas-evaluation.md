@@ -54,20 +54,29 @@ It also has compaction cards, agent caps, orchestration lanes and Jira/Confluenc
   - tool-list budget test;
   - compaction cards and PreCompact instructions;
   - `--token-report` method;
-  - agent caps.
+  - agent caps;
+  - small-read symbol/cut annotations (`src/hook_rewrite.rs:27-46`, a sibling of SPEC-H31 and `hints.rs`);
+  - `--repeats` post-compact lookup tracking (`src/main.rs:63`);
+  - the hook guard and budget watchdog (`hook_budget.rs`, `hooks.rs:41-90`);
+  - the PreToolUse command rewrite (`src/hook_rewrite.rs:519-538`) and its risk to other hooks.
   Out of scope: Jira/Confluence, PR events, Obsidian vault UI.
 - **AC-2 (Fit check).** For each port/companion candidate, the report states:
   - whether it respects hkit's invariants: Sans-IO core, `<= 750L` per file, 2 crates, fail-closed, Bronze read-only, no network at hook time;
   - the smallest hkit change it implies;
   - its likely interaction with existing gates.
-  Apache-2.0 attribution rules for any ported code are noted (NOTICE).
+  Apache-2.0 attribution rules for any ported code are noted, including the third-party notices embedded in atlas's `NOTICE` (MIT, zlib, UCD, Qwen).
 
 ### Track B — Measure (isolated, pinned)
 - **AC-3 (Isolated install + host).**
   - **Pinning:** atlas is built from source at tag `v0.13.0` (record the commit SHA), with auto-update off and the embedding model pre-fetched and checksum-verified once before the batch. The run records whether recall was lexical or semantic.
-  - **Isolation:** every run uses its own temp `HOME` (or `CLAUDE_CONFIG_DIR`) holding only the arm's config, and the owner's real Claude Code config and `~/.local/bin/hkit` are never touched. The runner asserts that the owner's `~/.claude/settings.json` hash is unchanged after the batch.
+  - **Isolation:** every run sets **all three** of a temp `HOME`, a dedicated `CLAUDE_CONFIG_DIR`, and `ATLAS_HOME=<run_tmp>/atlas`. atlas ignores `CLAUDE_CONFIG_DIR` and otherwise writes `$HOME/Library/Application Support/atlas` (`src/dirs.rs:14-67`: `atlas.json`, `state/atlas.sqlite`, `models/`, `handles/`, `live-servers/`, `update-check.txt`). Claude auth reaches the temp `HOME` by env (`ANTHROPIC_API_KEY` or a minimal copied credential); the T02 preflight proves this works.
+- **No setup:** `atlas --setup` is never run (it offers `settings.json`, project config and `CLAUDE.md` writes, `src/main.rs:1959-1970`). The runner writes `<run_tmp>/atlas/atlas.json` directly with `update.enabled: false`, `update.notify: false` and `models.auto_download: false`, and builds without `ATLAS_RELEASE_BUILD` (`src/update.rs:95`). The cloned repo must have no `.claude/settings*.json`.
+- **Owner-environment check:** before and after every batch, the runner hashes (or asserts absent) `~/.claude/settings.json`, `~/.claude.json`, `~/Library/Application Support/atlas`, `~/.config/opencode`, `~/.local/bin/hkit` and the shell rc files. Any change fails the batch.
+- **Pre-indexing:** each clone is registered as an atlas `code` root and indexed (`atlas --rescan --code-index`) during setup, which is excluded from the agent's wall time; without it, exact-range annotations silently skip (`src/hook_rewrite.rs:45-46`). Recall mode (lexical or semantic) is fixed for the whole batch and recorded; a mid-batch fallback fails the run.
+- **Binary and hooks:** the plugin's `${CLAUDE_PLUGIN_ROOT}` (`.claude-plugin/plugin.json:12`) must point at the source-built `v0.13.0` binary (`--plugin-dir` or explicit MCP + hook config in the temp `CLAUDE_CONFIG_DIR`), never a prebuilt `bin/`.
   - **Host:** Claude Code headless (`claude -p`), because atlas hooks are Claude-first. This needs a Claude host in the SPEC-H39 runner, added as a separate module (`harness/feature_ab/claude_host.py`, `<= 300L`).
-  - **Model:** one fixed model, `claude-haiku-5-5`. It is paid, so the batch needs owner approval with a cost estimate first.
+  - **Model:** one fixed model, `claude-haiku-5-5`, verified by a 1-call preflight probe. It is paid, so the batch needs owner approval with a cost estimate first.
+- **T02 smoke test, required before T03:** one run per arm, logging the actual hook firing order in `hkit+atlas` (atlas registers PreToolUse/PostToolUse as `mcp_tool` hooks, `hooks/hooks.json:19-29`; hkit uses command hooks) and any `updatedInput` rewrite. atlas appends an exit tail to Bash commands when `permission_mode != "auto"` (`src/hook_rewrite.rs:519-538`), which can break hkit's `is_verify_then_commit` (`allowlist.rs:114` rejects `;`) or the Bronze parser. The smoke test also proves that `atlas --token-report` can be extracted per run.
 - **AC-4 (Four arms).**
   - **Arms:** `none`; `hkit` (deny profile); `atlas`; `hkit+atlas`. Run on the 4 SPEC-H39 tasks, n=5 each, 80 runs.
   - **Metrics:** the same as SPEC-H39 AC-3 (hidden-test pass rate with Wilson intervals, defect escapes, active tokens, wall time, tool calls), plus atlas's own `--token-report` per atlas run.
@@ -75,6 +84,8 @@ It also has compaction cards, agent caps, orchestration lanes and Jira/Confluenc
     - In `hkit+atlas`, record the hook order.
     - Record whether hkit loop guards miscount reads that atlas replaced with handles.
     - Record whether hkit receipts and stop gates still pass on correct work, and whether any hkit deny was bypassed.
+    - Count failures caused by atlas's PreToolUse command rewrite separately from real gate decisions.
+  - **Sample size:** n=5 gives Wilson intervals about 35–40 points wide. Expand to n≥10 on the arms whose pass-rate or token intervals overlap, with a cost estimate in the approval request (same rule as SPEC-H39 AC-4).
   - **Report:** `docs/reports/2026-12-xx-atlas-ab.md`. This table is separate from the SPEC-H39 OpenCode baseline and is never merged into it.
 
 ### Track C — Decide
@@ -112,3 +123,10 @@ Antigravity judges the T01 report and the T03/T04 reports.
 ## 6. Log
 
 - 2026-12-01: drafted by the top coordinator at the owner's request, from the atlas README, wiki ("Other MCP clients", "Memory store and hooks") and the `v0.13.0` source tree.
+- 2026-12-01: Antigravity review r1 FAIL (1 P0, 3 P1, 2 P2; `.storage/handoff/spec-h41-review-r1.md`). Applied:
+  - `HOME` + `CLAUDE_CONFIG_DIR` + `ATLAS_HOME` isolation, no `--setup`, a generated config, and a wider owner-environment hash check (P0);
+  - the T02 smoke test logs hook order and `updatedInput` rewrites; rewrite failures are counted separately (P1-2);
+  - pre-indexing, a fixed recall mode, a model preflight, and the plugin root pinned to the source build (P1-3);
+  - n≥10 expansion when intervals overlap (P1-4);
+  - more Track A mechanisms and the NOTICE third-party notices (P2).
+  Track A is read-only and starts now. Track B is gated by its T02 smoke test, the SPEC-H39 baseline and owner approval, so there is no r2 (memory `spec-review-loop-cap`).
