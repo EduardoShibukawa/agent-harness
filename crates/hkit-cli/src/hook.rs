@@ -290,14 +290,7 @@ pub(crate) fn dispatch_pre(
     };
     let inputs_for_shadow = inputs.clone();
     record_hook_event(&root, inputs, &decision, None);
-    for (sh, basis) in &shadows {
-        crate::loop_guard_state::shadow_state::record(
-            &root,
-            &inputs_for_shadow,
-            sh,
-            basis.as_deref(),
-        );
-    }
+    crate::loop_guard_state::shadow_state::record_shadows(&root, &inputs_for_shadow, &shadows);
     crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
     if decision.decision == Decision::Allow {
         if let Some(text) = receipt_cmd.as_deref() {

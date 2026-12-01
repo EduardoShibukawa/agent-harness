@@ -150,39 +150,35 @@ pub(crate) fn run_hook_post_for_session(
         .unwrap_or_else(|| crate::loop_guard_state::session_key(payload));
     let mut loop_warnings: Vec<String> = Vec::new();
     let mut hint = None;
-    if resolved_sig.is_none() && al != hkit_core::features::Mode::Off {
-        let tool = normalized_tool_name(norm.as_ref(), payload);
-        let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
-        if norm.as_ref().is_some_and(|n| n.is_compaction())
-            || crate::loop_guard_state::is_compaction(payload)
-        {
-            crate::loop_guard_state::with_session_store(repo, &session, shadow, |store| {
-                hkit_core::loop_guard::reset_session(store.session_mut(&session));
-            });
-        } else {
-            if !mutated.is_empty() {
-                crate::loop_guard_state::with_session_store(repo, &session, shadow, |store| {
-                    let guard = store.session_mut(&session);
-                    for path in &mutated {
-                        hkit_core::loop_guard::reset_path(guard, path);
-                    }
-                });
-            }
-            if !tool.as_deref().is_some_and(is_mutating_tool) {
-                let warnings =
-                    crate::loop_guard_state::record_post_excluding(repo, payload, &mutated, shadow);
-                if !shadow {
-                    loop_warnings = warnings;
-                }
-            }
-        }
-        // hints/JIT still run regardless of anti_loop mode
-        let _ = (tool, mutated);
-    }
-    // Hints and post-checks (unchanged)
     if resolved_sig.is_none() {
         let tool = normalized_tool_name(norm.as_ref(), payload);
         let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
+        if al != hkit_core::features::Mode::Off {
+            if norm.as_ref().is_some_and(|n| n.is_compaction())
+                || crate::loop_guard_state::is_compaction(payload)
+            {
+                crate::loop_guard_state::with_session_store(repo, &session, shadow, |store| {
+                    hkit_core::loop_guard::reset_session(store.session_mut(&session));
+                });
+            } else {
+                if !mutated.is_empty() {
+                    crate::loop_guard_state::with_session_store(repo, &session, shadow, |store| {
+                        let guard = store.session_mut(&session);
+                        for path in &mutated {
+                            hkit_core::loop_guard::reset_path(guard, path);
+                        }
+                    });
+                }
+                if !tool.as_deref().is_some_and(is_mutating_tool) {
+                    let warnings = crate::loop_guard_state::record_post_excluding(
+                        repo, payload, &mutated, shadow,
+                    );
+                    if !shadow {
+                        loop_warnings = warnings;
+                    }
+                }
+            }
+        }
         if !mutated.is_empty() || should_refresh_jit(tool.as_deref()) {
             // One git collection feeds both the hint engine and JIT delta.
             let changed = crate::collect_changed_paths(repo);
