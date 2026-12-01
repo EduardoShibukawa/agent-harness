@@ -18,7 +18,7 @@
 - Retired: `harness/hooks/`, `harness/diagnose.py`, and the `.storage/harness/improvements/active_candidate.json` pointer; self-improvement is `--once` only (no daemon)
 
 ## Non-Negotiable Invariants
-1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`.
+1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`, except Antigravity's own `brain/<uuid>/*.md` and `scratch/` artifacts via file tools, and Claude's `projects/<p>/memory/`.
 2. **Zero secret/PII leakage:** Mandatory redaction in Silver/Gold/Quarantine and `HG-SECRET-ARGV`/`HG-LAYER-API-SECRET-LEAK` blocks.
 3. **Design Gate first:** Declare target, <= N files, Non-Goals, and deepest module plan in <= 10 lines before editing.
 4. **Subtraction-First:** Strictly 2 Rust crates (`<= 750L`/file formatted), Python modules `<= 750L`/file formatted, `AGENTS.md <= 80` lines (`CLAUDE.md` is the one-line `@AGENTS.md` import).
