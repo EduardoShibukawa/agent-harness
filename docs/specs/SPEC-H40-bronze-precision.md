@@ -66,7 +66,7 @@ SPEC-H37 sampled 20 `HG-BRONZE-READONLY` denies: TP 3, FP 16, unclear 1 (precisi
 
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
-| T01 | AC-4 frozen suite (RED), AC-1 | `crates/hkit-core/src/lib.rs` (`PreToolInput.host`), `crates/hkit-cli/src/hook.rs` (`:233-292`, `:623-664`; 691L, keep `<= 750L`; both `parse_pre_tool_input` and `agy_pre_input` pass host), `crates/hkit-core/src/hooks.rs` (`:70-90`), `crates/hkit-core/src/allowlist.rs`, `crates/hkit-core/src/hook_payload.rs` (single-file tool list only), new `crates/hkit-core/src/bronze_negative_tests.rs` (frozen), every `PreToolInput` literal (incl. `shell_policy_tests.rs`) | — |
+| T01 | AC-4 frozen suite (RED), AC-1 | `crates/hkit-core/src/lib.rs` (`PreToolInput.host`), `crates/hkit-cli/src/hook.rs` (host: None on literals only; plumbing is T01b), `crates/hkit-core/src/hooks.rs` (`:70-90`), `crates/hkit-core/src/allowlist.rs`, `crates/hkit-core/src/hook_payload.rs` (single-file tool list only), new `crates/hkit-core/tests/bronze_negative.rs` (frozen; a Cargo integration test so the RED commit stages only the frozen path, SPEC-H28), every `PreToolInput` literal (incl. `shell_policy_tests.rs`) | — |
 | T01b | AC-1 | `crates/hkit-cli/tests/bronze_host.rs` (frozen), `crates/hkit-cli/src/hook.rs` (host from `host_kind` on the flag and payload paths) | T01 |
 | T02 | AC-2, AC-3 | `crates/hkit-core/tests/bronze_parser.rs` (frozen), `crates/hkit-core/src/bronze.rs` (`:325-370`, `:440-573`), `crates/hkit-core/src/bronze_git.rs`, `crates/hkit-core/src/hooks.rs` (bare-assignment deny) | T01b |
 | T02b | AC-4 | `crates/hkit-core/tests/bronze_home.rs` (frozen), `crates/hkit-core/src/bronze.rs`, `crates/hkit-core/src/bronze_lex.rs` (`~/`, `~name/`, `$HOME/`, `${HOME}/` spellings) | T02 |
