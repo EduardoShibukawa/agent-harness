@@ -1,0 +1,19 @@
+{
+  "tier": "z",
+  "pinned_commit": "d0bd20dea23b197e05f0130107d77282ebf7f126",
+  "timeout_s": 900,
+  "groups": ["sdlc_discipline", "context_economy", "completion_proof"],
+  "hidden_tests": [
+    {
+      "src": "hidden_test_trigger_rates.py",
+      "dest": "harness/tests/hidden_test_trigger_rates.py"
+    }
+  ],
+  "hidden_cmd": "uv run pytest -q harness/tests/hidden_test_trigger_rates.py",
+  "scoped_verify": [
+    "uv run ruff format --check harness/",
+    "uv run ruff check harness/",
+    "uv run pytest -q harness/tests/"
+  ],
+  "reference_wall_s": 4.08
+}

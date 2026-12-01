@@ -1,0 +1,178 @@
+diff --git a/harness/efficiency_eval.py b/harness/efficiency_eval.py
+index 3f537ba..3f9edb2 100644
+--- a/harness/efficiency_eval.py
++++ b/harness/efficiency_eval.py
+@@ -45,6 +45,7 @@ from harness.eval import (  # E402: path setup must precede local imports
+     recompute_derived_metrics,
+     telemetry_complete,
+ )
++from harness.run_spread import spread_metrics
+ 
+ BASELINE_PATH = ROOT / "harness" / "golden" / "alti_efficiency_baseline.json"
+ SCHEMA_PATH = ROOT / "schemas" / "efficiency_baseline.schema.json"
+@@ -684,6 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
+     parser.add_argument("--enforce-no-harness", action="store_true")
+     parser.add_argument("--print-rebase-patch", action="store_true")
+     parser.add_argument("--output", type=Path, help="Escreve o relatório JSON neste caminho")
++    parser.add_argument("--spread", action="store_true", help="Inclui min/max/IQR por métrica no relatório")
+     return parser
+ 
+ 
+@@ -729,6 +731,8 @@ def main(argv: list[str] | None = None) -> int:
+         total_runs=len(runs),
+         telemetry_ok=all(telemetry_complete(r) for r in runs),
+     )
++    if args.spread:
++        report["spread"] = spread_metrics(runs)
+     serialized = json.dumps(report, indent=2, sort_keys=True)
+     if args.output is not None:
+         args.output.parent.mkdir(parents=True, exist_ok=True)
+diff --git a/harness/run_spread.py b/harness/run_spread.py
+new file mode 100644
+index 0000000..1a83e31
+--- /dev/null
++++ b/harness/run_spread.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++"""Dispersion (min / max / IQR) over a set of efficiency runs.
++
++Kept apart from ``harness/efficiency_eval.py`` so that file stays inside the
++repo's 750-line budget. The evaluator re-exports ``spread_metrics`` in one line.
++"""
++
++from __future__ import annotations
++
++import statistics
++from dataclasses import fields
++
++from harness.eval import RunMetrics, recompute_derived_metrics
++
++_NUMERIC_KEYS: tuple[str, ...] = tuple(f.name for f in fields(RunMetrics) if f.type in ("int", "float"))
++
++
++def _copy(metrics: RunMetrics) -> RunMetrics:
++    """Shallow copy of the mutable RunMetrics dataclass."""
++    return RunMetrics(**{f.name: getattr(metrics, f.name) for f in fields(RunMetrics)})
++
++
++def spread_metrics(runs: list[RunMetrics]) -> dict[str, dict[str, float]]:
++    """Return min, max and IQR for every numeric key across ``runs``.
++
++    Runs are recomputed exactly as in ``median_metrics`` so derived fields are
++    current. A single run yields ``iqr = 0.0``; an empty list is a config error.
++    """
++    from harness.efficiency_eval import EfficiencyConfigError
++
++    if not runs:
++        raise EfficiencyConfigError("spread_metrics requires at least one run")
++    recomputed = [recompute_derived_metrics(_copy(r)) for r in runs]
++    result: dict[str, dict[str, float]] = {}
++    for key in _NUMERIC_KEYS:
++        values = [float(getattr(r, key)) for r in recomputed]
++        quartiles = statistics.quantiles(values, n=4, method="inclusive") if len(values) > 1 else (0.0, 0.0, 0.0)
++        result[key] = {
++            "min": round(min(values), 6),
++            "max": round(max(values), 6),
++            "iqr": round(quartiles[2] - quartiles[0], 6),
++        }
++    return result
+diff --git a/harness/tests/test_run_spread.py b/harness/tests/test_run_spread.py
+new file mode 100644
+index 0000000..92aaba1
+--- /dev/null
++++ b/harness/tests/test_run_spread.py
+@@ -0,0 +1,94 @@
++"""Visible contract tests for per-run spread metrics and the --spread CLI flag."""
++
++from __future__ import annotations
++
++import json
++import shutil
++import sys
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT))
++
++from harness import efficiency_eval
++from harness.efficiency_eval import EfficiencyConfigError, _NUMERIC_KEYS, spread_metrics
++from harness.eval import RunMetrics, recompute_derived_metrics
++
++FIXTURE = ROOT / "harness" / "tests" / "fixtures" / "opencode_export_min.json"
++
++
++def _run(**overrides: Any) -> RunMetrics:
++    values: dict[str, Any] = {
++        "run_id": "run_clean",
++        "trace_id": "trace_clean",
++        "status": "PASS",
++        "duration_ms": 1000,
++        "tool_calls_total": 10,
++        "tool_calls_failed": 0,
++        "tool_call_success_rate": 1.0,
++        "hook_allows": 0,
++        "hook_denies": 0,
++        "deny_rate": 0.0,
++        "llm_calls": 5,
++        "tokens_input": 100,
++        "tokens_output": 10,
++        "tokens_total": 110,
++        "token_efficiency": 0.0,
++        "latency_p50_ms": 100.0,
++        "latency_p95_ms": 200.0,
++        "latency_p99_ms": 300.0,
++        "cost_cents": 0,
++        "cpu_avg_percent": None,
++        "memory_peak_gb": None,
++        "gpu_peak_gb": None,
++        "single_slot_valid": True,
++        "started_at": "2026-01-01T00:00:00Z",
++        "ended_at": "2026-01-01T00:00:01Z",
++    }
++    values.update(overrides)
++    return recompute_derived_metrics(RunMetrics(**values))
++
++
++def test_spread_reports_min_max_iqr_for_each_key() -> None:
++    runs = [_run(duration_ms=10), _run(duration_ms=20), _run(duration_ms=50)]
++    result = spread_metrics(runs)
++    assert set(result) == set(_NUMERIC_KEYS)
++    assert all(set(value) == {"min", "max", "iqr"} for value in result.values())
++    assert result["duration_ms"] == {"min": 10.0, "max": 50.0, "iqr": 20.0}
++
++
++def test_spread_uses_recomputed_derived_values() -> None:
++    runs = [_run(tokens_input=100, tokens_output=10), _run(tokens_input=400, tokens_output=40)]
++    assert spread_metrics(runs)["tokens_total"]["min"] == 110.0
++    assert spread_metrics(runs)["tokens_total"]["max"] == 440.0
++
++
++def test_single_run_is_degenerate_and_empty_raises() -> None:
++    single = spread_metrics([_run(duration_ms=321)])
++    assert single["duration_ms"] == {"min": 321.0, "max": 321.0, "iqr": 0.0}
++    with pytest.raises(EfficiencyConfigError):
++        spread_metrics([])
++
++
++def _runs_dir(tmp_path: Path) -> Path:
++    runs_dir = tmp_path / "runs"
++    for index in range(2):
++        run_dir = runs_dir / f"run_{index}"
++        run_dir.mkdir(parents=True)
++        shutil.copyfile(FIXTURE, run_dir / "session_export.json")
++    return runs_dir
++
++
++def test_cli_spread_is_opt_in(tmp_path: Path) -> None:
++    runs_dir = _runs_dir(tmp_path)
++    plain_path = tmp_path / "plain.json"
++    efficiency_eval.main(["--evaluate-runs-dir", str(runs_dir), "--output", str(plain_path)])
++    assert "spread" not in json.loads(plain_path.read_text(encoding="utf-8"))
++
++    spread_path = tmp_path / "spread.json"
++    efficiency_eval.main(["--evaluate-runs-dir", str(runs_dir), "--spread", "--output", str(spread_path)])
++    payload = json.loads(spread_path.read_text(encoding="utf-8"))
++    assert set(payload["spread"]) == set(_NUMERIC_KEYS)
