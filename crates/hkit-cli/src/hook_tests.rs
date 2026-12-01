@@ -914,3 +914,80 @@ fn ac2_anti_loop_pre_gates_honour_modes() {
     std::env::remove_var("ORCA_TERMINAL_HANDLE");
     let _ = (dir, off, deny, hl, c1, c2, c3, d1, d2);
 }
+
+#[test]
+fn ac2_receipt_gate_after_shadowed_pre_gate() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let dir = temp_repo("ac2-receipt");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  anti_loop: shadow\n  completion_proof: deny\n",
+    );
+    let _ = fs::write(dir.join("README.md"), "changed\n");
+    let cmd = "while true; do sleep 5; done; git commit -m x".to_string();
+    let code = dispatch_pre(
+        (Some(cmd), Some("Bash".into()), None),
+        &dir,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("HG-NO-SLEEP-POLL"));
+
+    let dir2 = temp_repo("ac2-shadow-receipt");
+    let _ = fs::write(
+        dir2.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  completion_proof: shadow\n",
+    );
+    let _ = fs::write(dir2.join("README.md"), "changed\n");
+    std::env::set_var("HKIT_AUTO_VERIFY", "1");
+    let code = dispatch_pre(
+        (
+            Some("orca orchestration send --type worker_done --outcome succeeded --body x".into()),
+            Some("Bash".into()),
+            None,
+        ),
+        &dir2,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    std::env::remove_var("HKIT_AUTO_VERIFY");
+    assert_eq!(code, 0);
+    let events =
+        fs::read_to_string(dir2.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.lines().any(|l| {
+        l.contains("HG-DONE-NO-RECEIPT")
+            && l.contains("\"decision\":\"allow\"")
+            && l.contains("\"shadow_of\":\"deny\"")
+            && l.contains("\"shadow_basis\":\"receipt_only\"")
+    }));
+    assert!(!dir2.join(".storage/receipts/end-gate.log").exists());
+
+    let dir3 = temp_repo("ac2-tampered");
+    let _ = fs::write(
+        dir3.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  completion_proof: off\n",
+    );
+    let _ = fs::write(dir3.join("README.md"), "changed\n");
+    let _ = fs::create_dir_all(dir3.join(".storage/receipts"));
+    let _ = fs::write(
+        dir3.join(".storage/receipts/latest.json"),
+        r#"{"receipt_id":"r","git_sha":"abc","working_tree_hash":"blake3:tree","receipt_hash":"blake3:wrong","verdict":"PASS","tests_run":1,"tests_passed":1,"tests_failed":0,"stacks_checked":[],"layers_checked":[],"ratchet_status":"PASS","timestamp_utc":"x","epoch_secs":1000,"command":"hkit verify --diff","summary":"x"}"#,
+    );
+    let code = dispatch_pre(
+        (Some("git commit -m x".into()), Some("Bash".into()), None),
+        &dir3,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let _ = (dir, dir2, dir3);
+}
