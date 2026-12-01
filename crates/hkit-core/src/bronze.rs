@@ -1,8 +1,8 @@
 //! Bronze read-only shell check.
 
 use crate::bronze_lex::{
-    collapse, expand_home, glob_prefix, home_of, home_spellings, lex_segment, redirect_op,
-    token_suffixes, unquoted_redirect,
+    ancestor_of_entry, ancestor_of_root, collapse, expand_home, glob_names_entry, glob_prefix,
+    home_of, home_spellings, lex_segment, redirect_op, token_suffixes, unquoted_redirect,
 };
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
@@ -48,6 +48,7 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
         return false;
     }
     glob_names_root(clean, protected)
+        || glob_names_entries(clean, protected)
         || protected.iter().any(|prot| {
             let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
             if p.is_empty() {
@@ -63,6 +64,27 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
                     || clean.contains(&format!("/{p}/"))
             }
         })
+}
+
+/// Relative protected entries with the `./` and trailing `/` trimmed.
+fn relative_entries(protected: &[String]) -> impl Iterator<Item = &str> {
+    protected
+        .iter()
+        .map(|p| p.trim().trim_start_matches("./").trim_end_matches('/'))
+        .filter(|p| !p.is_empty() && !p.starts_with('/'))
+}
+
+fn glob_names_entries(text: &str, protected: &[String]) -> bool {
+    relative_entries(protected).any(|entry| glob_names_entry(text, entry))
+}
+
+/// A token that is an ancestor of a protected root (`~`, `/`, `~/.claude`): mutating it mutates Bronze.
+fn names_ancestor(text: &str, protected: &[String]) -> bool {
+    let roots = protected.iter().map(|p| p.trim().trim_end_matches('/'));
+    roots
+        .filter(|root| root.starts_with('/'))
+        .any(|root| ancestor_of_root(text, root))
+        || relative_entries(protected).any(|entry| ancestor_of_entry(text, entry))
 }
 
 /// A glob/brace path whose absolute or home-form literal prefix is a prefix of a protected absolute root.
@@ -183,10 +205,11 @@ pub(crate) fn names_protected(
                 candidates.push(&body[cut..]);
             }
         }
-        if candidates
-            .iter()
-            .any(|c| path_hits_protected(&collapse(c), protected))
-        {
+        let navigates = matches!(cmd_name, "cd" | "pushd");
+        if candidates.iter().any(|c| {
+            path_hits_protected(&collapse(c), protected)
+                || (!navigates && names_ancestor(c, protected))
+        }) {
             return true;
         }
         for suffix in token_suffixes(token) {
