@@ -253,6 +253,7 @@ fn payload_preview(payload: Option<&Value>) -> Option<String> {
         .filter(|s| s.len() < 500)
 }
 
+#[derive(Clone)]
 pub(crate) struct HookEventInputs<'a> {
     pub(crate) phase: &'a str,
     pub(crate) host: HookHost,
@@ -283,12 +284,12 @@ fn stop_inputs<'a>(host: HookHost, payload: Option<&'a Value>) -> HookEventInput
 
 /// Record one append-only hook event for any phase, centralizing the shared
 /// timestamp/host/trace/preview fields and the optional PostToolUse hint.
-pub(crate) fn record_hook_event(
+pub(crate) fn build_hook_event(
     root: &Path,
     inputs: HookEventInputs<'_>,
     decision: &HookDecision,
     hint: Option<Value>,
-) {
+) -> HookEvent {
     let HookEventInputs {
         phase,
         host,
@@ -296,7 +297,7 @@ pub(crate) fn record_hook_event(
         tool_name,
         target_path,
     } = inputs;
-    let event = HookEvent {
+    HookEvent {
         timestamp_utc: Utc::now().to_rfc3339(),
         phase: phase.to_string(),
         tool_name,
@@ -312,10 +313,19 @@ pub(crate) fn record_hook_event(
             .ok()
             .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
         hint,
-    };
+        shadow_of: None,
+        shadow_basis: None,
+    }
+}
+pub(crate) fn record_hook_event(
+    root: &Path,
+    inputs: HookEventInputs<'_>,
+    decision: &HookDecision,
+    hint: Option<Value>,
+) {
+    let event = build_hook_event(root, inputs, decision, hint);
     append_hook_event(root, &event);
 }
-
 pub(crate) fn dispatch_pre(
     flags: (Option<String>, Option<String>, Option<String>),
     repo: &Path,
@@ -343,12 +353,9 @@ pub(crate) fn dispatch_pre(
         return code;
     }
     crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
-    let decision = if let Some(d) = crate::loop_guard_state::headless_question_decision(payload)
-        .or_else(|| crate::loop_guard_state::pre_decision(&root, payload))
-    {
-        if d.decision == Decision::Deny {
-            crate::hook_state::record_deny(&root, session_id);
-        }
+    let (anti_loop_applied, shadows) =
+        crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload);
+    let decision = if let Some(d) = anti_loop_applied {
         d
     } else if agy {
         let d = evaluate_pre(agy_pre_input(payload), &root);
@@ -394,7 +401,11 @@ pub(crate) fn dispatch_pre(
         tool_name,
         target_path,
     };
+    let inputs_for_shadow = inputs.clone();
     record_hook_event(&root, inputs, &decision, None);
+    for sh in &shadows {
+        crate::loop_guard_state::shadow_state::record(&root, &inputs_for_shadow, sh, None);
+    }
     crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
     if decision.decision == Decision::Allow {
         if let Some(text) = receipt_cmd.as_deref() {
@@ -403,7 +414,6 @@ pub(crate) fn dispatch_pre(
     }
     crate::hook_state::emit_decision(&decision, host_kind(host, payload))
 }
-
 pub(crate) fn dispatch_post(
     failure_sig: Option<String>,
     ok: bool,
@@ -492,7 +502,6 @@ pub(crate) fn dispatch_post(
     }
     code
 }
-
 pub(crate) fn dispatch_stop(
     repo: &Path,
     max_age_secs: u64,
@@ -610,7 +619,6 @@ pub(crate) fn run_hook_pre(
         Err(err) => bad_input(err),
     }
 }
-
 fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> HookDecision {
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,

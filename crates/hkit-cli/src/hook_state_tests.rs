@@ -685,7 +685,7 @@ fn context_budget_other_hosts() -> Result<(), String> {
     let transcript_before = fs::read(&transcript).map_err(|e| e.to_string())?;
 
     let warned = |session: &str| -> u8 {
-        crate::loop_guard_state::with_session_store(&dir, session, |store| {
+        crate::loop_guard_state::with_session_store(&dir, session, false, |store| {
             store.session_mut(session).context_warned
         })
     };

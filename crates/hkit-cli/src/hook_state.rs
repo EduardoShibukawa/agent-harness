@@ -116,12 +116,12 @@ pub(crate) fn run_hook_post_for_session(
         if norm.as_ref().is_some_and(|n| n.is_compaction())
             || crate::loop_guard_state::is_compaction(payload)
         {
-            crate::loop_guard_state::with_session_store(repo, &session, |store| {
+            crate::loop_guard_state::with_session_store(repo, &session, false, |store| {
                 hkit_core::loop_guard::reset_session(store.session_mut(&session));
             });
         } else {
             if !mutated.is_empty() {
-                crate::loop_guard_state::with_session_store(repo, &session, |store| {
+                crate::loop_guard_state::with_session_store(repo, &session, false, |store| {
                     let guard = store.session_mut(&session);
                     for path in &mutated {
                         hkit_core::loop_guard::reset_path(guard, path);

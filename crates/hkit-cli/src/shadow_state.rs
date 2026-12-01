@@ -1,0 +1,75 @@
+//! Shadow-mode helpers for SPEC-H38 (anti_loop pre gates).
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use hkit_core::features::{self, Group, Mode};
+use std::path::{Path, PathBuf};
+
+pub(crate) fn dir(repo: &Path, session: &str) -> PathBuf {
+    let base = crate::state_store::session_dir(repo, session);
+    let shard = base.file_name().unwrap_or_default();
+    repo.join(".storage/harness/shadow").join(shard)
+}
+
+pub(crate) fn modes(repo: &Path) -> features::FeatureModes {
+    crate::config::load_harness_config(repo)
+        .ok()
+        .flatten()
+        .map(|c| c.features)
+        .unwrap_or_default()
+}
+
+pub(crate) fn record(
+    root: &Path,
+    inputs: &crate::hook::HookEventInputs<'_>,
+    shadowed: &hkit_core::HookDecision,
+    basis: Option<&str>,
+) {
+    let mut event = crate::hook::build_hook_event(root, inputs.clone(), shadowed, None);
+    event.decision = hkit_core::Decision::Allow;
+    event.rule_id = shadowed.rule_id.clone();
+    event.reason = shadowed.reason.clone();
+    event.remediation = shadowed.remediation.clone();
+    event.shadow_of = Some(shadowed.decision);
+    event.shadow_basis = basis.map(str::to_string);
+    hkit_core::append_hook_event(root, &event);
+}
+
+pub(crate) fn anti_loop_gate(
+    root: &Path,
+    session_id: &str,
+    payload: Option<&serde_json::Value>,
+) -> (
+    Option<hkit_core::HookDecision>,
+    Vec<hkit_core::HookDecision>,
+) {
+    let modes = modes(root);
+    let al = features::mode(&modes, Group::AntiLoop);
+    if al == Mode::Off {
+        return (None, Vec::new());
+    }
+    let shadow = al == Mode::Shadow;
+    let mut shadows = Vec::new();
+    let d = crate::loop_guard_state::headless_question_decision(payload)
+        .or_else(|| crate::loop_guard_state::pre_decision(root, payload, shadow));
+    let applied = match al {
+        Mode::Deny => {
+            if let Some(d) = &d {
+                if d.decision == hkit_core::Decision::Deny {
+                    crate::hook_state::record_deny(root, session_id);
+                }
+            }
+            d
+        }
+        Mode::Shadow => {
+            if let Some(d) = d {
+                if d.decision == hkit_core::Decision::Deny {
+                    shadows.push(d);
+                }
+            }
+            None
+        }
+        Mode::Off => None,
+    };
+    (applied, shadows)
+}
