@@ -125,6 +125,17 @@
         "instruction_path": { "type": "string", "minLength": 1, "pattern": "\\S" }
       }
     },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "completion_proof": { "enum": ["off", "shadow", "deny"] },
+        "anti_loop": { "enum": ["off", "shadow", "deny"] },
+        "sdlc_discipline": { "enum": ["off", "shadow", "deny"] },
+        "code_quality": { "enum": ["off", "shadow", "deny"] },
+        "context_economy": { "enum": ["off", "shadow", "deny"] }
+      }
+    },
     "routing_overrides": {
       "type": "object",
       "additionalProperties": false,

@@ -385,6 +385,7 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
             enabled,
             ..hkit_core::ContextMapConfig::default()
         }),
+        features: Default::default(),
     }
 }
 
@@ -489,4 +490,68 @@ fn cargo_test_env_has_no_agent_trace_sink() {
             "{key} leaked into cargo test: {value}"
         );
     }
+}
+
+#[test]
+fn spec_h38_ac1_feature_modes_parse_and_fail_closed() -> Result<(), String> {
+    let yaml = "version: 1\nproject_name: f\nfeatures:\n  completion_proof: deny\n  anti_loop: shadow\n  sdlc_discipline: deny\n  code_quality: deny\n  context_economy: off\n";
+    let cfg = parse_harness_config(yaml).map_err(|e| format!("must parse: {e}"))?;
+    assert_eq!(
+        cfg.features.completion_proof,
+        hkit_core::features::Mode::Deny
+    );
+    assert_eq!(cfg.features.anti_loop, hkit_core::features::Mode::Shadow);
+    assert_eq!(
+        cfg.features.sdlc_discipline,
+        hkit_core::features::Mode::Deny
+    );
+    assert_eq!(cfg.features.code_quality, hkit_core::features::Mode::Deny);
+    assert_eq!(cfg.features.context_economy, hkit_core::features::Mode::Off);
+
+    for bad in [
+        "features:\n  safety: off\n",
+        "features:\n  routing: off\n",
+        "features:\n  offline_tools: deny\n",
+        "features:\n  made_up: off\n",
+        "features:\n  anti_loop: warn\n",
+    ] {
+        let doc = format!("version: 1\nproject_name: bad\n{}", bad);
+        assert!(parse_harness_config(&doc).is_err(), "must fail: {doc}");
+    }
+
+    let none = parse_harness_config("version: 1\nproject_name: n\n")
+        .map_err(|e| format!("default config: {e}"))?;
+    assert_eq!(none.features, hkit_core::FeatureModes::default());
+    Ok(())
+}
+
+#[test]
+fn doctor_json_reports_features_and_env() -> Result<(), String> {
+    let dir = temp_dir("doc-json");
+    let home = temp_dir("doc-json-home");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: smoke\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let report = doctor_payload(&dir, Some(&home));
+    let f = &report["harness_yaml"]["features"];
+    assert!(f.is_object(), "features must be object");
+    for k in [
+        "completion_proof",
+        "anti_loop",
+        "sdlc_discipline",
+        "code_quality",
+        "context_economy",
+    ] {
+        assert!(f.get(k).is_some(), "missing group {k}");
+    }
+    assert_eq!(f["anti_loop"], "shadow");
+    let env = &report["feature_env"];
+    assert!(env.is_object(), "feature_env must be object");
+    for k in ["HKIT_LOOP_SHELL", "HKIT_HINTS", "HKIT_AUTO_VERIFY"] {
+        assert!(env.get(k).is_some(), "missing env {k}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&home);
+    Ok(())
 }
