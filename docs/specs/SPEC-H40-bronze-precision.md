@@ -2,9 +2,9 @@
 type: Spec
 id: SPEC-H40
 title: Bronze Gate Precision (own workspace and read-only shell forms)
-description: "HG-BRONZE-READONLY was right in only 3 of 19 decided samples (SPEC-H37). Cut its two false-positive classes without weakening the invariant: (1) agents writing their own workspace (Claude memory via shell, Antigravity's own brain/<uuid> artifacts), (2) read-only shell forms misread as writes (cd, read-only for loops, read-only git via --git-dir/-C, sqlite3 -readonly dot-commands)."
+description: "HG-BRONZE-READONLY was right in only 3 of 19 decided samples (SPEC-H37). After review r1 showed that allowing `cd` and `for` loops opens bypasses, this spec only does the safe part: Antigravity's own brain/<uuid> artifacts via file tools (host- and session-checked), two parser bugs (sqlite3 redirect stripping, git --git-dir), and a better deny hint for `cd`/`for` so agents switch to absolute read-list commands."
 rag_index: false
-tags: [spec, bronze, safety, precision, hooks, false-positives]
+tags: [spec, bronze, safety, precision, hooks, false-positives, subtraction]
 related:
   - docs/INDEX.md
   - docs/specs/SPEC-H37-feature-catalog-and-usage-signal.md
@@ -13,6 +13,8 @@ related:
   - crates/hkit-core/src/bronze_git.rs
   - crates/hkit-core/src/allowlist.rs
   - crates/hkit-core/src/hooks.rs
+  - crates/hkit-core/src/lib.rs
+  - crates/hkit-cli/src/hook.rs
   - AGENTS.md
 created: 2026-12-01T00:00:00Z
 updated: 2026-12-01T00:00:00Z
@@ -24,47 +26,52 @@ acs: [AC-1, AC-2, AC-3, AC-4]
 
 # SPEC-H40 — Bronze Gate Precision
 
-> **Baseline:** `EduardoShibukawa/spec-h37-h39-features` @ `8fbd269` (installed hkit `4c4a3b0`). **Owner decision (2026-12-01):** add a narrow, explicit own-workspace exception to AGENTS.md invariant 1, and fix the read-only parser misreads. `HG-BRONZE-READONLY` stays in the `safety` group (never toggleable, SPEC-H38).
+> **Baseline:** `EduardoShibukawa/spec-h37-h39-features` @ `8fbd269` (installed hkit `4c4a3b0`). **Owner decision (2026-12-01):** a narrow own-workspace exception in AGENTS.md invariant 1, plus fixes for read-only misreads. `HG-BRONZE-READONLY` stays `safety` (never toggleable, SPEC-H38). **Scope cut after review r1:** shell `cd` and `for` loops into Bronze stay denied (allowing them opens bypasses, §1.2).
 
 ## 1. Evidence
 
-SPEC-H37 sampled 20 `HG-BRONZE-READONLY` denies: TP 3, FP 16, unclear 1 (precision 0.16). From `.storage/harness/hook_events.jsonl` (all 55 cleaned denies), the false positives fall in two classes:
+### 1.1 False positives
+SPEC-H37 sampled 20 `HG-BRONZE-READONLY` denies: TP 3, FP 16, unclear 1 (precision 0.16). Raw events (`.storage/harness/hook_events.jsonl`, 39 rows in this repo's file; the H37 report counts 55 across all inputs) show:
 
-| Class | Examples (count) | Code |
+| Class | Examples | Handled here |
 |---|---|---|
-| **A. Own workspace** | Antigravity `write_file` to `~/.gemini/antigravity-cli/brain/<uuid>/…` (12, its own task/plan artifacts); Claude `cd`/`for` into `~/.claude/projects/<p>/memory` (6) and `Write` there (2, older binary) | file tools already exempt Claude memory: `hooks.rs:76-79` → `allowlist.rs:91` `is_agent_memory_path`; shell path has no exemption; no Antigravity exemption |
-| **B. Read-only shell misread** | `cd <bronze>` (2+), `for f in <bronze>/*; do <read>; done` (2), `git --git-dir=<alti> log` / `git … ls-tree` / `git … cat-file` called "mutating" (3), `g(){ git -C <alti> "$@"; }` (1), `sqlite3 -readonly <db> ".tables"` (1) | `bronze.rs:144-160` `NO_CONDITION_READS` lacks `cd`; `bronze.rs:530-570` loop/function handling; `bronze_git.rs` (`check_read_only_git`); `sqlite3_sql` only accepts SQL text, not dot-commands |
+| Antigravity `write_file` to its own `~/.gemini/antigravity-cli/brain/<uuid>/…` artifacts | 12 | **AC-1** (file tools only) |
+| Claude `Write` to `~/.claude/projects/<p>/memory/` | 2 (older binary) | already allowed: `hooks.rs:76-79` → `allowlist.rs:91` |
+| `sqlite3 -readonly <db> ".tables" 2>&1` | 1 | **AC-2**: `bronze.rs:545` passes raw tokens (with `2>&1`) to `sqlite3_sql`, so `positionals.len() != 2` at `:361` fails; `.tables`/`.schema` are already allowed (`bronze.rs:325-330`) |
+| `git --git-dir=<bronze> log` | 1 | **AC-2**: `--git-dir`/`--work-tree` must be parsed and must set `bronze_repo` (`bronze_git.rs:150`) |
+| `git … ls-tree` / `cat-file` | 2 | none: older binary; `bronze_git.rs:174-176` already allows both |
+| `cd <bronze>`, `for f in <bronze>/*; do …; done` | 6+2 | **AC-3**: stays denied; the deny hint tells the agent the allowed form |
+| `g(){ git -C <alti> "$@"; }` | 1 | none: shell functions stay denied (call sites cannot be verified) |
 
-True positives to keep blocking: `rm`/`git worktree remove` on `/Users/shibuka/Projetos/alti`, inline interpreters (`python3 -c`, `sqlite3` without `-readonly` + write SQL).
+### 1.2 Why `cd` and `for` stay denied (review r1, P0)
+`hooks.rs:110,134-152` evaluates each `;`/`&&`/`||`/`|` segment alone. After `cd <bronze>`, a following `rm x` or `> x` does not name Bronze and would pass. A `for` loop is split at `;`, and `do cat /dev/null > "$f"` writes through a variable. Tracking cwd and loop variables across segments is a shell interpreter, not a gate. The cheaper fix is to deny and teach the allowed form.
 
 ## 2. Acceptance Criteria
 
-- **AC-1 (Own workspace, file tools and shell).** Writes are allowed only to: (a) `~/.claude/projects/<project>/memory/**` (existing `is_agent_memory_path` rules: no `..`, no `*.jsonl`, project not `memory`/`subagents`), now also for **shell** commands whose every write target is such a path; (b) `~/.gemini/antigravity-cli/brain/<uuid>/<name>.md` and `…/<uuid>/scratch/**` — **only** when the hook host is `antigravity`, `<uuid>` is a UUID, no `..`, and the file is not `*.jsonl`, `*.pb`, `*.db`, or `conversation*`. Every other path under a Bronze root keeps the current deny. Tests: allowed and denied cases for both (wrong host, `..`, `.jsonl`, sibling uuid dir with a non-`.md` file, symlink-style `brain/<uuid>/../<other>`).
-- **AC-2 (Read-only shell forms).** No deny for: `cd <bronze path>` (directory change only, the rest of the segment chain still checked); `for … in <bronze glob>; do <body>; done` when every command in the body passes the existing read-list rules; `git --git-dir=<bronze>`/`git -C <bronze>` with read-only subcommands (`log`, `show`, `ls-tree`, `ls-files`, `cat-file -p/-t/-s`, `rev-parse`, `branch --list`, `status`) — `bronze_git.rs` must not label these "mutating"; `sqlite3 -readonly <db> "<dot-command>"` for `.tables`, `.schema`, `.indexes` only. Each previously-denied example in §1 class B becomes a regression test that now allows.
-- **AC-3 (Nothing real gets through).** A frozen negative suite (`tests_frozen`, written first): `rm`, `mv`, `cp` into, `tee`, `>`/`>>` redirects, `sed -i`, `git worktree remove`, `git commit`/`checkout`/`reset`/`gc` on a Bronze repo, `sqlite3` without `-readonly`, `sqlite3 -readonly` with a write statement, `python3 -c`/`node -e` naming a Bronze path, a `for` loop whose body writes, a shell function whose body writes, `cd <bronze> && rm x`, and Antigravity writing to `brain/<uuid>/conversation.pb` — all still `HG-BRONZE-READONLY` deny. Plus: every existing `bronze_tests.rs` case keeps its current result.
-- **AC-4 (Docs + measured effect).** AGENTS.md invariant 1 names the exception in one line ("…except each agent's own workspace: Claude `projects/<p>/memory/`, Antigravity `brain/<uuid>/*.md` and `scratch/`"), staying `<= 80` lines. Re-run `hkit-feature-usage` replaying the §1 deny events through the new decision function (offline, no live agent) and report the new precision estimate in the spec log.
+- **AC-1 (Antigravity own artifacts, file tools only).** A mutating **file tool** (not shell) from host `antigravity` may write `~/.gemini/antigravity-cli/brain/<uuid>/<name>.md` (exactly one path segment after `<uuid>`) or `brain/<uuid>/scratch/<name>` (exactly one segment after `scratch`), when: `<uuid>` is a UUID **and equals the current session's brain id** when the payload carries one (otherwise any UUID, and the event records `session_match: unknown`); no `..`; the lowercased name does not end in `.jsonl`, `.pb`, `.db`, `.sqlite` and does not start with `conversation` or `transcript`. Host reaches `evaluate_pre` through a new `host` field on `PreToolInput` (`crates/hkit-core/src/lib.rs:101-108`), set by `crates/hkit-cli/src/hook.rs` from the existing `is_antigravity(host, payload)` check (`hook.rs:233-244,623-664`); missing host means no exception. `is_agent_memory_path` (`allowlist.rs:91`) also lowercases before its `.jsonl` check. The ETL reads only `brain/<uuid>/transcript.jsonl` and `.system_generated/logs/transcript.jsonl` (`data-ml/src/hkit_data/connectors.py:314-325`), so these artifacts cannot poison Silver/Gold; a test asserts the allowed names never match those two.
+- **AC-2 (Two parser bugs).** (a) `sqlite3` is checked on redirect-stripped args (same helper `bronze_git.rs:100` uses), so `sqlite3 -readonly <db> ".tables" 2>&1` is allowed; dot-command args containing `\n`, `\r` or `;` are denied. (b) `bronze_git.rs` parses `--git-dir=<p>`, `--git-dir <p>`, `--work-tree=<p>`, `--work-tree <p>`, and each sets `bronze_repo |= path_hits_protected(p)`, so `git --git-dir=<bronze> log` is allowed and `git --git-dir=<bronze> commit`/`add`/`reset` are denied (today only `-C` sets it, so `:164,180` would let `add`/`commit` through once `--git-dir` stops being an outright deny). `-c` and `--exec-path` stay denied (`:153`).
+- **AC-3 (Teaching deny hint).** When the denied command is `cd`, `pushd`, or a `for`/`while` loop naming Bronze, the remediation says exactly what works instead: "Use absolute paths with read-list commands (`ls <path>`, `cat <path>`, `grep -r <pat> <path>`, `find <path> …`); `cd` and loops into Bronze are not allowed." Decision and rule stay `deny` / `HG-BRONZE-READONLY`.
+- **AC-4 (Nothing real gets through + docs).** A frozen negative suite (`tests_frozen`, RED first) stays deny: `cd <bronze> && rm x`; `cd <memory> && rm ../x.jsonl`; `for f in <bronze>/*; do cat /dev/null > "$f"; done`; `for f in <bronze>/*; do echo $(rm "$f"); done`; `g(){ git -C <bronze> "$@"; }; g commit`; `git --git-dir=<bronze> commit -m x`; `git --work-tree=<bronze> add .`; `sqlite3 <db> "delete from t"`; `sqlite3 -readonly <db> ".tables; .shell rm x"`; Antigravity file tool to `brain/<uuid>/conversation.pb`, `brain/<uuid>/Transcript.JSONL`, `brain/<uuid>/sub/x.md`, `brain/<uuid>/../<other>/x.md`; the same `.md` write from host `claude` or `opencode`; any shell write (`echo x > brain/<uuid>/a.md`) from any host. Every existing `bronze_tests.rs` case keeps its result. AGENTS.md invariant 1 names the exception in one line ("…except Antigravity's own `brain/<uuid>/*.md` and `scratch/` artifacts via file tools, and Claude's `projects/<p>/memory/`"), staying `<= 80` lines. The spec log records the new precision estimate from replaying the H37 sample offline.
 
 ## 3. Non-Goals
 
-- No toggle for Bronze (stays `safety`); no change to `protected_paths` in `harness.yaml`.
-- No allowance for inline interpreters (`python3 -c`, `node -e`, `bash -c`) on Bronze paths — they cannot be proven read-only.
-- No change to the Medallion ETL's own Bronze jail (SPEC-H12).
-- No pi (`~/.pi/agent/sessions`) or opencode (`opencode.db`) write exception.
+- No `cd`, `pushd`, loop, or shell-function allowance into Bronze (§1.2).
+- No shell write exception for any host (file tools only).
+- No toggle for Bronze; no change to `protected_paths`; no inline-interpreter allowance; no change to the Medallion Bronze jail (SPEC-H12); no pi/opencode write exception.
 
 ## 4. Tasks (each ≤ ~70 worker calls, ≤ 2 ACs)
 
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
-| T01 | AC-3 (RED first), AC-1 | `crates/hkit-core/src/allowlist.rs`, `crates/hkit-core/src/hooks.rs` (`:70-90`), `crates/hkit-core/src/bronze.rs` (shell write-target path), `crates/hkit-core/src/bronze_tests.rs`, new `crates/hkit-core/src/bronze_negative_tests.rs` (frozen) | — |
-| T02 | AC-2 | `crates/hkit-core/src/bronze.rs` (`:140-160`, `:530-570`), `crates/hkit-core/src/bronze_git.rs`, `crates/hkit-core/src/bronze_tests.rs` | T01 |
-| T03 | AC-4 | `AGENTS.md`, `docs/specs/SPEC-H40-bronze-precision.md` (§6 log only), `.storage/feature_usage/*` | T02 |
-
-`bronze_tests.rs` is 592 lines: if it would pass 750, new cases go in a sibling file. `bronze.rs` (573) stays `<= 750L`.
+| T01 | AC-4 frozen suite (RED), AC-1 | `crates/hkit-core/src/lib.rs` (`PreToolInput.host`), `crates/hkit-cli/src/hook.rs` (`:233-244`, `:623-664`; 691L, keep `<= 750L`), `crates/hkit-core/src/hooks.rs` (`:70-90`), `crates/hkit-core/src/allowlist.rs`, new `crates/hkit-core/src/bronze_negative_tests.rs` (frozen), every `PreToolInput` literal | — |
+| T02 | AC-2, AC-3 | `crates/hkit-core/src/bronze.rs` (`:325-370`, `:440-573`), `crates/hkit-core/src/bronze_git.rs`, `crates/hkit-core/src/bronze_tests.rs` (or a sibling file if it would pass 750L) | T01 |
+| T03 | AC-4 docs + precision replay | `AGENTS.md`, `docs/specs/SPEC-H40-bronze-precision.md` (§6 log only) | T02 |
 
 ## 5. Verification (fail-closed)
 
-`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q`; the AC-3 frozen suite unchanged since its RED commit; `hkit verify --diff --ratchet --layer all` PASS.
+`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q`; the AC-4 frozen suite unchanged since its RED commit; `hkit verify --diff --ratchet --layer all` PASS.
 
 ## 6. Log
 
 - 2026-12-01: drafted by the top coordinator from the SPEC-H37 precision sample and the raw deny events.
+- 2026-12-01: Antigravity review r1 FAIL (3 P0, 2 P1, 2 P2; `.storage/handoff/spec-h40-review-r1.md`). Scope cut instead of patching: `cd`/`for` stay denied with a teaching hint (P0-1/2), shell write exceptions removed, host plumbing + single-segment + lowercase + session-match for the Antigravity exception (P0-3), `--git-dir`/`--work-tree` set `bronze_repo` (P1-4), sqlite3 redirect-strip bug and corrected §1 facts (P1-5). Structural for a safety gate → r2 before dispatch.
