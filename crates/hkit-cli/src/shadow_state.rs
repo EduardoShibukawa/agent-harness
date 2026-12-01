@@ -74,11 +74,15 @@ pub(crate) fn anti_loop_gate(
     (applied, shadows)
 }
 
-pub(crate) fn ensure_post_config(
+/// Load `harness.yaml` feature modes for a post/stop hook; an invalid config is
+/// recorded and emitted as a fail-closed `HG-CONFIG-INVALID` deny (exit code in `Err`).
+pub(crate) fn ensure_config(
     root: &Path,
     host: crate::HookHost,
     payload: Option<&serde_json::Value>,
     hk: hkit_core::HostKind,
+    phase: &str,
+    emit: fn(&hkit_core::HookDecision, hkit_core::HostKind) -> u8,
 ) -> Result<features::FeatureModes, u8> {
     match crate::config::load_harness_config(root) {
         Ok(cfg) => Ok(cfg.map(|c| c.features).unwrap_or_default()),
@@ -89,14 +93,14 @@ pub(crate) fn ensure_post_config(
                 "Run `hkit doctor --repo .` and fix harness.yaml.".to_string(),
             );
             let inputs = crate::hook::HookEventInputs {
-                phase: "post",
+                phase,
                 host,
                 payload,
                 tool_name: None,
                 target_path: None,
             };
             crate::hook::record_hook_event(root, inputs, &decision, None);
-            Err(crate::hook_state::emit_decision(&decision, hk))
+            Err(emit(&decision, hk))
         }
     }
 }
