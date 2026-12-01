@@ -73,10 +73,13 @@ pub fn evaluate_pre_tool_use_modes(
         if !crate::loop_guard::is_read_only_tool(&input.tool_name)
             && path_hits_protected(target, &protected)
         {
-            let memory_write = input.command.is_none()
-                && crate::hook_payload::is_mutating_tool(&input.tool_name)
-                && crate::shell_policy::is_agent_memory_path(target);
-            if !memory_write {
+            let own_artifact = input.command.is_none()
+                && ((crate::hook_payload::is_mutating_tool(&input.tool_name)
+                    && crate::shell_policy::is_agent_memory_path(target))
+                    || (input.host == Some(crate::hook_payload::HostKind::Agy)
+                        && crate::hook_payload::is_single_file_write_tool(&input.tool_name)
+                        && crate::allowlist::is_agy_brain_artifact(target)));
+            if !own_artifact {
                 return (
                     HookDecision::deny(
                         "HG-BRONZE-READONLY",
@@ -315,7 +318,7 @@ mod hook_tests {
     use super::*;
 
     fn bash(c: &str) -> PreToolInput {
-        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, protected_paths: vec![] }
+        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, protected_paths: vec![], host: None }
     }
 
     #[test]
@@ -382,6 +385,7 @@ mod hook_tests {
             command: Some(c.into()),
             target_path: None,
             protected_paths: vec![],
+            host: None,
         };
         let sleep = "while true; do sleep 5; done";
         let shadow = crate::features::FeatureModes {

@@ -632,6 +632,7 @@ fn parse_pre_tool_input(
             command: cmd,
             target_path: path,
             protected_paths: Vec::new(),
+            host: None,
         });
     }
     let payload = payload.ok_or_else(|| "empty stdin payload in PreToolUse hook".to_string())?;
@@ -646,6 +647,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             command: None,
             target_path: None,
             protected_paths: Vec::new(),
+            host: None,
         };
     };
     let norm = normalize_hook_payload(val);
@@ -660,6 +662,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
         protected_paths: Vec::new(),
+        host: None,
     }
 }
 

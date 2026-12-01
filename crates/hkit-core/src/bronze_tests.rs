@@ -9,6 +9,7 @@ fn bash(cmd: &str) -> PreToolInput {
         command: Some(cmd.into()),
         target_path: None,
         protected_paths: vec!["data/".into()],
+        host: None,
     }
 }
 

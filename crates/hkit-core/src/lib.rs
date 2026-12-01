@@ -105,6 +105,9 @@ pub struct PreToolInput {
     pub target_path: Option<String>,
     #[serde(default)]
     pub protected_paths: Vec<String>,
+    /// Host that produced the payload; missing means no host-specific exemption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<crate::hook_payload::HostKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +302,7 @@ mod tests {
             command: Some(cmd.to_string()),
             target_path: None,
             protected_paths: Vec::new(),
+            host: None,
         }
     }
 
@@ -333,6 +337,7 @@ mod tests {
             command: None,
             target_path: Some("/Users/shibuka/orca/workspaces/alti/grouper/README.md".to_string()),
             protected_paths: Vec::new(),
+            host: None,
         };
         assert_eq!(evaluate_pre_tool_use(&edit).decision, Decision::Deny);
     }
@@ -354,6 +359,7 @@ mod tests {
             command: None,
             target_path: Some("data/bronze.csv".to_string()),
             protected_paths: vec!["data/".to_string()],
+            host: None,
         };
         assert_eq!(evaluate_pre_tool_use(&write_data).exit_code, 2);
         let write_data_ml = PreToolInput {
@@ -361,6 +367,7 @@ mod tests {
             command: None,
             target_path: Some("data-ml/medallion.py".to_string()),
             protected_paths: vec!["data/".to_string()],
+            host: None,
         };
         assert_eq!(
             evaluate_pre_tool_use(&write_data_ml).decision,

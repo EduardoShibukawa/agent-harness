@@ -86,6 +86,15 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "notebook_edit",
 ];
 
+/// File tools that write exactly one path, so `extract_target_path` sees all of
+/// it. Never add multi-file editors (`apply_patch`, `patch`, `multiedit`).
+pub const SINGLE_FILE_WRITE_TOOLS: &[&str] = &[
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+];
+
 const SHELL_ALIASES: &[&str] = &["exec_command", "run_command", "shell", "bash", "sh", "zsh"];
 const QUESTION_ALIASES: &[&str] = &[
     "ask_question",
@@ -98,6 +107,12 @@ const QUESTION_ALIASES: &[&str] = &[
 pub fn is_mutating_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     MUTATING_TOOLS.iter().any(|known| lower == *known)
+}
+
+/// True for single-path file writers (case-insensitive).
+pub fn is_single_file_write_tool(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    SINGLE_FILE_WRITE_TOOLS.iter().any(|known| lower == *known)
 }
 
 /// True for every spelling of an interactive question tool.

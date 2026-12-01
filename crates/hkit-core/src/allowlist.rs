@@ -87,9 +87,60 @@ fn recovery_cargo_allowed(rest: &[String]) -> bool {
     }
 }
 
+/// True when the segments before a Bronze-looking anchor already sit inside
+/// another protected root (e.g. `<alti>/.claude/projects/...`).
+fn prefix_hits_protected(prefix: &[&str]) -> bool {
+    let protected = crate::bronze::collect_protected_paths(&[]);
+    crate::bronze::path_hits_protected(&prefix.join("/"), &protected)
+}
+
+/// True only for Antigravity's own `.gemini/antigravity-cli/brain/<uuid>/<name>.md`
+/// or `.../<uuid>/scratch/<name>` artifacts. Splits without collapsing so `..`,
+/// `.`, `//` and a trailing `/` fail closed; never matches ETL-read files.
+pub fn is_agy_brain_artifact(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let last = parts.len() - 1;
+    if path.ends_with('/')
+        || parts
+            .iter()
+            .enumerate()
+            .any(|(i, p)| matches!(*p, "." | "..") || (p.is_empty() && (i != 0 || last == 0)))
+    {
+        return false;
+    }
+    let Some(i) = parts
+        .windows(3)
+        .position(|w| w == [".gemini", "antigravity-cli", "brain"])
+    else {
+        return false;
+    };
+    if prefix_hits_protected(&parts[..i]) {
+        return false;
+    }
+    let (id, name) = match &parts[i + 3..] {
+        [id, name] if name.to_ascii_lowercase().ends_with(".md") => (*id, *name),
+        [id, "scratch", name] => (*id, *name),
+        _ => return false,
+    };
+    let groups: Vec<&str> = id.split('-').collect();
+    let uuid_shaped = groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit()));
+    let name = name.to_ascii_lowercase();
+    uuid_shaped
+        && !name.is_empty()
+        && !name.starts_with("conversation")
+        && !name.starts_with("transcript")
+        && ![".jsonl", ".pb", ".db", ".sqlite"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+}
+
 /// True only for `<anything>/.claude/projects/<project>/memory` and below.
 pub fn is_agent_memory_path(path: &str) -> bool {
-    if path.ends_with(".jsonl") {
+    if path.to_ascii_lowercase().ends_with(".jsonl") {
         return false;
     }
     let parts: Vec<&str> = path.split('/').collect();
@@ -102,6 +153,9 @@ pub fn is_agent_memory_path(path: &str) -> bool {
     let Some(i) = pair else {
         return false;
     };
+    if prefix_hits_protected(&parts[..i]) {
+        return false;
+    }
     let project = parts.get(i + 2).copied().unwrap_or("");
     if project.is_empty() || matches!(project, "." | ".." | "memory" | "subagents") {
         return false;
@@ -223,4 +277,22 @@ fn commit_segment_allowed(tokens: &[String]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_agy_brain_artifact;
+
+    /// The ETL reads only these two files (`connectors.py`); they must never be writable.
+    #[test]
+    fn agy_artifact_never_matches_etl_read_paths() {
+        let base = "/home/u/.gemini/antigravity-cli/brain/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b";
+        assert!(is_agy_brain_artifact(&format!("{base}/plan.md")));
+        for tail in [
+            "transcript.jsonl",
+            ".system_generated/logs/transcript.jsonl",
+        ] {
+            assert!(!is_agy_brain_artifact(&format!("{base}/{tail}")), "{tail}");
+        }
+    }
 }
