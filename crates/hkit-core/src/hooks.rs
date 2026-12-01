@@ -137,6 +137,10 @@ pub fn evaluate_pre_tool_use_modes(
     for seg in &segments {
         let tokens = tokenize_shell(seg);
         let Some((cmd_idx, cmd_name)) = find_command_head(&tokens) else {
+            if let Some(decision) = crate::bronze::check_headless_mention(seg, &tokens, &protected)
+            {
+                return (decision, None);
+            }
             continue;
         };
         if cmd_name == "git" {

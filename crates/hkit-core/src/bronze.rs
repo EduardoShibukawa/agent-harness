@@ -17,6 +17,7 @@ const REDIRECT_HINT: &str =
     "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.";
 const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
 const READ_LIST_HINT: &str = "Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.";
+const NAV_HINT: &str = "Use absolute paths with read-list commands (`ls <path>`, `cat <path>`, `grep -r <pat> <path>`, `find <path> …`); `cd` and loops into Bronze are not allowed.";
 
 fn deny(reason: impl Into<String>, hint: &str) -> HookDecision {
     HookDecision::deny("HG-BRONZE-READONLY", reason, hint)
@@ -302,6 +303,13 @@ const SQLITE_WRITE_WORDS: &[&str] = &[
     "attach",
     "vacuum",
     "backup",
+    "delete",
+    "insert",
+    "update",
+    "drop",
+    "create",
+    "alter",
+    "replace",
 ];
 
 fn is_word_byte(b: u8) -> bool {
@@ -331,13 +339,13 @@ fn sqlite3_sql_ok(sql: &str) -> bool {
     !sql.starts_with('.') && !contains_write_word(sql)
 }
 
-fn sqlite3_sql(args: &[String]) -> Option<&str> {
+fn sqlite3_sql<'a>(args: &[&'a str]) -> Option<&'a str> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut after_double_dash = false;
     let mut readonly = false;
     let mut i = 0;
     while i < args.len() {
-        let arg = args[i].as_str();
+        let arg = args[i];
         if after_double_dash {
             positionals.push(arg);
         } else if arg == "--" {
@@ -442,6 +450,21 @@ fn text_flags_only_mention(
     !names_protected(cmd_name, &reduced.join(" "), &reduced, protected)
 }
 
+/// A segment with no command head (bare `KEY=value`) that names Bronze could
+/// feed a later segment through a variable.
+pub(crate) fn check_headless_mention(
+    raw_segment: &str,
+    tokens: &[String],
+    protected: &[String],
+) -> Option<HookDecision> {
+    names_protected("", raw_segment, tokens, protected).then(|| {
+        deny(
+            "blocked shell segment naming a protected Bronze path with no command head",
+            NAV_HINT,
+        )
+    })
+}
+
 pub(crate) fn check_protected_shell_mutation(
     cmd_name: &str,
     raw_segment: &str,
@@ -450,6 +473,12 @@ pub(crate) fn check_protected_shell_mutation(
 ) -> Option<HookDecision> {
     if !names_protected(cmd_name, raw_segment, tokens, protected) {
         return None;
+    }
+    if matches!(cmd_name, "cd" | "pushd" | "for") {
+        return Some(deny(
+            format!("blocked '{cmd_name}' naming a protected Bronze path"),
+            NAV_HINT,
+        ));
     }
     let lexed = lex_segment(raw_segment);
     if !lexed.plain {
@@ -554,7 +583,7 @@ pub(crate) fn check_protected_shell_mutation(
             "sed" => short_positionals(args, SED_GRAMMAR)
                 .and_then(|p| p.first().copied())
                 .is_some_and(sed_program_ok),
-            "sqlite3" => sqlite3_sql(args).is_some(),
+            "sqlite3" => sqlite3_sql(&bronze_git::git_args(&lexed.tokens[cmd_idx + 1..])).is_some(),
             _ => false,
         }
     };

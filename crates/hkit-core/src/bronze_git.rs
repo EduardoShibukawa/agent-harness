@@ -97,7 +97,7 @@ fn git_remote_get_url(args: &[&str]) -> bool {
 }
 
 /// `rest` without unquoted redirect tokens; a detached target (`2> /dev/null`) drops the next token too.
-fn git_args(tokens: &[LexToken]) -> Vec<&str> {
+pub(super) fn git_args(tokens: &[LexToken]) -> Vec<&str> {
     let mut args = Vec::new();
     let mut skip_target = false;
     for token in tokens {
@@ -147,8 +147,20 @@ pub(crate) fn check_read_only_git(
                 let Some(dir) = tokens.get(i + 1) else {
                     return Some(git_deny());
                 };
-                bronze_repo = path_hits_protected(&collapse(&dir.text), protected);
+                bronze_repo |= path_hits_protected(&collapse(&dir.text), protected);
                 i += 2;
+            }
+            "--git-dir" | "--work-tree" => {
+                let Some(dir) = tokens.get(i + 1) else {
+                    return Some(git_deny());
+                };
+                bronze_repo |= path_hits_protected(&collapse(&dir.text), protected);
+                i += 2;
+            }
+            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => {
+                let value = arg.split_once('=').map_or("", |(_, v)| v);
+                bronze_repo |= path_hits_protected(&collapse(value), protected);
+                i += 1;
             }
             arg if arg.starts_with('-') => return Some(git_deny()),
             arg => {
