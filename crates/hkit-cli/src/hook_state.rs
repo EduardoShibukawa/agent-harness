@@ -37,6 +37,8 @@ pub(crate) type PostHookResult = (
     HookDecision,
     Option<crate::hints::HintDelivery>,
     Vec<(HookDecision, Option<String>)>,
+    // Metadata of a hint suppressed by `context_economy: shadow` (logged, never delivered).
+    Option<Value>,
 );
 
 #[cfg(test)]
@@ -51,7 +53,7 @@ pub(crate) fn run_hook_post(
         .map(|val| normalize_hook_payload(val).host)
         .unwrap_or_default();
     let modes = crate::loop_guard_state::shadow_state::modes(repo);
-    let (decision, hint, _shadows) =
+    let (decision, hint, _shadows, _shadow_hint) =
         run_hook_post_for_session(repo, &session, failure_sig, ok, payload, hk, &modes);
     (decision, hint)
 }
@@ -86,6 +88,7 @@ pub(crate) fn run_hook_post_for_session(
             ),
             None,
             Vec::new(),
+            None,
         );
     }
     let resolved_sig = if ok {
@@ -97,7 +100,12 @@ pub(crate) fn run_hook_post_for_session(
             .and_then(|n| n.failure_sig.clone())
             .or_else(|| payload.and_then(extract_post_failure_sig))
     };
-    let al = hkit_core::features::mode(modes, hkit_core::features::Group::AntiLoop);
+    use hkit_core::features::{mode, Group, Mode};
+    let (al, ce, cq) = (
+        mode(modes, Group::AntiLoop),
+        mode(modes, Group::ContextEconomy),
+        mode(modes, Group::CodeQuality),
+    );
     let shadow = al == hkit_core::features::Mode::Shadow;
     let mut shadows: Vec<(HookDecision, Option<String>)> = Vec::new();
     let decision = if al == hkit_core::features::Mode::Off {
@@ -137,6 +145,7 @@ pub(crate) fn run_hook_post_for_session(
                     ),
                     None,
                     shadows,
+                    None,
                 )
             }
         }
@@ -150,6 +159,7 @@ pub(crate) fn run_hook_post_for_session(
         .unwrap_or_else(|| crate::loop_guard_state::session_key(payload));
     let mut loop_warnings: Vec<String> = Vec::new();
     let mut hint = None;
+    let mut shadow_hint = None;
     if resolved_sig.is_none() {
         let tool = normalized_tool_name(norm.as_ref(), payload);
         let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
@@ -179,10 +189,22 @@ pub(crate) fn run_hook_post_for_session(
                 }
             }
         }
-        if !mutated.is_empty() || should_refresh_jit(tool.as_deref()) {
-            // One git collection feeds both the hint engine and JIT delta.
-            let changed = crate::collect_changed_paths(repo);
-            hint = crate::hints::build_post_hint(repo, payload, &changed);
+        let refresh = !mutated.is_empty() || should_refresh_jit(tool.as_deref());
+        // One git collection feeds both the hint engine and JIT delta.
+        let changed = if refresh {
+            crate::collect_changed_paths(repo)
+        } else {
+            Vec::new()
+        };
+        if ce != Mode::Off {
+            let built = crate::hints::build_post_hint(repo, payload, &changed, ce == Mode::Shadow);
+            if ce == Mode::Shadow {
+                shadow_hint = built.map(|h| h.log_value(true));
+            } else {
+                hint = built;
+            }
+        }
+        if refresh {
             crate::intel::refresh_jit_delta(
                 repo,
                 norm.as_ref()
@@ -191,16 +213,15 @@ pub(crate) fn run_hook_post_for_session(
                     .as_deref()
                     .or_else(|| mutated.first().map(String::as_str)),
             );
-        } else {
-            hint = crate::hints::build_post_hint(repo, payload, &[]);
         }
     }
-    let post_check = if resolved_sig.is_none() {
+    let post_check = if resolved_sig.is_none() && cq == Mode::Deny {
         crate::verify_rules::maybe_run_post_checks(repo, payload)
     } else {
         None
     };
     let context_line = if resolved_sig.is_none()
+        && ce == Mode::Deny
         && !norm.as_ref().is_some_and(|n| n.is_compaction())
         && matches!(hk, HostKind::Standard | HostKind::Claude)
     {
@@ -231,7 +252,7 @@ pub(crate) fn run_hook_post_for_session(
             });
         }
     }
-    (decision, hint, shadows)
+    (decision, hint, shadows, shadow_hint)
 }
 
 /// Host-agnostic tool name: raw host spelling when available, canonical otherwise.

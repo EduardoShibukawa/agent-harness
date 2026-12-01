@@ -1093,3 +1093,118 @@ fn spec_h38_t03a_post_anti_loop_modes() {
     assert_eq!(fs::read(&real_shard).ok(), rbefore);
     let _ = (dir, off, deny, inv, rdir);
 }
+
+fn ac3_repo(tag: &str, features: &str, extra: &str) -> PathBuf {
+    let cfg = format!("version: 1\nproject_name: t\n{extra}{features}");
+    let dir = config_repo(tag, &cfg).canonicalize().unwrap_or_default();
+    let _ = fs::create_dir_all(dir.join("src"));
+    let mut body =
+        String::from("from fastapi import APIRouter\nrouter = APIRouter(prefix=\"/v1\")\n@router.get(\"/overdue\")\ndef overdue_summary():\n    return {\"buckets\": []}\n");
+    (0..220).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir.join("src/overdue.py"), body);
+    dir
+}
+
+#[test]
+fn ac3_post_hint_honours_context_economy() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("HKIT_HINTS");
+    for (tag, feat) in [("deny", ""), ("shadow", "shadow"), ("off", "off")] {
+        let f = if feat.is_empty() {
+            String::new()
+        } else {
+            format!("features:\n  context_economy: {feat}\n")
+        };
+        let dir = ac3_repo(&format!("ac3-hint-{tag}"), &f, "");
+        let abs = dir.join("src/overdue.py").display().to_string();
+        let resp = format!("Found 1 matches\n{abs}:\n  Line 4: def overdue_summary():\n");
+        let sid = format!("ac3-{tag}");
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": sid, "tool_name": "Grep",
+            "tool_input": {"pattern": "overdue_summary"}, "tool_response": resp});
+        let out = compact_stdout(&dir, HookHost::Claude, &p);
+        assert_eq!(
+            out.contains("additionalContext"),
+            feat.is_empty(),
+            "{tag}: {out}"
+        );
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert_eq!(
+            ev.contains("\"shadow\":true"),
+            feat == "shadow",
+            "{tag}: {ev}"
+        );
+        assert_eq!(
+            ev.contains("\"kind\":\"search\""),
+            feat != "off",
+            "{tag}: {ev}"
+        );
+        let slot = crate::state_store::session_dir(&dir, &sid).join("hints.json");
+        assert_eq!(slot.exists(), feat.is_empty(), "{tag}: hints.json");
+    }
+}
+
+#[test]
+fn ac3_compact_capsule_honours_context_economy() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for (feat, capsule, logged) in [
+        ("deny", true, true),
+        ("shadow", false, true),
+        ("off", false, false),
+    ] {
+        let dir = config_repo(
+            &format!("ac3-cap-{feat}"),
+            &format!("version: 1\nproject_name: t\nfeatures:\n  context_economy: {feat}\n"),
+        );
+        let p = json!({"event": "session.compacted", "session_id": "s-ac3"});
+        let out = compact_stdout(&dir, HookHost::Standard, &p);
+        assert_eq!(
+            out.contains("POST-COMPACT CAPSULE"),
+            capsule,
+            "{feat}: {out}"
+        );
+        assert!(
+            capsule || compact_doc(&dir, HookHost::Standard, &p) == json!({}),
+            "{feat}: {out}"
+        );
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert_eq!(
+            ev.lines().any(|l| l.contains("HG-POST-COMPACT")),
+            logged,
+            "{feat}: {ev}"
+        );
+        assert_eq!(
+            ev.contains("\"shadow_of\":\"allow\""),
+            feat == "shadow",
+            "{feat}: {ev}"
+        );
+    }
+}
+
+#[test]
+fn ac3_post_checks_honour_code_quality() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let rule = "post_checks:\n  - paths: [\"src/**\"]\n    run: [\"true\"]\n";
+    for (feat, ran) in [("deny", true), ("shadow", false), ("off", false)] {
+        let f = format!("features:\n  code_quality: {feat}\n");
+        let dir = ac3_repo(&format!("ac3-pc-{feat}"), &f, rule);
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-pc", "tool_name": "Write",
+            "tool_input": {"file_path": "src/overdue.py", "content": "x"}});
+        assert_eq!(
+            dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+            0
+        );
+        assert_eq!(
+            dir.join(".storage/post_check_cache.json").exists(),
+            ran,
+            "{feat}"
+        );
+    }
+}
