@@ -1251,3 +1251,41 @@ fn spec_h38_t03c_stop_completion_proof_modes() {
     let ev = fs::read_to_string(bad.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
     assert!(ev.contains("HG-CONFIG-INVALID"), "{ev}");
 }
+
+// SPEC-H38:AC-4 — every event carries features_profile; opencode is a labelled host.
+#[test]
+fn h38_t04_event_profile_opencode_host_and_old_lines() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let parsed = <HookHost as clap::ValueEnum>::from_str("opencode", false);
+    assert!(parsed.is_ok_and(|h| h == HookHost::Opencode));
+    let dir = config_repo("t04-profile", "version: 1\nproject_name: t\n");
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s-t04",
+        "cwd": dir.to_string_lossy(),
+        "tool_name": "read",
+        "tool_input": {"filePath": "src/a.rs"}
+    });
+    let code = dispatch_pre(
+        (None, None, None),
+        &dir,
+        HookHost::Opencode,
+        true,
+        Some(&payload),
+    );
+    assert_eq!(code, 0);
+    let ev = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let line = ev.lines().next().unwrap_or_default();
+    assert!(line.contains("\"host\":\"opencode\""), "{line}");
+    let event: Option<hkit_core::HookEvent> = serde_json::from_str(line).ok();
+    let profile = event.and_then(|e| e.features_profile).unwrap_or_default();
+    assert_eq!(profile.len(), 16, "{line}");
+    assert!(profile.chars().all(|c| c.is_ascii_hexdigit()), "{line}");
+
+    let old = r#"{"timestamp_utc":"2026-11-01T00:00:00Z","phase":"pre","tool_name":null,"target_path":null,"decision":"allow","rule_id":"HG-PRE-OK","reason":"ok","remediation":null,"host":"auto","repo_root":"/r","payload_preview":null,"trace_id":null}"#;
+    let old: Option<hkit_core::HookEvent> = serde_json::from_str(old).ok();
+    assert!(old.is_some_and(|e| e.features_profile.is_none() && e.shadow_of.is_none()));
+}

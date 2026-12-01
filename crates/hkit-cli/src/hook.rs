@@ -88,7 +88,7 @@ fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
         HookHost::Claude => HostKind::Claude,
         HookHost::Codex => HostKind::Codex,
         HookHost::Standard => HostKind::Standard,
-        HookHost::Auto | HookHost::Antigravity => payload
+        HookHost::Auto | HookHost::Opencode | HookHost::Antigravity => payload
             .map(|val| normalize_hook_payload(val).host)
             .unwrap_or_default(),
     }
@@ -99,7 +99,7 @@ fn is_antigravity(host: HookHost, payload: Option<&Value>) -> bool {
     match host {
         HookHost::Antigravity => true,
         HookHost::Claude | HookHost::Codex | HookHost::Standard => false,
-        HookHost::Auto => payload.is_some_and(|val| {
+        HookHost::Auto | HookHost::Opencode => payload.is_some_and(|val| {
             normalize_hook_payload(val).host == HostKind::Agy
                 || AGY_KEYS.iter().any(|k| val.get(k).is_some())
         }),

@@ -124,6 +124,8 @@ pub struct EvidenceReceipt {
     pub epoch_secs: u64,
     pub command: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features_profile: Option<String>,
 }
 
 /// Current metrics schema version. Baselines below this version are legacy and
@@ -418,6 +420,7 @@ mod tests {
             epoch_secs: 1000,
             command: "hkit verify --diff".to_string(),
             summary: "5 passed".to_string(),
+            features_profile: None,
         };
         r.receipt_hash = compute_canonical_receipt_hash(&r);
         r

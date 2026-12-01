@@ -39,6 +39,9 @@ pub struct HookEvent {
     /// Basis label for shadow counterfactuals (e.g. "receipt_only").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_basis: Option<String>,
+    /// Short blake3 of the effective feature modes + env overrides (SPEC-H38).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features_profile: Option<String>,
 }
 
 /// Append a hook event to the append-only JSONL log.
@@ -155,7 +158,7 @@ pub fn evaluate_pre_tool_use_modes(
 
 /// Canonical blake3 hash over the security-relevant EvidenceReceipt fields.
 pub fn compute_canonical_receipt_hash(r: &EvidenceReceipt) -> String {
-    let canonical = format!(
+    let mut canonical = format!(
         "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         r.receipt_id,
         r.git_sha,
@@ -168,6 +171,9 @@ pub fn compute_canonical_receipt_hash(r: &EvidenceReceipt) -> String {
         r.epoch_secs,
         r.summary
     );
+    if let Some(p) = &r.features_profile {
+        canonical.push_str(&format!("|{p}"));
+    }
     format!("blake3:{}", blake3::hash(canonical.as_bytes()).to_hex())
 }
 
@@ -348,6 +354,7 @@ mod hook_tests {
             epoch_secs: 1000,
             command: "hkit verify --diff".into(),
             summary: "verdict=FAIL, ... failed=1".into(),
+            features_profile: None,
         };
         r.receipt_hash = compute_canonical_receipt_hash(&r);
         let d = evaluate_stop_gate(Some(&r), "blake3:tree", 600, 1200);

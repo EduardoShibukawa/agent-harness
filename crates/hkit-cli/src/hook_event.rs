@@ -82,6 +82,7 @@ fn host_str(host: HookHost) -> &'static str {
         HookHost::Claude => "claude",
         HookHost::Codex => "codex",
         HookHost::Antigravity => "antigravity",
+        HookHost::Opencode => "opencode",
     }
 }
 
@@ -128,6 +129,7 @@ pub(crate) fn build_hook_event(
         hint,
         shadow_of: None,
         shadow_basis: None,
+        features_profile: Some(crate::loop_guard_state::shadow_state::profile(root)),
     }
 }
 
