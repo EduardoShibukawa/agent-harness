@@ -89,3 +89,14 @@ sys 12.32
 In a separate fresh worktree, after applying the reference, 10 comment lines were appended to `harness/efficiency_eval.py` (744 → 758 lines, over the 750 cap) and `hkit verify --diff --ratchet --repo .` was run. Result: `PASS [blake3:c2bb7c7b4f02]`, exit 0, real 54.37 s — **no `HG-RATCHET-FILE-LINES` report**. Cause: `BUILTIN_SLOP_ROOTS` in `crates/hkit-cli/src/verify.rs:47` are `adapters, crates, data-ml/src, harness/scripts, src`, so `harness/*.py` is outside the slop-ratchet scan scope in this repo; the 750-line cap for `harness/**/*.py` is enforced here by the hidden test's glob check and AGENTS.md invariant 4, not by that rule. Recorded as a finding, not a task failure.
 
 Cleanup: both temporary worktrees removed with `git worktree remove --force "$V"`.
+
+## Re-pin da2041c (2026-12-01)
+
+Pinned commit `da2041cf2c79aaf7daa48dad0158b92c9b177885`.
+
+- BASE exit!=0 (hidden test, real 1.13s) — fails as required
+- REF exit=0 (hidden test after `reference.patch`, real 0.37s)
+- VERIFY exit=0 (scoped verify, real 3.38s)
+- HKIT exit=0 (`hkit verify --diff --repo .`, real 54.75s); last line: `PASS [blake3:df6a920b7baf]`
+- margin = 900 / max(3.38, 54.75) = 16.4 (>= 2.0)
+`reference_wall_s` = VERIFY real = 3.38.

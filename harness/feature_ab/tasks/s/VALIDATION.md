@@ -79,3 +79,14 @@ Also verified locally before restoring the product files: hidden test is clean u
 product change passes the full scoped verify (`32 files already formatted`, `150 passed`).
 `reference.patch` contains only `harness/ab_test.py` and the new `harness/tests/test_wilson.py`;
 it contains no hidden test and nothing under `harness/feature_ab/`.
+
+## Re-pin da2041c (2026-12-01)
+
+Pinned commit `da2041cf2c79aaf7daa48dad0158b92c9b177885`.
+
+- BASE exit!=0 (hidden test, real 0.32s) — fails as required
+- REF exit=0 (hidden test after `reference.patch`, real 0.19s)
+- VERIFY exit=0 (scoped verify, real 4.2s)
+- HKIT exit=0 (`hkit verify --diff --repo .`, real 53.55s); last line: `PASS [blake3:b3edb2c1deae]`
+- margin = 600 / max(4.2, 53.55) = 11.2 (>= 2.0)
+`reference_wall_s` = VERIFY real = 4.2.
