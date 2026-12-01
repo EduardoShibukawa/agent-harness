@@ -138,6 +138,29 @@ pub(crate) fn collapse(path: &str) -> String {
     }
 }
 
+/// Bash home spellings (`~/`, `~name/`, `$HOME/`, `${HOME}/`) of a protected root
+/// under `/Users/<name>/` or `/home/<name>/`; empty for any other root. Never reads the env.
+pub(crate) fn home_spellings(root: &str) -> Vec<String> {
+    let tail = root
+        .strip_prefix("/Users/")
+        .or_else(|| root.strip_prefix("/home/"));
+    let Some((name, rest)) = tail.and_then(|t| t.split_once('/')) else {
+        return Vec::new();
+    };
+    if name.is_empty() || rest.is_empty() {
+        return Vec::new();
+    }
+    [
+        "~".to_string(),
+        format!("~{name}"),
+        "$HOME".into(),
+        "${HOME}".into(),
+    ]
+    .iter()
+    .map(|home| format!("{home}/{rest}"))
+    .collect()
+}
+
 pub(crate) fn token_suffixes(token: &str) -> Vec<&str> {
     let mut suffixes = vec![token];
     for (byte, ch) in token.char_indices() {

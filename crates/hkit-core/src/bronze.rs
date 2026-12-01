@@ -1,6 +1,8 @@
 //! Bronze read-only shell check.
 
-use crate::bronze_lex::{collapse, lex_segment, redirect_op, token_suffixes, unquoted_redirect};
+use crate::bronze_lex::{
+    collapse, home_spellings, lex_segment, redirect_op, token_suffixes, unquoted_redirect,
+};
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
 
@@ -50,7 +52,8 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
             return false;
         }
         if p.starts_with('/') {
-            clean == p || clean.starts_with(&format!("{p}/"))
+            let under = |root: &str| clean == root || clean.starts_with(&format!("{root}/"));
+            under(p) || home_spellings(p).iter().any(|home| under(home))
         } else {
             clean == p
                 || clean.starts_with(&format!("{p}/"))
@@ -65,12 +68,19 @@ fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
     if p.is_empty() {
         return false;
     }
+    mentions_text(raw_segment, p)
+        || home_spellings(p)
+            .iter()
+            .any(|home| mentions_text(raw_segment, home))
+}
+
+fn mentions_text(raw_segment: &str, p: &str) -> bool {
     let mut rest = raw_segment;
     while let Some(pos) = rest.find(p) {
         let before = rest[..pos].chars().last();
         let after = rest[pos + p.len()..].chars().next();
         let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-        if p.starts_with('/')
+        if p.starts_with(['/', '~', '$'])
             || (before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)))
         {
             return true;
