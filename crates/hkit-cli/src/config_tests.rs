@@ -385,6 +385,7 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
             enabled,
             ..hkit_core::ContextMapConfig::default()
         }),
+        features: Default::default(),
     }
 }
 
@@ -489,4 +490,37 @@ fn cargo_test_env_has_no_agent_trace_sink() {
             "{key} leaked into cargo test: {value}"
         );
     }
+}
+
+#[test]
+fn spec_h38_ac1_feature_modes_parse_and_fail_closed() -> Result<(), String> {
+    let yaml = "version: 1\nproject_name: f\nfeatures:\n  completion_proof: deny\n  anti_loop: shadow\n  sdlc_discipline: deny\n  code_quality: deny\n  context_economy: off\n";
+    let cfg = parse_harness_config(yaml).map_err(|e| format!("must parse: {e}"))?;
+    assert_eq!(
+        cfg.features.completion_proof,
+        hkit_core::features::Mode::Deny
+    );
+    assert_eq!(cfg.features.anti_loop, hkit_core::features::Mode::Shadow);
+    assert_eq!(
+        cfg.features.sdlc_discipline,
+        hkit_core::features::Mode::Deny
+    );
+    assert_eq!(cfg.features.code_quality, hkit_core::features::Mode::Deny);
+    assert_eq!(cfg.features.context_economy, hkit_core::features::Mode::Off);
+
+    for bad in [
+        "features:\n  safety: off\n",
+        "features:\n  routing: off\n",
+        "features:\n  offline_tools: deny\n",
+        "features:\n  made_up: off\n",
+        "features:\n  anti_loop: warn\n",
+    ] {
+        let doc = format!("version: 1\nproject_name: bad\n{}", bad);
+        assert!(parse_harness_config(&doc).is_err(), "must fail: {doc}");
+    }
+
+    let none = parse_harness_config("version: 1\nproject_name: n\n")
+        .map_err(|e| format!("default config: {e}"))?;
+    assert_eq!(none.features, hkit_core::FeatureModes::default());
+    Ok(())
 }

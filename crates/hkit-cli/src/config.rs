@@ -272,12 +272,13 @@ pub(crate) fn run_doctor_with_mode(
                 "quota_threshold_pct": cfg.quota_threshold_pct,
                 "protected_paths": cfg.protected_paths,
                 "stacks": cfg.stacks,
+                "features": hkit_core::features::effective(&cfg.features),
             }),
         ),
         Ok(None) => (
             true,
             None,
-            serde_json::json!({"present": false, "valid": true}),
+            serde_json::json!({"present": false, "valid": true, "features": hkit_core::features::effective(&hkit_core::FeatureModes::default())}),
         ),
         Err(err) => (
             false,
@@ -310,6 +311,11 @@ pub(crate) fn run_doctor_with_mode(
         "status": if overall_ok { "ok" } else { "fail" },
         "repo": repo_abs.to_string_lossy(),
         "harness_yaml": cfg_report,
+        "feature_env": serde_json::json!({
+            "HKIT_LOOP_SHELL": std::env::var("HKIT_LOOP_SHELL").ok(),
+            "HKIT_HINTS": std::env::var("HKIT_HINTS").ok(),
+            "HKIT_AUTO_VERIFY": std::env::var("HKIT_AUTO_VERIFY").ok(),
+        }),
         "symbol_map": symbol_map,
         "packs": {"valid": packs_ok, "items": pack_names},
         "adapters": adapters,

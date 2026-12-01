@@ -244,6 +244,7 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         contract: ContractConfig::default(),
         context_budget: None,
         context_map: None,
+        features: Default::default(),
     };
     let dec = validate_harness_config(&invalid_struct);
     assert_eq!(

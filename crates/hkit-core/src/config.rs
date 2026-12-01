@@ -247,6 +247,9 @@ pub struct HarnessConfig {
     /// Symbol-map setup hook; `None` or `enabled: false` is a complete no-op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_map: Option<ContextMapConfig>,
+    /// Per-group feature modes (SPEC-H38); absent = every group `deny` (today's behaviour).
+    #[serde(default, skip_serializing_if = "crate::FeatureModes::is_default")]
+    pub features: crate::features::FeatureModes,
 }
 
 /// Parse a `harness.yaml` (YAML or JSON) string and fail closed on any invalid
