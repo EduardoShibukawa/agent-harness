@@ -4,9 +4,9 @@
 use crate::loop_guard_state::{self, ContextSlot};
 use crate::{agy_allow_json, canonical_repo, run_cmd_in, HookHost};
 use hkit_core::{
-    evaluate_pre_tool_use, normalize_hook_payload, should_agy_stop_continue,
-    validate_struct_decision, Decision, HookDecision, HookPhaseEvent, HostKind,
-    NormalizedHookPayload, PreToolInput,
+    evaluate_pre_tool_use, evaluate_pre_tool_use_modes, normalize_hook_payload,
+    should_agy_stop_continue, validate_struct_decision, Decision, HookDecision, HookPhaseEvent,
+    HostKind, NormalizedHookPayload, PreToolInput,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -225,32 +225,50 @@ pub(crate) fn dispatch_pre(
         return code;
     }
     crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
-    let (anti_loop_applied, shadows) =
+    let (anti_loop_applied, mut shadows) =
         crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload);
-    let decision = if let Some(d) = anti_loop_applied {
-        d
+    let (decision, eval_shadow) = if let Some(d) = anti_loop_applied {
+        (d, None)
     } else if agy {
-        let d = evaluate_pre(agy_pre_input(payload), &root);
+        let (d, sh) = evaluate_pre(agy_pre_input(payload), &root);
         if d.decision == Decision::Deny {
             crate::hook_state::record_deny(&root, session_id);
         }
-        d
+        (d, sh)
     } else {
         match parse_pre_tool_input(cmd, tool.clone(), path.clone(), payload) {
-            Ok(input) => evaluate_pre(input, &root),
-            Err(err) => bad_input(err),
+            Ok(input) => {
+                let (d, sh) = evaluate_pre(input, &root);
+                (d, sh)
+            }
+            Err(err) => (bad_input(err), None),
         }
     };
+    if let Some(sh) = eval_shadow {
+        shadows.push((sh, None));
+    }
+    let modes = crate::loop_guard_state::shadow_state::modes(&root);
     let decision = if decision.decision == Decision::Allow {
-        receipt_cmd
-            .as_deref()
-            .and_then(|text| crate::hook_state::pre_receipt_gate(&root, text))
-            .map_or(decision, |gated| {
-                if gated.decision == Decision::Deny {
-                    crate::hook_state::record_deny(&root, session_id);
+        if let Some(text) = receipt_cmd.as_deref() {
+            if let Some(gated) = crate::hook_state::pre_receipt_gate(&root, text) {
+                let rm = hkit_core::features::rule_mode(&modes, &gated.rule_id);
+                match rm {
+                    hkit_core::features::Mode::Deny => {
+                        crate::hook_state::record_deny(&root, session_id);
+                        gated
+                    }
+                    hkit_core::features::Mode::Shadow => {
+                        shadows.push((gated, Some("receipt_only".to_string())));
+                        decision
+                    }
+                    hkit_core::features::Mode::Off => decision,
                 }
-                gated
-            })
+            } else {
+                decision
+            }
+        } else {
+            decision
+        }
     } else {
         decision
     };
@@ -275,8 +293,13 @@ pub(crate) fn dispatch_pre(
     };
     let inputs_for_shadow = inputs.clone();
     record_hook_event(&root, inputs, &decision, None);
-    for sh in &shadows {
-        crate::loop_guard_state::shadow_state::record(&root, &inputs_for_shadow, sh, None);
+    for (sh, basis) in &shadows {
+        crate::loop_guard_state::shadow_state::record(
+            &root,
+            &inputs_for_shadow,
+            sh,
+            basis.as_deref(),
+        );
     }
     crate::tool_spans::on_pre(&root, norm.as_ref(), payload, &decision);
     if decision.decision == Decision::Allow {
@@ -487,41 +510,48 @@ pub(crate) fn run_hook_pre(
 ) -> HookDecision {
     let repo_abs = canonical_repo(repo);
     match parse_pre_tool_input(cmd, tool, path, None) {
-        Ok(input) => evaluate_pre(input, &repo_abs),
+        Ok(input) => evaluate_pre(input, &repo_abs).0,
         Err(err) => bad_input(err),
     }
 }
-fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> HookDecision {
+fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<HookDecision>) {
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,
         Err(err) => {
             // Config unreadable: only built-in protected paths are known here.
             let guard = evaluate_pre_tool_use(&input);
             if guard.decision == Decision::Deny {
-                return guard;
+                return (guard, None);
             }
             if hkit_core::shell_policy::recovery_allowed(&input.tool_name, input.command.as_deref())
             {
-                return HookDecision::allow(
-                    "HG-CONFIG-RECOVERY",
-                    "harness.yaml is invalid; only recovery commands are allowed",
+                return (
+                    HookDecision::allow(
+                        "HG-CONFIG-RECOVERY",
+                        "harness.yaml is invalid; only recovery commands are allowed",
+                    ),
+                    None,
                 );
             }
-            return HookDecision::deny(
-                "HG-CONFIG-INVALID",
-                err,
-                "Run `hkit doctor --repo .`; if harness.yaml uses keys this hkit does not know, rebuild with `cargo build --release -p hkit-cli`.",
+            return (
+                HookDecision::deny(
+                    "HG-CONFIG-INVALID",
+                    err,
+                    "Run `hkit doctor --repo .`; if harness.yaml uses keys this hkit does not know, rebuild with `cargo build --release -p hkit-cli`.",
+                ),
+                None,
             );
         }
     };
-    if let Some(harness_cfg) = cfg {
-        for p in harness_cfg.protected_paths {
-            if !input.protected_paths.iter().any(|existing| existing == &p) {
-                input.protected_paths.push(p);
+    if let Some(harness_cfg) = cfg.as_ref() {
+        for p in &harness_cfg.protected_paths {
+            if !input.protected_paths.iter().any(|existing| existing == p) {
+                input.protected_paths.push(p.clone());
             }
         }
     }
-    evaluate_pre_tool_use(&input)
+    let modes = cfg.map(|c| c.features).unwrap_or_default();
+    evaluate_pre_tool_use_modes(&input, &modes)
 }
 
 /// Read stdin only when it is piped (not a terminal), returning `None` for empty input.

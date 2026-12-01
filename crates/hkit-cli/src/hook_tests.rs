@@ -63,14 +63,14 @@ fn test_agy_pre_denies_protected_write_records_deny_and_allows_read() {
     let state = read_state(&dir, "default");
     assert_eq!((state.total_denies, state.recent_denies), (1, 1));
     assert_eq!(
-        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir), "deny")["decision"],
+        agy_json(&evaluate_pre(agy_pre_input(Some(&write)), &dir).0, "deny")["decision"],
         "deny"
     );
 
     let read = agy_payload(&dir, "read_file", "data/bronze.csv");
     assert_eq!(pre(&read, HookHost::Auto), 0);
     assert_eq!(
-        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir), "deny")["decision"],
+        agy_json(&evaluate_pre(agy_pre_input(Some(&read)), &dir).0, "deny")["decision"],
         "allow"
     );
     assert_eq!(
@@ -120,7 +120,9 @@ fn test_opencode_filepath_is_recognized_by_pre_and_post_jit() {
         "tool_input": {"filePath": dir.join("data/bronze.csv").display().to_string()}
     });
     assert_eq!(
-        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir).decision,
+        evaluate_pre(agy_pre_input(Some(&pre_blocked)), &dir)
+            .0
+            .decision,
         Decision::Deny,
         "OpenCode camelCase filePath must be enforced by HG-BRONZE-READONLY"
     );
@@ -302,9 +304,9 @@ fn test_config_error_recovery_allowlist() {
         "cfg-invalid",
         "version: 1\nproject_name: dogfood\nfuture_key: 1\n",
     );
-    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir);
+    let bash = |cmd: &str| evaluate_pre(cli_input("Bash", Some(cmd), None), &dir).0;
 
-    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir);
+    let read = evaluate_pre(cli_input("Read", None, Some("README.md")), &dir).0;
     assert_eq!(read.rule_id, "HG-CONFIG-RECOVERY", "{}", read.reason);
     assert_eq!(read.decision, Decision::Allow);
     for cmd in [
@@ -338,14 +340,15 @@ fn test_config_error_recovery_allowlist() {
             d.remediation
         );
     }
-    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir);
+    let write = evaluate_pre(cli_input("Write", None, Some("src/main.rs")), &dir).0;
     assert_eq!(write.rule_id, "HG-CONFIG-INVALID", "{}", write.reason);
 
     // Bronze deny runs before the recovery allowlist even when the config is invalid.
     let bronze = evaluate_pre(
         cli_input("Write", None, Some("/Users/u/.claude/projects/p/s.jsonl")),
         &dir,
-    );
+    )
+    .0;
     assert_eq!(bronze.rule_id, "HG-BRONZE-READONLY", "{}", bronze.reason);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -360,13 +363,13 @@ fn test_configured_protected_path_memory_carveout() {
     let memory = "/Users/u/.claude/projects/p/memory/note.md";
     let transcript = "/Users/u/.claude/projects/p/s.jsonl";
 
-    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir);
+    let note = evaluate_pre(cli_input("Write", None, Some(memory)), &dir).0;
     assert_eq!(note.decision, Decision::Allow, "{}", note.reason);
 
-    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir);
+    let trans = evaluate_pre(cli_input("Write", None, Some(transcript)), &dir).0;
     assert_eq!(trans.rule_id, "HG-BRONZE-READONLY", "{}", trans.reason);
 
-    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir);
+    let rm = evaluate_pre(cli_input("Bash", Some(&format!("rm {memory}")), None), &dir).0;
     assert_eq!(rm.rule_id, "HG-BRONZE-READONLY", "{}", rm.reason);
     let _ = fs::remove_dir_all(&dir);
 }

@@ -41,7 +41,7 @@ pub(crate) fn anti_loop_gate(
     payload: Option<&serde_json::Value>,
 ) -> (
     Option<hkit_core::HookDecision>,
-    Vec<hkit_core::HookDecision>,
+    Vec<(hkit_core::HookDecision, Option<String>)>,
 ) {
     let modes = modes(root);
     let al = features::mode(&modes, Group::AntiLoop);
@@ -64,7 +64,7 @@ pub(crate) fn anti_loop_gate(
         Mode::Shadow => {
             if let Some(d) = d {
                 if d.decision == hkit_core::Decision::Deny {
-                    shadows.push(d);
+                    shadows.push((d, None));
                 }
             }
             None
