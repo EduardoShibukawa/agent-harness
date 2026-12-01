@@ -141,24 +141,55 @@ pub(crate) fn collapse(path: &str) -> String {
 /// Bash home spellings (`~/`, `~name/`, `$HOME/`, `${HOME}/`) of a protected root
 /// under `/Users/<name>/` or `/home/<name>/`; empty for any other root. Never reads the env.
 pub(crate) fn home_spellings(root: &str) -> Vec<String> {
-    let tail = root
-        .strip_prefix("/Users/")
-        .or_else(|| root.strip_prefix("/home/"));
-    let Some((name, rest)) = tail.and_then(|t| t.split_once('/')) else {
+    let Some(home) = home_of(root) else {
         return Vec::new();
     };
+    home_forms(home)
+        .iter()
+        .map(|form| format!("{form}{}", &root[home.len()..]))
+        .collect()
+}
+
+/// `/Users/<name>` or `/home/<name>` when `root` lies strictly below it.
+pub(crate) fn home_of(root: &str) -> Option<&str> {
+    let tail = root
+        .strip_prefix("/Users/")
+        .or_else(|| root.strip_prefix("/home/"))?;
+    let (name, rest) = tail.split_once('/')?;
     if name.is_empty() || rest.is_empty() {
-        return Vec::new();
+        return None;
     }
+    Some(&root[..root.len() - tail.len() + name.len()])
+}
+
+fn home_forms(home: &str) -> [String; 4] {
+    let name = home.rsplit('/').next().unwrap_or_default();
     [
         "~".to_string(),
         format!("~{name}"),
         "$HOME".into(),
         "${HOME}".into(),
     ]
-    .iter()
-    .map(|home| format!("{home}/{rest}"))
-    .collect()
+}
+
+/// Rewrites a leading home spelling (`~`, `~name`, `$HOME`, `${HOME}`) to `home`.
+pub(crate) fn expand_home(text: &str, home: &str) -> Option<String> {
+    home_forms(home).iter().find_map(|form| {
+        let rest = text.strip_prefix(form.as_str())?;
+        (rest.is_empty() || rest.starts_with('/')).then(|| format!("{home}{rest}"))
+    })
+}
+
+/// Literal prefix before the first `*`, `?`, `[` or `{` (`${` is a variable); None without one.
+pub(crate) fn glob_prefix(token: &str) -> Option<&str> {
+    let mut prev = ' ';
+    for (i, ch) in token.char_indices() {
+        if matches!(ch, '*' | '?' | '[') || (ch == '{' && prev != '$') {
+            return Some(&token[..i]);
+        }
+        prev = ch;
+    }
+    None
 }
 
 pub(crate) fn token_suffixes(token: &str) -> Vec<&str> {

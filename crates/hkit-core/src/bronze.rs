@@ -1,7 +1,8 @@
 //! Bronze read-only shell check.
 
 use crate::bronze_lex::{
-    collapse, home_spellings, lex_segment, redirect_op, token_suffixes, unquoted_redirect,
+    collapse, expand_home, glob_prefix, home_of, home_spellings, lex_segment, redirect_op,
+    token_suffixes, unquoted_redirect,
 };
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
@@ -46,20 +47,79 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
     if clean.is_empty() {
         return false;
     }
+    glob_names_root(clean, protected)
+        || protected.iter().any(|prot| {
+            let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
+            if p.is_empty() {
+                return false;
+            }
+            if p.starts_with('/') {
+                let under = |root: &str| clean == root || clean.starts_with(&format!("{root}/"));
+                under(p) || home_spellings(p).iter().any(|home| under(home))
+            } else {
+                clean == p
+                    || clean.starts_with(&format!("{p}/"))
+                    || clean.ends_with(&format!("/{p}"))
+                    || clean.contains(&format!("/{p}/"))
+            }
+        })
+}
+
+/// A glob/brace path whose absolute or home-form literal prefix is a prefix of a protected absolute root.
+fn glob_names_root(text: &str, protected: &[String]) -> bool {
+    let Some(prefix) = glob_prefix(text) else {
+        return false;
+    };
     protected.iter().any(|prot| {
-        let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
-        if p.is_empty() {
-            return false;
+        let root = prot.trim().trim_end_matches('/');
+        if prefix.starts_with('/') {
+            return root.starts_with(prefix);
         }
-        if p.starts_with('/') {
-            let under = |root: &str| clean == root || clean.starts_with(&format!("{root}/"));
-            under(p) || home_spellings(p).iter().any(|home| under(home))
+        home_of(root)
+            .and_then(|home| expand_home(prefix, home))
+            .is_some_and(|expanded| root.starts_with(expanded.as_str()))
+    })
+}
+
+fn cd_reaches_root(target: &str, protected: &[String]) -> bool {
+    protected.iter().any(|prot| {
+        let root = prot.trim().trim_end_matches('/');
+        let home = home_of(root);
+        let abs = if target.starts_with('/') {
+            Some(target.to_string())
+        } else if target.is_empty() {
+            home.map(str::to_string)
         } else {
-            clean == p
-                || clean.starts_with(&format!("{p}/"))
-                || clean.ends_with(&format!("/{p}"))
-                || clean.contains(&format!("/{p}/"))
-        }
+            home.and_then(|h| expand_home(target, h))
+        };
+        abs.is_some_and(|t| {
+            let t = collapse(&t);
+            root.starts_with('/') && (t == "/" || root == t || root.starts_with(&format!("{t}/")))
+        })
+    })
+}
+
+/// `cd`/`pushd` into an ancestor of a protected root, with a later segment that
+/// can resolve relative paths against it, is denied.
+pub(crate) fn check_cd_ancestor(
+    tokens: &[String],
+    later_segment: bool,
+    protected: &[String],
+) -> Option<HookDecision> {
+    let head = tokens.first()?.as_str();
+    if !later_segment || !matches!(head, "cd" | "pushd") {
+        return None;
+    }
+    let target = tokens[1..]
+        .iter()
+        .map(String::as_str)
+        .find(|arg| !matches!(*arg, "-L" | "-P" | "--"))
+        .unwrap_or("");
+    cd_reaches_root(target, protected).then(|| {
+        deny(
+            format!("blocked '{head}' into an ancestor of a protected Bronze path"),
+            NAV_HINT,
+        )
     })
 }
 

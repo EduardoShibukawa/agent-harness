@@ -134,7 +134,7 @@ pub fn evaluate_pre_tool_use_modes(
         }
     }
     // Off: do not call is_sleep_polling_loop at all.
-    for seg in &segments {
+    for (seg_idx, seg) in segments.iter().enumerate() {
         let tokens = tokenize_shell(seg);
         let Some((cmd_idx, cmd_name)) = find_command_head(&tokens) else {
             if let Some(decision) = crate::bronze::check_headless_mention(seg, &tokens, &protected)
@@ -149,6 +149,12 @@ pub fn evaluate_pre_tool_use_modes(
             }
         }
         if let Some(decision) = check_worktree_removal(cmd_name, &tokens[cmd_idx + 1..]) {
+            return (decision, None);
+        }
+        let later_segment = seg_idx + 1 < segments.len();
+        if let Some(decision) =
+            crate::bronze::check_cd_ancestor(&tokens[cmd_idx..], later_segment, &protected)
+        {
             return (decision, None);
         }
         if let Some(decision) =
