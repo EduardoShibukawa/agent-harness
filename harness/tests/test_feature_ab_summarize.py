@@ -184,3 +184,44 @@ def test_all_row_n_equals_sum_of_tasks(tmp_path, capsys):
         per_task = sum(r["n"] for r in data["outcome"] if r["arm"] == arm and r["task"] != "all")
         assert outcome(data, "all", arm)["n"] == per_task
     assert sum(outcome(data, "all", a)["n"] for a in ("deny", "shadow", "noharness")) == 40
+
+
+def triggers_by_key(data):
+    return {(t["group"], t["arm"]): t for t in data["triggers"]}
+
+
+def test_advisory_allow_fires_only_for_post_compact(tmp_path, capsys):
+    rows = [
+        row(
+            rules={
+                "HG-POST-COMPACT": {"allow": 2},
+                "HG-POST-RECORDED": {"allow": 4},
+            }
+        )
+    ]
+    code, out, _ = run(tmp_path, rows, capsys, ["--json"])
+    data = json.loads(out)
+    trig = triggers_by_key(data)
+    assert (trig[("context_economy", "deny")]["fired_runs"], trig[("context_economy", "deny")]["total"]) == (1, 2)
+    assert (trig[("anti_loop", "deny")]["fired_runs"], trig[("anti_loop", "deny")]["total"]) == (0, 0)
+    per_rule = {r["rule_id"]: r for r in data["rules"]}
+    assert per_rule["HG-POST-RECORDED"]["allow"] == 4
+
+
+def test_shadow_allow_fires_in_shadow_arm(tmp_path, capsys):
+    rows = [
+        row(arm="shadow", rep=0, rules={"HG-POST-RECORDED": {"shadow_allow": 2}}),
+        row(arm="shadow", rep=1, rules={"HG-LOOP-READ-3X": {"shadow_deny": 1, "shadow_allow": 1}}),
+        row(arm="shadow", rep=2),
+    ]
+    code, out, _ = run(tmp_path, rows, capsys, ["--json"])
+    data = json.loads(out)
+    al = triggers_by_key(data)[("anti_loop", "shadow")]
+    assert (al["fired_runs"], al["n"], al["total"]) == (2, 3, 4)
+    per_rule = {r["rule_id"]: r for r in data["rules"]}
+    assert per_rule["HG-POST-RECORDED"]["shadow_allow"] == 2
+
+
+def test_markdown_states_firing_definition(tmp_path, capsys):
+    code, out, _ = run(tmp_path, [row()], capsys)
+    assert "fired:" in out and "HG-POST-COMPACT" in out and "shadow_allow" in out
