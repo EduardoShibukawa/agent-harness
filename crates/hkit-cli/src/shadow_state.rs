@@ -39,12 +39,12 @@ pub(crate) fn anti_loop_gate(
     root: &Path,
     session_id: &str,
     payload: Option<&serde_json::Value>,
+    modes: &features::FeatureModes,
 ) -> (
     Option<hkit_core::HookDecision>,
     Vec<(hkit_core::HookDecision, Option<String>)>,
 ) {
-    let modes = modes(root);
-    let al = features::mode(&modes, Group::AntiLoop);
+    let al = features::mode(modes, Group::AntiLoop);
     if al == Mode::Off {
         return (None, Vec::new());
     }

@@ -225,8 +225,9 @@ pub(crate) fn dispatch_pre(
         return code;
     }
     crate::loop_guard_state::note_pre_command(&root, session_id, receipt_cmd.as_deref());
+    let modes = crate::loop_guard_state::shadow_state::modes(&root);
     let (anti_loop_applied, mut shadows) =
-        crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload);
+        crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload, &modes);
     let (decision, eval_shadow) = if let Some(d) = anti_loop_applied {
         (d, None)
     } else if agy {
@@ -237,17 +238,13 @@ pub(crate) fn dispatch_pre(
         (d, sh)
     } else {
         match parse_pre_tool_input(cmd, tool.clone(), path.clone(), payload) {
-            Ok(input) => {
-                let (d, sh) = evaluate_pre(input, &root);
-                (d, sh)
-            }
+            Ok(input) => evaluate_pre(input, &root),
             Err(err) => (bad_input(err), None),
         }
     };
     if let Some(sh) = eval_shadow {
         shadows.push((sh, None));
     }
-    let modes = crate::loop_guard_state::shadow_state::modes(&root);
     let decision = if decision.decision == Decision::Allow {
         if let Some(text) = receipt_cmd.as_deref() {
             if let Some(gated) = crate::hook_state::pre_receipt_gate(&root, text) {
