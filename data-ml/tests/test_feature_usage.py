@@ -109,6 +109,7 @@ def test_derived_prefix_and_unmapped(tmp_path: Path) -> None:
         _ev("2026-11-23T01:00:00+00:00", "HG-COMMIT-STALE-TREE"),
         _ev("2026-11-23T01:01:00+00:00", "HG-UNKNOWN-XYZ"),
         _ev("2026-11-23T01:02:00+00:00", "HG-PRE-OK", "allow"),
+        _ev("2026-11-23T01:03:00+00:00", "HG-DONE-OK", "allow"),
     ]
     _write(repo / ".storage/harness/hook_events.jsonl", lines)
     r = collect_usage(repo, catalog=_CATALOG)
@@ -116,7 +117,8 @@ def test_derived_prefix_and_unmapped(tmp_path: Path) -> None:
     assert r["features"]["stop_tree_state"]["deny"] == 1
     assert r["unmapped"] == {"HG-UNKNOWN-XYZ": 1}
     assert r["rules"]["HG-UNKNOWN-XYZ"]["feature"] == "unmapped"
-    assert r["features"]["informational"]["allow"] == 1
+    assert r["rules"]["HG-DONE-OK"]["feature"] == "informational"
+    assert r["features"]["informational"]["allow"] == 2
 
 
 def test_before_dedup_null_trace_and_missing(tmp_path: Path) -> None:

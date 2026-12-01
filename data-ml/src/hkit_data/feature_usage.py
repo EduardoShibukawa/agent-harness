@@ -42,6 +42,8 @@ def _feature_of(rule_id: Any, direct: dict[str, str], catalog: dict[str, Any]) -
             derived = rule_id.replace(key, value, 1)
             if derived in direct:
                 return direct[derived]
+            if derived in catalog.get("informational", []):
+                return "informational"
     return "unmapped"
 
 
