@@ -207,3 +207,158 @@ pub(crate) fn token_suffixes(token: &str) -> Vec<&str> {
     }
     suffixes
 }
+
+fn path_components(path: &str) -> Vec<&str> {
+    path.split('/').filter(|c| !c.is_empty()).collect()
+}
+
+/// `text` (home spellings expanded against the root's home, then collapsed) is `/`
+/// or a whole-component proper prefix of the absolute `root`.
+pub(crate) fn ancestor_of_root(text: &str, root: &str) -> bool {
+    let abs = if text.starts_with('/') {
+        text.to_string()
+    } else if let Some(expanded) = home_of(root).and_then(|home| expand_home(text, home)) {
+        expanded
+    } else {
+        return false;
+    };
+    let abs = collapse(&abs);
+    abs == "/"
+        || root
+            .strip_prefix(abs.as_str())
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The trailing components of `text` equal a proper leading part of the relative `entry`.
+pub(crate) fn ancestor_of_entry(text: &str, entry: &str) -> bool {
+    let collapsed = collapse(text);
+    let (have, want) = (path_components(&collapsed), path_components(entry));
+    (1..want.len()).any(|k| have.len() >= k && have[have.len() - k..] == want[..k])
+}
+
+const BRACE_CAP: usize = 256;
+
+/// Bash `{a,b}` alternatives; `${…}` and comma-less groups stay literal.
+fn expand_braces(text: &str, out: &mut Vec<String>) {
+    if out.len() >= BRACE_CAP {
+        return;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for (open, &ch) in chars.iter().enumerate() {
+        if ch != '{' || (open > 0 && chars[open - 1] == '$') {
+            continue;
+        }
+        let (mut depth, mut commas) = (0, vec![open]);
+        for (i, &c) in chars.iter().enumerate().skip(open) {
+            match c {
+                '{' => depth += 1,
+                ',' if depth == 1 => commas.push(i),
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 && commas.len() > 1 {
+                        commas.push(i);
+                        let head: String = chars[..open].iter().collect();
+                        let tail: String = chars[i + 1..].iter().collect();
+                        for pair in commas.windows(2) {
+                            let alt: String = chars[pair[0] + 1..pair[1]].iter().collect();
+                            expand_braces(&format!("{head}{alt}{tail}"), out);
+                        }
+                        return;
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out.push(text.to_string());
+}
+
+/// Minimal fnmatch over one path component: `*` (also a leading dot), `?`, `[…]`.
+fn fnmatch(pattern: &[char], text: &[char]) -> bool {
+    let Some((&first, rest)) = pattern.split_first() else {
+        return text.is_empty();
+    };
+    match first {
+        '*' => (0..=text.len()).any(|skip| fnmatch(rest, &text[skip..])),
+        '?' => !text.is_empty() && fnmatch(rest, &text[1..]),
+        '[' => match (text.first(), class_end(rest)) {
+            (Some(&c), Some(end)) => {
+                class_has(&rest[..end], c) && fnmatch(&rest[end + 1..], &text[1..])
+            }
+            (None, Some(_)) => false,
+            (_, None) => text.first() == Some(&'[') && fnmatch(rest, &text[1..]),
+        },
+        lit => text.first() == Some(&lit) && fnmatch(rest, &text[1..]),
+    }
+}
+
+/// Index of the `]` closing a class body (a leading `!`/`^` and one leading `]` are body).
+fn class_end(body: &[char]) -> Option<usize> {
+    let start = usize::from(matches!(body.first(), Some('!' | '^')));
+    let start = start + usize::from(body.get(start) == Some(&']'));
+    body.iter()
+        .skip(start)
+        .position(|&c| c == ']')
+        .map(|i| i + start)
+}
+
+fn class_has(body: &[char], c: char) -> bool {
+    let negated = matches!(body.first(), Some('!' | '^'));
+    let items = &body[usize::from(negated)..];
+    let mut hit = false;
+    let mut i = 0;
+    while i < items.len() {
+        if items.get(i + 1) == Some(&'-') && i + 2 < items.len() {
+            hit |= (items[i]..=items[i + 2]).contains(&c);
+            i += 3;
+        } else {
+            hit |= items[i] == c;
+            i += 1;
+        }
+    }
+    hit != negated
+}
+
+fn comp_matches(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    fnmatch(&p, &t)
+}
+
+/// A glob/brace token names a relative protected `entry` when a window of its
+/// components fnmatches the entry (or a leading part of it when the window ends
+/// the token). A window of only wildcards never counts (`build/*`).
+pub(crate) fn glob_names_entry(token: &str, entry: &str) -> bool {
+    if !token.contains(['*', '?', '[', '{']) {
+        return false;
+    }
+    let want = path_components(entry);
+    let mut variants = Vec::new();
+    expand_braces(token, &mut variants);
+    if variants.len() >= BRACE_CAP {
+        return true;
+    }
+    variants.iter().any(|variant| {
+        let have = path_components(variant);
+        (1..=want.len()).any(|k| {
+            let ends = if k == want.len() {
+                0..=have.len().saturating_sub(k)
+            } else {
+                have.len().saturating_sub(k)..=have.len().saturating_sub(k)
+            };
+            have.len() >= k
+                && ends.into_iter().any(|start| {
+                    let window = &have[start..start + k];
+                    window
+                        .iter()
+                        .any(|c| c.chars().any(|ch| !matches!(ch, '*' | '?' | '[' | ']')))
+                        && window
+                            .iter()
+                            .zip(&want[..k])
+                            .all(|(p, t)| comp_matches(p, t))
+                })
+        })
+    })
+}
