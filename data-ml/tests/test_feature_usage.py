@@ -6,8 +6,9 @@ import json
 import random
 from pathlib import Path
 
-from hkit_data.feature_usage import collect_usage, main
 from jsonschema import Draft202012Validator
+
+from hkit_data.feature_usage import collect_usage, main
 
 _REPO = Path(__file__).resolve().parents[2]
 _CATALOG = _REPO / "crates/hkit-core/src/feature_catalog.json"
@@ -64,6 +65,7 @@ def test_signature_a_boundary(tmp_path: Path) -> None:
     lines = [
         _ev("2026-11-23T01:30:04+00:00", "HG-NO-VERIFY-BYPASS"),
         _ev("2026-11-23T01:30:03.5+00:00", "HG-PRE-OK", "allow"),
+        _ev("2026-11-23T01:30:03.7+00:00", "HG-POST-RESET", "allow"),
         _ev("2026-11-23T02:00:00+00:00", "HG-STOP-STALE-TREE", preview={"cmd": "ls"}),
         _ev("2026-11-27T01:30:04+00:00", "HG-NO-VERIFY-BYPASS"),
         _ev("2026-11-24T01:30:04+00:00", "HG-NO-VERIFY-BYPASS"),
@@ -74,9 +76,9 @@ def test_signature_a_boundary(tmp_path: Path) -> None:
     _write(repo / ".storage/harness/hook_events.jsonl", lines)
     r = collect_usage(repo, catalog=_CATALOG)
     ex = r["excluded_test_events"]
-    assert ex["total"] == 4
-    assert ex["by_signature"] == {"a": 4, "b": 0}
-    assert ex["by_rule"] == {"HG-NO-VERIFY-BYPASS": 3, "HG-PRE-OK": 1}
+    assert ex["total"] == 5
+    assert ex["by_signature"] == {"a": 5, "b": 0}
+    assert ex["by_rule"] == {"HG-NO-VERIFY-BYPASS": 3, "HG-PRE-OK": 1, "HG-POST-RESET": 1}
     assert r["rules"]["HG-STOP-STALE-TREE"]["deny"] == 1
     assert r["rules"]["HG-NO-VERIFY-BYPASS"]["deny"] == 1  # post-cut survives
     assert r["rules"]["HG-PRE-OK"]["allow"] == 2  # 1.5 s gap + other host survive
@@ -155,10 +157,20 @@ def test_read_only_and_determinism(tmp_path: Path) -> None:
     )
     before_bytes = src.read_bytes()
     before_mtime = src.stat().st_mtime_ns
-    argv = ["--repo", str(repo), "--catalog", str(_CATALOG), "--out", str(tmp_path / "out")]
+    argv = [
+        "--repo",
+        str(repo),
+        "--catalog",
+        str(_CATALOG),
+        "--out",
+        str(tmp_path / "out"),
+        "--before",
+        "2026-11-25T00:00:00Z",
+    ]
     assert main(argv) == 0
     usage1 = (tmp_path / "out/usage.json").read_bytes()
     md1 = (tmp_path / "out/usage.md").read_bytes()
+    assert b"--before" in md1
     assert main(argv) == 0
     assert (tmp_path / "out/usage.json").read_bytes() == usage1
     assert (tmp_path / "out/usage.md").read_bytes() == md1
@@ -177,7 +189,11 @@ def test_conservation_property(tmp_path: Path) -> None:
         roll = rng.random()
         if roll < 0.1:
             lines.append("not-json")
-        elif roll < 0.2 and lines:
+        elif roll < 0.15:
+            lines.append(json.dumps({"timestamp_utc": ts, "decision": "deny"}))
+        elif roll < 0.2:
+            lines.append(json.dumps({"timestamp_utc": ts, "rule_id": 7, "decision": "deny"}))
+        elif roll < 0.25 and lines:
             lines.append(rng.choice(lines))
         else:
             lines.append(

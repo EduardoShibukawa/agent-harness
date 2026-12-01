@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -31,14 +32,9 @@ def _is_temp_root(root: Any) -> bool:
     )
 
 
-def _feature_of(rule_id: Any, catalog: dict[str, Any]) -> str:
-    informational = set(catalog.get("informational", []))
-    if rule_id in informational:
+def _feature_of(rule_id: Any, direct: dict[str, str], catalog: dict[str, Any]) -> str:
+    if rule_id in catalog.get("informational", []):
         return "informational"
-    direct: dict[str, str] = {}
-    for feat in catalog.get("features", []):
-        for rid in feat.get("rule_ids", []):
-            direct[rid] = feat["id"]
     if rule_id in direct:
         return direct[rule_id]
     for key, value in catalog.get("derived_prefixes", {}).items():
@@ -49,15 +45,10 @@ def _feature_of(rule_id: Any, catalog: dict[str, Any]) -> str:
     return "unmapped"
 
 
-def _group_of(rule_id: Any, feature: str, catalog: dict[str, Any]) -> str:
-    if feature == "informational":
-        return "informational"
-    if feature == "unmapped":
-        return "unmapped"
-    for feat in catalog.get("features", []):
-        if feat["id"] == feature:
-            return feat["group"]
-    return feature
+def _group_of(feature: str, groups: dict[str, str]) -> str:
+    if feature in ("informational", "unmapped"):
+        return feature
+    return groups.get(feature, feature)
 
 
 def _empty_agg() -> dict[str, Any]:
@@ -108,6 +99,12 @@ def collect_usage(
         else repo / "crates" / "hkit-core" / "src" / "feature_catalog.json"
     )
     cat = json.loads(cat_path.read_text(encoding="utf-8"))
+    direct: dict[str, str] = {}
+    groups: dict[str, str] = {}
+    for feat in cat.get("features", []):
+        for rid in feat.get("rule_ids", []):
+            direct[rid] = feat["id"]
+        groups[feat["id"]] = feat["group"]
 
     paths = _input_paths(repo, events)
     all_lines: list[tuple[Path, str]] = []
@@ -139,6 +136,9 @@ def collect_usage(
             malformed += 1
             continue
         if not isinstance(obj, dict):
+            malformed += 1
+            continue
+        if not isinstance(obj.get("rule_id"), str):
             malformed += 1
             continue
         parsed.append(obj)
@@ -190,24 +190,25 @@ def collect_usage(
         bdt = bit["dt"]
         host = bit["ev"].get("host")
         root = bit["ev"].get("repo_root")
-        cands = []
-        for it in items:
-            ev = it["ev"]
-            if it["i"] == bi:
-                continue
-            if ev.get("host") != host or ev.get("repo_root") != root:
-                continue
-            if ev.get("payload_preview") is not None:
-                continue
-            if ev.get("rule_id") not in ("HG-PRE-OK", "HG-POST-RESET"):
-                continue
-            if it["dt"] is None or bdt is None or it["dt"] >= bdt:
-                continue
-            if (bdt - it["dt"]).total_seconds() <= 1.0:
-                cands.append(it)
-        if cands:
-            best = max(cands, key=lambda x: (x["dt"], x["i"]))
-            a_preceding.add(best["i"])
+        for rule in ("HG-PRE-OK", "HG-POST-RESET"):
+            cands = []
+            for it in items:
+                ev = it["ev"]
+                if it["i"] == bi:
+                    continue
+                if ev.get("host") != host or ev.get("repo_root") != root:
+                    continue
+                if ev.get("payload_preview") is not None:
+                    continue
+                if ev.get("rule_id") != rule:
+                    continue
+                if it["dt"] is None or bdt is None or it["dt"] >= bdt:
+                    continue
+                if (bdt - it["dt"]).total_seconds() <= 1.0:
+                    cands.append(it)
+            if cands:
+                best = max(cands, key=lambda x: (x["dt"], x["i"]))
+                a_preceding.add(best["i"])
 
     a_set = a_bypass | a_preceding
 
@@ -250,13 +251,13 @@ def collect_usage(
         root = ev.get("repo_root")
         date = str(ts)[:10] if isinstance(ts, str) else ""
         trace_key = trace if trace is not None else f"{host}|{root}|{date}"
-        fid = _feature_of(rid, cat)
+        fid = _feature_of(rid, direct, cat)
         rule_cleaned[rid] = rule_cleaned.get(rid, 0) + 1
 
         if rid not in rules:
             rules[rid] = _empty_agg()
             rules[rid]["feature"] = fid
-            rules[rid]["group"] = _group_of(rid, fid, cat)
+            rules[rid]["group"] = _group_of(fid, groups)
         ragg = rules[rid]
         _inc(ragg, ev.get("decision"))
         ragg["traces_set"].add(trace_key)
@@ -334,6 +335,7 @@ def render_md(data: dict[str, Any], command: str, before: str | None) -> str:
     lines.append("## Cleaned (sorted by deny desc)")
     lines.append("")
     lines.append("rule_id | feature | group | deny | allow | traces | hosts | first | last")
+    lines.append("---|---|---|---|---|---|---|---|---")
     rows = []
     for rid, info in data["rules"].items():
         rows.append((rid, info))
@@ -382,7 +384,9 @@ def main(argv: list[str] | None = None) -> int:
 
     data = collect_usage(repo, events=args.events, catalog=args.catalog, before=args.before)
 
-    cmd = "hkit-feature-usage " + " ".join(argv if argv is not None else [])
+    if argv is None:
+        argv = sys.argv[1:]
+    cmd = "hkit-feature-usage " + " ".join(argv)
     cmd = cmd.strip()
     md = render_md(data, cmd, args.before)
 
