@@ -336,11 +336,7 @@ def render_md(data: dict[str, Any], command: str, before: str | None) -> str:
     lines.append("")
     lines.append("rule_id | feature | group | deny | allow | traces | hosts | first | last")
     lines.append("---|---|---|---|---|---|---|---|---")
-    rows = []
-    for rid, info in data["rules"].items():
-        rows.append((rid, info))
-    rows.sort(key=lambda x: (-x[1].get("deny", 0), str(x[0])))
-    for rid, info in rows:
+    for rid, info in sorted(data["rules"].items(), key=lambda x: (-x[1].get("deny", 0), str(x[0]))):
         hosts = ",".join(f"{k}:{v}" for k, v in sorted(info.get("hosts", {}).items()))
         lines.append(
             f"{rid} | {info.get('feature')} | {info.get('group')} | {info.get('deny', 0)} | "
@@ -384,10 +380,8 @@ def main(argv: list[str] | None = None) -> int:
 
     data = collect_usage(repo, events=args.events, catalog=args.catalog, before=args.before)
 
-    if argv is None:
-        argv = sys.argv[1:]
-    cmd = "hkit-feature-usage " + " ".join(argv)
-    cmd = cmd.strip()
+    argv = sys.argv[1:] if argv is None else argv
+    cmd = ("hkit-feature-usage " + " ".join(argv)).strip()
     md = render_md(data, cmd, args.before)
 
     (out_dir / "usage.json").write_text(
