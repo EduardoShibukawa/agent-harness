@@ -239,6 +239,91 @@ fn doctor_install(repo: &Path) -> serde_json::Value {
     })
 }
 
+/// Build the doctor JSON payload without printing (testable).
+pub(crate) fn doctor_payload(repo: &Path, home_override: Option<&Path>) -> serde_json::Value {
+    let repo_abs = canonical_repo(repo);
+    if !repo_abs.exists() {
+        return serde_json::json!({"present": false, "valid": false, "error": "target repo does not exist"});
+    }
+    crate::state_store::gc(&repo_abs, crate::state_store::DEFAULT_MAX_AGE_SECS);
+    let loaded_cfg = load_harness_config(&repo_abs);
+    let symbol_map = match &loaded_cfg {
+        Ok(Some(cfg)) => doctor_symbol_map(&repo_abs, Some(cfg)),
+        _ => doctor_symbol_map(&repo_abs, None),
+    };
+    let cfg_report = match &loaded_cfg {
+        Ok(Some(cfg)) => serde_json::json!({
+            "present": true,
+            "valid": true,
+            "project_name": cfg.project_name,
+            "quota_threshold_pct": cfg.quota_threshold_pct,
+            "protected_paths": cfg.protected_paths,
+            "stacks": cfg.stacks,
+            "features": hkit_core::features::effective(&cfg.features),
+        }),
+        Ok(None) => serde_json::json!({
+            "present": false,
+            "valid": true,
+            "features": hkit_core::features::effective(&hkit_core::FeatureModes::default()),
+        }),
+        Err(err) => serde_json::json!({"present": true, "valid": false, "error": err}),
+    };
+    let (packs_ok, pack_names) = match crate::verify::load_active_packs(&repo_abs) {
+        Ok(packs) => (
+            true,
+            packs.into_iter().map(|p| p.language).collect::<Vec<_>>(),
+        ),
+        Err(invalid) => (false, invalid),
+    };
+    let home = resolve_home(home_override);
+    let adapters = doctor_adapters(&repo_abs, home.as_deref());
+    let dream_plugin = crate::probe_dream_plugin(&repo_abs);
+    let (orca_ok, orca_out) = run_cmd_in(&repo_abs, "orca", &["account", "list", "--json"]);
+    let quota_probe = if orca_ok {
+        match parse_orca_account_list_json(&orca_out, crate::now_epoch_secs(), "orca") {
+            Ok(snap) => serde_json::json!({"available": true, "providers": snap.providers.len()}),
+            Err(e) => serde_json::json!({"available": false, "error": e}),
+        }
+    } else {
+        serde_json::json!({"available": false, "error": "orca CLI unavailable"})
+    };
+    let overall_ok = loaded_cfg.is_ok() && packs_ok;
+    serde_json::json!({
+        "status": if overall_ok { "ok" } else { "fail" },
+        "repo": repo_abs.to_string_lossy(),
+        "harness_yaml": cfg_report,
+        "feature_env": serde_json::json!({
+            "HKIT_LOOP_SHELL": std::env::var("HKIT_LOOP_SHELL").ok(),
+            "HKIT_HINTS": std::env::var("HKIT_HINTS").ok(),
+            "HKIT_AUTO_VERIFY": std::env::var("HKIT_AUTO_VERIFY").ok(),
+        }),
+        "symbol_map": symbol_map,
+        "packs": {"valid": packs_ok, "items": pack_names},
+        "adapters": adapters,
+        "dream_plugin": dream_plugin,
+        "orca_quotas": quota_probe,
+        "install": doctor_install(&repo_abs),
+        "decision": if overall_ok { Decision::Allow } else { Decision::Deny },
+    })
+}
+
+#[allow(dead_code)]
+pub(crate) fn build_doctor_payload(repo: &Path, home_override: Option<&Path>) -> serde_json::Value {
+    doctor_payload(repo, home_override)
+}
+#[allow(dead_code)]
+pub(crate) fn run_doctor_payload(repo: &Path, home_override: Option<&Path>) -> serde_json::Value {
+    doctor_payload(repo, home_override)
+}
+#[allow(dead_code)]
+pub(crate) fn doctor_report(repo: &Path, home_override: Option<&Path>) -> serde_json::Value {
+    doctor_payload(repo, home_override)
+}
+#[allow(dead_code)]
+pub(crate) fn doctor_json(repo: &Path, home_override: Option<&Path>) -> serde_json::Value {
+    doctor_payload(repo, home_override)
+}
+
 /// Doctor variant parameterized by `OutputMode`.
 pub(crate) fn run_doctor_with_mode(
     repo: &Path,

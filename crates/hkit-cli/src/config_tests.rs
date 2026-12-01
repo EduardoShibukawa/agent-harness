@@ -524,3 +524,34 @@ fn spec_h38_ac1_feature_modes_parse_and_fail_closed() -> Result<(), String> {
     assert_eq!(none.features, hkit_core::FeatureModes::default());
     Ok(())
 }
+
+#[test]
+fn doctor_json_reports_features_and_env() -> Result<(), String> {
+    let dir = temp_dir("doc-json");
+    let home = temp_dir("doc-json-home");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: smoke\nfeatures:\n  anti_loop: shadow\n",
+    );
+    let report = doctor_payload(&dir, Some(&home));
+    let f = &report["harness_yaml"]["features"];
+    assert!(f.is_object(), "features must be object");
+    for k in [
+        "completion_proof",
+        "anti_loop",
+        "sdlc_discipline",
+        "code_quality",
+        "context_economy",
+    ] {
+        assert!(f.get(k).is_some(), "missing group {k}");
+    }
+    assert_eq!(f["anti_loop"], "shadow");
+    let env = &report["feature_env"];
+    assert!(env.is_object(), "feature_env must be object");
+    for k in ["HKIT_LOOP_SHELL", "HKIT_HINTS", "HKIT_AUTO_VERIFY"] {
+        assert!(env.get(k).is_some(), "missing env {k}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&home);
+    Ok(())
+}

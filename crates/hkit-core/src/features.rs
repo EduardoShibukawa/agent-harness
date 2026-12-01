@@ -216,25 +216,47 @@ mod tests {
     #[test]
     fn property_safety_rules_always_deny() {
         let ids = catalog_ids();
-        let safety_ids: Vec<&String> = ids
-            .iter()
-            .filter(|id| group_for_rule(id) == Group::Safety)
-            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let n = ids.len();
         let mut seed: u64 = 42;
-        for _ in 0..3 {
-            for id in &safety_ids {
-                for m in [Mode::Off, Mode::Shadow, Mode::Deny] {
-                    let modes = FeatureModes {
-                        completion_proof: m,
-                        anti_loop: m,
-                        sdlc_discipline: m,
-                        code_quality: m,
-                        context_economy: m,
-                    };
-                    assert_eq!(rule_mode(&modes, id), Mode::Deny);
-                }
-            }
+        let mut lcg = || {
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            seed
+        };
+        let pick_mode = |x: u64| -> Mode {
+            match x % 3 {
+                0 => Mode::Off,
+                1 => Mode::Shadow,
+                _ => Mode::Deny,
+            }
+        };
+        for _ in 0..64 {
+            let idx = (lcg() as usize) % n;
+            let id = &ids[idx];
+            let cp = pick_mode(lcg());
+            let al = pick_mode(lcg());
+            let sd = pick_mode(lcg());
+            let cq = pick_mode(lcg());
+            let ce = pick_mode(lcg());
+            let modes = FeatureModes {
+                completion_proof: cp,
+                anti_loop: al,
+                sdlc_discipline: sd,
+                code_quality: cq,
+                context_economy: ce,
+            };
+            let expected = match group_for_rule(id) {
+                Group::Safety => Mode::Deny,
+                Group::CompletionProof => cp,
+                Group::AntiLoop => al,
+                Group::SdlcDiscipline => sd,
+                Group::CodeQuality => cq,
+                Group::ContextEconomy => ce,
+                Group::Routing | Group::OfflineTools => Mode::Deny,
+            };
+            assert_eq!(rule_mode(&modes, id), expected);
         }
         let _ = seed;
     }
