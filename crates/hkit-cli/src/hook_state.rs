@@ -33,6 +33,12 @@ pub(crate) fn record_deny(repo: &Path, session_id: &str) {
 
 /// PostToolUse hook: update the session's circuit breaker with the latest outcome.
 /// The session is derived from the normalized payload so every host shares one path.
+pub(crate) type PostHookResult = (
+    HookDecision,
+    Option<crate::hints::HintDelivery>,
+    Vec<(HookDecision, Option<String>)>,
+);
+
 #[cfg(test)]
 pub(crate) fn run_hook_post(
     repo: &Path,
@@ -44,7 +50,10 @@ pub(crate) fn run_hook_post(
     let hk = payload
         .map(|val| normalize_hook_payload(val).host)
         .unwrap_or_default();
-    run_hook_post_for_session(repo, &session, failure_sig, ok, payload, hk)
+    let modes = crate::loop_guard_state::shadow_state::modes(repo);
+    let (decision, hint, _shadows) =
+        run_hook_post_for_session(repo, &session, failure_sig, ok, payload, hk, &modes);
+    (decision, hint)
 }
 
 /// Session-explicit variant used by the dispatcher after compaction handling.
@@ -55,9 +64,11 @@ pub(crate) fn run_hook_post_for_session(
     ok: bool,
     payload: Option<&Value>,
     hk: HostKind,
-) -> (HookDecision, Option<crate::hints::HintDelivery>) {
+    modes: &hkit_core::features::FeatureModes,
+) -> PostHookResult {
     let state_path = hook_state_path(repo, session_id);
     let norm = payload.map(normalize_hook_payload);
+    // Safety: corrupt-state check on the REAL state file in every mode.
     if state_path.exists()
         && fs::read_to_string(&state_path)
             .ok()
@@ -74,6 +85,7 @@ pub(crate) fn run_hook_post_for_session(
                 ),
             ),
             None,
+            Vec::new(),
         );
     }
     let resolved_sig = if ok {
@@ -85,22 +97,48 @@ pub(crate) fn run_hook_post_for_session(
             .and_then(|n| n.failure_sig.clone())
             .or_else(|| payload.and_then(extract_post_failure_sig))
     };
-    let decision = match with_locked_json::<HookState, _>(&state_path, |state| {
-        update_circuit_breaker(state, resolved_sig.as_deref())
-    }) {
-        Ok(decision) => decision,
-        Err(err) => {
-            return (
-                HookDecision::deny(
-                    "HG-HOOK-CORRUPT-STATE",
-                    err,
-                    format!(
-                        "Remove or repair {} before continuing.",
-                        state_path.display()
+    let al = hkit_core::features::mode(modes, hkit_core::features::Group::AntiLoop);
+    let shadow = al == hkit_core::features::Mode::Shadow;
+    let mut shadows: Vec<(HookDecision, Option<String>)> = Vec::new();
+    let decision = if al == hkit_core::features::Mode::Off {
+        HookDecision::allow(
+            "HG-POST-RESET",
+            "anti_loop off: circuit breaker not evaluated",
+        )
+    } else {
+        let store_path = if shadow {
+            crate::loop_guard_state::shadow_state::dir(repo, session_id).join("hook_state.json")
+        } else {
+            state_path.clone()
+        };
+        match with_locked_json::<HookState, _>(&store_path, |state| {
+            update_circuit_breaker(state, resolved_sig.as_deref())
+        }) {
+            Ok(d) => {
+                if shadow && d.decision == hkit_core::Decision::Deny {
+                    shadows.push((d, None));
+                    HookDecision::allow(
+                        "HG-POST-RECORDED",
+                        "anti_loop shadow: breaker deny not applied",
+                    )
+                } else {
+                    d
+                }
+            }
+            Err(err) => {
+                return (
+                    HookDecision::deny(
+                        "HG-HOOK-CORRUPT-STATE",
+                        err,
+                        format!(
+                            "Remove or repair {} before continuing.",
+                            store_path.display()
+                        ),
                     ),
-                ),
-                None,
-            )
+                    None,
+                    shadows,
+                )
+            }
         }
     };
     // Loop guard: record successful reads/searches and surface advisory warnings
@@ -112,18 +150,18 @@ pub(crate) fn run_hook_post_for_session(
         .unwrap_or_else(|| crate::loop_guard_state::session_key(payload));
     let mut loop_warnings: Vec<String> = Vec::new();
     let mut hint = None;
-    if resolved_sig.is_none() {
+    if resolved_sig.is_none() && al != hkit_core::features::Mode::Off {
         let tool = normalized_tool_name(norm.as_ref(), payload);
         let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
         if norm.as_ref().is_some_and(|n| n.is_compaction())
             || crate::loop_guard_state::is_compaction(payload)
         {
-            crate::loop_guard_state::with_session_store(repo, &session, false, |store| {
+            crate::loop_guard_state::with_session_store(repo, &session, shadow, |store| {
                 hkit_core::loop_guard::reset_session(store.session_mut(&session));
             });
         } else {
             if !mutated.is_empty() {
-                crate::loop_guard_state::with_session_store(repo, &session, false, |store| {
+                crate::loop_guard_state::with_session_store(repo, &session, shadow, |store| {
                     let guard = store.session_mut(&session);
                     for path in &mutated {
                         hkit_core::loop_guard::reset_path(guard, path);
@@ -131,10 +169,20 @@ pub(crate) fn run_hook_post_for_session(
                 });
             }
             if !tool.as_deref().is_some_and(is_mutating_tool) {
-                loop_warnings =
-                    crate::loop_guard_state::record_post_excluding(repo, payload, &mutated);
+                let warnings =
+                    crate::loop_guard_state::record_post_excluding(repo, payload, &mutated, shadow);
+                if !shadow {
+                    loop_warnings = warnings;
+                }
             }
         }
+        // hints/JIT still run regardless of anti_loop mode
+        let _ = (tool, mutated);
+    }
+    // Hints and post-checks (unchanged)
+    if resolved_sig.is_none() {
+        let tool = normalized_tool_name(norm.as_ref(), payload);
+        let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
         if !mutated.is_empty() || should_refresh_jit(tool.as_deref()) {
             // One git collection feeds both the hint engine and JIT delta.
             let changed = crate::collect_changed_paths(repo);
@@ -187,7 +235,7 @@ pub(crate) fn run_hook_post_for_session(
             });
         }
     }
-    (decision, hint)
+    (decision, hint, shadows)
 }
 
 /// Host-agnostic tool name: raw host spelling when available, canonical otherwise.

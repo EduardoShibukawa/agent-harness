@@ -326,6 +326,11 @@ pub(crate) fn dispatch_post(
     ) {
         return code;
     }
+    let modes =
+        match crate::loop_guard_state::shadow_state::ensure_post_config(&root, host, payload, hk) {
+            Ok(m) => m,
+            Err(code) => return code,
+        };
     let norm = payload.map(normalize_hook_payload);
     // A completed compaction is a boundary event: reset only the session's loop
     // guard shard and return before breaker, hints or post-checks can fire.
@@ -349,13 +354,14 @@ pub(crate) fn dispatch_post(
         println!("{}", agy_invocation_output(text.as_deref()));
         return 0;
     }
-    let (decision, hint) = crate::hook_state::run_hook_post_for_session(
+    let (decision, hint, shadows) = crate::hook_state::run_hook_post_for_session(
         &root,
         &loop_guard_state::session_key(payload),
         failure_sig,
         ok,
         payload,
         hk,
+        &modes,
     );
     let tool_name = norm.as_ref().filter(|n| !n.tool_name.is_empty()).map(|n| {
         n.raw_tool_name
@@ -377,7 +383,9 @@ pub(crate) fn dispatch_post(
         tool_name,
         target_path,
     };
+    let inputs_for_shadow = inputs.clone();
     record_hook_event(&root, inputs, &decision, hint_value);
+    crate::loop_guard_state::shadow_state::record_shadows(&root, &inputs_for_shadow, &shadows);
     crate::tool_spans::on_post(&root, norm.as_ref(), payload, hint.as_ref(), &decision, hk);
     if hk == HostKind::Agy {
         println!("{}", json!({}));
