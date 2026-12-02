@@ -186,12 +186,16 @@ def make_clone(repo: Path, pin: str, parent: Path) -> Path:
     branch = f"feature-ab/pin-{sha[:12]}"
     _git(repo, "branch", "-f", branch, sha)
     clone = parent / "repo"
-    subprocess.run(
-        ["git", "clone", "-q", "--no-local", "--single-branch", "--branch", branch, str(repo), str(clone)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    try:
+        subprocess.run(
+            ["git", "clone", "-q", "--no-local", "--single-branch", "--branch", branch, str(repo), str(clone)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    finally:
+        # The pin branch is a throwaway used only to seed the clone.
+        subprocess.run(["git", "branch", "-D", branch], cwd=repo, capture_output=True, text=True)
     _git(clone, "remote", "remove", "origin")
     return clone
 
