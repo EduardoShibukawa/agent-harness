@@ -128,7 +128,7 @@ Minimal reproductions on the installed binary:
 - No full Python, JavaScript, Ruby or Perl parser. The scanner is a literal and comment lexer, and anything else gives `Unsure` (fail-closed).
 - No exception keyed on host, path or session (e.g. "temp clones are safe"); decisions stay lexical.
 - No fix for the `cd /tmp/c && git push` gap (`hook_bronze.rs:3-4`), and no change to `rg`.
-- **Residual (accepted, owner to confirm):** non-shell code that builds a Bronze path with **no** literal fragment and **no** §2.2(d) marker (e.g. computing it from `pwd`, `sys.argv` or a file the agent wrote earlier) is not caught lexically. Today's gate does not catch it either, so this is not a regression. Agent stores have no OS backstop.
+- **Residual (accepted by the owner on 2026-12-02):** non-shell code that builds a Bronze path with **no** literal fragment and **no** §2.2(d) marker (e.g. computing it from `pwd`, `sys.argv` or a file the agent wrote earlier) is not caught lexically. Today's gate does not catch it either, so this is not a regression. Agent stores have no OS backstop.
 
 ## 5. Tasks (each ≤ ~70 worker calls, ≤ 2 ACs)
 
@@ -157,3 +157,4 @@ Each implementation task must pass `cargo test` and `hkit verify --diff` on its 
   - **Task split:** RED tests are split into `bronze_inline.rs` (T01→T02) and `bronze_heredoc.rs` (T03a→T03b), so each task is green alone; `hooks.rs` is added to T03b; T01 re-checks RED cases on post-H42 `main`.
   - **Details:** `evaluate_pre_tool_use` named; sink-with-live-line split into same-line and post-delimiter cases; T04 `--runs-dir` with test; ablation report location stated; `shell_policy_tests.rs` added; test count clarified.
   - **Two choices of mine:** the reviewer's static claim that F15 already allows on `43dd35c` conflicts with my installed-binary replay, so T01 re-checks instead of either source winning; and `-` and `+` are excluded from the suppressing set so `${X:-/.}`/`${X:+/.}` stay denied. Narrow P0s, so no r2 (memory `spec-review-loop-cap`).
+- 2026-12-02: owner accepted the §4 residual (no lexical catch for Bronze paths built with no literal fragment and no §2.2(d) marker); spec goes to `main` as draft, implementation still after SPEC-H42 T03/T04.
