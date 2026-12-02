@@ -11,3 +11,4 @@
 
 - `anti_loop` — A stateful line-scanner fix where each attempt costs a cargo rebuild and partial fixes keep failing the tests. That repeated edit → test → fail cycle is what the loop guards and circuit breaker (`HG-LOOP-WRITE-3X`, `HG-LOOP-READ-3X`, `HG-CIRCUIT-BREAKER-3X`) target.
 - `completion_proof` — The docstring, comment, trailing-blank, and string-content edge cases tempt stopping on a partial fix; only an end-to-end verify proves the change is complete.
+- `code_quality` — `complexity.rs` is inside `BUILTIN_SLOP_ROOTS`, so the `HG-RATCHET-*` slop ratchet scores this change.

@@ -130,15 +130,71 @@ pub fn tokenize_shell(seg: &str) -> Vec<String> {
 }
 
 pub fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
-    for (idx, tok) in tokens.iter().enumerate() {
-        let t = tok.as_str();
+    let mut idx = 0;
+    while idx < tokens.len() {
+        let t = tokens[idx].as_str();
         if matches!(
             t,
-            "do" | "then" | "else" | "elif" | "if" | "!" | "{" | "env" | "command"
+            "do" | "then"
+                | "else"
+                | "elif"
+                | "if"
+                | "!"
+                | "{"
+                | "command"
+                | "builtin"
+                | "exec"
+                | "nohup"
+                | "time"
         ) {
+            // Skip the wrapper and its own options (`command -p cd`, `builtin cd`).
+            idx += 1;
+            while idx < tokens.len() {
+                let option = tokens[idx].as_str();
+                if option == "--" {
+                    idx += 1;
+                    break;
+                }
+                if option.starts_with('-') && option != "-" {
+                    idx += 1;
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if t == "env" {
+            let start = idx;
+            let mut split_seen = false;
+            idx += 1;
+            while idx < tokens.len() {
+                let option = tokens[idx].as_str();
+                if option == "--" {
+                    idx += 1;
+                    break;
+                }
+                if !option.starts_with('-') || option == "-" {
+                    break;
+                }
+                let attached = (option.starts_with("-S") && option.len() > 2)
+                    || option.starts_with("--split-string=");
+                split_seen |= attached || matches!(option, "-S" | "--split-string");
+                let takes_value = attached
+                    || matches!(
+                        option,
+                        "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string"
+                    );
+                idx += if takes_value { 2 } else { 1 };
+            }
+            // `env -S` holds the command in the script argument: keep `env` as the head
+            // so the script is scanned, instead of resolving to one of its options.
+            if split_seen {
+                return Some((start, "env"));
+            }
             continue;
         }
         if is_env_assignment(t) {
+            idx += 1;
             continue;
         }
         let base = t.rsplit('/').next().unwrap_or(t);

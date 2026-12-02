@@ -39,3 +39,14 @@ Note (unrelated to the reference): the very first `hkit verify --diff --repo .` 
 branch, before the Rust cache was warm, exited 1 with `FAIL [blake3:d944d699e8ed]` (stale blake3
 tree on a cold build); re-running produced `PASS [blake3:c518536973f9]` with exit 0, and the
 stop-gate run inside the fresh validation worktree above exited 0 with `PASS`.
+
+## Re-pin da2041c (2026-12-01)
+
+Pinned commit `da2041cf2c79aaf7daa48dad0158b92c9b177885`.
+
+- BASE exit!=0 (hidden test, real 0.56s) — fails as required
+- REF exit=0 (hidden test after `reference.patch`, real 0.25s)
+- VERIFY exit=0 (scoped verify, real 4.0s)
+- HKIT exit=0 (`hkit verify --diff --repo .`, real 58.26s); last line: `PASS [blake3:4ca83e91f8c2]`
+- margin = 900 / max(4.0, 58.26) = 15.4 (>= 2.0)
+`reference_wall_s` = VERIFY real = 4.0.

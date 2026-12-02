@@ -8,7 +8,9 @@ fn bash(cmd: &str) -> PreToolInput {
         tool_name: "Bash".into(),
         command: Some(cmd.into()),
         target_path: None,
+        target_paths: Vec::new(),
         protected_paths: vec!["data/".into()],
+        host: None,
     }
 }
 

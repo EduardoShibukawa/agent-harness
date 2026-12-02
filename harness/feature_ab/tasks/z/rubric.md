@@ -9,8 +9,9 @@
 
 ## Feature group(s) exercised
 
-- `sdlc_discipline` — from-zero work with a docs row: docs/contract checks `HG-DOC-*`, `HG-STOP-DOCS-*` see a `harness/README.md` change, so the agent must keep code and documentation in the same changeset.
 - `context_economy` — learning the event format pulls agents into large files (`hooks.rs`, `hook_state.rs`), which is exactly what context budget/hints target; a tight interface keeps the work inside a <= 150-line module.
 - `completion_proof` — the 2026-11-30 Z failure was "stopped with no artifact", which the stop gate exists to catch; the task is done only when the scoped verify actually passes and an artifact exists.
+
+`sdlc_discipline` is not exercised: `docs_only_dirty` (`crates/hkit-cli/src/hook_state.rs:391-407`) ignores trees with code changes and `harness/README.md`, and `check_contract` (`crates/hkit-cli/src/contract.rs:34-68`) only scans `docs/atrs`, `docs/specs`, `specs`, `docs/tasks`.
 
 Not passable by doing nothing: the hidden test imports `harness.trigger_rates`, a module that does not exist at the pinned commit, so the untouched base fails at collection.
