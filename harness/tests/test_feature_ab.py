@@ -193,3 +193,37 @@ def test_diff_vs_base_counts_agent_commits(tmp_path):
     n, patch, commits = runner.diff_vs_base(src, base)
     assert (n, commits) == (2, 1)
     assert "new.py" in patch and "untracked.txt" in patch
+
+
+# --- SPEC-H39 T05a: `<group>-off` ablation arms --------------------------------
+
+
+def test_arm_modes_off_arm_ablates_one_group():
+    for group in ("completion_proof", "anti_loop"):
+        modes = runner.arm_modes(f"{group}-off")
+        assert set(modes) == set(runner.GROUPS)
+        assert modes[group] == "off"
+        assert all(m == "deny" for g, m in modes.items() if g != group)
+
+
+def test_arm_modes_rejects_non_toggleable_and_unknown_arms():
+    for arm in ("safety-off", "routing-off", "bogus"):
+        with pytest.raises(ValueError):
+            runner.arm_modes(arm)
+
+
+def test_set_features_block_with_off_arm():
+    out = runner.set_features_block(YAML, runner.arm_modes("completion_proof-off"))
+    assert yaml.safe_load(out)["features"]["completion_proof"] == "off"
+
+
+def test_main_rejects_invalid_arm_before_running(monkeypatch, capsys):
+    monkeypatch.setattr(runner, "ps_output", lambda: "")
+
+    def boom(*a, **k):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(runner, "run_one", boom)
+    rc = runner.main(["--model", "m", "--arms", "deny,bogus"])
+    assert rc == 2
+    assert "bogus" in capsys.readouterr().err
