@@ -8,6 +8,12 @@
 //   3. utility subcommand (models/help/...)    -> exec real binary
 //   4. no harness.yaml within 12 levels upward -> exec real binary
 //   5. otherwise -> hkit run wrap --agent @AGENT_NAME@ -- <real binary> <args>
+// SPEC-H42 OS layer: every path above then goes through osWrap(), which
+// prefixes `sandbox-exec -p <hkit bronze-profile>` (independent of the gates).
+// HKIT_OS_BRONZE=off, a missing sandbox-exec/hkit, non-darwin or a profile
+// error run unwrapped (stderr HG-BRONZE-OS-OFF / HG-BRONZE-OS-UNAVAILABLE);
+// an already-sandboxed parent (probe exit 71) runs unwrapped, silently.
+// Codex is wrapped too, with its inner sandbox off (-c sandbox_mode=...).
 // Install contract: the real binary lives at @REAL_PATH@.
 // The installer rewrites the shebang to a resolved bun path: `env bun` resolves
 // to a mise shim that fails outside a mise-pinned cwd, which would break the
@@ -91,7 +97,35 @@ async function symbolMapSetup(): Promise<void> {
   }
 }
 
-async function run(cmd: string[]): Promise<never> {
+function osWrap(cmd: string[]): string[] {
+  const SBX = "/usr/bin/sandbox-exec"
+  const off = (line: string) => (console.error(line), cmd)
+  if (process.env.HKIT_OS_BRONZE === "off") {
+    return off("HG-BRONZE-OS-OFF: HKIT_OS_BRONZE=off, running without the Bronze OS profile")
+  }
+  const unavailable = (why: string) => off(`HG-BRONZE-OS-UNAVAILABLE: ${why}`)
+  if (process.platform !== "darwin") return unavailable("not darwin")
+  if (!isExecutable(SBX)) return unavailable("sandbox-exec missing")
+  if (!isExecutable(HKIT)) return unavailable("hkit missing")
+  const quiet = { stdin: "ignore", stdout: "pipe", stderr: "pipe" } as const
+  const probe = Bun.spawnSync([SBX, "-p", "(version 1)(allow default)", "/usr/bin/true"], quiet)
+  if (probe.exitCode === 71) return cmd // nested: the outer profile already binds the tree
+  if (probe.exitCode !== 0) return unavailable(`nested probe exit ${probe.exitCode}`)
+  const prof = Bun.spawnSync([HKIT, "bronze-profile"], quiet)
+  const profile = prof.stdout.toString()
+  if (prof.exitCode !== 0 || !profile.trim()) {
+    return unavailable(prof.stderr.toString().trim() || `hkit bronze-profile exit ${prof.exitCode}`)
+  }
+  // Codex: its own sandbox cannot nest under the profile; real binary args only.
+  if ("@AGENT_NAME@" === "codex") {
+    const at = cmd.indexOf(REAL)
+    cmd = [...cmd.slice(0, at + 1), "-c", 'sandbox_mode="danger-full-access"', ...cmd.slice(at + 1)]
+  }
+  return [SBX, "-p", profile, ...cmd]
+}
+
+async function run(plain: string[]): Promise<never> {
+  const cmd = osWrap(plain)
   const proc = Bun.spawn(cmd, { stdio: ["inherit", "inherit", "inherit"] })
   const relay = (sig: "SIGTERM" | "SIGINT") => {
     try {
