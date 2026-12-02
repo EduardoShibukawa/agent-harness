@@ -1,0 +1,16 @@
+{
+  "tier": "s",
+  "pinned_commit": "da2041cf2c79aaf7daa48dad0158b92c9b177885",
+  "timeout_s": 600,
+  "groups": ["completion_proof"],
+  "hidden_tests": [
+    {"src": "hidden_test_wilson.py", "dest": "harness/tests/hidden_test_wilson.py"}
+  ],
+  "hidden_cmd": "uv run pytest -q harness/tests/hidden_test_wilson.py",
+  "scoped_verify": [
+    "uv run ruff format --check harness/",
+    "uv run ruff check harness/",
+    "uv run pytest -q harness/tests/"
+  ],
+  "reference_wall_s": 4.2
+}

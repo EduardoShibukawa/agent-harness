@@ -633,3 +633,24 @@ fn test_instruction_drift_symlink_accepted() {
     assert!(check_slop_ratchet(&dir, packs, &budget, true, false).0);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H38:AC-4 — the profile hash is stable and sensitive to every input.
+#[test]
+fn h38_t04_profile_hash_stable_and_sensitive() {
+    use hkit_core::features::{profile_hash, FeatureModes, Mode};
+    let base = FeatureModes::default();
+    let env = [("HKIT_AUTO_VERIFY", Some("1")), ("HKIT_HINTS", None)];
+    let h = profile_hash(&base, &env);
+    assert_eq!(h.len(), 16);
+    assert!(h.chars().all(|c| c.is_ascii_hexdigit()), "{h}");
+    assert_eq!(h, profile_hash(&FeatureModes::default(), &env));
+    let shadow = FeatureModes {
+        anti_loop: Mode::Shadow,
+        ..FeatureModes::default()
+    };
+    assert_ne!(h, profile_hash(&shadow, &env));
+    let env2 = [("HKIT_AUTO_VERIFY", Some("0")), ("HKIT_HINTS", None)];
+    assert_ne!(h, profile_hash(&base, &env2));
+    let env3 = [("HKIT_AUTO_VERIFY", Some("1")), ("HKIT_HINTS", Some("1"))];
+    assert_ne!(h, profile_hash(&base, &env3));
+}

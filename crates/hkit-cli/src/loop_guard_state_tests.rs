@@ -147,7 +147,7 @@ fn apply_patch_and_shell_mutations_reset_loop_guard_paths() {
     let r = read_payload("src/a.rs", None, Some("s1"));
     let _ = record_post(&dir, Some(&r));
     let _ = record_post(&dir, Some(&r));
-    assert!(pre_decision(&dir, Some(&r)).is_some());
+    assert!(pre_decision(&dir, Some(&r), false).is_some());
 
     let patch = json!({
         "session_id": "s1",
@@ -157,7 +157,7 @@ fn apply_patch_and_shell_mutations_reset_loop_guard_paths() {
     let paths = mutated_paths_from_payload(&dir, Some(&patch));
     assert_eq!(paths, vec!["src/a.rs".to_string()]);
     let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&patch));
-    assert!(pre_decision(&dir, Some(&r)).is_none());
+    assert!(pre_decision(&dir, Some(&r), false).is_none());
 
     // Shell `sed -i` + `sed -n` resets without recording/denying `src/a.rs`.
     let _ = record_post(&dir, Some(&r));
@@ -181,7 +181,7 @@ fn multi_file_cat_does_not_poison_cycle_detection() {
     let _ = record_post(&dir, Some(&read_payload("src/a.rs", Some(10), Some("s1"))));
     // Second read of b.rs with distinct range must NOT deny as A,B,A,B cycle.
     let read_b = read_payload("src/b.rs", Some(20), Some("s1"));
-    assert!(pre_decision(&dir, Some(&read_b)).is_none());
+    assert!(pre_decision(&dir, Some(&read_b), false).is_none());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -315,7 +315,7 @@ fn context_payload(session: &str, body: Value) -> Value {
 }
 
 fn context_warned(dir: &Path, session: &str) -> u8 {
-    with_session_store(dir, session, |store| {
+    with_session_store(dir, session, false, |store| {
         store.session_mut(session).context_warned
     })
 }
@@ -422,9 +422,9 @@ fn write_payload(session: &str, path: &str, content: &str) -> Value {
 fn third_identical_write_is_denied_with_exact_rule_reason_and_remediation() {
     let dir = repo("write-deny");
     let p = write_payload("s1", "src/a.rs", "pub fn alpha() {}\n");
-    assert!(pre_decision(&dir, Some(&p)).is_none());
-    assert!(pre_decision(&dir, Some(&p)).is_none());
-    let denied = pre_decision(&dir, Some(&p));
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
+    let denied = pre_decision(&dir, Some(&p), false);
     assert!(denied.is_some());
     if let Some(d) = denied {
         assert_eq!(d.rule_id, "HG-LOOP-WRITE-3X");
@@ -446,18 +446,18 @@ fn different_content_or_path_or_missing_content_does_not_deny_writes() {
     let dir = repo("write-variants");
     let a = write_payload("s1", "src/a.rs", "alpha");
     let b = write_payload("s1", "src/a.rs", "beta");
-    assert!(pre_decision(&dir, Some(&a)).is_none());
-    assert!(pre_decision(&dir, Some(&b)).is_none());
-    assert!(pre_decision(&dir, Some(&a)).is_none());
+    assert!(pre_decision(&dir, Some(&a), false).is_none());
+    assert!(pre_decision(&dir, Some(&b), false).is_none());
+    assert!(pre_decision(&dir, Some(&a), false).is_none());
     let other_path = write_payload("s1", "src/b.rs", "alpha");
-    assert!(pre_decision(&dir, Some(&other_path)).is_none());
+    assert!(pre_decision(&dir, Some(&other_path), false).is_none());
     let no_content = json!({
         "session_id": "s1",
         "tool_name": "write",
         "tool_input": {"filePath": "src/a.rs"}
     });
     assert!(write_signature_from_payload(&dir, Some(&no_content)).is_none());
-    assert!(pre_decision(&dir, Some(&no_content)).is_none());
+    assert!(pre_decision(&dir, Some(&no_content), false).is_none());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -542,12 +542,12 @@ fn write_signature_extraction_covers_all_mutating_content_sources() {
 fn two_write_denies_grant_escape_then_lock_reengages() {
     let dir = repo("write-escape");
     let p = write_payload("s1", "src/a.rs", "alpha");
-    assert!(pre_decision(&dir, Some(&p)).is_none());
-    assert!(pre_decision(&dir, Some(&p)).is_none());
-    assert!(pre_decision(&dir, Some(&p)).is_some());
-    assert!(pre_decision(&dir, Some(&p)).is_some());
-    assert!(pre_decision(&dir, Some(&p)).is_none());
-    assert!(pre_decision(&dir, Some(&p)).is_some());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_some());
+    assert!(pre_decision(&dir, Some(&p), false).is_some());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_some());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -557,13 +557,13 @@ fn reset_all_write_thrash_clears_every_session_shard() {
     let dir = repo("write-reset");
     let p1 = write_payload("s1", "src/a.rs", "alpha");
     let p2 = write_payload("s2", "src/b.rs", "beta");
-    let _ = pre_decision(&dir, Some(&p1));
-    let _ = pre_decision(&dir, Some(&p2));
+    let _ = pre_decision(&dir, Some(&p1), false);
+    let _ = pre_decision(&dir, Some(&p2), false);
     let counts = |dir: &Path| -> Vec<usize> {
         ["s1", "s2"]
             .iter()
             .map(|s| {
-                with_session_store(dir, s, |store| {
+                with_session_store(dir, s, false, |store| {
                     store.session_mut(s).write_thrash_counts.len()
                 })
             })
@@ -572,9 +572,9 @@ fn reset_all_write_thrash_clears_every_session_shard() {
     assert_eq!(counts(&dir), vec![1, 1]);
     reset_all_write_thrash(&dir);
     assert_eq!(counts(&dir), vec![0, 0]);
-    let _ = pre_decision(&dir, Some(&p1));
-    let _ = pre_decision(&dir, Some(&p1));
-    assert!(pre_decision(&dir, Some(&p1)).is_some());
+    let _ = pre_decision(&dir, Some(&p1), false);
+    let _ = pre_decision(&dir, Some(&p1), false);
+    assert!(pre_decision(&dir, Some(&p1), false).is_some());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -583,20 +583,20 @@ fn reset_all_write_thrash_clears_every_session_shard() {
 fn interleaved_pre_and_post_hooks_deny_third_identical_write_and_preserve_escape() {
     let dir = repo("write-pre-post");
     let p = write_payload("s1", "board.js", "const x = 1;\n");
-    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
     let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
-    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
     let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
-    let denied = pre_decision(&dir, Some(&p));
+    let denied = pre_decision(&dir, Some(&p), false);
     assert_eq!(
         denied.as_ref().map(|d| d.rule_id.as_str()),
         Some("HG-LOOP-WRITE-3X")
     );
     // Second deny unlocks one escape write, then the 3x lock re-engages across post.
-    assert!(pre_decision(&dir, Some(&p)).is_some());
-    assert!(pre_decision(&dir, Some(&p)).is_none());
+    assert!(pre_decision(&dir, Some(&p), false).is_some());
+    assert!(pre_decision(&dir, Some(&p), false).is_none());
     let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(&p));
-    assert!(pre_decision(&dir, Some(&p)).is_some());
+    assert!(pre_decision(&dir, Some(&p), false).is_some());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -608,7 +608,7 @@ fn content_change_clears_prior_write_hash_for_same_path_only() {
     let a2 = write_payload("s1", "src/a.rs", "beta");
     let b1 = write_payload("s1", "src/b.rs", "other");
     let run_ok = |payload: &Value| {
-        assert!(pre_decision(&dir, Some(payload)).is_none());
+        assert!(pre_decision(&dir, Some(payload), false).is_none());
         let _ = crate::hook_state::run_hook_post(&dir, None, true, Some(payload));
     };
     run_ok(&a1);
@@ -618,7 +618,7 @@ fn content_change_clears_prior_write_hash_for_same_path_only() {
     run_ok(&a2);
     // Different content on src/a.rs leaves src/b.rs intact.
     assert_eq!(
-        pre_decision(&dir, Some(&b1))
+        pre_decision(&dir, Some(&b1), false)
             .as_ref()
             .map(|d| d.rule_id.as_str()),
         Some("HG-LOOP-WRITE-3X")
@@ -627,7 +627,7 @@ fn content_change_clears_prior_write_hash_for_same_path_only() {
     run_ok(&a1);
     run_ok(&a1);
     assert_eq!(
-        pre_decision(&dir, Some(&a1))
+        pre_decision(&dir, Some(&a1), false)
             .as_ref()
             .map(|d| d.rule_id.as_str()),
         Some("HG-LOOP-WRITE-3X")

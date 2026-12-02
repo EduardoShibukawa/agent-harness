@@ -5,6 +5,9 @@
 #[path = "loop_guard_shell.rs"]
 mod shell;
 
+#[path = "shadow_state.rs"]
+pub(crate) mod shadow_state;
+
 use crate::state_store::{self, with_locked_json_or_default};
 use crate::{canonical_repo, hook_state, rel};
 use chrono::Utc;
@@ -132,10 +135,15 @@ fn shard_path(repo: &Path, session: &str) -> PathBuf {
 pub(crate) fn with_session_store<R>(
     repo: &Path,
     session: &str,
+    shadow: bool,
     mut f: impl FnMut(&mut LoopGuardStore) -> R,
 ) -> R {
-    state_store::migrate_legacy_loop_guard(repo);
-    let path = shard_path(repo, session);
+    let path = if shadow {
+        crate::loop_guard_state::shadow_state::dir(repo, session).join("loop_guard.json")
+    } else {
+        state_store::migrate_legacy_loop_guard(repo);
+        shard_path(repo, session)
+    };
     let result = with_locked_json_or_default::<LoopGuardStore, R>(&path, &mut f);
     match result {
         Ok(out) => out,
@@ -205,7 +213,7 @@ pub(crate) fn context_line(
             norm.context_tokens
                 .map(|tokens| (tokens, norm.context_model.clone(), norm.context_window))
         })?;
-    with_session_store(repo, session, |store| {
+    with_session_store(repo, session, false, |store| {
         let state = store.session_mut(session);
         match slot {
             ContextSlot::Agent => {
@@ -503,7 +511,11 @@ pub(crate) fn headless_question_decision_for(
     None
 }
 
-pub(crate) fn pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookDecision> {
+pub(crate) fn pre_decision(
+    root: &Path,
+    payload: Option<&Value>,
+    shadow: bool,
+) -> Option<HookDecision> {
     let tool = hkit_core::normalize_hook_payload(payload?).tool_name;
     if is_shell_tool(&tool) && shell_mode() != LoopShellMode::Deny {
         return None;
@@ -514,7 +526,7 @@ pub(crate) fn pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookD
         return None;
     }
     let session = session_key(payload);
-    with_session_store(root, &session, |store| {
+    with_session_store(root, &session, shadow, |store| {
         let state = store.session_mut(&session);
         hkit_core::loop_guard::ensure_day(state, &Utc::now().format("%Y-%m-%d").to_string());
         // SPEC-H33: identical-write thrash is counted and checked before reads.
@@ -562,13 +574,14 @@ pub(crate) fn pre_decision(root: &Path, payload: Option<&Value>) -> Option<HookD
 
 #[cfg(test)]
 pub(crate) fn record_post(root: &Path, payload: Option<&Value>) -> Vec<String> {
-    record_post_excluding(root, payload, &[])
+    record_post_excluding(root, payload, &[], false)
 }
 
 pub(crate) fn record_post_excluding(
     root: &Path,
     payload: Option<&Value>,
     exclude_paths: &[String],
+    shadow: bool,
 ) -> Vec<String> {
     let sigs: Vec<ReadSignature> = signatures_from_payload(root, payload)
         .into_iter()
@@ -578,7 +591,7 @@ pub(crate) fn record_post_excluding(
         return Vec::new();
     }
     let session = session_key(payload);
-    with_session_store(root, &session, |store| {
+    with_session_store(root, &session, shadow, |store| {
         let guard = store.session_mut(&session);
         hkit_core::loop_guard::ensure_day(guard, &Utc::now().format("%Y-%m-%d").to_string());
         let mut warnings = Vec::new();

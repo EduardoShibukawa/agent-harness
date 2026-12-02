@@ -285,8 +285,17 @@ pub(crate) fn resolve_default(repo: &Path, decision: HookDecision, prefix: &str)
 
 /// Receipt-bearing command gate, shared by `worker_done` and `git commit`.
 pub(crate) fn receipt_gate(target: &Path, prefix: &str) -> Option<HookDecision> {
+    let modes = crate::loop_guard_state::shadow_state::modes(target);
     let mut decision = crate::hook_state::run_hook_stop(target, 3600);
     if prefix == "HG-DONE" {
+        let completion_mode =
+            hkit_core::features::mode(&modes, hkit_core::features::Group::CompletionProof);
+        if completion_mode != hkit_core::features::Mode::Deny {
+            if decision.rule_id.starts_with("HG-STOP") {
+                decision.rule_id = decision.rule_id.replacen("HG-STOP", prefix, 1);
+            }
+            return Some(decision);
+        }
         let resolved = resolve_default(target, decision, prefix);
         let resolved = if resolved.rule_id.starts_with("HG-STOP") {
             let mut mapped = resolved;

@@ -14,6 +14,7 @@ pub mod config;
 pub mod context_budget;
 pub mod contract;
 pub mod correlate;
+pub mod features;
 pub mod hook_payload;
 pub mod hooks;
 pub mod intel;
@@ -28,10 +29,14 @@ pub mod route;
 pub mod shell_policy;
 pub mod verify;
 
+#[cfg(test)]
+mod feature_catalog_tests;
+
 pub use comment::*;
 pub use complexity::*;
 pub use config::*;
 pub use correlate::*;
+pub use features::FeatureModes;
 pub use hook_payload::*;
 pub use hooks::*;
 pub use intel::*;
@@ -119,6 +124,8 @@ pub struct EvidenceReceipt {
     pub epoch_secs: u64,
     pub command: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features_profile: Option<String>,
 }
 
 /// Current metrics schema version. Baselines below this version are legacy and
@@ -413,6 +420,7 @@ mod tests {
             epoch_secs: 1000,
             command: "hkit verify --diff".to_string(),
             summary: "5 passed".to_string(),
+            features_profile: None,
         };
         r.receipt_hash = compute_canonical_receipt_hash(&r);
         r

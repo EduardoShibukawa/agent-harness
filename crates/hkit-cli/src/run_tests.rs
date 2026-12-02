@@ -44,6 +44,7 @@ fn receipt(verdict: &str) -> EvidenceReceipt {
         command: "hkit verify".to_string(),
         summary: "test receipt".to_string(),
         receipt_hash: String::new(),
+        features_profile: None,
     };
     r.receipt_hash = compute_canonical_receipt_hash(&r);
     r
@@ -414,4 +415,43 @@ fn worker_env_prints_valid_traceparent_format() {
     assert_eq!(parts[3], "01");
     clear_run_env();
     let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H38:AC-4 — features_profile is bound into the receipt hash, pre-H38 receipts keep theirs.
+#[test]
+fn h38_t04_receipt_features_profile_hash_binding() {
+    let old = receipt("PASS");
+    let json = serde_json::to_string(&old).unwrap_or_default();
+    assert!(!json.contains("features_profile"), "{json}");
+    let parsed: Option<EvidenceReceipt> = serde_json::from_str(&json).ok();
+    assert_eq!(parsed.as_ref(), Some(&old));
+    let legacy = format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        old.receipt_id,
+        old.git_sha,
+        old.working_tree_hash,
+        old.verdict,
+        old.tests_run,
+        old.tests_passed,
+        old.tests_failed,
+        old.ratchet_status,
+        old.epoch_secs,
+        old.summary
+    );
+    let legacy_hash = format!("blake3:{}", blake3::hash(legacy.as_bytes()).to_hex());
+    assert_eq!(
+        old.receipt_hash, legacy_hash,
+        "pre-H38 hash must not change"
+    );
+
+    let mut r = receipt("PASS");
+    r.features_profile = Some("x".to_string());
+    r.receipt_hash = compute_canonical_receipt_hash(&r);
+    assert_ne!(r.receipt_hash, legacy_hash);
+    let now = r.epoch_secs + 10;
+    let ok = hkit_core::evaluate_stop_gate(Some(&r), "wt-test", 600, now);
+    assert_eq!(ok.decision, hkit_core::Decision::Allow, "{ok:?}");
+    r.features_profile = Some("y".to_string());
+    let bad = hkit_core::evaluate_stop_gate(Some(&r), "wt-test", 600, now);
+    assert_eq!(bad.rule_id, "HG-STOP-TAMPERED-RECEIPT");
 }

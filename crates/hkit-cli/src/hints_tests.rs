@@ -64,7 +64,8 @@ fn read_and_shell_tools_never_consume_edit_hint_slots() {
             "tool_input": {"path": "src/a.rs"}
         });
         assert!(
-            crate::hints::build_post_hint(&dir, Some(&payload), &["src/a.rs".into()]).is_none(),
+            crate::hints::build_post_hint(&dir, Some(&payload), &["src/a.rs".into()], false)
+                .is_none(),
             "tool {tool} must not emit hints"
         );
         assert!(
@@ -465,7 +466,7 @@ fn search_hints_are_the_default_and_edit_hints_need_both() {
             "tool_input": {"filePath": "src/overdue.py"}
         });
         assert!(
-            crate::hints::build_post_hint(&dir, Some(&payload), &[]).is_none(),
+            crate::hints::build_post_hint(&dir, Some(&payload), &[], false).is_none(),
             "{tool} must not hint by default"
         );
     }
@@ -475,7 +476,7 @@ fn search_hints_are_the_default_and_edit_hints_need_both() {
         "tool_input": {"pattern": "overdue_summary"},
         "tool_response": format!("Found 1 matches\n{abs}:\n  Line 4: def overdue_summary():\n")
     });
-    let hint = crate::hints::build_post_hint(&dir, Some(&grep), &[]);
+    let hint = crate::hints::build_post_hint(&dir, Some(&grep), &[], false);
     assert_eq!(
         hint.as_ref().map(|h| h.kind),
         Some("search"),
@@ -497,7 +498,7 @@ fn test_runner_shell_post_delivers_no_hint() {
         "tool_input": {"command": "uv run pytest -q"}
     });
     assert!(
-        crate::hints::build_post_hint(&dir, Some(&post), &[]).is_none(),
+        crate::hints::build_post_hint(&dir, Some(&post), &[], false).is_none(),
         "test runner shell post must not deliver a hint"
     );
     let _ = std::fs::remove_dir_all(&dir);
