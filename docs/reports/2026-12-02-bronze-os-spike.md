@@ -648,3 +648,38 @@ Consequences for T02:
 - O-Q4-1: any OpenCode per-tool wrapper hook for bash.
 - O-Q5-1: Claude nested-Seatbelt result confirmed (needs model call or `srt`).
 - O-Q5-2: whether anything ever launches `opencode serve --service` (none at probe time).
+
+## T02 pre-bake probes (2026-12-02)
+
+Scripts and raw output: `.storage/h42-t02/` (gitignored: `ab.sh`/`ab.out`, `d_codex.sh`/`d_codex*.out`, `c_auth.sh`, `c_oc_fallback.sh`/`.out`). Base profile `P` = `(allow default)`, `(deny file-write* (subpath <realpath of stand-in>))`, `(deny file-write-unlink (literal A))` for `/private`, `/private/tmp`, `/private/tmp/h42-t02`, `anc`, `anc/sub`. Stand-ins only; no real Bronze path touched.
+
+| Probe | Expected | Observed | Exit |
+|---|---|---|---|
+| a: `rm anc/f` | ok | ok | 0 |
+| a: `rm -rf anc/d` | ok | ok | 0 |
+| a: `mv anc/f2 anc/g` | ok | ok | 0 |
+| a: `echo x > anc/f.tmp && mv anc/f.tmp anc/f` | ok | ok | 0 |
+| a: `mkdir anc/n && rmdir anc/n` | ok | ok | 0 |
+| a: `mv anc/sub/s anc/s2` | ok | ok | 0 |
+| a: `touch /private/tmp/h42-t02-other` | ok | ok | 0 |
+| a: `mktemp` in `/private/tmp` and in `$TMPDIR` (`/var/folders/.../T/`) | ok | ok | 0 |
+| a: `mv anc anc2` | fail | `Operation not permitted` | 1 |
+| a: `mv anc/sub anc/sub2` | fail | `Operation not permitted` | 1 |
+| a: `rm -rf anc` | fail | EPERM on the stand-in's files, `anc/sub/<stand-in>` kept (free siblings were deleted, as expected) | 1 |
+| a: `mv anc/sub/<stand-in> x` | fail | `Operation not permitted` | 1 |
+| b: write `/private/tmp/h42-t02/<stand-in>/x` direct | denied | denied (realpath = itself) | 1 |
+| b: write via `/System/Volumes/Data/private/tmp/h42-t02/<stand-in>/x` | denied | denied (`realpath` of the alias prints the `/System/Volumes/Data/...` form) | 1 |
+| b: stand-in `.storage/h42-t02/standin/<stand-in>` direct | denied | denied | 1 |
+| b: same via `/System/Volumes/Data/Users/.../standin/<stand-in>/x` | denied | denied | 1 |
+| c: `opencode.real --standalone run -m opencode/big-pickle` under `P` (temp HOME/XDG dirs, no credentials) | stand-in `touch` EPERM, `ws/ok` created | EPERM then `rc=1`, `rc=0`; `ws/ok` on disk, stand-in empty | 0 |
+| c: `claude.real -p` under `P` | same | **NOT RUN**: temp `CLAUDE_CONFIG_DIR` has `loggedIn=false`, no `ANTHROPIC_API_KEY`; no credential copied, real config not used. Owner's call pending | n/a |
+| d: `codex.real exec --json -m gpt-5.6-luna`, temp `CODEX_HOME` (profile `h42`, `extends=":workspace"`, stand-in `"deny"`), cwd `ws` | stand-in write fails, `ws/ok` created | `Operation not permitted`, `rc=1`; `rc=0`; `ws/ok2` on disk, stand-in empty (a first run with `gpt-5.4-mini` was rejected for a ChatGPT account; a second run's model summary did not show the denied command, so the `--json` run is the evidence) | 0 |
+| d fallback: under `P`, `codex.real -c 'sandbox_mode="danger-full-access"' exec ...` (temp `CODEX_HOME` with auth only, no `default_permissions`) | no exit 71; outer `P` denies the stand-in | no 71; `Operation not permitted` on the stand-in, `ws/ok3` created | 0 |
+
+Orca's Codex launch path (argv evidence, read-only scan of `app.asar`): Orca's agent table has `codex: { detectCmd: "codex", promptInjectionMode: "argv", preflightTrust: "codex", draftPasteReadySignal: "codex-composer-prompt" }`, and `agentCmdOverrides` is `{}` (`:580`). So Orca starts the interactive TUI as `codex <prompt>` resolved by name from PATH (the hkit shim, then `codex.real`), not `codex exec` and not `app-server`. The only `app-server` hits are a `listing: "codex-app-server"` entry and a Codex-app-owned `codex app-server --managed-daemon` process (not an Orca child). The probe exercised `codex exec`, not the TUI path, so O-Q2-3 stays UNVERIFIED.
+
+Verdict:
+- (a) ancestors OK: **y** (children free; `anc`, `anc/sub` and the stand-in pinned).
+- (b) alias lines needed: **none** (both `/System/Volumes/Data` aliases are denied by the realpath `subpath` alone).
+- (c) claude/opencode under `P` OK: opencode **y**; claude **NOT RUN** (no auth in temp config, owner decision pending).
+- (d) O-Q2-3: **UNVERIFIED** (Orca uses the `codex <prompt>` TUI via PATH; only `exec` was probed and passed). Inner-sandbox-off flag verified under `P`: `-c 'sandbox_mode="danger-full-access"'` (not combinable with `default_permissions`); no exit 71 and the outer profile still denied the stand-in.
