@@ -141,3 +141,115 @@ def test_hooklog_stats_permission_modes_rewrites_and_spans():
     assert stats["tool_span_s"] == {"n": 1, "mean": 2.0, "max": 2.0}
     assert atlas_env.index_report({"--rescan": {"rc": 0, "out": "ok", "err": ""}}) == (True, "")
     assert atlas_env.index_report({"--rescan": {"rc": 0, "out": "root stale", "err": ""}})[0] is False
+
+
+def test_run_env_drops_parent_claude_and_anthropic_vars(tmp_path, monkeypatch):
+    for k in (
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_EFFORT",
+        "CLAUDE_PID",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_X",
+    ):
+        monkeypatch.setenv(k, "parent")
+    env = cr.run_env(tmp_path / "run", tmp_path / "clone", SECRET_OAUTH, {})
+    left = {k for k in env if k.startswith(("CLAUDE", "ANTHROPIC"))}
+    assert left == {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+
+REPORT = (
+    "hook\tinjected\thits\thit_rate\tby_key\tby_source\tby_quote\ttokens_injected\ttokens_on_hits\n"
+    "gate\tevents\tp50_ms\tp95_ms\tmax_ms\tqueue_p95_ms\trefused\toverruns\toverrun_open\tslowest\n"
+    "PostToolUse\t10\t0.2\t0.3\t0.3\t0.3\t0\t0\t0\tqueue=0\n"
+    "PreToolUse\t10\t0.4\t1.5\t1.5\t0.1\t2\t1\t1\tmain_context=1\n"
+    "row\thook\ttime\tsession\tagent\tkey\tcos\tfts\tbytes\tread\thit\n"
+)
+
+
+def test_parse_hook_report_gates_and_empty_sections():
+    rep = atlas_env.parse_hook_report(REPORT)
+    assert rep["injections"] == [] and rep["rows"] == []
+    assert rep["gates"]["PreToolUse"] == {"events": 10, "p95_ms": 1.5, "refused": 2, "overruns": 1, "overrun_open": 1}
+    assert rep["gates"]["PostToolUse"]["p95_ms"] == 0.3
+    assert atlas_env.parse_hook_report("") == {"injections": [], "gates": {}, "rows": []}
+
+
+def test_report_row_merges_in_order_with_hkit_events():
+    text = REPORT + "1\tUserPromptSubmit\t2026-01-01T00:00:02.000Z\ts\ta\tk\t0.5\t0.1\t10\t1\t1\n"
+    events, source = atlas_env.atlas_order_events(atlas_env.parse_hook_report(text), None)
+    assert source == "report:rows"
+    hkit = [{"timestamp_utc": f"2026-01-01T00:00:0{i}.000Z", "phase": "pre", "rule_id": "r"} for i in (1, 3)]
+    order = claude_host.hook_order(hkit, events)
+    assert [e["source"] for e in order] == ["hkit", "atlas", "hkit"]
+    assert atlas_env.atlas_order_events(atlas_env.parse_hook_report(REPORT), None) == ([], "none")
+
+
+def test_hook_gate_events_read_only(tmp_path):
+    import sqlite3
+
+    assert atlas_env.hook_gate_events(tmp_path) is None
+    (tmp_path / "state").mkdir()
+    con = sqlite3.connect(tmp_path / "state" / "atlas.sqlite")
+    con.execute("CREATE TABLE hook_gate(id INTEGER PRIMARY KEY, time TEXT, event TEXT, tool TEXT, outcome TEXT)")
+    con.execute(
+        "INSERT INTO hook_gate(time, event, tool, outcome) VALUES('2026-01-01T00:00:01Z','PreToolUse','Bash','pass')"
+    )
+    con.commit()
+    con.close()
+    ev = atlas_env.hook_gate_events(tmp_path)
+    assert ev and ev[0]["event"] == "PreToolUse"
+    assert atlas_env.atlas_order_events({"rows": []}, ev)[1] == "sqlite:hook_gate"
+
+
+def _owner_json_main(tmp_path, monkeypatch, before, after, hash_changed=True):
+    states = iter([before, after])
+    fps = iter([{".claude.json": "a"}, {".claude.json": "b" if hash_changed else "a"}])
+    monkeypatch.setattr(cr, "claude_state", lambda: next(states))
+    monkeypatch.setattr(cr, "owner_fp", lambda: next(fps))
+    monkeypatch.setattr(cr, "preflight", lambda repo: {})
+    monkeypatch.setattr(cr, "dry_setup", lambda repo, pre: {})
+    results = tmp_path / "r" / "results.jsonl"
+    rc = cr.main(["--setup-only", "--results", str(results), "--repo", str(tmp_path)])
+    return rc, json.loads(results.with_suffix(".meta.json").read_text())
+
+
+def _st(*projects, marker=False):
+    return {"projects": sorted(projects), "marker": marker}
+
+
+def test_main_exit_codes_for_claude_json_markers(tmp_path, monkeypatch):
+    rc, meta = _owner_json_main(tmp_path, monkeypatch, _st("/a"), _st("/a"))
+    assert rc == 0 and meta["owner_changes"] == [] and meta["claude_json_hash_changed"] is True
+    rc, meta = _owner_json_main(tmp_path, monkeypatch, _st("/a"), _st("/a", "/x/atlas_ab_1", marker=True))
+    assert rc == 2 and ".claude.json:markers" in meta["owner_changes"]
+    rc, meta = _owner_json_main(tmp_path, monkeypatch, _st("/a"), _st("/a", "/home/o/wt"))
+    assert rc == 0 and meta["claude_json_new_projects"] == ["/home/o/wt"]
+
+
+def test_claude_json_verdict_cases(tmp_path):
+    import tempfile
+
+    v = claude_host.owner_verdict
+    fp_a, fp_b = {".claude.json": "a"}, {".claude.json": "b"}
+    roots = [Path(tempfile.gettempdir()), tmp_path / "runs"]
+    ok = v(fp_a, fp_b, _st("/a"), _st("/a"), roots)
+    assert ok["owner_changes"] == [] and ok["claude_json_hash_changed"] is True
+    marked = v(fp_a, fp_b, _st("/a"), _st("/a", "/x/atlas_ab_1/repo", marker=True), roots)
+    assert ".claude.json:markers" in marked["owner_changes"]
+    under = str(Path(tempfile.gettempdir()).resolve() / "zzz" / "repo")
+    assert ".claude.json:markers" in v(fp_a, fp_a, _st("/a"), _st("/a", under), roots)["owner_changes"]
+    art = str(tmp_path / "runs" / "t-none-1")
+    assert ".claude.json:markers" in v(fp_a, fp_a, _st("/a"), _st("/a", art), roots)["owner_changes"]
+    other = v(fp_a, fp_b, _st("/a"), _st("/a", "/home/o/worktree"), roots)
+    assert other["owner_changes"] == [] and other["claude_json_new_projects"] == ["/home/o/worktree"]
+    other_fp = v({"x": "1", **fp_a}, {"x": "2", **fp_b}, _st(), _st(), roots)
+    assert other_fp["owner_changes"] == ["x"]
+
+
+def test_claude_json_state_reads_markers_without_writing(tmp_path):
+    f = tmp_path / ".claude.json"
+    f.write_text(json.dumps({"projects": {"/p/atlas_ab_x": {}}, "other": "ok"}))
+    before = f.read_bytes()
+    st = claude_host.claude_json_state(tmp_path)
+    assert st["marker"] and st["projects"] == ["/p/atlas_ab_x"] and f.read_bytes() == before

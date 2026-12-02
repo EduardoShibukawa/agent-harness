@@ -166,6 +166,66 @@ def hook_report(bin_path: Path, atlas_home: Path) -> str:
     return subprocess.run(cmd, env=env(atlas_home), capture_output=True, text=True).stdout
 
 
+_SECTIONS = {"hook": "injections", "gate": "gates", "row": "rows"}
+
+
+def _num(text: str) -> int | float | str:
+    for cast in (int, float):
+        try:
+            return cast(text)
+        except ValueError:
+            pass
+    return text
+
+
+def parse_hook_report(text: str) -> dict:
+    """`atlas --hook-report --rows` TSV: three sections, each opened by its header line."""
+    out: dict = {"injections": [], "gates": {}, "rows": []}
+    section, cols = None, []
+    for line in text.splitlines():
+        f = line.split("\t")
+        if len(f) > 1 and f[0] in _SECTIONS and f[1] in ("injected", "events", "hook"):
+            section, cols = _SECTIONS[f[0]], f
+            continue
+        if section is None or not line.strip():
+            continue
+        rec = {c: _num(v) for c, v in zip(cols, f)}
+        if section == "gates":
+            out["gates"][f[0]] = {k: rec.get(k) for k in ("events", "p95_ms", "refused", "overruns", "overrun_open")}
+        else:
+            out[section].append(rec)
+    return out
+
+
+def hook_gate_events(atlas_home: Path) -> list[dict] | None:
+    """Per-event rows of atlas's own `hook_gate` table (read-only); None when the store or table is absent."""
+    import sqlite3
+
+    db = atlas_home / "state" / "atlas.sqlite"
+    if not db.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = con.execute("SELECT time, event, tool, outcome FROM hook_gate ORDER BY id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return [{"timestamp": t, "event": ev, "tool_name": tool, "decision": out} for t, ev, tool, out in rows]
+
+
+def atlas_order_events(report: dict, gate_rows: list[dict] | None) -> tuple[list[dict], str]:
+    """Timestamped atlas events for `hook_order` and the label of the sources that supplied them."""
+    rows = [
+        {"timestamp": r.get("time"), "event": r.get("hook"), "tool_name": r.get("key"), "decision": r.get("hit")}
+        for r in report["rows"]
+        if r.get("time")
+    ]
+    parts = [(name, evs) for name, evs in (("sqlite:hook_gate", gate_rows), ("report:rows", rows)) if evs]
+    return [e for _, evs in parts for e in evs], "+".join(n for n, _ in parts) or "none"
+
+
 def recall_mode(atlas_home: Path) -> str:
     """`semantic` once the pinned model file exists, else `lexical`; fixed per batch."""
     return "semantic" if (atlas_home / "models" / MODEL_FILE["file"]).is_file() else "lexical"

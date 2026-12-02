@@ -89,7 +89,7 @@ def toolchain_env(parent: dict[str, str], home: Path) -> dict[str, str]:
 
 
 def run_env(run_tmp: Path, clone: Path, secret: str | None, overrides: dict[str, str]) -> dict[str, str]:
-    parent = {k: v for k, v in os.environ.items() if not k.startswith(("HKIT_", "ORCA_"))}
+    parent = {k: v for k, v in os.environ.items() if not k.startswith(("HKIT_", "ORCA_", "CLAUDE", "ANTHROPIC"))}
     caches = toolchain_env(parent, Path.home())
     env = ch.claude_env(run_tmp, base=parent)
     env.update(caches)
@@ -222,7 +222,9 @@ def after_run(clone: Path, run_tmp: Path, hooklog: Path, art: Path, row: dict, c
         home = run_tmp / "atlas"
         (art / "token_report.tsv").write_text(atlas_env.token_report(bin_path, home, run_tmp / "claude" / "projects"))
         (art / "hook_report.txt").write_text(atlas_env.hook_report(bin_path, home))
-        atlas_rows = ch.read_atlas_log(art / "hook_report.txt")
+        report = atlas_env.parse_hook_report((art / "hook_report.txt").read_text())
+        row["atlas_gates"] = report["gates"]
+        atlas_rows, row["atlas_order_source"] = atlas_env.atlas_order_events(report, atlas_env.hook_gate_events(home))
         row["indexer_during_run"] = atlas_env.indexer_ran_during(home, row["_t0"])
     row["hook_order"] = ch.hook_order(events, atlas_rows)[:200]
     if not ch.arm_uses_hkit(arm) and ev_path.exists():
@@ -284,6 +286,10 @@ def run_one(repo: Path, task: str, arm: str, rep: int, model: str, o: argparse.N
 
 def owner_fp() -> dict[str, str]:
     return ch.owner_fingerprint(Path.home(), EXTRA_FP)
+
+
+def claude_state() -> dict:
+    return ch.claude_json_state(Path.home())
 
 
 def preflight(repo: Path) -> dict:
@@ -354,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     meta_path = o.results.with_suffix(".meta.json")
     meta: dict = {"started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model": o.model}
     meta.update(setup_only=o.setup_only, auth_file_given=bool(o.auth_file), env_override=sorted(o.overrides))
-    meta["fingerprint_before"] = owner_fp()
+    meta["fingerprint_before"], state_before = owner_fp(), claude_state()
     arms = o.arms.split(",")
     secret = None if o.setup_only else read_secret(o.auth_file)
     try:
@@ -380,7 +386,9 @@ def main(argv: list[str] | None = None) -> int:
     except BatchError as e:
         meta["batch_error"] = str(e)
     meta["fingerprint_after"] = owner_fp()
-    meta["owner_changes"] = ch.owner_changes(meta["fingerprint_before"], meta["fingerprint_after"])
+    roots = [Path(tempfile.gettempdir()), o.results.parent / "runs"]
+    fps = meta["fingerprint_before"], meta["fingerprint_after"]
+    meta.update(ch.owner_verdict(*fps, state_before, claude_state(), roots))
     meta_path.write_text(scrub(json.dumps(meta, indent=2), secret))
     if meta["owner_changes"]:
         print(f"owner environment changed: {meta['owner_changes']}", file=sys.stderr)

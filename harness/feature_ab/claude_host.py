@@ -96,6 +96,49 @@ def owner_changes(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
+MARKER = "atlas_ab_"
+
+
+def _has_marker(node: object) -> bool:
+    if isinstance(node, str):
+        return MARKER in node
+    if isinstance(node, dict):
+        return any(_has_marker(k) or _has_marker(v) for k, v in node.items())
+    return isinstance(node, list) and any(_has_marker(v) for v in node)
+
+
+def claude_json_state(home: Path) -> dict:
+    """Read-only view of `~/.claude.json`: its `projects` keys and whether any string carries the driver marker."""
+    try:
+        data = json.loads((home / ".claude.json").read_text())
+    except (OSError, ValueError):
+        return {"projects": [], "marker": False}
+    projects = data.get("projects") if isinstance(data, dict) else None
+    return {"projects": sorted(projects) if isinstance(projects, dict) else [], "marker": _has_marker(data)}
+
+
+def _under(key: str, roots: list[str]) -> bool:
+    return any(key == r or key.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def owner_verdict(before: dict, after: dict, state_before: dict, state_after: dict, roots: list[Path]) -> dict:
+    """`owner_changes` with a `~/.claude.json` hash change tolerated while its markers stay clean."""
+    spell = {s for r in roots for s in (str(r), str(r.resolve()))}
+    new = sorted(set(state_after["projects"]) - set(state_before["projects"]))
+    leaked = state_after["marker"] or any(_under(k, list(spell)) for k in new)
+    changes = owner_changes(before, after)
+    hash_changed = ".claude.json" in changes
+    if hash_changed and not leaked:
+        changes.remove(".claude.json")
+    if leaked:
+        changes.append(".claude.json:markers")
+    return {
+        "owner_changes": sorted(changes),
+        "claude_json_hash_changed": hash_changed,
+        "claude_json_new_projects": [k for k in new if not _under(k, list(spell))],
+    }
+
+
 def claude_cmd(
     prompt: str,
     *,
