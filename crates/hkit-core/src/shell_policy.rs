@@ -163,7 +163,37 @@ pub fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
             }
             continue;
         }
-        if t == "env" || is_env_assignment(t) {
+        if t == "env" {
+            let start = idx;
+            let mut split_seen = false;
+            idx += 1;
+            while idx < tokens.len() {
+                let option = tokens[idx].as_str();
+                if option == "--" {
+                    idx += 1;
+                    break;
+                }
+                if !option.starts_with('-') || option == "-" {
+                    break;
+                }
+                let attached = (option.starts_with("-S") && option.len() > 2)
+                    || option.starts_with("--split-string=");
+                split_seen |= attached || matches!(option, "-S" | "--split-string");
+                let takes_value = attached
+                    || matches!(
+                        option,
+                        "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string"
+                    );
+                idx += if takes_value { 2 } else { 1 };
+            }
+            // `env -S` holds the command in the script argument: keep `env` as the head
+            // so the script is scanned, instead of resolving to one of its options.
+            if split_seen {
+                return Some((start, "env"));
+            }
+            continue;
+        }
+        if is_env_assignment(t) {
             idx += 1;
             continue;
         }

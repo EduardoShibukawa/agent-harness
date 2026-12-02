@@ -154,3 +154,20 @@ fn unified_diff_patch_paths_are_checked() -> Result<(), String> {
     assert!(out.contains("HG-BRONZE-READONLY"), "{out}");
     Ok(())
 }
+
+#[test]
+fn path_flag_does_not_drop_payload_patch_paths() -> Result<(), String> {
+    let repo = temp_repo("pathpatch")?;
+    let patch = format!("*** Update File: /tmp/ok.txt\n*** Update File: {BRAIN}/{ID}/x.md\n");
+    let payload = serde_json::json!({
+        "tool_name": "apply_patch",
+        "tool_input": {"patchText": patch}
+    });
+    let (out, code) = hook(&repo, "codex", &["--path", "/tmp/ok.txt"], Some(&payload))?;
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("HG-BRONZE-READONLY") || out.contains("\"block\""),
+        "{out}"
+    );
+    Ok(())
+}

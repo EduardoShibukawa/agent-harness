@@ -47,22 +47,49 @@ pub(crate) fn names_protected(
     names_protected_depth(cmd_name, raw_segment, tokens, protected, 0)
 }
 
-/// Inline interpreter scripts (`bash -c "…"`, `eval …`, `sh -c`) hide their
-/// commands inside one token, so they are re-split and checked recursively.
+/// Inline interpreter scripts (`bash -c "…"`, `eval …`, `sh -c`) and `env -S` hide
+/// their commands inside one argument, so each script argument is re-split and checked.
 fn nested_script_protected(tokens: &[String], protected: &[String], depth: usize) -> bool {
     if depth >= 3 {
         return false;
     }
-    let script = tokens
-        .iter()
-        .map(|t| t.trim_matches(['"', '\'']))
-        .filter(|t| !t.is_empty() && !t.starts_with('-'))
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !script.contains([' ', ';', '$', '&', '|']) {
-        return false;
+    for script in script_arguments(tokens) {
+        if analyze_script(&script, protected, depth) {
+            return true;
+        }
     }
-    let segments = crate::shell_policy::split_shell_segments(&script);
+    false
+}
+
+/// The string arguments that hold a command: `-c`, `-S`, `--split-string` (attached
+/// or separate), plus any token carrying a command substitution.
+fn script_arguments(tokens: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let t = token.as_str();
+        let attached = t
+            .strip_prefix("--split-string=")
+            .or_else(|| (t.starts_with("-S") && t.len() > 2).then(|| &t[2..]));
+        if let Some(rest) = attached {
+            out.push(rest.to_string());
+            continue;
+        }
+        if matches!(t, "-c" | "-S" | "--split-string") {
+            if let Some(next) = tokens.get(index + 1) {
+                out.push(next.clone());
+            }
+            continue;
+        }
+        if t.contains("$(") || t.contains('`') {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+fn analyze_script(script: &str, protected: &[String], depth: usize) -> bool {
+    let script = script.trim_matches(['"', '\'']);
+    let segments = crate::shell_policy::split_shell_segments(script);
     let last = segments.len().saturating_sub(1);
     for (index, segment) in segments.iter().enumerate() {
         let nested = crate::shell_policy::tokenize_shell(segment);

@@ -655,8 +655,8 @@ fn parse_pre_tool_input(
             input.command = cmd;
         }
         if path.is_some() {
+            // The flag adds a path; it must not hide patch/edit paths from stdin.
             input.target_path = path;
-            input.target_paths = Vec::new();
         }
         input.host = Some(host_kind(host, payload));
         return Ok(input);

@@ -156,6 +156,21 @@ fn r2_env_split_string_cannot_hide_a_nested_script() {
 }
 
 #[test]
+fn r3_env_options_and_attached_split_strings_are_scanned() {
+    for cmd in [
+        "env -i sh -c \"cd /Users/u && rm -rf fakebronze\"",
+        "env --ignore-environment sh -c \"rm -rf /Users/u/fakebronze/x\"",
+        "env -u HOME sh -c \"rm -rf /Users/u/fakebronze/x\"",
+        "env -S\"cd /Users/u && rm -rf fakebronze\"",
+        "env --split-string=\"rm -rf /Users/u/fakebronze/x\"",
+    ] {
+        assert!(denied(&bash(cmd, &[ROOT])), "{cmd}");
+    }
+    // A plain read through env stays allowed (the head is `cat`, not `-i`).
+    assert!(!denied(&bash("env -i cat /Users/u/fakebronze/x", &[ROOT])));
+}
+
+#[test]
 fn r2_builtin_and_command_wrappers_resolve_the_real_head() {
     for cmd in [
         "builtin cd && rm -rf fakebronze/x",
