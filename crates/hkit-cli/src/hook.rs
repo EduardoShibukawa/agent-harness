@@ -88,7 +88,8 @@ fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
         HookHost::Claude => HostKind::Claude,
         HookHost::Codex => HostKind::Codex,
         HookHost::Standard => HostKind::Standard,
-        HookHost::Auto | HookHost::Opencode | HookHost::Antigravity => payload
+        HookHost::Opencode => HostKind::Standard,
+        HookHost::Auto | HookHost::Antigravity => payload
             .map(|val| normalize_hook_payload(val).host)
             .unwrap_or_default(),
     }
@@ -98,8 +99,8 @@ fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
 fn is_antigravity(host: HookHost, payload: Option<&Value>) -> bool {
     match host {
         HookHost::Antigravity => true,
-        HookHost::Claude | HookHost::Codex | HookHost::Standard => false,
-        HookHost::Auto | HookHost::Opencode => payload.is_some_and(|val| {
+        HookHost::Claude | HookHost::Codex | HookHost::Standard | HookHost::Opencode => false,
+        HookHost::Auto => payload.is_some_and(|val| {
             normalize_hook_payload(val).host == HostKind::Agy
                 || AGY_KEYS.iter().any(|k| val.get(k).is_some())
         }),
@@ -230,7 +231,7 @@ pub(crate) fn dispatch_pre(
         crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload, &modes);
     let (decision, eval_shadow) = if let Some(d) = anti_loop_applied {
         (d, None)
-    } else if agy {
+    } else if agy && cmd.is_none() && tool.is_none() && path.is_none() {
         let (d, sh) = evaluate_pre(
             PreToolInput {
                 host: Some(HostKind::Agy),
@@ -638,6 +639,7 @@ fn parse_pre_tool_input(
             tool_name: tool.unwrap_or_else(|| "Bash".to_string()),
             command: cmd,
             target_path: path,
+            target_paths: Vec::new(),
             protected_paths: Vec::new(),
             host: Some(host_kind(host, payload)),
         });
@@ -657,6 +659,7 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
             tool_name: "Bash".to_string(),
             command: None,
             target_path: None,
+            target_paths: Vec::new(),
             protected_paths: Vec::new(),
             host: None,
         };
@@ -672,6 +675,11 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
         target_path: norm
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
+        target_paths: norm
+            .patch_text
+            .as_deref()
+            .map(hkit_core::hook_payload::extract_patch_paths)
+            .unwrap_or_default(),
         protected_paths: Vec::new(),
         host: None,
     }

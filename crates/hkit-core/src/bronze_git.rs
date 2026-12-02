@@ -46,6 +46,7 @@ fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
             args.get(1).copied() == Some("--detach")
                 && target.starts_with('/')
                 && !path_hits_protected(&collapse(target), protected)
+                && !crate::bronze::names_ancestor(target, protected)
                 && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
                 && args.len() <= 4
         }
@@ -115,7 +116,8 @@ pub(super) fn git_args(tokens: &[LexToken]) -> Vec<&str> {
 
 /// A relative value with a `..` component cannot be resolved without the cwd, so it counts as Bronze.
 fn names_bronze_repo(value: &str, protected: &[String]) -> bool {
-    path_hits_protected(&collapse(value), protected)
+    path_hits_protected(value, protected)
+        || crate::bronze::names_ancestor(value, protected)
         || (!value.starts_with('/') && value.split('/').any(|part| part == ".."))
 }
 

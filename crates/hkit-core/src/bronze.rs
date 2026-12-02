@@ -2,7 +2,7 @@
 
 use crate::bronze_lex::{
     ancestor_of_entry, ancestor_of_root, collapse, expand_home, glob_names_entry, glob_prefix,
-    home_of, home_spellings, lex_segment, redirect_op, token_suffixes, unquoted_redirect,
+    home_of, home_spellings, lex_segment, redirect_op, unquoted_redirect,
 };
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
@@ -56,7 +56,19 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
             }
             if p.starts_with('/') {
                 let under = |root: &str| clean == root || clean.starts_with(&format!("{root}/"));
-                under(p) || home_spellings(p).iter().any(|home| under(home))
+                // Home spellings are expanded to absolute BEFORE collapsing, so
+                // `~/../<user>/...` cannot pop the home component away.
+                let abs = if clean.starts_with('/') {
+                    Some(collapse(clean))
+                } else {
+                    home_of(p)
+                        .and_then(|home| expand_home(clean, home))
+                        .map(|expanded| collapse(&expanded))
+                };
+                abs.is_some_and(|c| {
+                    let matches = |root: &str| c == root || c.starts_with(&format!("{root}/"));
+                    matches(p) || home_spellings(p).iter().any(|home| matches(home))
+                }) || home_spellings(p).iter().any(|home| under(home))
             } else {
                 clean == p
                     || clean.starts_with(&format!("{p}/"))
@@ -79,7 +91,7 @@ fn glob_names_entries(text: &str, protected: &[String]) -> bool {
 }
 
 /// A token that is an ancestor of a protected root (`~`, `/`, `~/.claude`): mutating it mutates Bronze.
-fn names_ancestor(text: &str, protected: &[String]) -> bool {
+pub(crate) fn names_ancestor(text: &str, protected: &[String]) -> bool {
     let roots = protected.iter().map(|p| p.trim().trim_end_matches('/'));
     roots
         .filter(|root| root.starts_with('/'))
@@ -95,10 +107,15 @@ fn glob_names_root(text: &str, protected: &[String]) -> bool {
     protected.iter().any(|prot| {
         let root = prot.trim().trim_end_matches('/');
         if prefix.starts_with('/') {
-            return root.starts_with(prefix);
+            // `/*` has only a wildcard component: it must not name every absolute root.
+            let literal = prefix.trim_end_matches('/');
+            return !literal.is_empty() && root.starts_with(&collapse(literal));
         }
+        // Expand the home spelling first, then collapse, so `~/../<user>/…` is not
+        // flattened into a relative path before the comparison.
         home_of(root)
             .and_then(|home| expand_home(prefix, home))
+            .map(|expanded| collapse(&expanded))
             .is_some_and(|expanded| root.starts_with(expanded.as_str()))
     })
 }
@@ -132,11 +149,7 @@ pub(crate) fn check_cd_ancestor(
     if !later_segment || !matches!(head, "cd" | "pushd") {
         return None;
     }
-    let target = tokens[1..]
-        .iter()
-        .map(String::as_str)
-        .find(|arg| !matches!(*arg, "-L" | "-P" | "--"))
-        .unwrap_or("");
+    let target = cd_target(&tokens[1..]).unwrap_or("");
     cd_reaches_root(target, protected).then(|| {
         deny(
             format!("blocked '{head}' into an ancestor of a protected Bronze path"),
@@ -145,95 +158,27 @@ pub(crate) fn check_cd_ancestor(
     })
 }
 
-fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
-    let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
-    if p.is_empty() {
-        return false;
+/// The directory argument of `cd`/`pushd`: skip every option before `--`, including
+/// combined (`-LP`) and obscure (`-e`, `-@`) forms, then take the first positional.
+fn cd_target(args: &[String]) -> Option<&str> {
+    let mut after_dd = false;
+    for arg in args {
+        let arg = arg.as_str();
+        if !after_dd {
+            if arg == "--" {
+                after_dd = true;
+                continue;
+            }
+            if arg.starts_with('-') && arg != "-" {
+                continue;
+            }
+        }
+        return Some(arg);
     }
-    mentions_text(raw_segment, p)
-        || home_spellings(p)
-            .iter()
-            .any(|home| mentions_text(raw_segment, home))
+    None
 }
 
-fn mentions_text(raw_segment: &str, p: &str) -> bool {
-    let mut rest = raw_segment;
-    while let Some(pos) = rest.find(p) {
-        let before = rest[..pos].chars().last();
-        let after = rest[pos + p.len()..].chars().next();
-        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-        if p.starts_with(['/', '~', '$'])
-            || (before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)))
-        {
-            return true;
-        }
-        rest = &rest[pos + p.len()..];
-    }
-    false
-}
-
-/// A protected path is named literally by a token, a raw segment, a collapsed
-/// token suffix, or (for sed) by a `w`/`W` command over the path.
-pub(crate) fn names_protected(
-    cmd_name: &str,
-    raw_segment: &str,
-    tokens: &[String],
-    protected: &[String],
-) -> bool {
-    if protected
-        .iter()
-        .any(|p| segment_mentions_protected(raw_segment, p))
-    {
-        return true;
-    }
-    for token in tokens {
-        let mut candidates = vec![token.as_str()];
-        if let Some((_, rest)) = redirect_op(token) {
-            candidates.push(rest);
-        }
-        if let Some((_, rest)) = token.split_once('=') {
-            candidates.push(rest);
-        }
-        if token.starts_with('-') && !token.starts_with("--") {
-            let body = &token[1..];
-            let letters = body.len()
-                - body
-                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-                    .len();
-            candidates.push(body);
-            for cut in 1..=letters {
-                candidates.push(&body[cut..]);
-            }
-        }
-        let navigates = matches!(cmd_name, "cd" | "pushd");
-        if candidates.iter().any(|c| {
-            path_hits_protected(&collapse(c), protected)
-                || (!navigates && names_ancestor(c, protected))
-        }) {
-            return true;
-        }
-        for suffix in token_suffixes(token) {
-            let collapsed = collapse(suffix);
-            if protected
-                .iter()
-                .any(|p| segment_mentions_protected(&collapsed, p))
-            {
-                return true;
-            }
-            if cmd_name == "sed"
-                && protected.iter().any(|p| {
-                    let name = p.trim().trim_start_matches("./").trim_end_matches('/');
-                    !name.is_empty()
-                        && (collapsed.contains(&format!("w{name}"))
-                            || collapsed.contains(&format!("W{name}")))
-                })
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
+pub(crate) use crate::bronze_names::names_protected;
 
 const NO_CONDITION_READS: &[&str] = &[
     "ls",
@@ -423,6 +368,11 @@ fn contains_write_word(sql: &str) -> bool {
 }
 
 fn sqlite3_sql_ok(sql: &str) -> bool {
+    // A newline lets a second line start with a dot-command (`.shell`, `.output`,
+    // `.once`), which bypasses the `starts_with('.')` check on the first byte.
+    if sql.contains(['\n', '\r']) {
+        return false;
+    }
     if let Some(name) = sql.strip_prefix(".schema ") {
         return name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.is_empty();
     }

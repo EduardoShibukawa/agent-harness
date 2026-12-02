@@ -51,6 +51,7 @@ fn cli_input(tool: &str, cmd: Option<&str>, path: Option<&str>) -> PreToolInput 
         tool_name: tool.to_string(),
         command: cmd.map(str::to_string),
         target_path: path.map(str::to_string),
+        target_paths: Vec::new(),
         protected_paths: Vec::new(),
         host: None,
     }

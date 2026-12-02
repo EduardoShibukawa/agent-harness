@@ -69,11 +69,16 @@ pub fn evaluate_pre_tool_use_modes(
     modes: &crate::features::FeatureModes,
 ) -> (HookDecision, Option<HookDecision>) {
     let protected = collect_protected_paths(&input.protected_paths);
-    if let Some(target) = input.target_path.as_deref() {
+    // A patch or multi-path tool carries every path it writes; checking only the first
+    // one let an allow-path prefix hide a Bronze write.
+    let mut targets: Vec<&str> = input.target_path.iter().map(String::as_str).collect();
+    targets.extend(input.target_paths.iter().map(String::as_str));
+    for target in targets {
         if !crate::loop_guard::is_read_only_tool(&input.tool_name)
-            && path_hits_protected(target, &protected)
+            && path_hits_protected(&crate::bronze_lex::collapse(target), &protected)
         {
-            let own_artifact = input.command.is_none()
+            let own_artifact = input.target_paths.is_empty()
+                && input.command.is_none()
                 && ((crate::hook_payload::is_mutating_tool(&input.tool_name)
                     && crate::allowlist::is_agent_memory_path_in(target, &protected))
                     || (input.host == Some(crate::hook_payload::HostKind::Agy)
@@ -328,7 +333,7 @@ mod hook_tests {
     use super::*;
 
     fn bash(c: &str) -> PreToolInput {
-        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, protected_paths: vec![], host: None }
+        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, target_paths: Vec::new(), protected_paths: vec![], host: None }
     }
 
     #[test]
@@ -394,6 +399,7 @@ mod hook_tests {
             tool_name: "Bash".into(),
             command: Some(c.into()),
             target_path: None,
+            target_paths: Vec::new(),
             protected_paths: vec![],
             host: None,
         };

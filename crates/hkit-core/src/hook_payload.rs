@@ -358,7 +358,7 @@ pub fn extract_patch_paths(patch_text: &str) -> Vec<String> {
 /// Prefer `patch`/`patchText`; accept Codex `input`/`cmd` only when they carry
 /// patch markers so a plain command string is never mistaken for a patch.
 fn extract_patch_text(value: &Value, args: Option<&Value>) -> Option<String> {
-    const KEYS: &[&str] = &["patchText", "patch", "input", "cmd"];
+    const KEYS: &[&str] = &["patchText", "patch_text", "patch", "input", "cmd"];
     if let Some(bag) = args {
         for key in KEYS {
             if let Some(text) = str_field(bag, key) {
@@ -381,7 +381,13 @@ fn extract_patch_text(value: &Value, args: Option<&Value>) -> Option<String> {
 // ---- field extraction -----------------------------------------------------
 
 fn extract_target_path(value: &Value, args: Option<&Value>, patch: Option<&str>) -> Option<String> {
-    let standard = ["file_path", "notebook_path", "path"];
+    let standard = [
+        "file_path",
+        "filePath",
+        "target_path",
+        "notebook_path",
+        "path",
+    ];
     let agy = ["Path", "TargetFile", "AbsolutePath"];
     if let Some(bag) = args {
         if let Some(path) = first_str(bag, &standard).or_else(|| first_str(bag, &agy)) {

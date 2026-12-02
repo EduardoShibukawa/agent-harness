@@ -11,6 +11,7 @@ fn bash(cmd: &str) -> PreToolInput {
         tool_name: "Bash".into(),
         command: Some(cmd.into()),
         target_path: None,
+        target_paths: Vec::new(),
         protected_paths: Vec::new(),
         host: None,
     }
@@ -21,6 +22,7 @@ fn file(tool: &str, path: &str, command: Option<&str>) -> PreToolInput {
         tool_name: tool.into(),
         command: command.map(str::to_string),
         target_path: Some(path.into()),
+        target_paths: Vec::new(),
         protected_paths: Vec::new(),
         host: None,
     }
@@ -31,6 +33,7 @@ fn bronze_shell(cmd: &str) -> PreToolInput {
         tool_name: "Bash".into(),
         command: Some(cmd.into()),
         target_path: None,
+        target_paths: Vec::new(),
         protected_paths: vec!["data/".into()],
         host: None,
     }

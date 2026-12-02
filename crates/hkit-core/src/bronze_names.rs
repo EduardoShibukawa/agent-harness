@@ -1,0 +1,150 @@
+//! Protected-name detection for shell segments (split out of `bronze.rs` for the 750L cap).
+
+use crate::bronze::{check_cd_ancestor, names_ancestor, path_hits_protected, INLINE_INTERPRETERS};
+use crate::bronze_lex::{collapse, home_spellings, redirect_op, token_suffixes};
+use crate::shell_policy::find_command_head;
+
+/// Trailing shell delimiters that can follow a path inside a token (`$(rm -rf ~)`).
+fn trim_shell_delims(token: &str) -> &str {
+    token.trim_end_matches([')', ';', '"', '\'', ']', '}'])
+}
+
+fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
+    let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
+    if p.is_empty() {
+        return false;
+    }
+    mentions_text(raw_segment, p)
+        || home_spellings(p)
+            .iter()
+            .any(|home| mentions_text(raw_segment, home))
+}
+
+fn mentions_text(raw_segment: &str, p: &str) -> bool {
+    let mut rest = raw_segment;
+    while let Some(pos) = rest.find(p) {
+        let before = rest[..pos].chars().last();
+        let after = rest[pos + p.len()..].chars().next();
+        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        if p.starts_with(['/', '~', '$'])
+            || (before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)))
+        {
+            return true;
+        }
+        rest = &rest[pos + p.len()..];
+    }
+    false
+}
+
+/// A protected path is named literally by a token, a raw segment, a collapsed
+/// token suffix, or (for sed) by a `w`/`W` command over the path.
+pub(crate) fn names_protected(
+    cmd_name: &str,
+    raw_segment: &str,
+    tokens: &[String],
+    protected: &[String],
+) -> bool {
+    names_protected_depth(cmd_name, raw_segment, tokens, protected, 0)
+}
+
+/// Inline interpreter scripts (`bash -c "…"`, `eval …`, `sh -c`) hide their
+/// commands inside one token, so they are re-split and checked recursively.
+fn nested_script_protected(tokens: &[String], protected: &[String], depth: usize) -> bool {
+    if depth >= 3 {
+        return false;
+    }
+    let script = tokens
+        .iter()
+        .map(|t| t.trim_matches(['"', '\'']))
+        .filter(|t| !t.is_empty() && !t.starts_with('-'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !script.contains([' ', ';', '$', '&', '|']) {
+        return false;
+    }
+    let segments = crate::shell_policy::split_shell_segments(&script);
+    let last = segments.len().saturating_sub(1);
+    for (index, segment) in segments.iter().enumerate() {
+        let nested = crate::shell_policy::tokenize_shell(segment);
+        let Some((cmd_idx, name)) = find_command_head(&nested) else {
+            continue;
+        };
+        if check_cd_ancestor(&nested[cmd_idx..], index < last, protected).is_some() {
+            return true;
+        }
+        if names_protected_depth(name, segment, &nested, protected, depth + 1) {
+            return true;
+        }
+    }
+    false
+}
+
+fn names_protected_depth(
+    cmd_name: &str,
+    raw_segment: &str,
+    tokens: &[String],
+    protected: &[String],
+    depth: usize,
+) -> bool {
+    if protected
+        .iter()
+        .any(|p| segment_mentions_protected(raw_segment, p))
+    {
+        return true;
+    }
+    if INLINE_INTERPRETERS.contains(&cmd_name) && nested_script_protected(tokens, protected, depth)
+    {
+        return true;
+    }
+    for token in tokens {
+        let mut candidates = vec![token.as_str()];
+        if let Some((_, rest)) = redirect_op(token) {
+            candidates.push(rest);
+        }
+        if let Some((_, rest)) = token.split_once('=') {
+            candidates.push(rest);
+        }
+        if token.starts_with('-') && !token.starts_with("--") {
+            let body = &token[1..];
+            let letters = body.len()
+                - body
+                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                    .len();
+            candidates.push(body);
+            for cut in 1..=letters {
+                candidates.push(&body[cut..]);
+            }
+        }
+        let navigates = matches!(cmd_name, "cd" | "pushd");
+        if candidates.iter().any(|c| {
+            path_hits_protected(c, protected) || (!navigates && names_ancestor(c, protected))
+        }) {
+            return true;
+        }
+        for suffix in token_suffixes(token) {
+            // Nested shells, command substitution and wrappers leave the path inside a
+            // larger token (`$(rm -rf ~)`, `bash -c "rm -rf /u/fakebronze"`).
+            let suffix = trim_shell_delims(suffix);
+            let collapsed = collapse(suffix);
+            if protected
+                .iter()
+                .any(|p| segment_mentions_protected(&collapsed, p))
+                || path_hits_protected(suffix, protected)
+                || (!navigates && suffix != "/" && names_ancestor(suffix, protected))
+            {
+                return true;
+            }
+            if cmd_name == "sed"
+                && protected.iter().any(|p| {
+                    let name = p.trim().trim_start_matches("./").trim_end_matches('/');
+                    !name.is_empty()
+                        && (collapsed.contains(&format!("w{name}"))
+                            || collapsed.contains(&format!("W{name}")))
+                })
+            {
+                return true;
+            }
+        }
+    }
+    false
+}

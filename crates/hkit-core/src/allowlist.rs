@@ -90,7 +90,7 @@ fn recovery_cargo_allowed(rest: &[String]) -> bool {
 /// True when the segments before a Bronze-looking anchor already sit inside
 /// another protected root (e.g. `<alti>/.claude/projects/...`).
 fn prefix_hits_protected(prefix: &[&str], protected: &[String]) -> bool {
-    crate::bronze::path_hits_protected(&prefix.join("/"), protected)
+    crate::bronze::path_hits_protected(&crate::bronze_lex::collapse(&prefix.join("/")), protected)
 }
 
 /// True only for Antigravity's own `.gemini/antigravity-cli/brain/<uuid>/<name>.md`
@@ -306,6 +306,7 @@ mod tests {
             tool_name: tool.into(),
             command: None,
             target_path: Some(target.into()),
+            target_paths: Vec::new(),
             protected_paths: extra.iter().map(|s| (*s).to_string()).collect(),
             host: Some(host),
         })
