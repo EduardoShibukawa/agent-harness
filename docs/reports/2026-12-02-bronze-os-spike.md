@@ -672,7 +672,7 @@ Scripts and raw output: `.storage/h42-t02/` (gitignored: `ab.sh`/`ab.out`, `d_co
 | b: stand-in `.storage/h42-t02/standin/<stand-in>` direct | denied | denied | 1 |
 | b: same via `/System/Volumes/Data/Users/.../standin/<stand-in>/x` | denied | denied | 1 |
 | c: `opencode.real --standalone run -m opencode/big-pickle` under `P` (temp HOME/XDG dirs, no credentials) | stand-in `touch` EPERM, `ws/ok` created | EPERM then `rc=1`, `rc=0`; `ws/ok` on disk, stand-in empty | 0 |
-| c: `claude.real -p` under `P` | same | **NOT RUN**: temp `CLAUDE_CONFIG_DIR` has `loggedIn=false`, no `ANTHROPIC_API_KEY`; no credential copied, real config not used. Owner's call pending | n/a |
+| c: `claude.real -p --model claude-haiku-5-5 --allowedTools Bash` under `P` (temp HOME and `CLAUDE_CONFIG_DIR`; owner OAuth token passed only as `CLAUDE_CODE_OAUTH_TOKEN` to this one run, redacted, temp dirs deleted; start 15:02:15Z) | stand-in `touch` EPERM, `ws/ok` created | Bash tool output `touch: ...: Operation not permitted`, `rc=1`, `rc=0`; `ws/ok` on disk, stand-in empty | 0 |
 | d: `codex.real exec --json -m gpt-5.6-luna`, temp `CODEX_HOME` (profile `h42`, `extends=":workspace"`, stand-in `"deny"`), cwd `ws` | stand-in write fails, `ws/ok` created | `Operation not permitted`, `rc=1`; `rc=0`; `ws/ok2` on disk, stand-in empty (a first run with `gpt-5.4-mini` was rejected for a ChatGPT account; a second run's model summary did not show the denied command, so the `--json` run is the evidence) | 0 |
 | d fallback: under `P`, `codex.real -c 'sandbox_mode="danger-full-access"' exec ...` (temp `CODEX_HOME` with auth only, no `default_permissions`) | no exit 71; outer `P` denies the stand-in | no 71; `Operation not permitted` on the stand-in, `ws/ok3` created | 0 |
 
@@ -681,5 +681,5 @@ Orca's Codex launch path (argv evidence, read-only scan of `app.asar`): Orca's a
 Verdict:
 - (a) ancestors OK: **y** (children free; `anc`, `anc/sub` and the stand-in pinned).
 - (b) alias lines needed: **none** (both `/System/Volumes/Data` aliases are denied by the realpath `subpath` alone).
-- (c) claude/opencode under `P` OK: opencode **y**; claude **NOT RUN** (no auth in temp config, owner decision pending).
-- (d) O-Q2-3: **UNVERIFIED** (Orca uses the `codex <prompt>` TUI via PATH; only `exec` was probed and passed). Inner-sandbox-off flag verified under `P`: `-c 'sandbox_mode="danger-full-access"'` (not combinable with `default_permissions`); no exit 71 and the outer profile still denied the stand-in.
+- (c) claude/opencode under `P` OK: opencode **y**, claude **y** (one `-p` session each, stand-in write EPERM, workspace write ok).
+- (d) O-Q2-3: **UNVERIFIED** (Orca uses the `codex <prompt>` TUI via PATH; only `exec` was probed and passed). Inner-sandbox-off flag verified under `P`: `-c 'sandbox_mode="danger-full-access"'` (not combinable with `default_permissions`); per judge P1-3, T02 wraps codex with this inner sandbox off under the outer profile; no exit 71 and the outer profile still denied the stand-in.
