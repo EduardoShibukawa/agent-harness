@@ -80,6 +80,10 @@ pub fn evaluate_pre_tool_use_modes(
             let own_artifact = input.target_paths.is_empty()
                 && input.command.is_none()
                 && ((crate::hook_payload::is_mutating_tool(&input.tool_name)
+                    && !matches!(
+                        input.tool_name.to_ascii_lowercase().as_str(),
+                        "apply_patch" | "patch"
+                    )
                     && crate::allowlist::is_agent_memory_path_in(target, &protected))
                     || (input.host == Some(crate::hook_payload::HostKind::Agy)
                         && crate::hook_payload::is_single_file_write_tool(&input.tool_name)
@@ -115,7 +119,13 @@ pub fn evaluate_pre_tool_use_modes(
             None,
         );
     }
-    let segments = split_shell_segments(strip_inert_heredoc(cmd));
+    let body = strip_inert_heredoc(cmd);
+    for list in split_shell_lists(body) {
+        if let Some(decision) = crate::bronze_names::check_pipeline_writers(&list, &protected) {
+            return (decision, None);
+        }
+    }
+    let segments = split_shell_segments(body);
     let anti_mode = crate::features::mode(modes, crate::features::Group::AntiLoop);
     let mut shadowed: Option<HookDecision> = None;
     let sleep_deny = if anti_mode != crate::features::Mode::Off && is_sleep_polling_loop(&segments)

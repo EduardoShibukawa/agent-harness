@@ -3,6 +3,7 @@
 use crate::bronze::{check_cd_ancestor, names_ancestor, path_hits_protected, INLINE_INTERPRETERS};
 use crate::bronze_lex::{collapse, home_spellings, redirect_op, token_suffixes};
 use crate::shell_policy::find_command_head;
+use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
 
 /// Trailing shell delimiters that can follow a path inside a token (`$(rm -rf ~)`).
 fn trim_shell_delims(token: &str) -> &str {
@@ -226,4 +227,51 @@ fn names_protected_depth(
         }
     }
     false
+}
+
+/// Read-only filters that may consume the output of a stage naming Bronze.
+const PIPE_FILTERS: &[&str] = &[
+    "grep", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "cat", "less", "jq",
+];
+
+/// A `|` pipeline whose stage names Bronze (or an ancestor) may only feed read-only
+/// filters downstream: `find <bronze> | xargs rm` turns listed names into writes. Only
+/// absolute and default entries count, so relative extras (`data/`) keep their
+/// `cat data/x | python3 -c ...` reads. Inline `-c` scripts are checked recursively.
+pub(crate) fn check_pipeline_writers(list: &str, protected: &[String]) -> Option<HookDecision> {
+    let protected: Vec<String> = protected
+        .iter()
+        .filter(|p| p.starts_with('/') || DEFAULT_PROTECTED_PATHS.contains(&p.as_str()))
+        .cloned()
+        .collect();
+    pipeline_writer_deny(list, &protected, 0)
+}
+
+fn pipeline_writer_deny(list: &str, protected: &[String], depth: usize) -> Option<HookDecision> {
+    let mut named = false;
+    for stage in crate::shell_policy::split_shell_segments(list) {
+        let tokens = crate::shell_policy::tokenize_shell(&stage);
+        let head = find_command_head(&tokens);
+        let name = head.map_or("", |(_, name)| name);
+        if named && !PIPE_FILTERS.contains(&name) {
+            return Some(HookDecision::deny(
+                "HG-BRONZE-READONLY",
+                format!("blocked pipeline feeding '{name}' with output naming a protected Bronze path"),
+                "Read with a read-only filter (`grep`, `head`, `wc`, ...) or use absolute-path read commands.",
+            ));
+        }
+        let own = head.map_or(&tokens[..], |(idx, _)| &tokens[idx..]);
+        if depth < 3 {
+            for script in script_arguments(own) {
+                let script = script.trim_matches(['"', '\'']);
+                for inner in crate::shell_policy::split_shell_lists(script) {
+                    if let Some(d) = pipeline_writer_deny(&inner, protected, depth + 1) {
+                        return Some(d);
+                    }
+                }
+            }
+        }
+        named |= names_protected(name, &stage, own, protected);
+    }
+    None
 }
