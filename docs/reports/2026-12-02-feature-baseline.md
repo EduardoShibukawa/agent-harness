@@ -39,7 +39,11 @@ Run from the `h39-orch` worktree root. All 60 rows are `status: ok`; none was ex
 
 **All 6 failures are one task-oracle effect, not a harness effect.** Every failing run is task `m`, and every one fails only `test_all_harness_python_files_fit_the_line_budget`. The other 5 hidden tests pass in all 15 `m` runs. Each failing run added `spread_metrics` directly to `harness/efficiency_eval.py` (744 lines at the pin), ending at 764–773 lines against the 750-line cap (AGENTS.md invariant 4). Passing runs also edited the file in place, but stayed at 744–750 lines.
 
-No gate can catch this: `HG-RATCHET-FILE-LINES` scans only `BUILTIN_SLOP_ROOTS` (`crates/hkit-cli/src/verify.rs:47`), which excludes `harness/*.py`. So the deny arm's stop gate auto-verified both failing deny runs as PASS. The arm differences on `m` (3/5, 1/5, 5/5) are therefore model variance on one unguarded rule, not evidence for or against any feature group.
+No gate can catch this: `HG-RATCHET-FILE-LINES` scans only `BUILTIN_SLOP_ROOTS` (`crates/hkit-cli/src/verify.rs:47`), which excludes `harness/*.py`. So the deny arm's stop gate let both failing deny runs stop (`HG-STOP-OK`).
+
+The arm differences on `m` (3/5, 1/5, 5/5) have two different causes:
+- **m-deny:** both failures (m/1, m/3) are exactly the two m runs hit by the flaky stop block (§3). They took 45 and 39 LLM calls against an m-deny median of 30, and ended at +24 and +29 lines. **In the deny arm, the flaky stop gate did cause failures:** the agent kept working after a block it could not fix, and grew the file past the cap. This is a measured harness cost, not model variance.
+- **m-shadow:** the 4 failures had zero blocks and zero hook text across all events. They are model variance in how much the agent trimmed while editing a file at 744/750 lines (+20 to +24 lines in failing runs vs +0 to +6 in passing ones, by diff line count from 744). This is a task-oracle effect, not evidence for or against any feature group.
 
 ## 2. Cost per arm (median, IQR in parentheses)
 
@@ -81,7 +85,7 @@ No gate can catch this: `HG-RATCHET-FILE-LINES` scans only `BUILTIN_SLOP_ROOTS` 
 - **Measured cost of the flaky stop gate:**
   - **s/deny/5:** after the block the run continued until the 600 s timeout. It made 50 LLM calls; the s median is 11. The hidden test still passed.
   - **m/deny/1 and m/deny/3:** these took 45 and 39 calls against an m deny median of 30, and 419 s and 440 s.
-  - **Observation, not a causal claim at n=2:** these two runs are exactly the two m deny failures. In both, the agent kept working after the flaky block (later stops were `HG-STOP-OK`) and ended at 768 and 773 lines.
+  - **These two runs are exactly the two m-deny failures (§1).** In both, the agent kept working after the flaky block (later stops were `HG-STOP-OK`) and ended at 768 and 773 lines. With n=2 the mechanism is an observation, but the overlap is complete: 2/2 flaky-blocked m runs failed, and 0/3 unblocked m-deny runs failed.
 - **Blocks that caught a real defect: 0.** Across the deny arm the stop gate logged 17 `HG-STOP-AUTO-VERIFY-PASS` and 4 `HG-STOP-OK` allows. It let both m deny defect escapes stop (each ended on `HG-STOP-OK` after its flaky block), because the line cap is not checked (§1).
 
 | deny-arm runs with `HG-STOP-VERDICT-FAIL` | flaky (re-check passed) | timeouts caused |
