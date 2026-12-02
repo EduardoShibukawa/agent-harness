@@ -46,6 +46,12 @@ So denying writes to the agent process tree as a whole would break the agents. T
 - macOS Seatbelt (`sandbox-exec` with an SBPL profile) can deny `file-write*` on subpaths for a process tree.
 - Some hosts sandbox their own tool subprocesses (to verify per host in T01).
 
+**After T01 (2026-12-02, owner-approved).** The spike (`docs/reports/2026-12-02-bronze-os-spike.md`, go/no-go) and its judgment fixed the design:
+- `hkit-medallion` never runs inside an agent tree. The shim profile denies the foreign repos with no medallion exception; `bronze_jail` keeps failing closed (exit 2) when nested, and medallion stays owner-run.
+- The agent stores stay lexical-only for Claude, OpenCode, pi and Antigravity. Claude's own sandbox stays off (it cannot nest under the shim profile, Q5).
+- The SPEC-H40 hint changes from `git worktree add --detach` to `git clone --shared` (Q6). A clone's `origin` is the Bronze repo, so where no OS layer applies (`HKIT_OS_BRONZE=off`, Linux, Antigravity) the lexical gate must still block a `git push` to it. A `git gc`/`prune` in the source can break a stale `--shared` clone; the hint docs say so.
+- Codex keeps its own sandbox (an outer profile breaks it, exit 71) only if `O-Q2-3` shows Orca's Codex path applies a `default_permissions` profile; otherwise T02 wraps `codex` too, with its inner sandbox disabled.
+
 ## 2. Acceptance Criteria
 
 - **AC-1 (Spike: what can be enforced, per host).** `docs/reports/2026-12-xx-bronze-os-spike.md` answers, with a reproduced command for each answer, on this Mac:
@@ -66,6 +72,10 @@ So denying writes to the agent process tree as a whole would break the agents. T
   - **Opt-out:** only by an explicit `HKIT_OS_BRONZE=off` env, which is logged.
   - **Failure handling:** if `sandbox-exec` is missing or fails, the shim logs `HG-BRONZE-OS-UNAVAILABLE` and still starts the agent (the shims fail open, `agent_shim.rs:3`). The lexical gate remains active, and `hkit doctor` reports the layer as off. `hkit doctor` also reports shim integrity (the PATH `claude` resolves to the shim, not `HKIT_AGENT_REAL`) and `sandbox-exec` availability.
   - **Tests:** from inside a shimmed agent, `rm`, `mv`, `touch`, `git commit` and redirects into the foreign repos fail with `Operation not permitted`. Reads and all writes elsewhere still work.
+  - **Scope after T01:** `claude`, `opencode`, `pi` and `dsh`; `codex` per the `O-Q2-3` rule in §1. `dsh` is unprobed and is accepted through the fail-open `HG-BRONZE-OS-UNAVAILABLE` path.
+  - **Profile shape (T01 Q7, T02 probes):** `(version 1)(allow default)`, `(deny file-write* (subpath R))` for the realpath of each root (plus any alias path the T02 probes show the kernel does not fold, such as `/System/Volumes/Data/...`), and `(deny file-write-unlink (literal A))` for each ancestor `A` of each root, so renaming an ancestor cannot move a root out of the profile.
+  - **Nested start:** a shim started inside an already-sandboxed tree (a wrapped agent launching another shimmed CLI) detects it before applying its profile and runs the agent unwrapped, silently and without touching stdout; the outer profile still binds that tree.
+  - **Seatbelt-dependent tests:** tests that apply their own profile (`data-ml/tests/test_bronze_jail.py`'s 2 `sandbox-exec` tests, the new profile tests) skip with a stated reason inside a sandboxed tree, and `hkit verify --diff` fails when the diff touches those files or the profile code and the run is sandboxed: they must run in the owner's unwrapped shell.
 - **AC-3 (Agent stores: host-native where available).** For each host where T01 found a native tool-subprocess write restriction, `hkit install-user` writes the host config so tool subprocesses cannot write any agent store, while the host process keeps writing its own. Hosts without such a layer keep only the lexical gate, and `hkit doctor` reports them as `lexical-only`. Host config ships as template files under `adapters/` (the `<= 50 LOC` rule applies to JSON/hook adapters). The `adapters/agent_shim.ts` change (127 LOC today) stays `<= ~15` lines.
 - **AC-4 (Defense in depth, measured).** Replay every SPEC-H40 frozen negative case, plus the four judge rounds' examples, **deterministically**: run each command as a plain shell command under the generated Seatbelt profile, plus host-native subprocess sandboxes where they apply, in a throwaway copy of the protected paths. No live agent is involved, and no hkit hook runs. **No runtime flag of any kind disables the lexical gate** (it would be a production bypass, and Bronze stays `safety`, SPEC-H38). Report how many cases the OS layer alone blocks:
   - foreign-repo cases: all must be blocked;
@@ -85,7 +95,7 @@ So denying writes to the agent process tree as a whole would break the agents. T
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
 | T01 | AC-1 | `docs/reports/2026-12-xx-bronze-os-spike.md`, throwaway probes under `.storage/` only | — |
-| T02 | AC-2 | `adapters/agent_shim.ts` (profile launch), `crates/hkit-cli/src/agent_shim.rs` (profile generation and `realpath`, `<= 750L`; nothing in Sans-IO `hkit-core`), `crates/hkit-cli/src/config.rs` and `crates/hkit-cli/src/user_adapters.rs` (doctor lines), tests | T01 + coordinator go/no-go on the T01 findings |
+| T02 | AC-2 | `adapters/agent_shim.ts` (profile launch, nested detection), `crates/hkit-cli/src/agent_shim.rs` and a new `crates/hkit-cli/src/bronze_os.rs` (profile generation and `realpath`, `<= 750L`; nothing in Sans-IO `hkit-core` except the hint below), `crates/hkit-cli/src/main.rs`/`cli.rs` (the profile subcommand), `crates/hkit-cli/src/config.rs` and `crates/hkit-cli/src/user_adapters.rs` (doctor lines), `crates/hkit-cli/src/verify*.rs` (sandboxed-run guard), `crates/hkit-core/src/bronze_git.rs`, `bronze_tests.rs`, `lib.rs` tests and `crates/hkit-cli/src/hook*.rs` (clone hint, `git push` to a Bronze origin), `data-ml/tests/test_bronze_jail.py` (skip with reason), tests. Split T02a–T02e in `docs/tasks/SPEC-H42/T02.md` | T01 + coordinator go/no-go on the T01 findings |
 | T03 | AC-3 | per-host config templates under `adapters/`, `crates/hkit-cli/src/user_adapters.rs`, tests | T01 |
 | T04 | AC-4 | `crates/hkit-cli/tests/bronze_os_layer.rs` (or a harness script), report section | T02, T03 |
 
@@ -104,3 +114,4 @@ T01 is a spike: its outcome may shrink T02/T03 (e.g. if Seatbelt breaks a host, 
   - nested Seatbelt (`bronze_jail.py`, host sandboxes) and git worktrees of protected repos added as go/no-go questions to the spike, plus case and symlink checks;
   - the touch list corrected (`config.rs`, `user_adapters.rs`), the adapter budget clarified, and the "all four stores" rule.
   T01 is read-and-probe only and decides T02–T04, so there is no r2 before T01 (memory `spec-review-loop-cap`).
+- 2026-12-02: T01 judged PASS with 4 P1 / 3 P2 conditions (`.storage/handoff/h42-t01-judge.md`). Owner approved the three decisions in §1 "After T01". T02 goes with reduced scope (AC-2 "Scope after T01"); `bronze_jail.py` itself is unchanged (no `sandbox_check` probe, judge P1-1); T03 and T04 wait for a separate go.
