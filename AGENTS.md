@@ -6,7 +6,7 @@
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 13 anti-slop conventions
-- `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `hook_payload`, `shell_policy`, `allowlist`, `bronze`, `loop_guard`, `context_budget`, `intel`, `quota`, `route`, `verify`, `contract`, `atr`, `comment`, `complexity`, `correlate`, `metrics`, `mise`, `otel`, `output`, `providers`, `<= 750L` formatted)
+- `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `hook_payload`, `shell_policy`, `allowlist`, `bronze`, `bronze_names`, `loop_guard`, `context_budget`, `intel`, `quota`, `route`, `verify`, `contract`, `atr`, `comment`, `complexity`, `correlate`, `metrics`, `mise`, `otel`, `output`, `providers`, `<= 750L` formatted)
 - `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `contract`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `user_adapters`, `state_store`, `tool_spans`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
@@ -18,7 +18,7 @@
 - Retired: `harness/hooks/`, `harness/diagnose.py`, and the `.storage/harness/improvements/active_candidate.json` pointer; self-improvement is `--once` only (no daemon)
 
 ## Non-Negotiable Invariants
-1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`.
+1. **Bronze is strictly READ-ONLY:** Never modify `alti`, `opencode.db`, `~/.claude/projects/*`, `~/.gemini/antigravity-cli/brain/*`, or `~/.pi/agent/sessions/*`, except Antigravity's own `brain/<uuid>/*.md` and `scratch/` artifacts via file tools, and Claude's `projects/<p>/memory/`.
 2. **Zero secret/PII leakage:** Mandatory redaction in Silver/Gold/Quarantine and `HG-SECRET-ARGV`/`HG-LAYER-API-SECRET-LEAK` blocks.
 3. **Design Gate first:** Declare target, <= N files, Non-Goals, and deepest module plan in <= 10 lines before editing.
 4. **Subtraction-First:** Strictly 2 Rust crates (`<= 750L`/file formatted), Python modules `<= 750L`/file formatted, `AGENTS.md <= 80` lines (`CLAUDE.md` is the one-line `@AGENTS.md` import).

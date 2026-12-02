@@ -88,7 +88,8 @@ fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
         HookHost::Claude => HostKind::Claude,
         HookHost::Codex => HostKind::Codex,
         HookHost::Standard => HostKind::Standard,
-        HookHost::Auto | HookHost::Opencode | HookHost::Antigravity => payload
+        HookHost::Opencode => HostKind::Standard,
+        HookHost::Auto | HookHost::Antigravity => payload
             .map(|val| normalize_hook_payload(val).host)
             .unwrap_or_default(),
     }
@@ -98,8 +99,8 @@ fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
 fn is_antigravity(host: HookHost, payload: Option<&Value>) -> bool {
     match host {
         HookHost::Antigravity => true,
-        HookHost::Claude | HookHost::Codex | HookHost::Standard => false,
-        HookHost::Auto | HookHost::Opencode => payload.is_some_and(|val| {
+        HookHost::Claude | HookHost::Codex | HookHost::Standard | HookHost::Opencode => false,
+        HookHost::Auto => payload.is_some_and(|val| {
             normalize_hook_payload(val).host == HostKind::Agy
                 || AGY_KEYS.iter().any(|k| val.get(k).is_some())
         }),
@@ -230,14 +231,20 @@ pub(crate) fn dispatch_pre(
         crate::loop_guard_state::shadow_state::anti_loop_gate(&root, session_id, payload, &modes);
     let (decision, eval_shadow) = if let Some(d) = anti_loop_applied {
         (d, None)
-    } else if agy {
-        let (d, sh) = evaluate_pre(agy_pre_input(payload), &root);
+    } else if agy && cmd.is_none() && tool.is_none() && path.is_none() {
+        let (d, sh) = evaluate_pre(
+            PreToolInput {
+                host: Some(HostKind::Agy),
+                ..agy_pre_input(payload)
+            },
+            &root,
+        );
         if d.decision == Decision::Deny {
             crate::hook_state::record_deny(&root, session_id);
         }
         (d, sh)
     } else {
-        match parse_pre_tool_input(cmd, tool.clone(), path.clone(), payload) {
+        match parse_pre_tool_input(cmd, tool.clone(), path.clone(), host, payload) {
             Ok(input) => evaluate_pre(input, &root),
             Err(err) => (bad_input(err), None),
         }
@@ -561,7 +568,7 @@ pub(crate) fn run_hook_pre(
     repo: &Path,
 ) -> HookDecision {
     let repo_abs = canonical_repo(repo);
-    match parse_pre_tool_input(cmd, tool, path, None) {
+    match parse_pre_tool_input(cmd, tool, path, HookHost::Auto, None) {
         Ok(input) => evaluate_pre(input, &repo_abs).0,
         Err(err) => bad_input(err),
     }
@@ -624,28 +631,54 @@ fn parse_pre_tool_input(
     cmd: Option<String>,
     tool: Option<String>,
     path: Option<String>,
+    host: HookHost,
     payload: Option<&Value>,
 ) -> Result<PreToolInput, String> {
     if cmd.is_some() || tool.is_some() || path.is_some() {
-        return Ok(PreToolInput {
-            tool_name: tool.unwrap_or_else(|| "Bash".to_string()),
-            command: cmd,
-            target_path: path,
-            protected_paths: Vec::new(),
-        });
+        // Flags override the payload field by field; the payload is never dropped,
+        // or a Bronze path on stdin would hide behind a benign flag.
+        let mut input = match payload {
+            Some(value) => agy_pre_input(Some(value)),
+            None => PreToolInput {
+                tool_name: "Bash".to_string(),
+                command: None,
+                target_path: None,
+                target_paths: Vec::new(),
+                protected_paths: Vec::new(),
+                host: None,
+            },
+        };
+        if let Some(tool) = tool {
+            input.tool_name = tool;
+        }
+        if cmd.is_some() {
+            input.command = cmd;
+        }
+        if path.is_some() {
+            // The flag adds a path; it must not hide patch/edit paths from stdin.
+            input.target_path = path;
+        }
+        input.host = Some(host_kind(host, payload));
+        return Ok(input);
     }
     let payload = payload.ok_or_else(|| "empty stdin payload in PreToolUse hook".to_string())?;
-    Ok(agy_pre_input(Some(payload)))
+    Ok(PreToolInput {
+        host: Some(host_kind(host, Some(payload))),
+        ..agy_pre_input(Some(payload))
+    })
 }
 
-/// Extract the Antigravity `toolCall` shape into the shared PreToolUse input.
+/// Extract the Antigravity `toolCall` shape into the shared PreToolUse input; `host` stays
+/// `None` so callers must set it after proving the host.
 fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
     let Some(val) = payload else {
         return PreToolInput {
             tool_name: "Bash".to_string(),
             command: None,
             target_path: None,
+            target_paths: Vec::new(),
             protected_paths: Vec::new(),
+            host: None,
         };
     };
     let norm = normalize_hook_payload(val);
@@ -659,7 +692,22 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
         target_path: norm
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
+        target_paths: {
+            let patch = norm
+                .patch_text
+                .as_deref()
+                .map(hkit_core::hook_payload::extract_patch_paths)
+                .unwrap_or_default();
+            let mut paths = patch;
+            for path in hkit_core::hook_payload::extract_edit_paths(val) {
+                if !paths.iter().any(|known| known == &path) {
+                    paths.push(path);
+                }
+            }
+            paths
+        },
         protected_paths: Vec::new(),
+        host: None,
     }
 }
 
