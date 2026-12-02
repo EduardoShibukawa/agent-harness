@@ -333,15 +333,32 @@ const PATCH_MARKERS: &[&str] = &[
     "*** Move to: ",
 ];
 
-/// True when `text` carries a Codex/OpenCode `apply_patch` header.
+/// True when `text` carries a Codex/OpenCode `apply_patch` header or a unified diff.
 pub fn looks_like_patch(text: &str) -> bool {
     PATCH_MARKERS.iter().any(|marker| text.contains(marker))
+        || (text.lines().any(|l| l.starts_with("+++ "))
+            && text.lines().any(|l| l.starts_with("@@ ")))
 }
 
 /// Every touched path in an `apply_patch` body, de-duplicated, in order.
 pub fn extract_patch_paths(patch_text: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for line in patch_text.lines() {
+        // Unified diffs: `+++ b/path` / `--- a/path`; `/dev/null` is not a target.
+        if let Some(raw) = line
+            .strip_prefix("+++ ")
+            .or_else(|| line.strip_prefix("--- "))
+        {
+            let raw = raw.split('\t').next().unwrap_or(raw).trim();
+            let path = raw
+                .strip_prefix("b/")
+                .or_else(|| raw.strip_prefix("a/"))
+                .unwrap_or(raw)
+                .trim_start_matches("./");
+            if !path.is_empty() && path != "/dev/null" && !paths.iter().any(|known| known == path) {
+                paths.push(path.to_string());
+            }
+        }
         for marker in PATCH_MARKERS {
             if let Some(raw) = line.strip_prefix(marker) {
                 let path = raw.trim().trim_start_matches("./");
@@ -398,6 +415,24 @@ fn extract_target_path(value: &Value, args: Option<&Value>, patch: Option<&str>)
         return Some(path);
     }
     patch.and_then(|text| extract_patch_paths(text).into_iter().next())
+}
+
+/// Every path in a `multiedit`-style `edits[]` array (OpenCode / Claude shapes).
+pub fn extract_edit_paths(value: &Value) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for bag in [Some(value), tool_args(value)].into_iter().flatten() {
+        let edits = bag.get("edits").and_then(Value::as_array);
+        for edit in edits.into_iter().flatten() {
+            let found = ["filePath", "file_path", "target_path", "path"]
+                .iter()
+                .find_map(|k| edit.get(*k).and_then(Value::as_str))
+                .filter(|p| !p.is_empty());
+            if let Some(path) = found.filter(|p| !paths.iter().any(|known| known == p)) {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    paths
 }
 
 fn extract_command(value: &Value, args: Option<&Value>) -> Option<String> {

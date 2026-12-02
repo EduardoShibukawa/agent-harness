@@ -47,6 +47,12 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
     if clean.is_empty() {
         return false;
     }
+    // `{a/b,c}/../../root` must be checked per alternative before collapsing.
+    let mut variants = Vec::new();
+    crate::bronze_lex::expand_braces(clean, &mut variants);
+    if variants.len() > 1 {
+        return variants.iter().any(|v| path_hits_protected(v, protected));
+    }
     glob_names_root(clean, protected)
         || glob_names_entries(clean, protected)
         || protected.iter().any(|prot| {
@@ -562,7 +568,7 @@ pub(crate) fn check_protected_shell_mutation(
             if !rest.is_empty()
                 && unquoted_redirect(token).is_none()
                 && (0..prefix).any(|i| token.quoted[i] || token.escaped[i])
-                && path_hits_protected(&collapse(rest), protected)
+                && path_hits_protected(rest, protected)
             {
                 return Some(deny(
                     format!(
@@ -583,7 +589,7 @@ pub(crate) fn check_protected_shell_mutation(
         } else {
             Some(rest)
         };
-        if target.is_some_and(|t| path_hits_protected(&collapse(t), protected)) {
+        if target.is_some_and(|t| path_hits_protected(t, protected)) {
             return Some(deny(
                 format!(
                     "blocked shell output redirection to protected Bronze path in '{cmd_name}'"
@@ -594,7 +600,7 @@ pub(crate) fn check_protected_shell_mutation(
     }
     if let Some(head) = tokens.first() {
         let collapsed = collapse(head);
-        if collapsed.contains('/') && path_hits_protected(&collapsed, protected) {
+        if collapsed.contains('/') && path_hits_protected(head, protected) {
             return Some(deny(
                 format!("blocked executable under a protected Bronze path in '{cmd_name}'"),
                 READ_ONLY_HINT,

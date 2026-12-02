@@ -75,7 +75,7 @@ pub fn evaluate_pre_tool_use_modes(
     targets.extend(input.target_paths.iter().map(String::as_str));
     for target in targets {
         if !crate::loop_guard::is_read_only_tool(&input.tool_name)
-            && path_hits_protected(&crate::bronze_lex::collapse(target), &protected)
+            && path_hits_protected(target, &protected)
         {
             let own_artifact = input.target_paths.is_empty()
                 && input.command.is_none()

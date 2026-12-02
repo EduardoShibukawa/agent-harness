@@ -1,7 +1,7 @@
 //! Read-only git forms allowed on Bronze (SPEC-H18 §2.1).
 
 use crate::bronze::path_hits_protected;
-use crate::bronze_lex::{collapse, unquoted_redirect, LexToken};
+use crate::bronze_lex::{unquoted_redirect, LexToken};
 use crate::HookDecision;
 
 const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
@@ -45,7 +45,7 @@ fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
             };
             args.get(1).copied() == Some("--detach")
                 && target.starts_with('/')
-                && !path_hits_protected(&collapse(target), protected)
+                && !path_hits_protected(target, protected)
                 && !crate::bronze::names_ancestor(target, protected)
                 && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
                 && args.len() <= 4
@@ -197,7 +197,13 @@ pub(crate) fn check_read_only_git(
         "blame" => !long_banned(&["textconv"]),
         "log" | "diff" | "show" => !long_banned(&["ext-diff", "textconv", "output"]),
         "grep" => !long_banned(&["textconv", "open-files-in-pager"]) && !short_o,
-        "add" | "commit" => true,
+        // Staging a Bronze path mutates that repo's index even without -C.
+        "add" => !rest.iter().any(|arg| {
+            !arg.starts_with('-')
+                && (arg.starts_with('/') || arg.starts_with('~') || arg.starts_with('$'))
+                && path_hits_protected(arg, protected)
+        }),
+        "commit" => true,
         "worktree" => git_worktree_allowed(&rest, protected),
         "count-objects" => true,
         "branch" => git_branch_list_only(&rest),

@@ -239,7 +239,7 @@ pub(crate) fn ancestor_of_entry(text: &str, entry: &str) -> bool {
 const BRACE_CAP: usize = 256;
 
 /// Bash `{a,b}` alternatives; `${…}` and comma-less groups stay literal.
-fn expand_braces(text: &str, out: &mut Vec<String>) {
+pub(crate) fn expand_braces(text: &str, out: &mut Vec<String>) {
     if out.len() >= BRACE_CAP {
         return;
     }

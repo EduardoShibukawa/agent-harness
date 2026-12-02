@@ -123,3 +123,59 @@ fn wildcard_only_windows_and_reads_stay_allowed() {
         assert!(!denied(&bash(cmd, &[ROOT])), "{cmd}: {d:?}");
     }
 }
+
+// --------------------------------------------------------------------------- r2 regressions
+
+#[test]
+fn r2_home_dotdot_survives_for_redirects_and_file_tools() {
+    assert!(denied(&bash("echo hi > ~/../u/fakebronze/x", &[ROOT])));
+    assert!(denied(&bash("echo hi > $HOME/../u/fakebronze/x", &[ROOT])));
+    for path in ["~/../u/fakebronze/x", "$HOME/../u/fakebronze/x"] {
+        assert!(denied(&file("write_file", path, &[])), "{path}");
+    }
+    let patch = PreToolInput {
+        tool_name: "apply_patch".into(),
+        command: None,
+        target_path: Some("/tmp/ok.txt".into()),
+        target_paths: vec!["/tmp/ok.txt".into(), "~/../u/fakebronze/x".into()],
+        protected_paths: vec![ROOT.into()],
+        host: None,
+    };
+    assert!(denied(&patch));
+}
+
+#[test]
+fn r2_env_split_string_cannot_hide_a_nested_script() {
+    for cmd in [
+        "env -S \"cd /Users/u && rm -rf fakebronze\"",
+        "env -S \"bash -c 'cd /Users/u && rm -rf fakebronze'\"",
+        "env --split-string \"rm -rf /Users/u/fakebronze/x\"",
+    ] {
+        assert!(denied(&bash(cmd, &[ROOT])), "{cmd}");
+    }
+}
+
+#[test]
+fn r2_builtin_and_command_wrappers_resolve_the_real_head() {
+    for cmd in [
+        "builtin cd && rm -rf fakebronze/x",
+        "command -p cd && rm -rf fakebronze/x",
+        "command -v cd && rm -rf fakebronze/x",
+    ] {
+        assert!(denied(&bash(cmd, &[ROOT])), "{cmd}");
+    }
+}
+
+#[test]
+fn r2_brace_groups_are_expanded_before_matching() {
+    let cmd = "rm -rf /Users/u/sub/{a/b,c}/../../fakebronze/x";
+    assert!(denied(&bash(cmd, &[ROOT])), "{cmd}");
+}
+
+#[test]
+fn r2_git_add_naming_bronze_is_denied_without_dash_c() {
+    assert!(denied(&bash("git add /Users/u/fakebronze/x", &[ROOT])));
+    assert!(denied(&bash("git add ~/../u/fakebronze/x", &[ROOT])));
+    // A commit message may mention Bronze; commit itself stays allowed.
+    assert!(!denied(&bash("git commit -m x", &[ROOT])));
+}

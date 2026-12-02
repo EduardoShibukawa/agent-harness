@@ -635,14 +635,31 @@ fn parse_pre_tool_input(
     payload: Option<&Value>,
 ) -> Result<PreToolInput, String> {
     if cmd.is_some() || tool.is_some() || path.is_some() {
-        return Ok(PreToolInput {
-            tool_name: tool.unwrap_or_else(|| "Bash".to_string()),
-            command: cmd,
-            target_path: path,
-            target_paths: Vec::new(),
-            protected_paths: Vec::new(),
-            host: Some(host_kind(host, payload)),
-        });
+        // Flags override the payload field by field; the payload is never dropped,
+        // or a Bronze path on stdin would hide behind a benign flag.
+        let mut input = match payload {
+            Some(value) => agy_pre_input(Some(value)),
+            None => PreToolInput {
+                tool_name: "Bash".to_string(),
+                command: None,
+                target_path: None,
+                target_paths: Vec::new(),
+                protected_paths: Vec::new(),
+                host: None,
+            },
+        };
+        if let Some(tool) = tool {
+            input.tool_name = tool;
+        }
+        if cmd.is_some() {
+            input.command = cmd;
+        }
+        if path.is_some() {
+            input.target_path = path;
+            input.target_paths = Vec::new();
+        }
+        input.host = Some(host_kind(host, payload));
+        return Ok(input);
     }
     let payload = payload.ok_or_else(|| "empty stdin payload in PreToolUse hook".to_string())?;
     Ok(PreToolInput {
@@ -675,11 +692,20 @@ fn agy_pre_input(payload: Option<&Value>) -> PreToolInput {
         target_path: norm
             .target_path
             .or_else(|| crate::hook_state::extract_touched_path(Some(val))),
-        target_paths: norm
-            .patch_text
-            .as_deref()
-            .map(hkit_core::hook_payload::extract_patch_paths)
-            .unwrap_or_default(),
+        target_paths: {
+            let patch = norm
+                .patch_text
+                .as_deref()
+                .map(hkit_core::hook_payload::extract_patch_paths)
+                .unwrap_or_default();
+            let mut paths = patch;
+            for path in hkit_core::hook_payload::extract_edit_paths(val) {
+                if !paths.iter().any(|known| known == &path) {
+                    paths.push(path);
+                }
+            }
+            paths
+        },
         protected_paths: Vec::new(),
         host: None,
     }

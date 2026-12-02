@@ -130,15 +130,41 @@ pub fn tokenize_shell(seg: &str) -> Vec<String> {
 }
 
 pub fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
-    for (idx, tok) in tokens.iter().enumerate() {
-        let t = tok.as_str();
+    let mut idx = 0;
+    while idx < tokens.len() {
+        let t = tokens[idx].as_str();
         if matches!(
             t,
-            "do" | "then" | "else" | "elif" | "if" | "!" | "{" | "env" | "command"
+            "do" | "then"
+                | "else"
+                | "elif"
+                | "if"
+                | "!"
+                | "{"
+                | "command"
+                | "builtin"
+                | "exec"
+                | "nohup"
+                | "time"
         ) {
+            // Skip the wrapper and its own options (`command -p cd`, `builtin cd`).
+            idx += 1;
+            while idx < tokens.len() {
+                let option = tokens[idx].as_str();
+                if option == "--" {
+                    idx += 1;
+                    break;
+                }
+                if option.starts_with('-') && option != "-" {
+                    idx += 1;
+                    continue;
+                }
+                break;
+            }
             continue;
         }
-        if is_env_assignment(t) {
+        if t == "env" || is_env_assignment(t) {
+            idx += 1;
             continue;
         }
         let base = t.rsplit('/').next().unwrap_or(t);

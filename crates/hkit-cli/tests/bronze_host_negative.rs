@@ -106,3 +106,51 @@ fn antigravity_payload_still_allows_its_own_artifacts() -> Result<(), String> {
     assert!(out.contains("\"allow\"") || out.contains("allow"), "{out}");
     Ok(())
 }
+
+#[test]
+fn antigravity_flags_do_not_hide_a_stdin_payload() -> Result<(), String> {
+    let repo = temp_repo("merge")?;
+    let payload = serde_json::json!({
+        "toolCall": {"name": "write_file", "args": {"TargetFile": format!("{BRAIN}/{ID}/conversation.pb")}}
+    });
+    let (out, code) = hook(
+        &repo,
+        "antigravity",
+        &["--tool", "write_file"],
+        Some(&payload),
+    )?;
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("\"deny\""), "{out}");
+    assert!(out.contains("HG-BRONZE-READONLY"), "{out}");
+    Ok(())
+}
+
+#[test]
+fn multiedit_edits_array_is_checked() -> Result<(), String> {
+    let repo = temp_repo("multiedit")?;
+    let payload = serde_json::json!({
+        "tool_name": "multiedit",
+        "tool_input": {"edits": [
+            {"filePath": "/tmp/ok.txt"},
+            {"filePath": format!("{BRAIN}/{ID}/x.md")}
+        ]}
+    });
+    let (out, code) = hook(&repo, "opencode", &[], Some(&payload))?;
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("HG-BRONZE-READONLY"), "{out}");
+    Ok(())
+}
+
+#[test]
+fn unified_diff_patch_paths_are_checked() -> Result<(), String> {
+    let repo = temp_repo("patch")?;
+    let diff = format!("--- /tmp/a\n+++ {BRAIN}/{ID}/x.md\n@@ -1 +1 @@\n-a\n+b\n");
+    let payload = serde_json::json!({
+        "tool_name": "patch",
+        "tool_input": {"patchText": diff}
+    });
+    let (out, code) = hook(&repo, "opencode", &[], Some(&payload))?;
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("HG-BRONZE-READONLY"), "{out}");
+    Ok(())
+}

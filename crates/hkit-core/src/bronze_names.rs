@@ -92,8 +92,14 @@ fn names_protected_depth(
     {
         return true;
     }
-    if INLINE_INTERPRETERS.contains(&cmd_name) && nested_script_protected(tokens, protected, depth)
-    {
+    // `env -S "…"`, `env … cmd`, and inline interpreters hide their command in one
+    // token; with `-S`/`--split-string` the head itself is a flag, so include it.
+    let scriptish = INLINE_INTERPRETERS.contains(&cmd_name)
+        || matches!(cmd_name, "env" | "-S" | "--split-string")
+        || tokens
+            .iter()
+            .any(|t| matches!(t.as_str(), "-S" | "--split-string"));
+    if scriptish && nested_script_protected(tokens, protected, depth) {
         return true;
     }
     for token in tokens {
