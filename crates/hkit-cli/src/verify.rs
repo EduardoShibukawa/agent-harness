@@ -19,7 +19,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::verify_rules::{execute_rules, filter_stacks_for_diff, select_verify_rules};
+use crate::verify_rules::{
+    changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, select_verify_rules,
+};
 use crate::verify_span::emit_verify_span;
 
 /// All `hkit verify` inputs, threaded as one value to keep the signature compact.
@@ -479,7 +481,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     // SPEC-H42 T02d: fail before the receipt-cache lookup so a cached PASS cannot serve
     // a tree with Seatbelt-dependent files changed inside a sandboxed agent.
     if crate::verify_rules::nested_verify_changed(
-        &collect_changed_paths(&repo_abs),
+        &changed_paths_with_branch_commits(&repo_abs),
         crate::bronze_os::nested_sandbox(),
     ) {
         crate::output::emit_early_fail(

@@ -623,3 +623,23 @@ fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
     let _ = fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[test]
+fn doctor_bronze_os_warns_on_agent_real_and_sandbox_conflict() {
+    let payload = serde_json::json!({
+        "path_shims": {
+            "claude": {"is_our_shim": true, "agent_real_set": true},
+            "codex": {"is_our_shim": true, "agent_real_set": false}
+        },
+        "claude_sandbox_conflict": true
+    });
+    assert_eq!(
+        bronze_os_warnings(&payload),
+        vec![
+            "bronze_os: HKIT_AGENT_REAL is set for claude".to_string(),
+            "bronze_os: Claude sandbox.enabled is true; every Bash call fails under the Bronze profile (exit 71)".to_string(),
+        ]
+    );
+    let clean = serde_json::json!({"path_shims": {}, "claude_sandbox_conflict": false});
+    assert!(bronze_os_warnings(&clean).is_empty());
+}
