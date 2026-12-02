@@ -79,3 +79,14 @@ Cleanup: `git worktree remove --force "$V"` -> exit 0.
 | HKIT exit | 0 — `PASS [blake3:d7ff62f9448b]`, 30.54 s |
 | `timeout_s` | 1200 |
 | margin = timeout_s / cold_wall_s | 1200 / 7.87 = **152.48** (>= 2.0) |
+
+## Re-pin da2041c (2026-12-01)
+
+Pinned commit `da2041cf2c79aaf7daa48dad0158b92c9b177885`.
+
+- BASE exit!=0 (hidden test, real 6.35s) — fails as required
+- REF exit=0 (hidden test after `reference.patch`, real 1.45s)
+- VERIFY exit=0 (scoped verify, real 8.17s)
+- HKIT exit=0 (`hkit verify --diff --repo .`, real 31.3s); last line: `PASS [blake3:d7bc8273eaf6]`
+- margin = 1200 / max(8.17, 31.3) = 38.3 (>= 2.0)
+Cold-build figure: `reference_wall_s` = BASE real 6.35 + VERIFY real 8.17 = 14.52.

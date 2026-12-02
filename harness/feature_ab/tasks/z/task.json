@@ -1,8 +1,8 @@
 {
   "tier": "z",
-  "pinned_commit": "d0bd20dea23b197e05f0130107d77282ebf7f126",
+  "pinned_commit": "da2041cf2c79aaf7daa48dad0158b92c9b177885",
   "timeout_s": 900,
-  "groups": ["sdlc_discipline", "context_economy", "completion_proof"],
+  "groups": ["context_economy", "completion_proof"],
   "hidden_tests": [
     {
       "src": "hidden_test_trigger_rates.py",
@@ -15,5 +15,5 @@
     "uv run ruff check harness/",
     "uv run pytest -q harness/tests/"
   ],
-  "reference_wall_s": 4.08
+  "reference_wall_s": 4.0
 }
