@@ -1,6 +1,6 @@
 {
   "tier": "z",
-  "pinned_commit": "da2041cf2c79aaf7daa48dad0158b92c9b177885",
+  "pinned_commit": "f26bb6618f220c65cc6441c354dfb35e97269ef6",
   "timeout_s": 900,
   "groups": ["context_economy", "completion_proof"],
   "hidden_tests": [
@@ -15,5 +15,5 @@
     "uv run ruff check harness/",
     "uv run pytest -q harness/tests/"
   ],
-  "reference_wall_s": 4.0
+  "reference_wall_s": 4.26
 }
