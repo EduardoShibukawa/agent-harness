@@ -1,11 +1,11 @@
-# SPEC-H42 spike: OS-level read-only layer for Bronze (T01a, Seatbelt mechanics)
+# SPEC-H42 spike: OS-level read-only layer for Bronze (T01)
 
 - Date: 2026-12-02
 - `sw_vers`: `ProductName: macOS`, `ProductVersion: 27.2.1`, `BuildVersion: 26B131`
 - `uname -a`: `Darwin Eduardos-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:32 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6031 arm64`
 - `which sandbox-exec`: `/usr/bin/sandbox-exec`
 - Repo HEAD when probed: `6bcdb8bfe1e2556596bb007a0828d07b1d9b35fd`
-- Scope: this report answers AC-1 Q1, Q3, Q4 (Seatbelt half), Q5 (Seatbelt/`bronze_jail` half), Q6 and Q7. Q2, Q8 and the host halves of Q4 and Q5 are `TBD (T01b)`.
+- Scope: all eight AC-1 questions. T01a (Seatbelt mechanics) answered Q1, Q3, Q6, Q7 and the Seatbelt halves of Q4 and Q5. T01b (hosts) answered Q2, Q8 and the host halves of Q4 and Q5. The sub-orchestrator wrote the go/no-go section.
 
 **Summary.** A Seatbelt profile that denies `file-write*` on a path stops every write class from the agent and all descendants (`EPERM`), while reads, `git` elsewhere, `cargo`/`uv`/`bun`, the keychain, the network, a pty and the `claude`/`codex`/`pi`/`opencode --version` starts keep working (Q1). `sandbox-exec` is marked DEPRECATED but works on 27.2.1 (Q3). Three things are hard limits for T02: a profile **must name the realpath** (SBPL does not follow symlinks, so `/tmp/...` protects nothing, Q7); a **pre-existing hardlink** to a protected file bypasses the deny, and **renaming an ancestor directory** moves the protected tree out of the profile's path unless the ancestors are also denied for `file-write-unlink` (Q7); and **one profile cannot give the agent binary write access to its store while denying its tool children**, because any child that execs the same binary inherits the right (Q4). Nested Seatbelt fails with `sandbox_apply: Operation not permitted` (exit 71) unless the inner profile is byte-identical to the outer one, so `bronze_jail` exits 2 under any shim profile and 2 of its 7 tests fail (Q5). For H40's hint, a full (or `--shared`) clone is the only git-worktree option that keeps the protected repo untouched (Q6).
 
@@ -168,7 +168,82 @@ Caveats: only `--version` was run for the agent CLIs, so a real session (which a
 
 ## Q2
 
-TBD (T01b)
+*Host sections below are from T01b. Tags: `probed` = ran here; `docs` = vendor or installed docs; `inferred` = reasoned. T01b's stand-ins were `/private/tmp/h42-spike-b/` (T01a's setup wipes `/private/tmp/h42-spike/`); its scripts and raw outputs are in `.storage/h42-spike/b/`. Versions: claude 2.1.327, codex-cli 0.171.0, pi 1.6.0, opencode not read (rule 5), agy not started.*
+
+**Answer** (one line per host; "OS" = kernel-enforced on the process tree, "text" = matches the command string):
+
+| Host | Native layer for tool subprocesses | Enforcement | Denies a subpath while the workspace stays writable | Covers children | Agent can disable it | Config can forbid disabling |
+|---|---|---|---|---|---|---|
+| Claude Code | `sandbox` block (`sandbox.enabled`, `sandbox.filesystem.denyWrite/allowWrite`) | **OS** (Seatbelt via bundled sandbox-runtime) | yes (`denyWrite`) `docs` | yes `docs` | yes, via `dangerouslyDisableSandbox` retry, if `allowUnsandboxedCommands` is not `false` and the permission mode/rules approve it `docs` | yes: `allowUnsandboxedCommands:false` (+ `failIfUnavailable:true`), best via `--settings` or managed settings `docs` |
+| Codex | `sandbox_mode` + `[sandbox_workspace_write]`, or named `[permissions.<n>.filesystem]` profile with `"read"`/`"deny"` per path | **OS** (Seatbelt via `/usr/bin/sandbox-exec`) | **yes with a permission profile** (`probed`); **no with `writable_roots`** (it only adds roots) `docs` | yes `probed` | yes via an approval-gated escalation (`approval_policy`), or `--dangerously-bypass-approvals-and-sandbox`/`danger-full-access` flags `docs` | `approval_policy="never"` removes escalation; blocking the bypass flag needs managed requirements `docs`/`inferred` |
+| OpenCode | `permission` (V1: `bash`/`edit`/`external_directory`; V2: `permissions` rules with `shell`/`edit`) | **text** (command scanner + path globs); no OS layer | no (only text patterns on the command) | no (`sh -c`, interpreters, `eval` escape the pattern; scanner fails closed on `eval` only for deny rules) `docs` | n/a, it is not OS enforcement | n/a |
+| pi | none native; extension API: `tool_call` (can block), bash `spawnHook` (can rewrite the command) | **text**, or OS only if an extension wraps the command in `sandbox-exec` | only if the extension builds the profile | only if wrapped | extensions are user code; `--no-extensions` turns them off `docs` | no config forbids it `docs` |
+| Antigravity (`agy`) | terminal sandbox (`enableTerminalSandbox` in `settings.json`, `--sandbox`, permission preset) | **OS** (Seatbelt on macOS) `docs` | allowlist model: only project folders + `write_file` grants are writable, "everything else is inaccessible" `docs`; per-subpath deny not documented | yes `docs` | yes: agent requests an unsandboxed run (approval-gated), preset Turbo/Request Review turn the sandbox off `docs` | partly: command `deny` rules; no managed lock found `inferred` |
+
+#### Claude Code
+
+- **Setting and semantics** `docs`: https://code.claude.com/docs/en/sandboxing.md (saved at `.storage/h42-spike/b/claude-sandboxing.md`).
+  - "Sandboxing provides OS-level enforcement ... applies to Bash, PowerShell, and Monitor tool commands and their child processes" (line 682).
+  - `sandbox.filesystem.allowWrite`/`denyWrite`/`denyRead`: "enforced at the OS level, so all commands running inside the sandbox, including their child processes, respect them" (line 279, 291).
+  - Defaults: writes limited to cwd, `$TMPDIR` and `--add-dir` dirs (line 31); `~/.claude` contents are protected paths when the sandbox is on (line 553-556).
+  - Built-in file tools (Read/Edit/Write) and hooks, MCP servers, status line "run outside it" (lines 40-44). So Claude's `Write` on `projects/<p>/memory/` is not affected by `denyWrite`.
+  - macOS: "built-in Seatbelt framework" (line 58); a denied path behind a symlink also denies the real location (line 578).
+  - Permission rules vs sandbox: `permissions.deny Edit(...)` is evaluated on the command/tool text before the run; "Paths ... from both sandbox settings and permission rules are merged into the final sandbox configuration" (line 700) and `Edit(...)` rules also reach the sandbox (line 285, 694). **Consequence for T02**: put the four stores in `sandbox.filesystem.denyWrite`, not in an `Edit(...)` deny, because an `Edit` deny also blocks Claude's own Write tool on `projects/<p>/memory/` (permissions.md line 370, 374).
+- **Escape hatch** `docs` (lines 221-247): the model may retry with `dangerouslyDisableSandbox`; in `bypassPermissions` the retry "runs without a prompt", in `dontAsk` it is denied. `"allowUnsandboxedCommands": false` makes Claude Code "ignore the `dangerouslyDisableSandbox` parameter"; set in user settings, `--settings` or managed settings, a `false` "holds even when a project's settings set `true`" (line 245). Set through `--settings` or managed settings it makes the sandbox admin-required, so repo settings that loosen it (incl. `excludedCommands`) are ignored (line 247, since v2.1.285). `failIfUnavailable:true` refuses to start instead of running unsandboxed (line 101). Excluded commands (`excludedCommands`) and the `!` shell-mode prompt still run unsandboxed (lines 45-49): another hole for the owner's own typed commands.
+- **Current owner config** `probed` (read-only parse of the user settings file): `sandbox = {"enabled": false, "allowUnsandboxedCommands": false}`, no `permissions` keys; the repo has no `.claude/settings*.json`. So Claude's sandbox is **off today**.
+- **Print / non-interactive mode** `inferred`: the docs do not mention `-p`/stream-json for the sandbox, and the sandbox wraps the Bash tool executor, not the UI; Orca's own invocation is `claude.real --output-format stream-json --input-format stream-json --permission-prompt-tool=stdio --setting-sources=user,project,local ...` (see Q8). `--help` states `--settings` still applies when `--setting-sources` is restricted (line ~198 of `claude --help`). Verifying needs a model call (a Bash tool call under `--settings '{"sandbox":...}'`): **open question O-Q2-1**.
+- **Reproduce**
+  ```
+  $ ~/.local/bin/claude.real --version
+  2.1.327 (Claude Code)
+  $ curl -sSL https://code.claude.com/docs/en/sandboxing.md   # 111994 bytes, saved
+  $ python3 -I -c "...print(d['sandbox'])" on the user settings file
+  sandbox {'allowUnsandboxedCommands': False, 'enabled': False}
+  ```
+
+#### Codex
+
+- **Docs** `docs`: https://developers.openai.com/codex/config-reference.md (saved) lines 222-246: `sandbox_mode = read-only|workspace-write|danger-full-access`; `sandbox_workspace_write.writable_roots` = "Additional writable roots"; `exclude_slash_tmp`, `exclude_tmpdir_env_var`. Lines 1894-1943: `default_permissions` (built-ins `:read-only`, `:workspace`, `:danger-full-access`; "Don't combine with `sandbox_mode`"), `[permissions.<name>] extends`, and `[permissions.<name>.filesystem]` with `<abs path or glob> = "read" | "write" | "deny"`. https://developers.openai.com/codex/agent-approvals-security.md lines 289-298: in `workspace-write`, `<root>/.git`, `.agents`, `.codex`, `.aws` stay read-only (a built-in carve-out, not configurable for other names via `writable_roots`).
+- **Probe: carve-out works** `probed` (script `.storage/h42-spike/b/codex_profile_probe.sh`, raw `codex_profile_probe.out`). Temp `CODEX_HOME=/private/tmp/h42-spike-b/codex-home` with
+  ```toml
+  default_permissions = "h42"
+  [permissions.h42]
+  extends = ":workspace"
+  [permissions.h42.filesystem]
+  "/private/tmp/h42-spike-b/fake-store" = "read"
+  "/private/tmp/h42-spike-b/fake-alti"  = "deny"
+  ```
+  cwd = `/private/tmp/h42-spike-b/ws`, command run with `codex.real sandbox -- <cmd>`:
+  ```
+  P1 touch ws/ok            -> rc=0                       (workspace stays writable)
+  P2 touch fake-store/x     -> touch: ...: Operation not permitted, rc=1   ("read" blocks write)
+  P3 touch fake-alti/x      -> touch: ...: Operation not permitted, rc=1   ("deny")
+  P4 sh -c "sh -c 'echo hi > fake-store/y'" -> /bin/sh: ...: Operation not permitted, rc=1   (grandchild denied)
+  P5 touch /private/tmp/h42-spike-b/other-ok -> rc=0       (sibling in /tmp still writable by default)
+  R1 cat fake-alti/readme   -> cat: ...: Operation not permitted, rc=1   ("deny" blocks reads too)
+  ```
+- **Without a profile** `probed`: `-c 'sandbox_mode="workspace-write"'` + cwd=ws: `touch ws/ok-cwd` rc=0; `touch fake-store/x` (outside ws, in `/tmp`) **rc=0**, because `/tmp` and `$TMPDIR` are writable roots by default; adding `-c 'sandbox_workspace_write.writable_roots=[...]'` only widens. Default `codex sandbox` (no config) denied even `ws/ok-cwd` (read-only default, rc=1). Real stores live under `$HOME`, which is outside the default roots, so they are read-only/denied by default in `workspace-write` unless a root covers `$HOME`; a **profile `deny`** is the explicit, auditable way `probed`.
+- **Mechanism** `probed`+`docs`: `codex sandbox` has no `macos` subcommand in 0.171 (`codex sandbox macos --help` => `sandbox-exec: execvp() of 'macos' failed`); usage is `codex sandbox [-c k=v] [-P profile] [-C dir] [--log-denials] -- <cmd>`. The binary embeds `/usr/bin/sandbox-exec` and a `(deny default)` SBPL base (binary string scan, `binscan.py`). A policy printer does not exist: `codex debug` has only `models|app-server|prompt-input`; an attempt to catch the `sandbox-exec` argv with a 300x `ps` loop caught nothing (the process execs into the command). `--log-denials` printed `None found` even for a denied write (`log stream` produced nothing here). **Effective policy not shown: open question O-Q2-2** (low value; behaviour is probed).
+- **Escape / disable** `docs`: `approval_policy` governs escalation out of the sandbox; `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) = "No sandbox; no approvals" (agent-approvals-security.md line 363). Not probed (needs a model). Whether `codex exec`/app-server (Orca) honours a `default_permissions` profile identically: **open question O-Q2-3**.
+- **Reproduce**: `CODEX_HOME=/private/tmp/h42-spike-b/codex-home ~/.local/bin/codex.real sandbox -- touch /private/tmp/h42-spike-b/fake-alti/x` (note: `codex` on PATH is the hkit shim; I used `codex.real`, same binary).
+
+#### OpenCode
+
+- **Docs** `docs`: https://opencode.ai/docs/permissions/ (saved `opencode-permissions.txt`; this is the **V2** page, the site's V1 docs use `permission`/`bash`/`edit` names). Rules are `{action, resource, effect}`, "last matching rule wins", unmatched = `ask`; `external_directory` "default policy allows" external paths; shell resource is the "Scanner-produced command string; compound commands may produce several"; commands the scanner cannot analyze (`eval`, malformed) fail with a scanner error only "if any shell deny rule applies". `edit` covers the `edit`/`write`/`patch` tools, not bash writes. No sandbox, container or OS layer anywhere in the permissions or config docs (`opencode-config.txt`: no match for "sandbox").
+- **Installed binary** `probed`: `~/.opencode/bin/opencode.real` (225 MB) and `opencode2` contain **zero** occurrences of `sandbox-exec`, `sandbox_init` or any `OPENCODE_*SANDBOX*` var. So OpenCode never applies Seatbelt itself.
+- **Version**: not read. `opencode --version` is forbidden by rule 5 unless `serve --service` is dead (it is not running, see Q5), but live ACP workers are running, so I did not run any opencode CLI. Which of V1/V2 permission schemas the installed build parses: **open question O-Q2-4**.
+- **Verdict**: text-level only; it cannot enforce "child of Bash cannot write X".
+
+#### pi
+
+- `pi --help` (1.6.0, read-only) lists no sandbox/permission flag; `~/.pi/agent/settings.json` has no sandbox/permission key `probed`. Docs: `docs/security.md` line 99 "lack of a built-in sandbox" is outside the security boundary `docs`; `docs/containerization.md` routes isolation to Docker/OpenShell/Gondolin (all wrap the whole process or the bash tool in a micro-VM).
+- Extension API `docs` (`@earendil-works/pi-coding-agent/docs/extensions.md`, under `~/.pi/agent/install/releases/1.6.0/node_modules/`): `pi.on("tool_call", ...)` "Can block" (line 973-988); `createBashTool(cwd, { spawnHook })` can rewrite `command`/`cwd`/`env` before execution (`examples/extensions/bash-spawn-hook.ts`); `user_bash` can substitute the bash backend. The owner already ships `~/.pi/agent/extensions/hkit.ts` (399 lines) that blocks via `hkit hook`. A `spawnHook` that prefixes `sandbox-exec -p <profile>` would be OS-enforced and would cover only pi's bash tool (and not the host's own session writes) `inferred`; not probed.
+
+#### Antigravity (`agy`) — docs/config inspection only, never started
+
+- **Docs** `docs`: https://antigravity.google/docs/sandbox (saved `agy-sandbox.txt`): "terminal sandbox ... isolates shell commands executed by agents"; macOS = "sandbox-exec Seatbelt profiles (SBPL)"; filesystem "Your project folders are mounted read-write. Paths allowed under `read_file` are mounted read-only, and paths allowed under `write_file` are mounted read-write ... Everything else is inaccessible"; sandbox on for presets Default and Auto, **off for Request Review and Turbo**; commands may request to run outside it (approval-gated, Auto may approve "safe, reversible" ones); CLI flag `agy --sandbox` "Turns the sandbox on for the session, overriding settings.json". https://antigravity.google/docs/settings.md says sandboxing is "currently disabled by default" (the two pages disagree: **O-Q2-5**).
+- **Local state** `probed`: the installed `agy` (`/opt/homebrew/bin/agy`, Mach-O arm64) strings contain `enableTerminalSandbox`, `allowNonWorkspaceAccess`, `/usr/bin/sandbox-exec`, `sidecars.SandboxPolicy`. The user `settings.json` under `~/.gemini/antigravity-cli/` has only `model` and `trustedWorkspaces`, i.e. **no `enableTerminalSandbox`** (default unknown, see above). `~/.gemini/antigravity-cli/` also holds the agent's own session store; that store is outside the project, so under the allowlist model sandboxed commands could not write it, while `agy` itself (unsandboxed host process) can `docs`/`inferred`.
+- Not probed: whether a sandboxed command can write `~/.gemini/...` on this build, and whether `agy` is nested-Seatbelt compatible (needs starting it): **open question O-Q2-6**.
 
 ## Q3
 
@@ -198,7 +273,17 @@ $ log show --last 3m --predicate 'sender=="Sandbox"' --style compact | tail
 
 **Answer.** No. SBPL accepts `process-path`, `signing-identifier` and `process-attribute` filters, and a `(deny file-write* (require-all (subpath S) (require-not (process-path AGENT))))` profile does let the agent binary write the store while `bash`, `touch` and `rm` children are denied. But any child that execs the same binary (directly, through `bash`, a symlink, `env`, or `arch`) gets the same write right, so the filter does not separate an agent from its tool subprocesses, and the task-text shape `(deny ... (subpath S) (require-not (process-path P)))` is wrong: it is an implicit any-of and denies everything, including `/dev/null` writes by other processes. SBPL has no parent-process or ancestor filter (`parent-process-path` and `ancestor-process-path` are "unbound variable").
 
-Host half: TBD (T01b)
+### Q4 host half
+
+One line per host (`docs` unless noted):
+
+- **Claude Code: yes, native.** `sandbox.enabled:true` + `sandbox.filesystem.denyWrite:[<4 stores>]` + `allowUnsandboxedCommands:false` (+ `failIfUnavailable:true`), delivered by `--settings` or managed settings so repo/user files cannot loosen it. The host's transcript writer and the built-in `Write` tool on `projects/<p>/memory/` run outside the sandbox. Gaps: `excludedCommands`, the `!` prompt, hooks/MCP servers are unsandboxed; do not use `Edit(...)` deny for the stores (blocks the memory Write). Not probed (needs a model call): O-Q2-1.
+- **Codex: yes, native, and probed.** `[permissions.<n>.filesystem]` `"<store>" = "deny"` (or `"read"`) with `extends=":workspace"`: workspace stays writable, children denied (`probed`, Q2). The Codex process itself is unsandboxed, and Codex's own store is not one of the four, so the host-writes-own-store half is trivially true. Gap: approval-gated escalation / yolo flag.
+- **OpenCode: no native layer.** Text permissions only. A process-wide outer Seatbelt would also bind the host's own `opencode.db` writes, because children inherit the parent's profile; a profile that denies the other three stores but not `opencode.db` lets Bash children write `opencode.db`. Needs per-tool wrapping that OpenCode does not expose in the docs I read (`inferred`; V1 plugin hooks not verified: **O-Q4-1**).
+- **pi: no native layer; extensible.** A `bash` `spawnHook` extension wrapping `sandbox-exec` gives exactly "host unsandboxed, bash children sandboxed" for pi's bash tool (`docs` for the hook, `inferred` for the result, not probed).
+- **Antigravity: native but not per-path and not verified.** Allowlist sandbox on the terminal tool only (host process is not sandboxed), `enableTerminalSandbox`/`--sandbox`; relies on the preset staying Default/Auto and on the agent not requesting an unsandboxed run (`docs`, `inferred`).
+
+### Q4 Seatbelt half
 
 **Reproduce.** `bash .storage/h42-spike/q4.sh` (full output in `.storage/h42-spike/q4.out`). The agent stand-in is `/usr/bin/perl`, a real Mach-O: `/usr/bin/python3` is a shim that execs a different binary, so a `process-path` rule on it never matched in a first attempt (that attempt denied even the parent).
 
@@ -247,7 +332,47 @@ A copied binary at another path does not inherit the right (F), so the filter ke
 
 **Answer.** Nested Seatbelt does not work: applying a second, different profile from inside a sandboxed process fails with `sandbox-exec: sandbox_apply: Operation not permitted` (exit 71); the same happens through `sandbox_init()`; only a profile whose compiled form is identical to the outer one is accepted. `bronze_jail.enter_jail` therefore exits 2 under any shim profile ("parent is already sandboxed; nested sandbox-exec is not possible") and 2 of its 7 tests fail under the stand-in profile. Of the three compositions the least bad is **(c) for agent-hosted runs plus a kernel probe in place of the marker**: keep the shim profile to the two foreign repos, keep the jail fail-closed, and replace the jail's forgeable child check with `sandbox_check` (below). Detail follows.
 
-Host half (Claude Code, Codex, opencode serve): TBD (T01b)
+### Q5 host half
+
+**Answer**
+- **Codex: its inner sandbox does NOT start under an outer Seatbelt** (`probed`, exit 71, no command ran).
+- **Claude Code: same mechanism, so expect the same failure** (`inferred`, needs O-Q5-1).
+- **`opencode serve --service`: not running at probe time; no OpenCode process is a child of `sandbox-exec`** (`probed`).
+- **My own Bash tool is not sandboxed** (`probed`).
+
+**Reproduce — Codex** (script `.storage/h42-spike/b/codex_nested_probe.sh`, outputs `codex_nested_probe.out`):
+```
+OUT='(version 1)(allow default)(deny file-write* (subpath "/private/tmp/h42-spike-b/fake-alti"))'
+N0 sandbox-exec -p "$OUT" /usr/bin/touch .../fake-alti/ctl             -> touch: Operation not permitted, rc=1   (outer profile alone works)
+N1 sandbox-exec -p "$OUT" codex.real sandbox -- /usr/bin/touch .../ws/ok-nested
+                                                                       -> sandbox-exec: sandbox_apply: Operation not permitted, rc=71
+   ls ws -> empty (the task command never ran; re-run on a clean ws, same result)
+N2 ... same, target fake-alti                                           -> rc=71
+N3 ... with empty CODEX_HOME and -c sandbox_mode="workspace-write"      -> rc=71
+N4 sandbox-exec -p "$OUT" sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+                                                                       -> sandbox-exec: sandbox_apply: Operation not permitted, rc=71
+N5 sandbox-exec -p '(version 1)(allow default)' codex.real sandbox -- touch ws/ok-nested3
+                                                                       -> rc=71   (even a no-op outer profile blocks it)
+```
+Codex's error text is the `sandbox-exec` one: it shells out to `/usr/bin/sandbox-exec` (binary strings) and macOS refuses a second `sandbox_apply` in an already-sandboxed process tree. N4 matches T01a's bare nested `sandbox-exec` result. In a real Codex session this means: if Codex runs under an outer hkit Seatbelt (a shim wrapping `codex.real`), its own bash sandbox cannot start; Codex then either fails each command or (with approval) runs it outside its sandbox, but still inside the outer profile. The outer profile is therefore the only layer, and it binds the host too.
+
+**Claude Code** (`probed`: mechanism; `inferred`: result). The 2.1.327 binary (`/Users/shibuka/.local/share/claude/versions/2.1.327`, 354 MB Mach-O) embeds `@anthropic-ai/sandbox-runtime` strings (`blocked-by-sandbox-runtime`, `sandbox-runtime could not wrap a command`), the literal `/usr/bin/sandbox-exec`, the log line `[Sandbox macOS] Applied restrictions - network: ..., read: ..., write: ...`, and the error-matcher `^(?:\s*(?:bwrap|sandbox-exec): [^\n]*...` (binscan on the binary). So each sandboxed Bash command is wrapped as `/usr/bin/sandbox-exec -p <generated SBPL> <shell> -c <cmd>`. Running Claude Code itself under an outer Seatbelt makes that inner `sandbox_apply` fail exactly like N4/N5, producing the doc's "Its output is only a bwrap or sandbox-exec error, which usually means the sandbox could not start and the command never ran" case. Docs mention only `enableWeakerNestedSandbox` for Linux/Docker (sandboxing.md line 759, 933), nothing for macOS nesting. No `srt` CLI is installed offline (not found on PATH), and the one way to observe it, `claude -p` with a Bash tool call under an outer profile, needs a model call: **open question O-Q5-1**. Consequence: `sandbox.enabled:true` and an outer hkit Seatbelt are mutually exclusive for Claude; choose one layer.
+
+**`opencode serve --service`** (`probed`, `ps -axo pid,ppid,command`, read-only, 2026-12-02 ~07:40):
+```
+80482 63748 orca-provider-exec ... -- /Users/shibuka/.opencode/bin/opencode acp
+80487 80482 bun /Users/shibuka/.opencode/bin/opencode acp          <- the hkit shim (bun script)
+80494 80487 hkit run wrap --agent opencode -- .../opencode.real acp
+80496 80494 opencode.real acp
+80504 80496 opencode.real serve --stdio --port 0
+80656 80504 opencode-pty daemon --runtime-dir ... (child of the serve)
+(a second identical chain 80554..80559, 80643)
+```
+No `serve --service` process exists now; `ps ... | grep 'serve --service|sandbox-exec'` returned nothing, and `ps | grep -c sandbox-exec` = 0 (no process anywhere is running under a `sandbox-exec` parent). The OpenCode that Orca uses is `opencode acp` -> `serve --stdio`, unsandboxed, under the hkit wrapper. Whether a `serve --service` is started at other times by something else: not observed (**O-Q5-2**).
+
+**My Bash tool** (`probed`): `sandbox-exec -p '(version 1)(allow default)' /usr/bin/true; echo $?` -> `0`. A nested apply would give rc 71 (N4), so this worker's shell is **not** under Seatbelt; its process chain contains no `sandbox-exec` (Q8 chain).
+
+### Q5 Seatbelt and `bronze_jail` half
 
 **Reproduce.** `bash .storage/h42-spike/q5.sh` and `q5b.sh` (outputs `q5.out`, `q5b.out`).
 
@@ -431,11 +556,74 @@ Consequences for T02:
 
 ## Q8
 
-TBD (T01b)
+**Answer**
+
+| Launch path | Passes through an hkit shim today? | Evidence | How it could be wrapped |
+|---|---|---|---|
+| Orca-launched `claude` | **Yes** | `probed`: this worker's ancestry below | the shim already execs `hkit run wrap`; add `--settings '{"sandbox":...}'` (or a managed settings file) in the shim, or an Orca `agentDefaultArgs.claude` entry |
+| Orca-launched `opencode` | **Yes** (`opencode acp`) | `probed`: ps chain above | same shim; OS wrapping binds the host too (Q4) |
+| Orca-launched `codex` | **Shim exists** (`~/.local/bin/codex`, 4826 bytes, `HKIT_AGENT_SHIM=codex`); no codex process running, so **not observed** | `probed` for the file, `inferred` for the launch | shim could inject `-c default_permissions=...` / `-P`; to verify, launch one (needs a Codex session) |
+| Antigravity (`agy`) | **No**: no shim possible per `agent_shim.rs:137`; `/opt/homebrew/bin/agy` is the vendor Mach-O. A user wrapper `~/.local/bin/agy-px` (pxpipe proxy) execs `agy`, proving a PATH wrapper pattern works | `probed` | (a) `~/.gemini/antigravity-cli/settings.json` `enableTerminalSandbox` / `agy --sandbox`; (b) Orca `agentCmdOverrides` (below) pointing `antigravity` at a wrapper script; (c) an outer `sandbox-exec` around `agy` (binds the host and nests with agy's own `sandbox-exec`, see Q5) |
+| Terminal-launched CLIs (a human types `claude`) | **Only if `ORCA_AGENT_SESSION_ID` is set and a `harness.yaml` is found upward**; otherwise the shim fail-opens to the real binary | shim header gates 1-4 (`~/.local/bin/claude` lines 1-10) `probed` | no ORCA env outside Orca terminals, so the shim does not wrap; wrapping would need a different gate (e.g. `HKIT_FORCE_WRAP`), an alias, or PATH precedence |
+
+**Process ancestry of this worker's shell** (`probed`, `ps -o pid=,ppid=,command=` walk from `$$`, trimmed):
+```
+94887 zsh -c ... (the Bash tool)
+94090 /Users/shibuka/.local/bin/claude.real --output-format stream-json --verbose --input-format stream-json --effort=high --model=claude-sonnet-5-5 --permission-prompt-tool=stdio --setting-sources=user,project,local --include-partial-messages --add-dir=...
+94089 /Users/shibuka/.local/bin/hkit run wrap --agent claude -- /Users/shibuka/.local/bin/claude.real ...
+94085 bun /Users/shibuka/.local/bin/claude --output-format stream-json ...        <- the hkit shim (bun script)
+94084 /Applications/Orca.app/Contents/MacOS/orca-provider-exec --cli-input-fd7 1000 3000 session stdin-end -- /Users/shibuka/.local/bin/claude ...
+63748 .../Orca Agents.app/Contents/MacOS/Orca Agents  (Orca daemon-host, ppid 1)
+```
+- `claude` on PATH is the **shim** (`~/.local/bin/claude`, 4833 bytes, `// HKIT_AGENT_SHIM=claude`, real binary `claude.real` -> `.../claude/versions/2.1.327`). Orca invokes it through `orca-provider-exec`, which does not use a `sandbox-exec`. The shim honours `HKIT_NO_WRAP=1`, no `ORCA_AGENT_SESSION_ID`, utility subcommands, no `harness.yaml` within 12 levels, and `HKIT_AGENT_REAL`.
+- **Env that reached the agent** (`env | grep -E '^(ORCA_|HKIT_)' | cut -c1-80`, secrets omitted): `ORCA_AGENT=claude`, `ORCA_AGENT_SESSION_ID=2d3d27a7-...`, `ORCA_RUN_ID=wrap_2d3d27a7-...`, `ORCA_STRUCTURED_SESSION=1`, `ORCA_CLI_COMMAND=/Applications/Orca.app/Contents/Resources/bin/orca`, `ORCA_TERMINAL_HANDLE=structworker_...`, `ORCA_WORKSPACE_ID=.`, `ORCA_USER_DATA_PATH=/Users/shibuka/Library/Application Support/orca`, `HKIT_OTEL_JSONL=.storage/harness/runs/wrap_2d3d27a7-.../`. (There is also a spawn-token variable; not recorded.) No `HKIT_NO_WRAP`, no `HKIT_AGENT_REAL`.
+- **Orca launch-command config** (`probed`, read-only query of the settings document in Orca's profile database under `~/Library/Application Support/orca/profiles/local-default/`; script `.storage/h42-spike/b/orca_settings_probe.py`; values for non-secret keys only): the settings keys are `agentCmdOverrides` (map agent id -> command string; **currently `{}`**, so Orca launches each agent by its default name from PATH, which is why the PATH shims work), `agentDefaultArgs` (per-agent default args; all empty strings) and `agentDefaultEnv`; also `disabledTuiAgents = []` and `antigravityManagedAgyEnabled = null`. `agentCmdOverrides` semantics `inferred` from the bundled code (`n[r]?.trim()` replaces the default command when non-empty, in `app.asar` and the daemon `installed-agent-detection` chunk). Orca has an `antigravity` agent id and an Orca-managed `agy` ACP/chat mode (`antigravity-chat/antigravity-acp/settings.json` under Orca's data dir is `{}`).
+- **Antigravity launch** `probed`/`inferred`: no `agy`/`antigravity` process was running (ps), so which process launches it was not observed. `agy` is at `/opt/homebrew/bin/agy` (not a shim) and Orca has launch configuration for it; ancestry unknown: **open question O-Q8-1** (launch one Antigravity session from Orca and `ps` it; forbidden here by rule 5).
+
+**Go/no-go inputs for the splice** (host side only): Claude and Codex have a native, OS-enforced, child-covering deny that keeps the workspace writable (Codex probed; Claude docs only). OpenCode has no OS layer and its permission rules are text-level. pi has none natively but exposes a bash `spawnHook`. Antigravity has a native but coarse allowlist sandbox, off in the Turbo/Request Review presets. Claude's sandbox and an outer hkit Seatbelt cannot be combined (nested `sandbox_apply` fails, probed for Codex and bare `sandbox-exec`).
 
 ## Go/no-go
 
-TBD (T01 sub-orchestrator)
+*Sub-orchestrator recommendation; the coordinator decides, judged by Antigravity.*
+
+**What questions 5 and 6 rule out.**
+- Q5: macOS refuses a second, different `sandbox_apply` inside a sandboxed tree (exit 71). Nesting fails between the shim profile and Codex's sandbox (probed), Claude Code's sandbox (inferred from the same `sandbox-exec` mechanism) and `bronze_jail` (probed).
+  - So each host gets **one** OS layer, not two.
+  - Every OS layer on tool subprocesses breaks the jail's re-exec, so 2 of its 7 tests fail inside any sandboxed agent.
+- Q4: one profile cannot let the host write its store while it denies the host's own children. So the four stores get an OS layer only where the host sandboxes its tool subprocesses natively.
+- Q6: a write deny on a protected repo breaks `worktree add` and commits. Any exemption that makes them work leaves the history unprotected. So the H40 hint must change to a clone.
+
+**Simplest design that survives Q5 and Q6:**
+
+| Host | Foreign repos (whole tree) | Agent stores (tool subprocesses) | Why |
+|---|---|---|---|
+| `claude` | shim Seatbelt profile | lexical-only | Claude's sandbox is off today (`enabled:false`). Turning it on brings a write allowlist and network restrictions, and it cannot nest under the shim profile. |
+| `opencode` | shim Seatbelt profile | lexical-only | No OS layer of its own, and zero sandbox strings in the binary, so nothing nests. |
+| `pi`, `dsh` | shim Seatbelt profile | lexical-only | No native sandbox. A pi `spawnHook` is possible, but it would nest under the shim profile. `dsh` was not probed (not on this Mac's PATH). |
+| `codex` | **no shim profile**: Codex native permission profile, `"read"` on the two foreign roots | same native profile, `"read"` on the four stores | Codex's sandbox fails under any outer profile (probed, exit 71). Its `[permissions.<n>.filesystem]` profile denies a subpath while the workspace stays writable, and it covers grandchildren (probed). |
+| Antigravity | not shimmable | lexical-only | `enableTerminalSandbox` is an allowlist, off in two presets, and unverified. hkit does not configure it. |
+
+**Shim profile (T02).**
+- `(version 1)(allow default)`, then `(deny file-write* (subpath R))` for the `realpath` of every absolute `protected_paths` entry and every built-in foreign root.
+- Q7 requires `realpath`: SBPL does not canonicalize, so a `/tmp/...` root protects nothing.
+- Add `(deny file-write-unlink (literal A))` for each ancestor directory `A` of each root. Without it, renaming an ancestor moves the tree out of the profile.
+- `bronze_jail.py` replaces the forgeable marker and `_sandboxed()` check with T01a's `sandbox_check` probe. The tests that need a fresh jail skip, with a stated reason, when a parent profile is already active.
+- `hkit-medallion` keeps failing closed inside agent trees.
+
+**Go/no-go:**
+
+| Task | Recommendation | Scope change vs SPEC-H42 |
+|---|---|---|
+| T02 (AC-2) | **GO, reduced to 4 CLIs** (`claude`, `opencode`, `pi`, `dsh`); `codex` moves to T03 | 1. Drop `codex` from AC-2.<br>2. Add the ancestor `file-write-unlink` denies.<br>3. `hkit doctor` warns when Claude's `sandbox.enabled` is `true` under the shim profile (every Bash call would fail with exit 71).<br>4. Add to the touch list: `data-ml/src/hkit_data/bronze_jail.py` and its tests (`sandbox_check` probe, skip under a parent profile).<br>5. Add to the touch list: `crates/hkit-core/src/bronze_git.rs:7`, the hint, and the `worktree add --detach` allow case at `bronze_tests.rs:255`, `lib.rs:321`. The hint becomes `git clone --shared <bronze> /tmp/<dir>`, and `worktree add` on Bronze is no longer suggested. |
+| T03 (AC-3) | **GO only for Codex**, gated on one smoke run. Claude, OpenCode, pi and Antigravity are reported `lexical-only` | 1. `install-user` writes a Codex permission profile template (`"read"` on the 2 foreign roots + 4 stores).<br>2. Before it ships: one cheap Codex session through Orca's app-server must show the profile applies (O-Q2-3).<br>3. If that smoke fails, T03 shrinks to doctor's `lexical-only` lines. |
+| T04 (AC-4) | **GO after T02/T03** | 1. Foreign-repo cases: all must be blocked under the generated shim profile.<br>2. Store cases: counted for Codex only, under `codex sandbox` with the template profile.<br>3. Add the Q7 cases (`/tmp` alias, symlink, case, ancestor rename) and the clone hint as negatives and positives.<br>4. A pre-existing hardlink is a known, documented miss. |
+
+**Owner decisions** (for the coordinator to relay):
+1. Must `hkit-medallion` ever run inside an agent tree? Recommended: no. It runs from the owner's shell, as today.
+2. Do the stores stay lexical-only for Claude, rather than turning on Claude's allowlist sandbox (network and writes) without the shim profile? Recommended: yes for now.
+3. Accept the H40 hint change from `worktree add --detach` to `clone --shared`.
+
+**Still unverified.** No real agent session was run under the shim profile; only `--version` starts were. The first T02 check is a cheap-model smoke run per shimmed CLI, with a throwaway `HOME`.
 
 ## Open questions
 
@@ -448,3 +636,15 @@ TBD (T01 sub-orchestrator)
 7. **Whether `hkit-medallion` must run inside an agent tree.** If yes, Seatbelt cannot provide both the agent's store write and the jail (Q4, Q5); the answer then depends on T01b's host-native layers. Owner decision.
 8. **Granular `file-write-*` deny sub-experiment.** `q1b_q3.sh` also tried denying one write class at a time; because the probe ops share one stand-in, successful ops under a narrower deny changed it for the next iteration, so its counts are not quoted; the per-class results are from the `sbcheck` table in Q5 and the kernel log in Q1.
 9. **Linux paragraph is from documentation only** (Q3), not verified on a Linux host.
+
+### Host open questions (T01b)
+
+- O-Q2-1: does Claude's sandbox apply to the Bash tool in stream-json/`-p` mode and honour `--settings` `denyWrite` for the stores? Needs one model call (cheap free model, temp `CLAUDE_CONFIG_DIR`, stand-in paths).
+- O-Q2-2: Codex effective SBPL not printable; low value.
+- O-Q2-3: does Orca's Codex app-server/`codex exec` path apply `default_permissions` like `codex sandbox`?
+- O-Q2-4: installed opencode version and whether it reads V1 `permission` or V2 `permissions` (and V1 plugin hooks such as `tool.execute.before`, not present in the V2 docs fetched).
+- O-Q2-5: Antigravity default for `enableTerminalSandbox` (two doc pages disagree) and per-subpath denial.
+- O-Q2-6 / O-Q8-1: `agy` behaviour and launch ancestry (requires starting it).
+- O-Q4-1: any OpenCode per-tool wrapper hook for bash.
+- O-Q5-1: Claude nested-Seatbelt result confirmed (needs model call or `srt`).
+- O-Q5-2: whether anything ever launches `opencode serve --service` (none at probe time).
