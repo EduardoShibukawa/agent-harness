@@ -422,6 +422,22 @@ fn sqlite3_sql<'a>(args: &[&'a str]) -> Option<&'a str> {
     sqlite3_sql_ok(sql).then_some(sql)
 }
 
+/// Bronze read-list heads whose arguments pass their per-command grammar.
+pub(crate) fn is_read_head(cmd_name: &str, args: &[String], sqlite_args: &[&str]) -> bool {
+    NO_CONDITION_READS.contains(&cmd_name)
+        || match cmd_name {
+            "file" => file_allowed(args),
+            "find" => find_allowed(args),
+            "sort" => short_positionals(args, SORT_GRAMMAR).is_some(),
+            "uniq" => short_positionals(args, UNIQ_GRAMMAR).is_some_and(|p| p.len() <= 1),
+            "sed" => short_positionals(args, SED_GRAMMAR)
+                .and_then(|p| p.first().copied())
+                .is_some_and(sed_program_ok),
+            "sqlite3" => sqlite3_sql(sqlite_args).is_some(),
+            _ => false,
+        }
+}
+
 fn read_list_deny(cmd_name: &str) -> HookDecision {
     deny(
         format!("blocked command '{cmd_name}' outside the Bronze read list"),
@@ -621,21 +637,8 @@ pub(crate) fn check_protected_shell_mutation(
         ));
     }
     let args: &[String] = tokens.split_first().map_or(&[], |(_, rest)| rest);
-    let allowed = if NO_CONDITION_READS.contains(&cmd_name) {
-        true
-    } else {
-        match cmd_name {
-            "file" => file_allowed(args),
-            "find" => find_allowed(args),
-            "sort" => short_positionals(args, SORT_GRAMMAR).is_some(),
-            "uniq" => short_positionals(args, UNIQ_GRAMMAR).is_some_and(|p| p.len() <= 1),
-            "sed" => short_positionals(args, SED_GRAMMAR)
-                .and_then(|p| p.first().copied())
-                .is_some_and(sed_program_ok),
-            "sqlite3" => sqlite3_sql(&bronze_git::git_args(&lexed.tokens[cmd_idx + 1..])).is_some(),
-            _ => false,
-        }
-    };
+    let sqlite_args = bronze_git::git_args(&lexed.tokens[cmd_idx + 1..]);
+    let allowed = is_read_head(cmd_name, args, &sqlite_args);
     if allowed {
         None
     } else {

@@ -178,6 +178,11 @@ pub fn evaluate_pre_tool_use_modes(
             return (decision, None);
         }
     }
+    // Last resort for grouping/substitution the per-segment checks above cannot nest; running
+    // it after them keeps their specific denials and hints.
+    if let Some(decision) = crate::bronze_names::check_compound_writers(body, &protected) {
+        return (decision, None);
+    }
     (
         HookDecision::allow("HG-PRE-OK", "command satisfies PreToolUse invariants"),
         shadowed,

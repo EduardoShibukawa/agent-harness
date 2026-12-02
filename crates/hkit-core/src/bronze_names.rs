@@ -1,6 +1,8 @@
 //! Protected-name detection for shell segments (split out of `bronze.rs` for the 750L cap).
 
-use crate::bronze::{check_cd_ancestor, names_ancestor, path_hits_protected, INLINE_INTERPRETERS};
+use crate::bronze::{
+    check_cd_ancestor, is_read_head, names_ancestor, path_hits_protected, INLINE_INTERPRETERS,
+};
 use crate::bronze_lex::{collapse, home_spellings, redirect_op, token_suffixes};
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
@@ -239,12 +241,15 @@ const PIPE_FILTERS: &[&str] = &[
 /// absolute and default entries count, so relative extras (`data/`) keep their
 /// `cat data/x | python3 -c ...` reads. Inline `-c` scripts are checked recursively.
 pub(crate) fn check_pipeline_writers(list: &str, protected: &[String]) -> Option<HookDecision> {
-    let protected: Vec<String> = protected
+    pipeline_writer_deny(list, &absolute_entries(protected), 0)
+}
+
+fn absolute_entries(protected: &[String]) -> Vec<String> {
+    protected
         .iter()
         .filter(|p| p.starts_with('/') || DEFAULT_PROTECTED_PATHS.contains(&p.as_str()))
         .cloned()
-        .collect();
-    pipeline_writer_deny(list, &protected, 0)
+        .collect()
 }
 
 fn pipeline_writer_deny(list: &str, protected: &[String], depth: usize) -> Option<HookDecision> {
@@ -272,6 +277,167 @@ fn pipeline_writer_deny(list: &str, protected: &[String], depth: usize) -> Optio
             }
         }
         named |= names_protected(name, &stage, own, protected);
+    }
+    None
+}
+
+/// What bash would still execute: single-quoted spans vanish; inside double quotes only
+/// `$(…)` and backtick spans stay.
+fn live_text(cmd: &str) -> String {
+    enum Q {
+        Dq,
+        Sub,
+        Tick,
+    }
+    let (mut stack, mut out, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
+    while let Some(c) = chars.next() {
+        let dq = matches!(stack.last(), Some(Q::Dq));
+        let sub_open = c == '$' && chars.peek() == Some(&'(');
+        match c {
+            '\\' => {
+                chars.next();
+                out.push(' ');
+            }
+            '"' if dq => {
+                stack.pop();
+            }
+            '"' => {
+                stack.push(Q::Dq);
+                out.push(' ');
+            }
+            _ if sub_open => {
+                chars.next();
+                stack.push(Q::Sub);
+                out.push_str("$(");
+            }
+            '`' if !dq && matches!(stack.last(), Some(Q::Tick)) => {
+                stack.pop();
+                out.push(c);
+            }
+            '`' => {
+                stack.push(Q::Tick);
+                out.push(c);
+            }
+            _ if dq => {}
+            '\'' => {
+                chars.by_ref().find(|&n| n == '\'');
+                out.push(' ');
+            }
+            '(' => {
+                if !stack.is_empty() {
+                    stack.push(Q::Sub);
+                }
+                out.push(c);
+            }
+            ')' => {
+                if matches!(stack.last(), Some(Q::Sub)) {
+                    stack.pop();
+                }
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Heads that never write on their own: Bronze read list, pipe filters, shell plumbing.
+fn compound_reader(name: &str, args: &[String]) -> bool {
+    let sqlite_args: Vec<&str> = args.iter().map(String::as_str).collect();
+    is_read_head(name, args, &sqlite_args)
+        || PIPE_FILTERS.contains(&name)
+        || matches!(
+            name,
+            "git"
+                | "cd"
+                | "pushd"
+                | "popd"
+                | "true"
+                | "false"
+                | "done"
+                | "fi"
+                | "esac"
+                | "for"
+                | "case"
+                | "read"
+        )
+}
+
+/// First sub-command head (live text split at separators and grouping) that may write.
+fn compound_writer(live: &str) -> Option<String> {
+    let chars: Vec<char> = live.chars().collect();
+    let split: String = chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| match c {
+            // `2>&1` and `&>f` are redirections, not command separators.
+            '&' if i > 0 && matches!(chars[i - 1], '>' | '<') => ' ',
+            '&' if chars.get(i + 1) == Some(&'>') => ' ',
+            ';' | '&' | '|' | '{' | '}' | '(' | ')' | '`' => '\n',
+            _ => c,
+        })
+        .collect();
+    for sub in split.lines() {
+        let mut skip = false;
+        let mut words: Vec<String> = Vec::new();
+        for token in crate::shell_policy::tokenize_shell(sub) {
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            match redirect_op(&token) {
+                Some((_, target)) => skip = target.is_empty(),
+                None => words.push(token),
+            }
+        }
+        let Some((idx, name)) = find_command_head(&words) else {
+            continue;
+        };
+        if !compound_reader(name, &words[idx + 1..]) {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+/// Conservative whole-command fallback for grouping and substitution syntax the splitters
+/// do not nest (`{ …; } | xargs rm`, `echo "$(cd ~ && rm -rf x)"`): when the live text
+/// groups or substitutes, names Bronze (or an ancestor), and any sub-command is not a
+/// reader, deny. Inline `-c` bodies are checked again recursively.
+pub(crate) fn check_compound_writers(cmd: &str, protected: &[String]) -> Option<HookDecision> {
+    compound_writer_deny(cmd, &absolute_entries(protected), 0)
+}
+
+fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option<HookDecision> {
+    let live = live_text(cmd);
+    if live.contains(['{', '}', '(', ')', '`']) {
+        // Quotes stay here: a quoted path still names Bronze.
+        let spaced: String = cmd
+            .chars()
+            .map(|c| if "{}()`;&|\n".contains(c) { ' ' } else { c })
+            .collect();
+        let tokens = crate::shell_policy::tokenize_shell(&spaced);
+        if names_protected("", &spaced, &tokens, protected) {
+            if let Some(head) = compound_writer(&live) {
+                return Some(HookDecision::deny(
+                    "HG-BRONZE-READONLY",
+                    format!("blocked compound or substituted command that names a protected Bronze path and runs '{head}'"),
+                    "Rewrite as a simple command with absolute paths (no grouping or $(...)); Bronze is read-only.",
+                ));
+            }
+        }
+    }
+    if depth >= 3 {
+        return None;
+    }
+    for seg in crate::shell_policy::split_shell_segments(cmd) {
+        let tokens = crate::shell_policy::tokenize_shell(&seg);
+        let own = find_command_head(&tokens).map_or(&tokens[..], |(idx, _)| &tokens[idx..]);
+        for script in script_arguments(own) {
+            let script = script.trim_matches(['"', '\'']);
+            if let Some(d) = compound_writer_deny(script, protected, depth + 1) {
+                return Some(d);
+            }
+        }
     }
     None
 }
