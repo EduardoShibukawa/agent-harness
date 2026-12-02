@@ -294,7 +294,11 @@ const SBX: &str = "/usr/bin/sandbox-exec";
 
 fn test_nested() -> bool {
     std::process::Command::new(SBX)
-        .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+        .args([
+            "-p",
+            crate::bronze_os::NESTED_PROBE_PROFILE,
+            "/usr/bin/true",
+        ])
         .stdin(std::process::Stdio::null())
         .output()
         .map(|o| o.status.code() == Some(71))

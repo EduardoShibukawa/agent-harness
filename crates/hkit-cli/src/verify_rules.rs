@@ -22,6 +22,27 @@ pub(crate) struct RuleRun {
     pub logs: String,
 }
 
+/// Files whose tests/profiles depend on an unsandboxed Seatbelt environment (SPEC-H42 T02d).
+pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 6] = [
+    "data-ml/src/hkit_data/bronze_jail.py",
+    "data-ml/tests/test_bronze_jail.py",
+    "crates/hkit-cli/src/bronze_os.rs",
+    "crates/hkit-cli/src/bronze_os_tests.rs",
+    "adapters/agent_shim.ts",
+    "crates/hkit-cli/src/agent_shim_tests.rs",
+];
+pub(crate) const NESTED_VERIFY_MESSAGE: &str = "Seatbelt-dependent files changed inside a sandboxed agent; run hkit verify from the owner's unwrapped shell";
+
+/// True when a nested sandbox is applying and one of the Seatbelt-dependent files changed.
+/// `nested` is injectable so tests never need a real nested sandbox.
+pub(crate) fn nested_verify_changed(changed: &[String], nested: Option<bool>) -> bool {
+    nested == Some(true)
+        && changed.iter().any(|p| {
+            let p = p.trim_start_matches("./");
+            SEATBELT_DEPENDENT_FILES.contains(&p)
+        })
+}
+
 /// Match `path` against a glob with `/` separators.
 ///
 /// `*`/`?` never cross `/`; `**` matches any characters including `/`.
@@ -450,5 +471,20 @@ mod tests {
         // Same content hash is debounced on immediate retry.
         assert!(maybe_run_post_checks(&dir, Some(&edit_payload)).is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nested_verify_guard_uses_injected_probe() {
+        let watched = SEATBELT_DEPENDENT_FILES[3].to_string();
+        let changed = vec![watched.clone(), "docs/notes.md".to_string()];
+        assert!(nested_verify_changed(&changed, Some(true)));
+        assert!(!nested_verify_changed(&changed, Some(false)));
+        assert!(!nested_verify_changed(&changed, None));
+        assert!(!nested_verify_changed(
+            &["docs/notes.md".to_string()],
+            Some(true)
+        ));
+        assert!(nested_verify_changed(&[format!("./{watched}")], Some(true)));
+        assert_eq!(SEATBELT_DEPENDENT_FILES.len(), 6);
     }
 }

@@ -555,3 +555,71 @@ fn doctor_json_reports_features_and_env() -> Result<(), String> {
     let _ = fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[test]
+fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
+    let dir = temp_dir("doc-bos");
+    let home = temp_dir("doc-bos-home");
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    fs::create_dir_all(home.join(".claude")).map_err(|e| e.to_string())?;
+    fs::write(
+        bin.join("claude"),
+        "#!/bin/sh\nHKIT_AGENT_SHIM=claude\necho hi\n",
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        home.join(".claude/settings.json"),
+        "{\"sandbox\":{\"enabled\":true}}",
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(dir.join("harness.yaml"), "version: 1\nproject_name: t\n")
+        .map_err(|e| e.to_string())?;
+
+    let path = format!("{}:/usr/bin:/bin", bin.to_string_lossy());
+    let b = crate::bronze_os::doctor_object_with(
+        &dir,
+        Some(&home),
+        false,
+        std::ffi::OsStr::new(&path),
+        false,
+    );
+    assert_eq!(b["stores"].as_str(), Some("lexical-only"));
+    assert_eq!(b["claude_sandbox_conflict"].as_bool(), Some(true));
+    assert!(b["sandbox_exec"].as_str().is_some());
+    assert!(matches!(
+        b["layer"].as_str(),
+        Some("on" | "off" | "unavailable")
+    ));
+    assert!(matches!(
+        b["nested"].as_str(),
+        Some("true" | "false" | "unknown")
+    ));
+    assert!(b["roots"].is_array());
+    assert_eq!(
+        b["path_shims"]["claude"]["is_our_shim"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        b["path_shims"]["claude"]["agent_real_set"].as_bool(),
+        Some(false)
+    );
+
+    let b2 = crate::bronze_os::doctor_object_with(
+        &dir,
+        Some(&home),
+        true,
+        std::ffi::OsStr::new(&path),
+        true,
+    );
+    assert_eq!(
+        b2["path_shims"]["claude"]["agent_real_set"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(b2["layer"].as_str(), Some("off"));
+    assert!(doctor_payload(&dir, Some(&home))["bronze_os"].is_object());
+
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&home);
+    Ok(())
+}

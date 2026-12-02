@@ -146,3 +146,46 @@ fn seatbelt_denies_writes_in_root_and_allows_elsewhere() -> Result<(), String> {
     let _ = fs::remove_dir_all(&base);
     Ok(())
 }
+
+/// SPEC-H42 T02d: an identical outer profile used to be accepted (exit 0), so the unique
+/// probe must report nested for a child running under `(version 1)(allow default)`.
+#[test]
+fn nested_probe_detects_outer_sandbox() -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    if std::env::var_os("HKIT_NESTED_PROBE_CHILD").is_some() {
+        assert_eq!(
+            nested_sandbox(),
+            Some(true),
+            "child did not see the outer profile"
+        );
+        return Ok(());
+    }
+    if nested_sandbox() == Some(true) {
+        println!("skipped: HG-BRONZE-OS-NESTED (run unsandboxed)");
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let out = Command::new(SANDBOX_EXEC)
+        .arg("-p")
+        .arg("(version 1)(allow default)")
+        .arg(exe)
+        .args([
+            "--exact",
+            "bronze_os::tests::nested_probe_detects_outer_sandbox",
+            "--nocapture",
+        ])
+        .env("HKIT_NESTED_PROBE_CHILD", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "nested child did not pass: {} stdout={stdout} stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}

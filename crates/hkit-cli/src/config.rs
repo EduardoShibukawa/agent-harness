@@ -300,6 +300,7 @@ pub(crate) fn doctor_payload(repo: &Path, home_override: Option<&Path>) -> serde
         "symbol_map": symbol_map,
         "packs": {"valid": packs_ok, "items": pack_names},
         "adapters": adapters,
+        "bronze_os": crate::bronze_os::doctor_object(&repo_abs, home.as_deref()),
         "dream_plugin": dream_plugin,
         "orca_quotas": quota_probe,
         "install": doctor_install(&repo_abs),

@@ -108,7 +108,10 @@ function osWrap(cmd: string[]): string[] {
   if (!isExecutable(SBX)) return unavailable("sandbox-exec missing")
   if (!isExecutable(HKIT)) return unavailable("hkit missing")
   const quiet = { stdin: "ignore", stdout: "pipe", stderr: "pipe" } as const
-  const probe = Bun.spawnSync([SBX, "-p", "(version 1)(allow default)", "/usr/bin/true"], quiet)
+  const probe = Bun.spawnSync(
+    [SBX, "-p", '(version 1)(allow default)(deny file-write* (literal "/private/var/empty/hkit-nested-probe"))', "/usr/bin/true"],
+    quiet,
+  )
   if (probe.exitCode === 71) return cmd // nested: the outer profile already binds the tree
   if (probe.exitCode !== 0) return unavailable(`nested probe exit ${probe.exitCode}`)
   const prof = Bun.spawnSync([HKIT, "bronze-profile"], quiet)
