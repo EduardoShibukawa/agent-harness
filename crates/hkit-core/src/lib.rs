@@ -318,10 +318,15 @@ mod tests {
             "git status && sed -n 1,5p Cargo.toml",
             "pytest -n auto",
             "git -C /Users/shibuka/orca/workspaces/alti/grouper status --porcelain",
-            "git -C /Users/shibuka/orca/workspaces/alti/grouper worktree add --detach /tmp/alti-mvp1-smoke HEAD",
+            "git -C /Users/shibuka/orca/workspaces/alti/grouper log --oneline",
+            "git clone --shared /Users/shibuka/orca/workspaces/alti/grouper /tmp/alti-mvp1-smoke",
             "git commit -m 'fix -n flag docs'",
         ] {
-            assert_eq!(evaluate_pre_tool_use(&bash(ok)).decision, Decision::Allow, "expected Allow: {ok}");
+            assert_eq!(
+                evaluate_pre_tool_use(&bash(ok)).decision,
+                Decision::Allow,
+                "expected Allow: {ok}"
+            );
         }
         for bad in [
             "git commit -n -m 'wip'",
