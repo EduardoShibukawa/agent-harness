@@ -8,10 +8,13 @@ the configuration is written directly with updates and model auto-download off.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 ATLAS_TAG = "v0.13.0"
@@ -31,25 +34,51 @@ class AtlasEnvError(RuntimeError):
     """The atlas checkout or environment is not the pinned, isolated one."""
 
 
-def atlas_config(code_root: Path) -> dict:
-    """Minimal `atlas.json`: no setup, no updates, no auto-download, one code root."""
+SEED_FILES = ("AGENTS.md", "CONVENTIONS.md", "ARCHITECTURE.md", "docs/adr/**/*.md")
+
+
+def seed_sources(code_root: Path) -> list[dict]:
+    """Config-only memory seed: the clone's rule docs as one read-only atlas source (no `--setup`)."""
+    return [{"name": "rules", "root": str(code_root), "include": list(SEED_FILES)}]
+
+
+def atlas_config(code_root: Path, sources: list[dict] | None = None) -> dict:
+    """Minimal `atlas.json`: no setup, no updates, no auto-download, one code root, no orchestrator caps."""
     return {
         "db": "state/atlas.sqlite",
-        "vaults": [],
-        "sources": [],
+        "vaults": [{"name": "notes", "path": "vault"}],  # atlas refuses to start with none: empty, in ATLAS_HOME
+        "sources": sources or [],
         "ids": [],
         "code": {"roots": [{"name": "repo", "root": str(code_root)}]},
         "models": {"auto_download": False, "files": [dict(MODEL_FILE)]},
         "update": {"enabled": False, "notify": False},
+        "orchestrate": {"enabled": False},
     }
 
 
-def write_config(atlas_home: Path, code_root: Path) -> Path:
+def write_config(atlas_home: Path, code_root: Path, sources: list[dict] | None = None) -> Path:
     """Write `<atlas_home>/atlas.json` (the only configuration atlas reads)."""
-    atlas_home.mkdir(parents=True, exist_ok=True)
+    (atlas_home / "vault").mkdir(parents=True, exist_ok=True)
     path = atlas_home / "atlas.json"
-    path.write_text(json.dumps(atlas_config(code_root), indent=2) + "\n")
+    path.write_text(json.dumps(atlas_config(code_root, sources), indent=2) + "\n")
     return path
+
+
+def verify_model(path: Path) -> bool:
+    """Size and sha256 of the pre-fetched embedding model against the pinned entry."""
+    if not path.is_file() or path.stat().st_size != MODEL_FILE["size"]:
+        return False
+    return hashlib.sha256(path.read_bytes()).hexdigest() == MODEL_FILE["sha256"]
+
+
+def install_model(atlas_home: Path, cached: Path) -> Path:
+    """Copy the verified model into `<atlas_home>/models/` so recall is semantic."""
+    if not verify_model(cached):
+        raise AtlasEnvError(f"model {cached} fails the pinned size/sha256")
+    dest = atlas_home / "models" / MODEL_FILE["file"]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cached, dest)
+    return dest
 
 
 def check_pin(src: Path) -> str:
@@ -92,6 +121,8 @@ def stage_plugin(src: Path, bin_path: Path, dest: Path) -> Path:
     staged_bin = dest / "bin" / "atlas"
     staged_bin.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(bin_path, staged_bin)
+    if (src / "skills").is_dir():  # atlas as shipped: the plugin's skills travel with it
+        shutil.copytree(src / "skills", dest / "skills", dirs_exist_ok=True)
     return dest
 
 
@@ -115,7 +146,7 @@ def index(atlas_home: Path, bin_path: Path, timeout: int = 1800) -> dict:
     stats: dict[str, object] = {}
     for flag in ("--rescan", "--code-index"):
         p = subprocess.run([str(bin_path), flag], env=e, capture_output=True, text=True, timeout=timeout)
-        stats[flag] = {"rc": p.returncode, "out": p.stdout.strip()[-500:], "err": p.stderr.strip()[-500:]}
+        stats[flag] = {"rc": p.returncode, "out": p.stdout.strip()[-1500:], "err": p.stderr.strip()[-500:]}
     return stats
 
 
@@ -129,6 +160,50 @@ def token_report(bin_path: Path, atlas_home: Path, transcripts: Path | None = No
     return p.stdout
 
 
+def hook_report(bin_path: Path, atlas_home: Path) -> str:
+    """`atlas --hook-report --rows` for one run's `ATLAS_HOME`, best effort."""
+    cmd = [str(bin_path), "--hook-report", "--rows"]
+    return subprocess.run(cmd, env=env(atlas_home), capture_output=True, text=True).stdout
+
+
 def recall_mode(atlas_home: Path) -> str:
     """`semantic` once the pinned model file exists, else `lexical`; fixed per batch."""
     return "semantic" if (atlas_home / "models" / MODEL_FILE["file"]).is_file() else "lexical"
+
+
+UNSETTLED = re.compile(r"\b(stale|pending|running|starting|failed|timed out)\b", re.I)
+MEMORY_SEED = "sources:rules(" + ",".join(SEED_FILES) + "); store records empty (no --setup/MCP writes)"
+
+
+def index_report(stats: dict) -> tuple[bool, str]:
+    """(settled, reason): both atlas calls exited 0 and say nothing about stale/pending roots."""
+    for flag, v in stats.items():
+        if v["rc"] != 0:
+            return False, f"{flag} rc={v['rc']}: {v['err'][-120:]}"
+        hit = UNSETTLED.search(v["out"] + v["err"])
+        if hit:
+            return False, f"{flag} output mentions '{hit.group(1)}'"
+    return True, ""
+
+
+def setup(clone: Path, atlas_home: Path, bin_path: Path, model_cache: Path) -> dict:
+    """Per-run atlas setup, excluded from the agent's wall time: config, model, seed, index."""
+    write_config(atlas_home, clone, seed_sources(clone))
+    install_model(atlas_home, model_cache)
+    t0 = time.time()
+    stats = index(atlas_home, bin_path)
+    settled, reason = index_report(stats)
+    return {
+        "index_s": round(time.time() - t0, 2),
+        "index_stats": stats,
+        "index_settled": settled,
+        "index_unsettled_reason": reason,
+        "rust_scip": "scan only: rust-analyzer" not in stats["--code-index"]["out"],  # False: no SCIP refs/impls
+        "recall_mode": recall_mode(atlas_home),
+        "memory_seed": MEMORY_SEED,
+    }
+
+
+def indexer_ran_during(atlas_home: Path, since: float) -> bool:
+    """A `code/<root>.ra.log` newer than the run start means rust-analyzer re-indexed inside the timed run."""
+    return any(p.stat().st_mtime >= since for p in (atlas_home / "code").glob("*.ra.log"))

@@ -1,0 +1,143 @@
+"""Offline boundary tests for the SPEC-H41 T03 batch driver (no model, no network, no atlas binary)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from harness.feature_ab import atlas_env, claude_host, claude_runner as cr
+
+SECRET_API = "sk-ant-api03-SECRETVALUE"
+SECRET_OAUTH = "oauth-SECRETVALUE"
+HKIT_HOOKS = {"Stop": [{"hooks": [{"type": "command", "command": "hkit hook stop --host claude"}]}]}
+
+
+def _git(cwd: Path, *args: str) -> str:
+    cmd = ["git", "-c", "user.name=t", "-c", "user.email=t@invalid", *args]
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def test_settings_logger_in_every_arm_hkit_hooks_only_in_hkit_arms():
+    for arm in claude_host.ARMS:
+        hooks = cr.build_settings(arm, HKIT_HOOKS, "python log.py")["hooks"]
+        assert {e["hooks"][0]["command"] for ev in ("PreToolUse", "PostToolUse") for e in hooks[ev]} == {
+            "python log.py PreToolUse",
+            "python log.py PostToolUse",
+        }
+        assert all(e["matcher"] == "*" for ev in ("PreToolUse", "PostToolUse") for e in hooks[ev])
+        assert ("Stop" in hooks) == claude_host.arm_uses_hkit(arm)
+
+
+def test_write_settings_is_outside_config_dir_and_logger_prints_nothing(tmp_path):
+    clone = tmp_path / "repo"
+    (clone / "adapters").mkdir(parents=True)
+    (clone / "adapters" / "claude_settings.json").write_text(json.dumps({"hooks": HKIT_HOOKS}))
+    path, hooklog = cr.write_settings(tmp_path, clone, "hkit")
+    assert path.parent == tmp_path and "Stop" in json.loads(path.read_text())["hooks"]
+    p = subprocess.run(
+        [cr.sys.executable, str(tmp_path / "hooklog.py"), "PreToolUse"],
+        input='{"tool_name": "Bash", "permission_mode": "bypassPermissions"}',
+        capture_output=True,
+        text=True,
+    )
+    assert p.stdout == "" and p.returncode == 0
+    entry = json.loads(hooklog.read_text())
+    assert entry["event"] == "PreToolUse" and entry["stdin"]["tool_name"] == "Bash"
+
+
+@pytest.mark.parametrize(
+    ("secret", "var", "other"),
+    [
+        (SECRET_API, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"),
+        (SECRET_OAUTH, "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"),
+    ],
+)
+def test_auth_routing_and_secret_never_reaches_row_or_scrubbed_text(tmp_path, monkeypatch, secret, var, other):
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "parent-token")
+    monkeypatch.setenv("HKIT_X", "1")
+    auth = tmp_path / "auth"
+    auth.write_text(secret + "\n")
+    got = cr.read_secret(auth)
+    env = cr.run_env(tmp_path / "run", tmp_path / "clone", got, {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "5"})
+    assert env[var] == secret and other not in env
+    assert env["HOME"] == str(tmp_path / "run" / "home") and env["ATLAS_HOME"] == str(tmp_path / "run" / "atlas")
+    assert "HKIT_X" not in env and env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] == "5"
+    assert {"UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "CARGO_HOME", "RUSTUP_HOME"} <= set(env)
+    assert secret not in cr.scrub(json.dumps({"error": f"boom {secret}", "n": 1}), secret)
+    auth.write_text("a\nb\n")
+    with pytest.raises(cr.BatchError):
+        cr.read_secret(auth)
+
+
+def test_clone_uses_atlas_ab_branch_prefix_and_leaves_no_branch(tmp_path):
+    repo = tmp_path / "src"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("x")
+    _git(repo, "add", "f.txt")
+    _git(repo, "commit", "-qm", "c")
+    seen: list[str] = []
+    real = cr.rn._git
+
+    def spy(cwd, *args):
+        if args[:2] == ("branch", "-f"):
+            seen.append(args[2])
+        return real(cwd, *args)
+
+    cr.rn._git, orig = spy, cr.rn._git
+    try:
+        clone = cr.make_clone(repo, "HEAD", tmp_path / "work")
+    finally:
+        cr.rn._git = orig
+    assert seen and seen[0].startswith("atlas-ab/pin-") and not seen[0].startswith("feature-ab/")
+    assert (clone / "f.txt").is_file() and "atlas-ab" not in _git(repo, "branch", "--list")
+
+
+def test_recall_mismatch_fails_the_batch(tmp_path, monkeypatch):
+    # first atlas run is semantic, the second finds no model file: a recall-mode mismatch stops the batch with exit 2
+    modes = iter(["semantic", "lexical"])
+    monkeypatch.setattr(cr, "preflight", lambda repo: {"bin": tmp_path, "plugin": tmp_path, "model_cache": tmp_path})
+    monkeypatch.setattr(cr, "owner_fp", lambda: {"x": "same"})
+    auth = tmp_path / "auth"
+    auth.write_text(SECRET_API)
+
+    def fake_run_one(repo, task, arm, rep, model, o, ctx):
+        mode = next(modes)
+        bad = ctx.setdefault("recall", mode) != mode
+        return {"task": task, "arm": arm, "rep": rep, "model": model, "hidden_pass": False,
+                "status": "recall_mismatch" if bad else "ok", "error": f"leaked {SECRET_API}"}  # fmt: skip
+
+    monkeypatch.setattr(cr, "run_one", fake_run_one)
+    results = tmp_path / "res" / "results.jsonl"
+    argv = ["--arms", "atlas,hkit_atlas", "--auth-file", str(auth), "--results", str(results), "--repo", str(tmp_path)]
+    assert cr.main(argv) == 2
+    text = results.read_text() + results.with_suffix(".meta.json").read_text()
+    assert len(results.read_text().splitlines()) == 2 and "recall" in text and SECRET_API not in text
+
+
+def test_owner_fingerprint_change_exits_2(tmp_path, monkeypatch):
+    fps = iter([{"~/.zshrc": "a"}, {"~/.zshrc": "b"}])
+    monkeypatch.setattr(cr, "owner_fp", lambda: next(fps))
+    monkeypatch.setattr(cr, "preflight", lambda repo: {})
+    monkeypatch.setattr(cr, "dry_setup", lambda repo, pre: {})
+    results = tmp_path / "r" / "results.jsonl"
+    assert cr.main(["--setup-only", "--results", str(results), "--repo", str(tmp_path)]) == 2
+    assert json.loads(results.with_suffix(".meta.json").read_text())["owner_changes"] == ["~/.zshrc"]
+
+
+def test_hooklog_stats_permission_modes_rewrites_and_spans():
+    def entry(event, t, cmd, tid="t1", mode="bypassPermissions"):
+        stdin = {"tool_name": "Bash", "tool_use_id": tid, "tool_input": {"command": cmd}, "permission_mode": mode}
+        return {"t": t, "event": event, "stdin": stdin}
+
+    stats = cr.hooklog_stats(
+        [entry("PreToolUse", 1.0, "cargo test"), entry("PostToolUse", 3.0, "cargo test || echo atlas-exit-nonzero")]
+    )
+    assert stats["permission_modes"] == ["bypassPermissions"]
+    assert stats["bash_pre"] == ["cargo test"] and stats["rewrites"] == 1
+    assert stats["tool_span_s"] == {"n": 1, "mean": 2.0, "max": 2.0}
+    assert atlas_env.index_report({"--rescan": {"rc": 0, "out": "ok", "err": ""}}) == (True, "")
+    assert atlas_env.index_report({"--rescan": {"rc": 0, "out": "root stale", "err": ""}})[0] is False
