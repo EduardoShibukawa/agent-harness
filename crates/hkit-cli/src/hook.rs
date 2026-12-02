@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 #[path = "hook_event.rs"]
 mod hook_event;
 pub(crate) use hook_event::*;
+#[path = "hook_bronze.rs"]
+mod hook_bronze;
 
 /// Dispatch a hook phase and return the process exit code (2 on standard deny, 0 on AGY).
 pub(crate) fn run_hook(phase: crate::HookPhase) -> u8 {
@@ -608,6 +610,9 @@ fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<H
                 input.protected_paths.push(p.clone());
             }
         }
+    }
+    if let Some(deny) = hook_bronze::deny_push_to_bronze(&input, repo) {
+        return (deny, None);
     }
     let modes = cfg.map(|c| c.features).unwrap_or_default();
     evaluate_pre_tool_use_modes(&input, &modes)

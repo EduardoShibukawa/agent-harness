@@ -4,7 +4,7 @@ use crate::bronze::path_hits_protected;
 use crate::bronze_lex::{unquoted_redirect, LexToken};
 use crate::HookDecision;
 
-const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
+const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git clone --shared <bronze> /tmp/<dir>` and work there; never push back. A `git gc`/`prune` in the source can break an old --shared clone, so re-clone.";
 const CONFIG_WRITE_OPTIONS: &[&str] = &[
     "add",
     "append",
@@ -36,22 +36,31 @@ fn short_cluster_writes(arg: &str) -> bool {
         .is_some_and(|body| body.contains('e') || body.contains('f'))
 }
 
-fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
+fn git_worktree_allowed(args: &[&str]) -> bool {
     match args.first().copied() {
         Some("list") => args[1..].iter().all(|arg| *arg == "--porcelain"),
-        Some("add") => {
-            let Some(target) = args.get(2).copied() else {
-                return false;
-            };
-            args.get(1).copied() == Some("--detach")
-                && target.starts_with('/')
-                && !path_hits_protected(target, protected)
-                && !crate::bronze::names_ancestor(target, protected)
-                && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
-                && args.len() <= 4
-        }
         _ => false,
     }
+}
+
+/// `git clone (--shared|-s) [-q|--quiet] [-n|--no-checkout] <src> <abs dst>` and nothing else.
+fn git_clone_shared_allowed(args: &[&str], protected: &[String]) -> bool {
+    let (mut shared, mut positional) = (false, Vec::new());
+    for arg in args {
+        match *arg {
+            "--shared" | "-s" => shared = true,
+            "-q" | "--quiet" | "-n" | "--no-checkout" => {}
+            other if other.starts_with('-') => return false,
+            other => positional.push(other),
+        }
+    }
+    let [_, dst] = positional[..] else {
+        return false;
+    };
+    shared
+        && dst.starts_with('/')
+        && !path_hits_protected(dst, protected)
+        && !crate::bronze::names_ancestor(dst, protected)
 }
 
 fn git_branch_list_only(args: &[&str]) -> bool {
@@ -204,7 +213,8 @@ pub(crate) fn check_read_only_git(
                 && path_hits_protected(arg, protected)
         }),
         "commit" => true,
-        "worktree" => git_worktree_allowed(&rest, protected),
+        "clone" => git_clone_shared_allowed(&rest, protected),
+        "worktree" => git_worktree_allowed(&rest),
         "count-objects" => true,
         "branch" => git_branch_list_only(&rest),
         "remote" => match rest.first().copied() {

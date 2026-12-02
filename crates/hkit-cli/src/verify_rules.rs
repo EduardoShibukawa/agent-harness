@@ -22,6 +22,51 @@ pub(crate) struct RuleRun {
     pub logs: String,
 }
 
+/// Files whose tests/profiles depend on an unsandboxed Seatbelt environment (SPEC-H42 T02d).
+pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 6] = [
+    "data-ml/src/hkit_data/bronze_jail.py",
+    "data-ml/tests/test_bronze_jail.py",
+    "crates/hkit-cli/src/bronze_os.rs",
+    "crates/hkit-cli/src/bronze_os_tests.rs",
+    "adapters/agent_shim.ts",
+    "crates/hkit-cli/src/agent_shim_tests.rs",
+];
+pub(crate) const NESTED_VERIFY_MESSAGE: &str = "Seatbelt-dependent files changed inside a sandboxed agent; run hkit verify from the owner's unwrapped shell";
+
+/// True when a nested sandbox is applying and one of the Seatbelt-dependent files changed.
+/// `nested` is injectable so tests never need a real nested sandbox.
+pub(crate) fn nested_verify_changed(changed: &[String], nested: Option<bool>) -> bool {
+    nested == Some(true)
+        && changed.iter().any(|p| {
+            let p = p.trim_start_matches("./");
+            SEATBELT_DEPENDENT_FILES.contains(&p)
+        })
+}
+
+/// Uncommitted paths plus files committed on this branch relative to the first
+/// resolvable base (`main`, then `origin/main`). With no resolvable base the
+/// uncommitted set alone is returned (SPEC-H42 T02f).
+pub(crate) fn changed_paths_with_branch_commits(repo: &Path) -> Vec<String> {
+    let mut out = collect_changed_paths(repo);
+    let base = ["main", "origin/main"].into_iter().find(|r| {
+        let (ok, _) = run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", r]);
+        ok
+    });
+    if let Some(base) = base {
+        let range = format!("{base}...HEAD");
+        let (ok, diff) = run_cmd_in(repo, "git", &["diff", "--name-only", &range]);
+        if ok {
+            for line in diff.lines() {
+                let p = line.trim();
+                if !p.is_empty() && !out.iter().any(|x| x == p) {
+                    out.push(p.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Match `path` against a glob with `/` separators.
 ///
 /// `*`/`?` never cross `/`; `**` matches any characters including `/`.
@@ -449,6 +494,60 @@ mod tests {
         assert!(msg.len() <= 600);
         // Same content hash is debounced on immediate retry.
         assert!(maybe_run_post_checks(&dir, Some(&edit_payload)).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nested_verify_guard_uses_injected_probe() {
+        let watched = SEATBELT_DEPENDENT_FILES[3].to_string();
+        let changed = vec![watched.clone(), "docs/notes.md".to_string()];
+        assert!(nested_verify_changed(&changed, Some(true)));
+        assert!(!nested_verify_changed(&changed, Some(false)));
+        assert!(!nested_verify_changed(&changed, None));
+        assert!(!nested_verify_changed(
+            &["docs/notes.md".to_string()],
+            Some(true)
+        ));
+        assert!(nested_verify_changed(&[format!("./{watched}")], Some(true)));
+        assert_eq!(SEATBELT_DEPENDENT_FILES.len(), 6);
+    }
+
+    #[test]
+    fn changed_paths_include_branch_committed_seatbelt_files() {
+        let dir = std::env::temp_dir().join(format!("hkit-rules-branch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        let git = |args: &[&str]| run_cmd_in(&dir, "git", args);
+        let commit = |msg: &str| {
+            git(&[
+                "-c",
+                "user.email=a@b.c",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                msg,
+            ])
+        };
+        let watched = SEATBELT_DEPENDENT_FILES[3]; // crates/hkit-cli/src/bronze_os.rs
+        let watched_abs = dir.join(watched);
+        if let Some(parent) = watched_abs.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = git(&["init", "-q"]);
+        let _ = git(&["checkout", "-q", "-b", "main"]);
+        let _ = fs::write(&watched_abs, "base\n");
+        let _ = git(&["add", "-A"]);
+        assert!(commit("base").0);
+        let _ = git(&["checkout", "-q", "-b", "work"]);
+        let _ = fs::write(&watched_abs, "changed on branch\n");
+        let _ = git(&["add", "-A"]);
+        assert!(commit("branch").0);
+        // Clean tree: uncommitted paths are empty, the committed diff is not.
+        let changed = changed_paths_with_branch_commits(&dir);
+        assert!(changed.iter().any(|p| p == watched), "{changed:?}");
+        assert!(nested_verify_changed(&changed, Some(true)));
+        assert!(!nested_verify_changed(&changed, Some(false)));
         let _ = fs::remove_dir_all(&dir);
     }
 }
