@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod bots;
+mod bronze_os;
 mod cli;
 mod codeintel;
 mod config;
@@ -170,6 +171,10 @@ fn main() -> ExitCode {
         }),
         Commands::Attach { repo_path } => config::run_attach(&repo_path),
         Commands::Detach { repo_path } => config::run_detach(&repo_path),
+        Commands::BronzeProfile { cwd } => bronze_os::run_bronze_profile(
+            &cwd.or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from(".")),
+        ),
         Commands::Doctor { repo } => config::run_doctor_with_mode(&repo, None, mode),
         Commands::Curate {
             repo,

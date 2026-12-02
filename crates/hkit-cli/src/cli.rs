@@ -142,6 +142,11 @@ pub(crate) enum Commands {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Print the Seatbelt profile denying writes under the protected roots.
+    BronzeProfile {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
     Curate {
         #[arg(long, default_value = ".")]
         repo: PathBuf,

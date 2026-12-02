@@ -6,6 +6,7 @@
   },
   "informational": [
     "HG-AGY-STOP-ALLOW",
+    "HG-BRONZE-OS-UNAVAILABLE",
     "HG-CONFIG-OK",
     "HG-CONFIG-RECOVERY",
     "HG-CURATE-OK",
