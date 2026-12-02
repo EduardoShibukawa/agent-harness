@@ -44,6 +44,14 @@ _TUI_ENV_CODE = (
     "sys.stdout.flush(); sys.stdin.read(1); termios.tcsetattr(fd,termios.TCSADRAIN,old)"
 )
 
+# SPEC-H39:AC-3 — late setraw (TCSAFLUSH) must not swallow the quit key.
+_LATE_TUI_CODE = (
+    "import sys,time,tty,termios; time.sleep(2.0); "
+    "fd=sys.stdin.fileno(); old=termios.tcgetattr(fd); tty.setraw(fd); "
+    "sys.stdout.write('\\x1b[1;1H'); sys.stdout.flush(); "
+    "sys.stdin.read(1); termios.tcsetattr(fd,termios.TCSADRAIN,old)"
+)
+
 
 def _run(directory: Path, probes: list[dict]) -> dict:
     report = verify_cli(spec=_spec(directory, probes), repo=directory)
@@ -196,6 +204,18 @@ def test_tui_cursor_tracking(tmp_path: Path, text: str, expected: str | None) ->
     report = _run(tmp_path, [probe])
 
     assert (expected in _rules(report)) if expected else (_rules(report) == set())
+
+
+# SPEC-H39:AC-3 — the quit key sent at ~1.5 s arrives before the child switches
+# to raw mode; a TCSAFLUSH in setraw would otherwise discard it and hang the child.
+def test_tui_quit_survives_late_raw_mode(tmp_path: Path) -> None:
+    probe = {
+        "argv": [sys.executable, "-c", _LATE_TUI_CODE],
+        "tui": {"cols": 80, "rows": 24, "quit": "q"},
+    }
+    report = _run(tmp_path, [probe])
+
+    assert _rules(report) == set()
 
 
 @pytest.mark.parametrize(
