@@ -348,9 +348,7 @@ fn compound_reader(name: &str, args: &[String]) -> bool {
         || PIPE_FILTERS.contains(&name)
         || matches!(
             name,
-            "git"
-                | "cd"
-                | "pushd"
+            "cd" | "pushd"
                 | "popd"
                 | "true"
                 | "false"
@@ -363,8 +361,53 @@ fn compound_reader(name: &str, args: &[String]) -> bool {
         )
 }
 
+/// Subcommands `check_read_only_git` accepts unconditionally (never `add`, `commit`, `worktree`, ...).
+fn is_read_only_git_subcommand(sub: &str) -> bool {
+    matches!(
+        sub,
+        "status"
+            | "rev-parse"
+            | "ls-files"
+            | "describe"
+            | "ls-tree"
+            | "rev-list"
+            | "for-each-ref"
+            | "show-ref"
+            | "merge-base"
+            | "shortlog"
+            | "count-objects"
+            | "cat-file"
+            | "blame"
+            | "log"
+            | "diff"
+            | "show"
+            | "grep"
+    )
+}
+
+/// `git` is a reader in the compound fallback only for an always-read subcommand after known
+/// global options, and when the regular Bronze segment check accepts it. Unclear means writer.
+fn compound_git_reader(sub: &str, words: &[String], protected: &[String]) -> bool {
+    let mut i = 1;
+    let subcommand = loop {
+        let Some(word) = words.get(i) else {
+            return false;
+        };
+        match word.as_str() {
+            "--no-pager" => i += 1,
+            "-C" | "--git-dir" | "--work-tree" => i += 2,
+            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => i += 1,
+            arg if arg.starts_with('-') => return false,
+            arg => break arg,
+        }
+    };
+    is_read_only_git_subcommand(subcommand)
+        && crate::bronze::check_protected_shell_mutation("git", sub, words, protected).is_none()
+}
+
 /// First sub-command head (live text split at separators and grouping) that may write.
-fn compound_writer(live: &str) -> Option<String> {
+/// `git` reads only through `compound_git_reader`.
+fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
     let chars: Vec<char> = live.chars().collect();
     let split: String = chars
         .iter()
@@ -392,7 +435,12 @@ fn compound_writer(live: &str) -> Option<String> {
         let Some((idx, name)) = find_command_head(&words) else {
             continue;
         };
-        if !compound_reader(name, &words[idx + 1..]) {
+        let reader = if name == "git" {
+            compound_git_reader(sub, &words[idx..], protected)
+        } else {
+            compound_reader(name, &words[idx + 1..])
+        };
+        if !reader {
             return Some(name.to_string());
         }
     }
@@ -407,6 +455,24 @@ pub(crate) fn check_compound_writers(cmd: &str, protected: &[String]) -> Option<
     compound_writer_deny(cmd, &absolute_entries(protected), 0)
 }
 
+/// `cmd` with backslash escapes (escaped char kept), quotes and the `$` of `$'` removed, and
+/// grouping/separators spaced: `Proj'etos'` and `.cl\aude` name the paths they spell.
+fn unquoted_view(cmd: &str) -> String {
+    let mut out = String::new();
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next()),
+            '\'' | '"' => {}
+            '$' if chars.peek() == Some(&'\'') => {}
+            _ => out.push(c),
+        }
+    }
+    out.chars()
+        .map(|c| if "{}()`;&|\n".contains(c) { ' ' } else { c })
+        .collect()
+}
+
 fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option<HookDecision> {
     let live = live_text(cmd);
     if live.contains(['{', '}', '(', ')', '`']) {
@@ -415,9 +481,12 @@ fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option
             .chars()
             .map(|c| if "{}()`;&|\n".contains(c) { ' ' } else { c })
             .collect();
-        let tokens = crate::shell_policy::tokenize_shell(&spaced);
-        if names_protected("", &spaced, &tokens, protected) {
-            if let Some(head) = compound_writer(&live) {
+        let names = |text: &str| {
+            let tokens = crate::shell_policy::tokenize_shell(text);
+            names_protected("", text, &tokens, protected)
+        };
+        if names(&spaced) || names(&unquoted_view(cmd)) {
+            if let Some(head) = compound_writer(&live, protected) {
                 return Some(HookDecision::deny(
                     "HG-BRONZE-READONLY",
                     format!("blocked compound or substituted command that names a protected Bronze path and runs '{head}'"),
