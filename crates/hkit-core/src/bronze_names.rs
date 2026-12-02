@@ -66,6 +66,13 @@ fn nested_script_protected(tokens: &[String], protected: &[String], depth: usize
 /// positionals, and any token carrying a command substitution.
 fn script_arguments(tokens: &[String]) -> Vec<String> {
     let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
+    // `-e` means "eval this string" only for interpreters, never for shells (errexit).
+    let eval_flag = tokens.iter().any(|t| {
+        matches!(
+            base(t).as_str(),
+            "node" | "deno" | "bun" | "perl" | "ruby" | "lua" | "php" | "python" | "python3"
+        )
+    });
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
@@ -78,17 +85,22 @@ fn script_arguments(tokens: &[String]) -> Vec<String> {
             i += 1;
             continue;
         }
-        if matches!(t, "-c" | "-S" | "--split-string" | "-e" | "--eval") {
+        if matches!(t, "-c" | "-S" | "--split-string")
+            || (eval_flag && matches!(t, "-e" | "--eval"))
+        {
             if let Some(next) = tokens.get(i + 1) {
                 out.push(next.clone());
             }
             i += 2;
             continue;
         }
-        // Combined short flags: `sh -ec "…"`, `bash -lc "…"`, `node -e "…"`.
+        // Combined short flags: `sh -ec "…"` / `bash -lc "…"` / `node -e "…"`; a lone `e`
+        // in a shell is errexit, so it never consumes the next argument.
         if t.starts_with('-') && !t.starts_with("--") && t.len() > 2 {
             let body = &t[1..];
-            if body.chars().all(|c| c.is_ascii_alphabetic()) && body.contains(['c', 'e']) {
+            let carries_script = body.chars().all(|c| c.is_ascii_alphabetic())
+                && (body.contains('c') || (eval_flag && body.contains('e')));
+            if carries_script {
                 if let Some(next) = tokens.get(i + 1) {
                     out.push(next.clone());
                 }
@@ -97,10 +109,20 @@ fn script_arguments(tokens: &[String]) -> Vec<String> {
             }
         }
         if matches!(base(t).as_str(), "eval" | "source" | "exec") {
-            if let Some(next) = tokens.get(i + 1) {
-                out.push(next.clone());
+            // `eval -- "a" "b"`: every following token is part of the script.
+            let mut parts: Vec<String> = Vec::new();
+            let mut j = i + 1;
+            while j < tokens.len() {
+                let arg = tokens[j].as_str();
+                if arg != "--" {
+                    parts.push(arg.to_string());
+                }
+                j += 1;
             }
-            i += 2;
+            if !parts.is_empty() {
+                out.push(parts.join(" "));
+            }
+            i = j;
             continue;
         }
         if t.contains("$(") || t.contains('`') {

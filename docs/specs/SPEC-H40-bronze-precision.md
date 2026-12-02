@@ -62,6 +62,8 @@ SPEC-H37 sampled 20 `HG-BRONZE-READONLY` denies: TP 3, FP 16, unclear 1 (precisi
 - Named residuals (not closable Sans-IO, owner-acknowledged): cwd kept by the host shell across separate tool calls; `cd ..`, `cd -`, relative or variable `cd`; relative globs; tools with their own dir option (`env -C`, `make -C`, `tar -C`, `find -execdir` from a non-ancestor); archive extraction; directories that only contain a single-name entry (`opencode.db`, e.g. `rm -rf ~/.local/share/opencode`); other variables (`$USERPROFILE`, `~+`, `~-`) and command substitution (`$(echo ~)`); brace-leading absolute paths (`{/Users/x,y}/…`); glob tokens inside non-leading token suffixes; shell functions; any UUID-shaped Antigravity `brain/<uuid>/` folder (no session match).
 - Accepted false positives of the hardening (fail-closed): `cp x ~`, `cp x ~/`, mutating `~/.claude` or `~/.gemini` as a whole, `cd ~ && <anything>`, `cd` into an ancestor followed by anything (e.g. `cd ~/orca && ls`), reads written with `$HOME`, `replace()` in sqlite SQL, a literal quoted `"~/…"` path, any dir whose trailing component is named like a relative entry's first component (`.claude`, `.gemini`, `.pi`), `*.db`-style globs (match `opencode.db`), head-less `X=~` assignments.
 
+- **argv spelling (follow-up, not a blocker):** wrapper and flag forms beyond the common ones tested (`env`/`builtin`/`command`/`exec`, `-c`/`-S`/`--split-string`/`-e` and combined short flags) are handled best-effort; a deliberately obfuscated argv (e.g. options built from variables, `getopts` loops, symlinked wrappers) is outside this spec and belongs to a follow-up if it shows up in real sessions.
+
 ## 4. Tasks (each ≤ ~70 worker calls, ≤ 2 ACs)
 
 | Task | ACs | Touch | Depends |

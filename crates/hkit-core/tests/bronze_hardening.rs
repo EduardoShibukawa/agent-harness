@@ -186,6 +186,21 @@ fn r4_eval_and_combined_short_flags_are_scanned() {
 }
 
 #[test]
+fn r5_shell_errexit_does_not_swallow_the_script() {
+    for cmd in [
+        "sh -e -c \"cd /Users/u && rm -rf fakebronze\"",
+        "bash -le -c \"rm -rf /Users/u/fakebronze/x\"",
+        "bash -xe -c \"rm -rf /Users/u/fakebronze/x\"",
+        "zsh -e -c \"rm -rf /Users/u/fakebronze/x\"",
+        "eval -- \"cd /Users/u && rm -rf fakebronze\"",
+        "eval \"cd /Users/u\" \"&& rm -rf fakebronze\"",
+    ] {
+        assert!(denied(&bash(cmd, &[ROOT])), "{cmd}");
+    }
+    assert!(!denied(&bash("sh -e -c \"echo ok\"", &[ROOT])));
+}
+
+#[test]
 fn r2_builtin_and_command_wrappers_resolve_the_real_head() {
     for cmd in [
         "builtin cd && rm -rf fakebronze/x",
