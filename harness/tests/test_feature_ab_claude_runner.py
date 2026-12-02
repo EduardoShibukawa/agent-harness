@@ -118,6 +118,66 @@ def test_recall_mismatch_fails_the_batch(tmp_path, monkeypatch):
     assert len(results.read_text().splitlines()) == 2 and "recall" in text and SECRET_API not in text
 
 
+PROBE_LIMIT = "You've hit your 5-hour limit · resets 4:30pm (America/Sao_Paulo)"
+
+
+def test_usage_limited_detects_limits_and_ignores_normal_output():
+    assert claude_host.usage_limited(PROBE_LIMIT, "", {})
+    assert claude_host.usage_limited("", "", {"api_error_status": 429})
+    assert claude_host.usage_limited("", "API Error: Overloaded", {})
+    assert claude_host.usage_limited("", "", {"error": "rate_limit"})
+    assert not claude_host.usage_limited("Fixed the bug, tests pass.", "warn: slow", {"is_error": False})
+
+
+def test_usage_limited_run_skips_hidden_tests_and_keeps_artifacts(tmp_path, monkeypatch):
+    out = json.dumps({"is_error": True, "num_turns": 1, "result": PROBE_LIMIT})
+    monkeypatch.setattr(claude_host, "run", lambda *a: {"rc": 1, "out": out, "err": "", "timed_out": False})
+    art = tmp_path / "art"
+    art.mkdir()
+    row: dict = {"task": "s", "arm": "none", "hidden_pass": False, "defect_escape": None, "status": "error"}
+    cr.agent_call(tmp_path, {}, ["claude"], 5, None, art, row)
+    assert row["_limited"] is True and (art / "result.txt").read_text() == PROBE_LIMIT
+
+    def boom(*a):
+        raise AssertionError("hidden tests must not run")
+
+    monkeypatch.setattr(cr.rn, "_diff_and_hidden", boom)
+    row.update(timed_out=False, _t0=0)
+    ctx = {"bin": tmp_path, "secret": None}
+    cr.after_run(tmp_path, tmp_path, tmp_path / "none.jsonl", art, row, ctx, tmp_path, {})
+    got = (row["status"], row["error"], row["hidden_pass"], row["defect_escape"])
+    assert got == ("usage_limit", "usage_limit", None, None) and (art / "result.txt").is_file()
+
+
+def test_main_stops_after_first_usage_limit_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(cr, "preflight", lambda repo: {"bin": tmp_path, "plugin": tmp_path, "model_cache": tmp_path})
+    monkeypatch.setattr(cr, "owner_fp", lambda: {"x": "same"})
+    auth = tmp_path / "auth"
+    auth.write_text(SECRET_API)
+    calls: list[str] = []
+
+    def fake_run_one(repo, task, arm, rep, model, o, ctx):
+        calls.append(arm)
+        st = "usage_limit" if len(calls) == 2 else "ok"
+        return {"task": task, "arm": arm, "rep": rep, "model": model, "hidden_pass": None, "status": st, "error": None}
+
+    monkeypatch.setattr(cr, "run_one", fake_run_one)
+    results = tmp_path / "res" / "results.jsonl"
+    argv = ["--arms", "none,hkit,atlas", "--auth-file", str(auth), "--results", str(results), "--repo", str(tmp_path)]
+    assert cr.main(argv) == 2
+    assert len(calls) == 2 and len(results.read_text().splitlines()) == 2
+    assert json.loads(results.with_suffix(".meta.json").read_text())["batch_error"].startswith("usage_limit")
+
+
+def test_resume_after_usage_limit_plans_limited_and_untried_runs():
+    plan = [("s", a, 1, "m") for a in ("none", "hkit", "atlas")]
+    rows = [
+        {"task": "s", "arm": "none", "rep": 1, "model": "m", "status": "ok"},
+        {"task": "s", "arm": "hkit", "rep": 1, "model": "m", "status": "usage_limit"},
+    ]
+    assert cr.rn.pending(plan, rows) == plan[1:]
+
+
 def test_owner_fingerprint_change_exits_2(tmp_path, monkeypatch):
     fps = iter([{"~/.zshrc": "a"}, {"~/.zshrc": "b"}])
     monkeypatch.setattr(cr, "owner_fp", lambda: next(fps))

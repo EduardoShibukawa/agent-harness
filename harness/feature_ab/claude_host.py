@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -186,6 +187,15 @@ def parse_claude_json(stdout: str) -> dict:
         "cost_usd": float(data.get("total_cost_usd", 0.0) or 0.0),
         "raw": data,
     }
+
+
+_LIMIT_RE = re.compile(r"hit your[^\n]*limit|usage limit|rate[ _]limit|\b429\b|overloaded", re.I)
+
+
+def usage_limited(result_text: str, stderr: str, raw: dict) -> bool:
+    """True when claude's output shows a subscription usage limit or a rate limit (429/529)."""
+    fields = [result_text, stderr, *(str(raw.get(k) or "") for k in ("api_error_status", "error", "subtype"))]
+    return any(_LIMIT_RE.search(f) for f in fields)
 
 
 def read_atlas_log(path: Path) -> list[dict]:

@@ -4,6 +4,8 @@
 One run = one (task, arm, rep, model) in a fresh clone with an isolated HOME, CLAUDE_CONFIG_DIR and
 ATLAS_HOME. Reuses claude_host/atlas_env and the pure helpers of runner.py. Nothing here talks to a
 model unless a batch is started; `--setup-only` does the auth-free preflight and exits.
+A usage/rate limit yields a `usage_limit` row (hidden_pass None) and stops the batch; rerun resumes. Pass
+counts use only `status == "ok"` rows (`counted: true`) and, per (task, arm, rep), the last ok row.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import json
 import os
 import shlex
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -22,12 +23,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from harness.feature_ab import atlas_env, claude_host as ch, runner as rn
+from harness.feature_ab.claude_stats import hooklog_stats, transcript_stats
 
 ARMS = ch.ARMS
 BASE_REL = Path(".storage") / "feature_ab" / "atlas"
 BRANCH_PREFIX = "atlas-ab/pin-"  # not runner.py's `feature-ab/pin-`: the SPEC-H39 batch shares these refs
 EXTRA_FP = (".cargo/config.toml", ".rustup/settings.toml")
-FAIL_OPEN = ("gate check skipped", "hook time budget")
 LOGGER_SRC = """import json, sys, time
 try:
     data = json.load(sys.stdin)
@@ -136,54 +137,6 @@ def prepare_arm(clone: Path, arm: str) -> None:
 PERMISSION_MODE = "bypassPermissions"
 
 
-def transcript_stats(files: list[Path]) -> dict:
-    uses, msg_ids, compactions, fail_open = 0, set(), 0, 0
-    for f in files:
-        for line in f.read_text(errors="replace").splitlines():
-            fail_open += sum(1 for s in FAIL_OPEN if s in line)
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            msg = e.get("message") if isinstance(e, dict) else None
-            if e.get("subtype") == "compact_boundary":
-                compactions += 1
-            if e.get("type") == "assistant" and isinstance(msg, dict):
-                msg_ids.add(msg.get("id") or e.get("uuid"))
-                content = msg.get("content")
-                uses += sum(1 for b in content if isinstance(b, dict) and b.get("type") == "tool_use") if content else 0
-    return {
-        "tool_calls_total": uses,
-        "llm_calls": len(msg_ids),
-        "compactions": compactions,
-        "atlas_fail_open": fail_open,
-    }
-
-
-def hooklog_stats(entries: list[dict]) -> dict:
-    cmd = lambda e: (e["stdin"].get("tool_input") or {}).get("command", "")  # noqa: E731
-    bash = [e for e in entries if isinstance(e.get("stdin"), dict) and e["stdin"].get("tool_name") == "Bash"]
-    pre = [cmd(e) for e in bash if e["event"] == "PreToolUse"]
-    post = [cmd(e) for e in bash if e["event"] == "PostToolUse"]
-    modes = {e["stdin"].get("permission_mode") for e in entries if isinstance(e.get("stdin"), dict)} - {None}
-    start: dict[str, float] = {}
-    spans: list[float] = []
-    for e in entries:
-        tid = e["stdin"].get("tool_use_id") if isinstance(e.get("stdin"), dict) else None
-        if tid and e["event"] == "PreToolUse":
-            start[tid] = e["t"]
-        elif tid and e["event"] == "PostToolUse" and tid in start:
-            spans.append(e["t"] - start[tid])
-    stats = {"n": len(spans), "mean": round(statistics.fmean(spans), 3), "max": round(max(spans), 3)} if spans else {}
-    return {
-        "permission_modes": sorted(modes),
-        "bash_pre": pre,
-        "bash_post": post,
-        "rewrites": ch.rewrite_count(post),
-        "tool_span_s": stats,
-    }
-
-
 def agent_call(clone: Path, env: dict, cmd: list[str], timeout: int, secret: str | None, art: Path, row: dict) -> None:
     t0 = time.time()
     r = ch.run(cmd, clone, env, timeout)
@@ -193,9 +146,12 @@ def agent_call(clone: Path, env: dict, cmd: list[str], timeout: int, secret: str
         parsed = ch.parse_claude_json(r["out"])
     except ch.ClaudeHostError as e:
         row["parse_error"] = str(e)
+        row["_limited"] = ch.usage_limited("", r["err"], {})
         (art / "stdout.txt").write_text(scrub(r["out"], secret))
         return
-    (art / "claude_raw.json").write_text(scrub(json.dumps(parsed.pop("raw")), secret))
+    raw = parsed.pop("raw")
+    (art / "claude_raw.json").write_text(scrub(json.dumps(raw), secret))
+    row["_limited"] = ch.usage_limited(parsed["result"] if parsed["is_error"] else "", r["err"], raw)
     row.update({k: v for k, v in parsed.items() if k != "result"})
     (art / "result.txt").write_text(scrub(parsed["result"], secret))
 
@@ -227,6 +183,9 @@ def after_run(clone: Path, run_tmp: Path, hooklog: Path, art: Path, row: dict, c
         atlas_rows, row["atlas_order_source"] = atlas_env.atlas_order_events(report, atlas_env.hook_gate_events(home))
         row["indexer_during_run"] = atlas_env.indexer_ran_during(home, row["_t0"])
     row["hook_order"] = ch.hook_order(events, atlas_rows)[:200]
+    if row.get("_limited"):
+        row.update(status="usage_limit", error="usage_limit", hidden_pass=None)
+        return
     if not ch.arm_uses_hkit(arm) and ev_path.exists():
         row["status"] = "invalid_isolation"
         return
@@ -277,6 +236,8 @@ def run_one(repo: Path, task: str, arm: str, rep: int, model: str, o: argparse.N
         row.update(status="error", error=scrub(f"{type(e).__name__}: {e}", ctx["secret"])[:500])
     finally:
         row.pop("_t0", None)
+        row.pop("_limited", None)
+        row["counted"] = row["status"] == "ok"
         if o.keep:
             print(f"kept {tmp}", file=sys.stderr)
         else:
@@ -382,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"{t}/{arm}/{rep}: {row['status']} hidden_pass={row['hidden_pass']}", file=sys.stderr)
                     if row["status"] == "recall_mismatch":
                         raise BatchError(row["error"])
+                    if row["status"] == "usage_limit":
+                        raise BatchError(f"usage_limit: stopped at {t}/{arm}/{rep}; rerun after the reset")
             meta["recall_mode"] = ctx.get("recall")
     except BatchError as e:
         meta["batch_error"] = str(e)
