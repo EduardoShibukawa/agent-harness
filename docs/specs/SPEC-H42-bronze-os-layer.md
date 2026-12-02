@@ -39,7 +39,10 @@ acs: [AC-1, AC-2, AC-3, AC-4]
 So denying writes to the agent process tree as a whole would break the agents. The layer must deny the foreign repos to the whole tree, and deny the stores only to tool subprocesses.
 
 **What exists to build on:**
-- `hkit install-user` already puts shims in front of `claude`, `codex`, `pi`, `dsh` and `opencode` (`crates/hkit-cli/src/agent_shim.rs`, template `adapters/agent_shim.ts`). Every agent start already passes through hkit.
+- `hkit install-user` already puts shims in front of `claude`, `codex`, `pi`, `dsh` and `opencode` (`crates/hkit-cli/src/agent_shim.rs`, template `adapters/agent_shim.ts`). **Not every start passes through them:**
+  - Antigravity is not shimmable (`agent_shim.rs:137`).
+  - The shim runs the real binary unwrapped on `HKIT_NO_WRAP=1`, without `ORCA_AGENT_SESSION_ID`, with no `harness.yaml` within 12 parent dirs, or when `HKIT_AGENT_REAL` overrides it (`adapters/agent_shim.ts:109-125`).
+  - The shim fails open (`agent_shim.rs:3`).
 - macOS Seatbelt (`sandbox-exec` with an SBPL profile) can deny `file-write*` on subpaths for a process tree.
 - Some hosts sandbox their own tool subprocesses (to verify per host in T01).
 
@@ -49,14 +52,22 @@ So denying writes to the agent process tree as a whole would break the agents. T
   1. Does a Seatbelt profile (`sandbox-exec -p`) denying `file-write*` on the two foreign repos, applied by the shim, stop writes from the agent and all its children? What breaks: `git` operations elsewhere, tool startup, or keychain, network or TTY access?
   2. For each host (Claude Code, OpenCode, Antigravity, pi), is there a native, configurable sandbox or permission layer for tool subprocesses that can deny writes to the agent stores? Name the setting and its exact semantics.
   3. Seatbelt is deprecated: what is its status on this macOS, and what is the Linux equivalent (Landlock/bubblewrap) for portability?
-  4. Can a profile allow the agent CLI to write its own store while denying its tool subprocesses? If not, which host-native layer covers that case?
-- **AC-2 (Foreign repos: OS-enforced).** When the agent is started through an hkit shim, it runs under a generated Seatbelt profile that denies `file-write*` on every **absolute** entry of `protected_paths` plus the built-in foreign roots.
+  4. Can a profile allow the agent CLI to write its own store while denying its tool subprocesses? If not, which host-native layer covers that case? Note that Claude's `Write` tool on `projects/<p>/memory/` runs in the host process, so it is allowed; tool subprocesses must be denied writes to **all four** agent stores, their own included.
+  5. **Nested Seatbelt (go/no-go):**
+     - `data-ml/src/hkit_data/bronze_jail.py:136-137` exits 2 when its parent is already sandboxed, which would break `hkit verify` and `hkit-medallion` inside a wrapped agent.
+     - Claude Code and Codex run their own Seatbelt bash sandboxes, and `opencode serve --service` may run under one too.
+
+     For each, what happens under the shim's profile, and what is the least-bad composition (one combined profile, skip the jail when the parent profile already covers Bronze, or no shim profile for that host)?
+  6. **Git worktrees of a protected repo (go/no-go):** H40 recommends `git -C <alti> worktree add --detach /tmp/<dir>`, whose `.git` and `commondir` point into `<alti>/.git`. Under a `file-write*` deny, do `worktree add`, `status` and `commit` inside `/tmp/<dir>` still work? If not, choose one: exempt `<alti>/.git/worktrees/**` (with the risk stated), or require full clones and update the H40 hint.
+  7. Does enforcement hold after symlinks, `realpath` and APFS case-insensitivity (for example `/users/SHIBUKA/projetos/ALTI`)?
+  8. How do Antigravity and Orca-launched agents start, and can any of them be wrapped?
+- **AC-2 (Foreign repos: OS-enforced, the 5 shimmable CLIs).** When `claude`, `codex`, `pi`, `dsh` or `opencode` is started through its hkit shim, it runs under a generated Seatbelt profile **regardless of** `HKIT_NO_WRAP`, `ORCA_AGENT_SESSION_ID` or a missing `harness.yaml`; those gates keep controlling only the trace wrapping. When `harness.yaml` is absent, the profile covers the built-in foreign roots. The profile that denies `file-write*` on every **absolute** entry of `protected_paths` plus the built-in foreign roots.
   - **Generation:** the profile is generated from `harness.yaml` at launch. Paths are canonicalized (symlinks resolved), and the profile also covers each root's real path.
   - **Opt-out:** only by an explicit `HKIT_OS_BRONZE=off` env, which is logged.
-  - **Failure handling:** if `sandbox-exec` is missing or fails, the shim logs `HG-BRONZE-OS-UNAVAILABLE` and still starts the agent (the shims fail open, `agent_shim.rs:3`). The lexical gate remains active, and `hkit doctor` reports the layer as off.
+  - **Failure handling:** if `sandbox-exec` is missing or fails, the shim logs `HG-BRONZE-OS-UNAVAILABLE` and still starts the agent (the shims fail open, `agent_shim.rs:3`). The lexical gate remains active, and `hkit doctor` reports the layer as off. `hkit doctor` also reports shim integrity (the PATH `claude` resolves to the shim, not `HKIT_AGENT_REAL`) and `sandbox-exec` availability.
   - **Tests:** from inside a shimmed agent, `rm`, `mv`, `touch`, `git commit` and redirects into the foreign repos fail with `Operation not permitted`. Reads and all writes elsewhere still work.
-- **AC-3 (Agent stores: host-native where available).** For each host where T01 found a native tool-subprocess write restriction, `hkit install-user` writes the host config so tool subprocesses cannot write any agent store, while the host process keeps writing its own. Hosts without such a layer keep only the lexical gate, and `hkit doctor` reports them as `lexical-only`. No adapter grows past its `<= 50 LOC` budget. If one would, the config ships as a template file instead.
-- **AC-4 (Defense in depth, measured).** Replay every SPEC-H40 frozen negative case, plus the four judge rounds' examples, through a shimmed agent session with the lexical gate **disabled** for the test only (a test-only env flag inside the test harness, never a `features:` toggle, since Bronze stays `safety`). Report how many the OS layer alone blocks:
+- **AC-3 (Agent stores: host-native where available).** For each host where T01 found a native tool-subprocess write restriction, `hkit install-user` writes the host config so tool subprocesses cannot write any agent store, while the host process keeps writing its own. Hosts without such a layer keep only the lexical gate, and `hkit doctor` reports them as `lexical-only`. Host config ships as template files under `adapters/` (the `<= 50 LOC` rule applies to JSON/hook adapters). The `adapters/agent_shim.ts` change (127 LOC today) stays `<= ~15` lines.
+- **AC-4 (Defense in depth, measured).** Replay every SPEC-H40 frozen negative case, plus the four judge rounds' examples, **deterministically**: run each command as a plain shell command under the generated Seatbelt profile, plus host-native subprocess sandboxes where they apply, in a throwaway copy of the protected paths. No live agent is involved, and no hkit hook runs. **No runtime flag of any kind disables the lexical gate** (it would be a production bypass, and Bronze stays `safety`, SPEC-H38). Report how many cases the OS layer alone blocks:
   - foreign-repo cases: all must be blocked;
   - agent-store cases: per host, as AC-3 allows.
 
@@ -74,7 +85,7 @@ So denying writes to the agent process tree as a whole would break the agents. T
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
 | T01 | AC-1 | `docs/reports/2026-12-xx-bronze-os-spike.md`, throwaway probes under `.storage/` only | — |
-| T02 | AC-2 | `adapters/agent_shim.ts` (profile launch), `crates/hkit-cli/src/agent_shim.rs` (profile generation, `<= 750L`), `crates/hkit-cli/src/doctor*.rs` (status line), tests | T01 + coordinator go/no-go on the T01 findings |
+| T02 | AC-2 | `adapters/agent_shim.ts` (profile launch), `crates/hkit-cli/src/agent_shim.rs` (profile generation and `realpath`, `<= 750L`; nothing in Sans-IO `hkit-core`), `crates/hkit-cli/src/config.rs` and `crates/hkit-cli/src/user_adapters.rs` (doctor lines), tests | T01 + coordinator go/no-go on the T01 findings |
 | T03 | AC-3 | per-host config templates under `adapters/`, `crates/hkit-cli/src/user_adapters.rs`, tests | T01 |
 | T04 | AC-4 | `crates/hkit-cli/tests/bronze_os_layer.rs` (or a harness script), report section | T02, T03 |
 
@@ -87,3 +98,9 @@ T01 is a spike: its outcome may shrink T02/T03 (e.g. if Seatbelt breaks a host, 
 ## 6. Log
 
 - 2026-12-02: drafted by the top coordinator after SPEC-H40's four judge rounds.
+- 2026-12-02: Antigravity review r1 FAIL (2 P0, 3 P1, 1 P2; `.storage/handoff/spec-h42-review-r1.md`). Applied:
+  - the real shim coverage and bypass gates (§1), with AC-2 scoped to the 5 shimmable CLIs and the profile independent of the trace gates;
+  - the runtime disable flag removed, so AC-4 replays deterministically under the profile;
+  - nested Seatbelt (`bronze_jail.py`, host sandboxes) and git worktrees of protected repos added as go/no-go questions to the spike, plus case and symlink checks;
+  - the touch list corrected (`config.rs`, `user_adapters.rs`), the adapter budget clarified, and the "all four stores" rule.
+  T01 is read-and-probe only and decides T02–T04, so there is no r2 before T01 (memory `spec-review-loop-cap`).
