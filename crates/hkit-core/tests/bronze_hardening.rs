@@ -171,6 +171,21 @@ fn r3_env_options_and_attached_split_strings_are_scanned() {
 }
 
 #[test]
+fn r4_eval_and_combined_short_flags_are_scanned() {
+    for cmd in [
+        "eval \"cd /Users/u && rm -rf fakebronze\"",
+        "sh -ec \"cd /Users/u && rm -rf fakebronze\"",
+        "bash -lc \"rm -rf /Users/u/fakebronze/x\"",
+        "bash -xc \"rm -rf /Users/u/fakebronze/x\"",
+        "zsh -ic \"rm -rf /Users/u/fakebronze/x\"",
+        "node -e \"require('fs').rmSync('/Users/u/fakebronze/x')\"",
+    ] {
+        assert!(denied(&bash(cmd, &[ROOT])), "{cmd}");
+    }
+    assert!(!denied(&bash("sh -ec \"echo ok\"", &[ROOT])));
+}
+
+#[test]
 fn r2_builtin_and_command_wrappers_resolve_the_real_head() {
     for cmd in [
         "builtin cd && rm -rf fakebronze/x",

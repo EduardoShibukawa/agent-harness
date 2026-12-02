@@ -61,28 +61,52 @@ fn nested_script_protected(tokens: &[String], protected: &[String], depth: usize
     false
 }
 
-/// The string arguments that hold a command: `-c`, `-S`, `--split-string` (attached
-/// or separate), plus any token carrying a command substitution.
+/// The string arguments that hold a command: `-c`, `-S`, `--split-string`, `-e`,
+/// combined short flags carrying `c`/`e` (`sh -ec`, `node -e`), `eval`/`source`
+/// positionals, and any token carrying a command substitution.
 fn script_arguments(tokens: &[String]) -> Vec<String> {
+    let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
     let mut out: Vec<String> = Vec::new();
-    for (index, token) in tokens.iter().enumerate() {
-        let t = token.as_str();
-        let attached = t
-            .strip_prefix("--split-string=")
-            .or_else(|| (t.starts_with("-S") && t.len() > 2).then(|| &t[2..]));
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = tokens[i].as_str();
+        let attached = t.strip_prefix("--split-string=").or_else(|| {
+            (t.starts_with("-S") && t.len() > 2 && !t.starts_with("--")).then(|| &t[2..])
+        });
         if let Some(rest) = attached {
             out.push(rest.to_string());
+            i += 1;
             continue;
         }
-        if matches!(t, "-c" | "-S" | "--split-string") {
-            if let Some(next) = tokens.get(index + 1) {
+        if matches!(t, "-c" | "-S" | "--split-string" | "-e" | "--eval") {
+            if let Some(next) = tokens.get(i + 1) {
                 out.push(next.clone());
             }
+            i += 2;
+            continue;
+        }
+        // Combined short flags: `sh -ec "…"`, `bash -lc "…"`, `node -e "…"`.
+        if t.starts_with('-') && !t.starts_with("--") && t.len() > 2 {
+            let body = &t[1..];
+            if body.chars().all(|c| c.is_ascii_alphabetic()) && body.contains(['c', 'e']) {
+                if let Some(next) = tokens.get(i + 1) {
+                    out.push(next.clone());
+                }
+                i += 2;
+                continue;
+            }
+        }
+        if matches!(base(t).as_str(), "eval" | "source" | "exec") {
+            if let Some(next) = tokens.get(i + 1) {
+                out.push(next.clone());
+            }
+            i += 2;
             continue;
         }
         if t.contains("$(") || t.contains('`') {
             out.push(t.to_string());
         }
+        i += 1;
     }
     out
 }
