@@ -1,7 +1,7 @@
 //! Read-only git forms allowed on Bronze (SPEC-H18 §2.1).
 
 use crate::bronze::path_hits_protected;
-use crate::bronze_lex::{collapse, unquoted_redirect, LexToken};
+use crate::bronze_lex::{unquoted_redirect, LexToken};
 use crate::HookDecision;
 
 const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
@@ -45,7 +45,8 @@ fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
             };
             args.get(1).copied() == Some("--detach")
                 && target.starts_with('/')
-                && !path_hits_protected(&collapse(target), protected)
+                && !path_hits_protected(target, protected)
+                && !crate::bronze::names_ancestor(target, protected)
                 && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
                 && args.len() <= 4
         }
@@ -97,7 +98,7 @@ fn git_remote_get_url(args: &[&str]) -> bool {
 }
 
 /// `rest` without unquoted redirect tokens; a detached target (`2> /dev/null`) drops the next token too.
-fn git_args(tokens: &[LexToken]) -> Vec<&str> {
+pub(super) fn git_args(tokens: &[LexToken]) -> Vec<&str> {
     let mut args = Vec::new();
     let mut skip_target = false;
     for token in tokens {
@@ -111,6 +112,13 @@ fn git_args(tokens: &[LexToken]) -> Vec<&str> {
         }
     }
     args
+}
+
+/// A relative value with a `..` component cannot be resolved without the cwd, so it counts as Bronze.
+fn names_bronze_repo(value: &str, protected: &[String]) -> bool {
+    path_hits_protected(value, protected)
+        || crate::bronze::names_ancestor(value, protected)
+        || (!value.starts_with('/') && value.split('/').any(|part| part == ".."))
 }
 
 pub(crate) fn check_read_only_git(
@@ -147,8 +155,20 @@ pub(crate) fn check_read_only_git(
                 let Some(dir) = tokens.get(i + 1) else {
                     return Some(git_deny());
                 };
-                bronze_repo = path_hits_protected(&collapse(&dir.text), protected);
+                bronze_repo |= names_bronze_repo(&dir.text, protected);
                 i += 2;
+            }
+            "--git-dir" | "--work-tree" => {
+                let Some(dir) = tokens.get(i + 1) else {
+                    return Some(git_deny());
+                };
+                bronze_repo |= names_bronze_repo(&dir.text, protected);
+                i += 2;
+            }
+            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => {
+                let value = arg.split_once('=').map_or("", |(_, v)| v);
+                bronze_repo |= names_bronze_repo(value, protected);
+                i += 1;
             }
             arg if arg.starts_with('-') => return Some(git_deny()),
             arg => {
@@ -177,7 +197,13 @@ pub(crate) fn check_read_only_git(
         "blame" => !long_banned(&["textconv"]),
         "log" | "diff" | "show" => !long_banned(&["ext-diff", "textconv", "output"]),
         "grep" => !long_banned(&["textconv", "open-files-in-pager"]) && !short_o,
-        "add" | "commit" => true,
+        // Staging a Bronze path mutates that repo's index even without -C.
+        "add" => !rest.iter().any(|arg| {
+            !arg.starts_with('-')
+                && (arg.starts_with('/') || arg.starts_with('~') || arg.starts_with('$'))
+                && path_hits_protected(arg, protected)
+        }),
+        "commit" => true,
         "worktree" => git_worktree_allowed(&rest, protected),
         "count-objects" => true,
         "branch" => git_branch_list_only(&rest),
@@ -194,5 +220,39 @@ pub(crate) fn check_read_only_git(
         None
     } else {
         Some(git_deny())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{evaluate_pre_tool_use, Decision, PreToolInput};
+
+    const ALTI: &str = "/Users/shibuka/Projetos/alti";
+
+    fn decision(cmd: &str) -> Result<Decision, String> {
+        let input: PreToolInput =
+            serde_json::from_value(serde_json::json!({"tool_name": "Bash", "command": cmd}))
+                .map_err(|e| e.to_string())?;
+        Ok(evaluate_pre_tool_use(&input).decision)
+    }
+
+    #[test]
+    fn relative_dotdot_repo_denies_add_and_commit() -> Result<(), String> {
+        for cmd in [
+            format!("git -C ../..{ALTI} commit -m x"),
+            format!("git -C /tmp --git-dir=..{ALTI}/.git commit -m x"),
+            format!("git --git-dir=../..{ALTI}/.git commit -m x"),
+            format!("git --work-tree=../..{ALTI} add ."),
+        ] {
+            assert_eq!(decision(&cmd)?, Decision::Deny, "cmd={cmd}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn relative_dotdot_repo_keeps_read_subcommands() -> Result<(), String> {
+        let cmd = format!("git --git-dir=..{ALTI}/.git log");
+        assert_eq!(decision(&cmd)?, Decision::Allow, "cmd={cmd}");
+        Ok(())
     }
 }
