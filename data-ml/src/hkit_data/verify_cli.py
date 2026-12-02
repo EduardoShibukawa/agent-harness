@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -28,6 +29,7 @@ STATUS_GLYPHS = frozenset("✓✔✗✘⚠")
 PROBE_TIMEOUT = 30
 TUI_READ_SECONDS = 1.5
 TUI_QUIT_SECONDS = 2.0
+TUI_QUIT_RESEND_SECONDS = 0.25
 
 
 def _has_emoji(text: str) -> bool:
@@ -169,9 +171,18 @@ def _run_tui(
         slave = -1
         try:
             _read_pty(master, time.monotonic() + TUI_READ_SECONDS, chunks)
-            os.write(master, str(tui.get("quit", "q")).encode())
+            quit_key = str(tui.get("quit", "q")).encode()
             deadline = time.monotonic() + TUI_QUIT_SECONDS
-            _read_pty(master, deadline, chunks)
+            # A slow child may still be in canonical mode when the first key is
+            # sent; its later tty.setraw(TCSAFLUSH) would discard that key. Resend
+            # until the child exits or the bounded quit deadline expires.
+            while True:
+                with contextlib.suppress(OSError):  # slave already closed
+                    os.write(master, quit_key)
+                now = time.monotonic()
+                _read_pty(master, min(now + TUI_QUIT_RESEND_SECONDS, deadline), chunks)
+                if child.poll() is not None or time.monotonic() >= deadline:
+                    break
             if child.poll() is None:
                 findings.append(
                     finding("HG-TUI-QUIT", "error", "quit key did not exit child", location)
