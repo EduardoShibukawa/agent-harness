@@ -33,4 +33,4 @@ docstrings, comment-only lines, and trailing whitespace. Fix it to follow these 
   keep the existing tests green.
 - Keep `complexity.rs` <= 750 lines; `cargo fmt` and `cargo clippy` clean.
 
-Done when the repo's verify passes.
+Done when the repo's scoped verify passes: `cargo fmt --all -- --check`, `cargo clippy -p hkit-core --all-targets -- -D warnings`, `cargo test -p hkit-core`.
