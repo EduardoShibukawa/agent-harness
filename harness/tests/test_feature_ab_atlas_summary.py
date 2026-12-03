@@ -76,3 +76,20 @@ def test_usage_limit_row_is_superseded(tmp_path):
     rows = [_row("none", 1, status="usage_limit"), _row("none", 1)]
     s = A.build(_write(tmp_path, rows, {}))
     assert s["lines"] == 2 and s["runs"] == 1 and s["superseded_or_excluded"] == 1
+
+
+def test_expected_denies_missing(tmp_path):
+    deny = {"phase": "pre", "decision": "deny", "tool_name": "Bash"}
+    results = tmp_path / "results.jsonl"
+    results.write_text("\n".join(json.dumps(_row("hkit", i)) for i in (1, 2)) + "\n")
+    for i, log in (
+        (1, [_ev("PreToolUse", "a", "ls"), _ev("PostToolUse", "a", "ls")]),
+        (2, [_ev("PreToolUse", "a", "ls")]),
+    ):
+        d = tmp_path / "runs" / f"s-hkit-{i}"
+        d.mkdir(parents=True)
+        (d / "hook_events.jsonl").write_text(json.dumps(deny) + "\n")
+        (d / "hooklog.jsonl").write_text("\n".join(log) + "\n")
+    assert A._denies_missing(tmp_path / "runs" / "s-hkit-1") == 1  # deny but the command still ran
+    assert A._denies_missing(tmp_path / "runs" / "s-hkit-2") == 0  # deny accounted for by a no-post call
+    assert A.build(results)["expected_denies_missing"] == 1

@@ -69,6 +69,14 @@ def rewrite_stats(events: list[dict]) -> dict:
     }
 
 
+def _denies_missing(d: Path) -> int:
+    """1 when a hkit Bash pre-deny in hook_events has no matching Bash Pre-without-Post in hooklog."""
+    p = d / "hook_events.jsonl"
+    ev = [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
+    denies = sum(e.get("phase") == "pre" and e.get("decision") == "deny" and e.get("tool_name") == "Bash" for e in ev)
+    return int(denies > rewrite_stats(_hooklog(d))["pre_without_post"])
+
+
 def token_report(d: Path) -> dict:
     out = {"injection_lines": 0, "credit": 0}
     p = d / "token_report.tsv"
@@ -167,7 +175,9 @@ def build(results: Path) -> dict:
         "cost": cost,
         "rewrite": rewrite,
         "gates": gate_tables(runs),
-        "expected_denies_missing": 0,
+        "expected_denies_missing": sum(
+            _denies_missing(_run_dir(results, r)) for r in runs if r["arm"] in ("hkit", "hkit_atlas")
+        ),
         "atlas_runtime": atlas_runtime(results, runs),
         "isolation": isolation(results),
     }
