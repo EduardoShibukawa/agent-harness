@@ -185,12 +185,30 @@ pub(crate) fn doctor_object_with(
         .and_then(|h| std::fs::read_to_string(h.join(".claude/settings.json")).ok())
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         .is_some_and(|v| v["sandbox"]["enabled"].as_bool() == Some(true));
+    let foreign = if layer == "on" {
+        "os-profile"
+    } else {
+        "lexical-only"
+    };
+    let host = |f: &str| serde_json::json!({ "foreign_repos": f, "stores": "lexical-only" });
+    let mut codex = host(foreign);
+    if layer == "on" {
+        codex["native_sandbox"] = serde_json::json!("off-under-profile");
+    }
+    let hosts = serde_json::json!({
+        "claude": host(foreign),
+        "opencode": host(foreign),
+        "pi": host(foreign),
+        "dsh": host(foreign),
+        "codex": codex,
+        "antigravity": host("lexical-only"),
+    });
     serde_json::json!({
         "sandbox_exec": if available { "available" } else { "missing" },
         "layer": layer,
         "nested": nested,
         "roots": real_roots(repo),
-        "stores": "lexical-only",
+        "hosts": hosts,
         "path_shims": crate::agent_shim::doctor_path_shims_with(path, agent_real_set),
         "claude_sandbox_conflict": conflict,
     })

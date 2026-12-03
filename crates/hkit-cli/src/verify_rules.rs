@@ -23,13 +23,15 @@ pub(crate) struct RuleRun {
 }
 
 /// Files whose tests/profiles depend on an unsandboxed Seatbelt environment (SPEC-H42 T02d).
-pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 6] = [
+pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 8] = [
     "data-ml/src/hkit_data/bronze_jail.py",
     "data-ml/tests/test_bronze_jail.py",
     "crates/hkit-cli/src/bronze_os.rs",
     "crates/hkit-cli/src/bronze_os_tests.rs",
     "adapters/agent_shim.ts",
     "crates/hkit-cli/src/agent_shim_tests.rs",
+    "crates/hkit-cli/tests/bronze_os_layer.rs",
+    "crates/hkit-cli/tests/fixtures/bronze_os_replay.tsv",
 ];
 pub(crate) const NESTED_VERIFY_MESSAGE: &str = "Seatbelt-dependent files changed inside a sandboxed agent; run hkit verify from the owner's unwrapped shell";
 
@@ -509,7 +511,7 @@ mod tests {
             Some(true)
         ));
         assert!(nested_verify_changed(&[format!("./{watched}")], Some(true)));
-        assert_eq!(SEATBELT_DEPENDENT_FILES.len(), 6);
+        assert_eq!(SEATBELT_DEPENDENT_FILES.len(), 8);
     }
 
     #[test]

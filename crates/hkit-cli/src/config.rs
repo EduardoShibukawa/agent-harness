@@ -318,6 +318,15 @@ fn bronze_os_warnings(bronze_os: &serde_json::Value) -> Vec<String> {
             }
         }
     }
+    if bronze_os.get("layer").and_then(|v| v.as_str()) != Some("on") {
+        let layer = bronze_os
+            .get("layer")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        out.push(format!(
+            "bronze_os: layer {layer}; foreign repos are lexical-only for every host"
+        ));
+    }
     if bronze_os
         .get("claude_sandbox_conflict")
         .and_then(|v| v.as_bool())
