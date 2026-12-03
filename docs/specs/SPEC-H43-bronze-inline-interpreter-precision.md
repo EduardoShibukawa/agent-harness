@@ -10,7 +10,7 @@ related:
   - docs/specs/SPEC-H42-bronze-os-layer.md
   - docs/specs/SPEC-H43-fixtures.md
 created: 2026-12-02T00:00:00Z
-updated: 2026-12-02T00:00:00Z
+updated: 2026-12-03T00:00:00Z
 horizon: V2
 adrs: []
 status: draft
@@ -62,7 +62,7 @@ Minimal reproductions on the installed binary:
    - **(a) Lexes before judging.** It handles string literals (`'…'`, `"…"`, triple quotes, JS template literals), backslash escapes, and comments: `#` for Python, Ruby and Perl; `//` and `/* */` for JS. Code outside literals and comments is never a path candidate. Any unterminated literal or comment, or an unknown construct, gives `Unsure`.
    - **(b) Analyzes each literal's content as shell.** The content goes through the existing `analyze_script` / `names_protected`, so `'rm -rf ~'`, `'cd ~ && rm -rf Projetos/alti'`, `'rm -rf ~/../shibuka/Projetos/alti'` and `'/'` all give `Protected`.
    - **(c) Checks the raw script for literal mentions.** `segment_mentions_protected` runs on the raw script, unchanged.
-   - **(d) Fails closed on path assembly.** It gives `Unsure` when any of these appears:
+   - **(d) Fails closed on path assembly.** It gives `Protected` (deny-wins deviation, §7), not `Unsure` as drafted, when any of these appears:
      - string concatenation (`+`, `+=`, juxtaposition) where a neighbouring literal starts with `/`, `~` or `$`, or ends in a fragment of a protected entry;
      - `os.path.join`, `os.sep`, `Path.home`, `expanduser`, `environ`, `getenv`, `HOME`, `chr(`, `fromhex`, `b64decode`, `codecs`;
      - a template literal containing `${`, or an f-string whose literal parts start with `/` or `~`.
@@ -158,3 +158,4 @@ Each implementation task must pass `cargo test` and `hkit verify --diff` on its 
   - **Details:** `evaluate_pre_tool_use` named; sink-with-live-line split into same-line and post-delimiter cases; T04 `--runs-dir` with test; ablation report location stated; `shell_policy_tests.rs` added; test count clarified.
   - **Two choices of mine:** the reviewer's static claim that F15 already allows on `43dd35c` conflicts with my installed-binary replay, so T01 re-checks instead of either source winning; and `-` and `+` are excluded from the suppressing set so `${X:-/.}`/`${X:+/.}` stay denied. Narrow P0s, so no r2 (memory `spec-review-loop-cap`).
 - 2026-12-02: owner accepted the §4 residual (no lexical catch for Bronze paths built with no literal fragment and no §2.2(d) marker); spec goes to `main` as draft, implementation still after SPEC-H42 T03/T04.
+- 2026-12-03: implementation done (T01 RED `5f24412` + feat `3d75fb1`; T03a RED `615627a` + feat `b853a7c`), `hkit verify` PASS on `EduardoShibukawa/h43-impl`. Precision replay `harness/bronze_replay.py` over the 80 local ablation runs (507 commands): **12 `HG-BRONZE-READONLY` denies before, 0 after, 0 new denies**. Inputs were the installed `hkit 0.1.0 (8f27b1e)` as before (the current install, not `5b73b65`) and `cargo build --release -p hkit-cli` from this worktree as after; the 12 are F01–F15-class false positives, all inert text. **Deny-wins deviation:** §2.2(d) path assembly returns `Protected`, not the drafted `Unsure`, because today's `Unsure` re-split allowed 4 of the AC-3 bypasses; `bronze_script.rs` pins all four as denies.
