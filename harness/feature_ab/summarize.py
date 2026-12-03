@@ -20,7 +20,7 @@ ARM_ORDER = ["deny", "shadow", "noharness"]
 # recorded failure and would inflate anti_loop, so it is deliberately absent).
 ADVISORY_RULES = {"HG-POST-COMPACT"}
 FIRED_NOTE = (
-    "fired: deny arm = deny > 0 (or allow > 0 for advisory rules: HG-POST-COMPACT); "
+    "fired: deny/off arms = deny > 0 (or allow > 0 for advisory rules: HG-POST-COMPACT); "
     "shadow arm = shadow_deny + shadow_allow > 0."
 )
 METRICS = ["tokens_active", "wall_s", "tool_calls_total", "llm_calls"]
@@ -122,16 +122,22 @@ def _fired_count(run: dict, rule_id: str, arm: str) -> int:
 
 def trigger_tables(runs: list[dict], catalog: dict) -> tuple[list[dict], list[dict]]:
     groups = list(dict.fromkeys(f["group"] for f in catalog["features"])) + ["unmapped"]
+    arms = _ordered({r["arm"] for r in runs}, ARM_ORDER)
     rules: dict[str, dict] = {}
     for r in runs:
         for rid in r.get("rules") or {}:
             rules.setdefault(rid, {"rule_id": rid, "group": rule_group(rid, catalog)})
     for rec in rules.values():
-        for key, arm in (("deny", "deny"), ("allow", "deny"), ("shadow_deny", "shadow"), ("shadow_allow", "shadow")):
-            rec[key] = sum(_count(r, rec["rule_id"], key) for r in runs if r["arm"] == arm)
+        rid = rec["rule_id"]
+        rec["deny"] = sum(_count(r, rid, "deny") for r in runs if r["arm"] != "shadow")
+        rec["allow"] = sum(_count(r, rid, "allow") for r in runs if r["arm"] != "shadow")
+        rec["shadow_deny"] = sum(_count(r, rid, "shadow_deny") for r in runs if r["arm"] == "shadow")
+        rec["shadow_allow"] = sum(_count(r, rid, "shadow_allow") for r in runs if r["arm"] == "shadow")
+        for arm in (a for a in arms if a != "shadow"):
+            rec[f"deny ({arm})"] = sum(_count(r, rid, "deny") for r in runs if r["arm"] == arm)
     triggers = []
     for group in groups:
-        for arm in ("deny", "shadow"):
+        for arm in arms:
             arm_runs = [r for r in runs if r["arm"] == arm]
             members = [rid for rid, rec in rules.items() if rec["group"] == group]
             counts = [sum(_fired_count(r, rid, arm) for rid in members) for r in arm_runs]
@@ -228,16 +234,16 @@ def render_markdown(s: dict) -> str:
         [[t["group"], t["arm"], f"{t['fired_runs']}/{t['n']}", t["total"]] for t in s["triggers"]],
     )
     out += ["", "## Per-rule counts", ""]
+    arm_cols = [k for k in (s["rules"][0] if s["rules"] else {}) if k.startswith("deny (")]
+    head_rules = ["rule_id", "group", "deny", "allow"] + arm_cols + ["shadow_deny", "shadow_allow"]
     out += _table(
+        head_rules,
         [
-            "rule_id",
-            "group",
-            "deny (deny arm)",
-            "allow (deny arm)",
-            "shadow_deny (shadow arm)",
-            "shadow_allow (shadow arm)",
+            [r["rule_id"], r["group"], r["deny"], r["allow"]]
+            + [r[k] for k in arm_cols]
+            + [r["shadow_deny"], r["shadow_allow"]]
+            for r in s["rules"]
         ],
-        [[r["rule_id"], r["group"], r["deny"], r["allow"], r["shadow_deny"], r["shadow_allow"]] for r in s["rules"]],
     )
     f, fl = s["footer"], s["flaky"]
     by_status = ", ".join(f"{k}: {v}" for k, v in sorted(f["excluded_by_status"].items()))
