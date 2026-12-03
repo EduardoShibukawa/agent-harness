@@ -131,6 +131,9 @@ pub fn evaluate_pre_tool_use_modes(
         );
     }
     let body = extracted.as_str();
+    if let Some(decision) = crate::bronze_dynamic::check_dynamic_exec(body) {
+        return (decision, None);
+    }
     for list in split_shell_lists(body) {
         if let Some(decision) = crate::bronze_names::check_pipeline_writers(&list, &protected) {
             return (decision, None);
