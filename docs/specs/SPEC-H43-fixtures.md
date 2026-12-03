@@ -1,3 +1,20 @@
+---
+type: Spec
+id: SPEC-H43-FIXTURES
+title: SPEC-H43 Fixtures — HG-BRONZE-READONLY False Positives (verbatim)
+description: "Data appendix of SPEC-H43: the verbatim F01–F16 command strings the Bronze hook denied. AC-1 here means only 'the fixture set is complete and verbatim'; SPEC-H43's own ACs decide what the gate must do with them."
+rag_index: false
+tags: [spec, bronze, precision, fixtures]
+related:
+  - docs/specs/SPEC-H43-bronze-inline-interpreter-precision.md
+created: 2026-12-02T00:00:00Z
+updated: 2026-12-03T00:00:00Z
+horizon: V2
+adrs: []
+status: draft
+acs: [AC-1]
+---
+
 # SPEC-H43 fixtures: HG-BRONZE-READONLY false positives (verbatim)
 
 Each block is the exact Bash command string the hook received (`tool_input.command`), copied
