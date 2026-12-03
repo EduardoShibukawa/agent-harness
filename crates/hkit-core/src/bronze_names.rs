@@ -657,7 +657,12 @@ fn mask_clean_scripts(cmd: &str, protected: &[String]) -> String {
             (!after.is_empty()).then(|| quote_end(cmd, open)).flatten(),
         ) {
             let raw = &cmd[open + 1..end];
-            let script = raw.replace("\\\"", "\"").replace("\\\\", "\\");
+            // Only a double-quoted body escapes for the shell; inside '…' every byte is literal.
+            let script = if cmd.as_bytes()[open] == b'"' {
+                raw.replace("\\\"", "\"").replace("\\\\", "\\")
+            } else {
+                raw.to_string()
+            };
             if script_names_protected(lang, &script, protected) == Verdict::Clean {
                 out.push_str(&cmd[from..open + 1]);
                 out.push(' ');

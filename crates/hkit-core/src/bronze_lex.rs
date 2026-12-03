@@ -399,15 +399,23 @@ const GREP_LONG_FLAGS: &[&str] = &[
 /// An unknown flag before the first positional may take a value, so no positional is exempt.
 pub(crate) fn grep_pattern_operands(args: &[String]) -> Vec<usize> {
     let (mut out, mut first, mut explicit, mut unsure, mut i) = (vec![], None, false, false, 0);
+    let mut after_dd = false;
     while i < args.len() {
         let a = args[i].as_str();
+        // Redirections stay redirections after `--`; only their targets are not patterns.
         if let Some((_, rest)) = redirect_op(a) {
             i += 1 + usize::from(rest.is_empty());
             continue;
         }
-        if a == "--" {
-            first = first.or((!unsure && i + 1 < args.len()).then_some(i + 1));
-            break;
+        if !after_dd && a == "--" {
+            after_dd = true;
+            i += 1;
+            continue;
+        }
+        if after_dd {
+            first = first.or((!unsure).then_some(i));
+            i += 1;
+            continue;
         }
         if let Some(long) = a.strip_prefix("--") {
             let name = long.split('=').next().unwrap_or(long);
@@ -525,9 +533,7 @@ pub(crate) fn mask_grep_patterns(cmd: &str, keep: &dyn Fn(&str) -> bool) -> Stri
             stack.push(c as u8);
         } else if c == ' ' || c == '\t' {
             split(&mut cur, &mut words);
-        } else if matches!(c, '&' | '<' | '>')
-            && (next == Some('&') || (c == '&' && next == Some('>')))
-        {
+        } else if (c == '&' && next == Some('>')) || (matches!(c, '<' | '>') && next == Some('&')) {
             cur.get_or_insert((at, String::new())).1.push(c);
         } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' | '`') {
             split(&mut cur, &mut words);
@@ -558,4 +564,42 @@ pub(crate) fn mask_grep_patterns(cmd: &str, keep: &dyn Fn(&str) -> bool) -> Stri
     }
     out.push_str(&cmd[from..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn grep_double_dash_skips_redirections_only() {
+        assert_eq!(
+            grep_pattern_operands(&args(&["--", ">[o]pencode.db", "/tmp/x"])),
+            vec![2]
+        );
+        assert_eq!(
+            grep_pattern_operands(&args(&["--", "pattern", "/tmp/f"])),
+            vec![1]
+        );
+        assert_eq!(
+            grep_pattern_operands(&args(&["-e", "x", "--", ">[o]pencode.db"])),
+            vec![1]
+        );
+        assert_eq!(
+            grep_pattern_operands(&args(&["--", ">/tmp/out"])),
+            Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn and_and_is_not_a_grep_pattern() {
+        let keep = |_w: &str| false;
+        assert_eq!(
+            mask_grep_patterns("{ grep && echo; }", &keep),
+            "{ grep && echo; }"
+        );
+    }
 }

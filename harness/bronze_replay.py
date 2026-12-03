@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 RULE = "HG-BRONZE-READONLY"
-MINIMAL = "version: 1\nstacks: [rust]\n"
+MINIMAL = "version: 1\nproject_name: bronze-replay\nstacks: [rust]\n"
 
 
 def _command(event: object) -> str | None:
