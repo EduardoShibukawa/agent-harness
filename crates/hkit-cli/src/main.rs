@@ -12,6 +12,8 @@ mod hints;
 mod hints_tests;
 mod hook;
 mod hook_state;
+#[cfg(test)]
+mod injected_budget_tests;
 mod intel;
 mod layers;
 mod loop_guard_state;
