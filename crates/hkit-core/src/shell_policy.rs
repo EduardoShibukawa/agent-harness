@@ -34,6 +34,22 @@ fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
             escaped = true;
             continue;
         }
+        // `$'…'` is ANSI-C quoting: one word whose escapes never toggle a quote.
+        if ch == '$' && chars.peek() == Some(&'\'') && !in_single && !in_double {
+            cur.push('$');
+            chars.next();
+            while let Some(n) = chars.next() {
+                cur.push(n);
+                if n == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        cur.push(escaped);
+                    }
+                } else if n == '\'' {
+                    break;
+                }
+            }
+            continue;
+        }
         if ch == '\'' && !in_double {
             in_single = !in_single;
             cur.push(ch);
@@ -45,6 +61,18 @@ fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
             continue;
         }
         if !in_single && !in_double {
+            // A `#` at a word start comments out the rest of its line, so what it
+            // holds (`echo "` … `\n` `rm -rf x`) never counts as one segment.
+            if ch == '#'
+                && cur
+                    .chars()
+                    .next_back()
+                    .is_none_or(|p| " \t\n;&|(){}`".contains(p))
+            {
+                push_segment(&mut segments, &mut cur);
+                chars.find(|&n| n == '\n');
+                continue;
+            }
             match ch {
                 ';' | '\n' => {
                     push_segment(&mut segments, &mut cur);
@@ -108,7 +136,8 @@ fn push_segment(segments: &mut Vec<String>, cur: &mut String) {
 pub fn tokenize_shell(seg: &str) -> Vec<String> {
     let (mut tokens, mut cur) = (Vec::new(), String::new());
     let (mut in_single, mut in_double, mut escaped, mut had_token) = (false, false, false, false);
-    for ch in seg.chars() {
+    let mut chars = seg.chars().peekable();
+    while let Some(ch) = chars.next() {
         if escaped {
             cur.push(ch);
             escaped = false;
@@ -117,6 +146,23 @@ pub fn tokenize_shell(seg: &str) -> Vec<String> {
         }
         if ch == '\\' && !in_single {
             escaped = true;
+            had_token = true;
+            continue;
+        }
+        // `$'…'` is ANSI-C quoting: one word whose escapes never toggle a quote.
+        if ch == '$' && chars.peek() == Some(&'\'') && !in_single && !in_double {
+            cur.push('$');
+            chars.next();
+            while let Some(n) = chars.next() {
+                cur.push(n);
+                if n == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        cur.push(escaped);
+                    }
+                } else if n == '\'' {
+                    break;
+                }
+            }
             had_token = true;
             continue;
         }

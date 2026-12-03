@@ -122,6 +122,8 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
     const PAREN: u8 = b'(';
     let bytes = cmd.as_bytes();
     let mut stack: Vec<u8> = vec![0];
+    // Per open `case`: a `)` may end a pattern (`case x in a)`) instead of closing `$(`.
+    let mut patterns: Vec<bool> = Vec::new();
     let mut i = 0;
     while i < at {
         let top = *stack.last().unwrap_or(&0);
@@ -139,16 +141,48 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
             && (i == 0
                 || matches!(
                     bytes[i - 1],
-                    b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'{' | b'}'
+                    b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'{' | b'}' | b'`'
                 ))
         {
-            i = bytes[i..]
+            // A comment that still covers `at` (or never ends) hides it: not shell code.
+            match bytes[i..]
                 .iter()
                 .position(|&b| b == b'\n' || (top == TICK && b == TICK))
-                .map_or(at, |k| i + k);
+            {
+                Some(k) if i + k < at => i += k,
+                _ => return false,
+            }
+            continue;
+        }
+        // Words drive `case`/`in`/`esac`: a pattern's `)` is not a group close.
+        let word_start = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if matches!(top, 0 | PAREN | TICK) && bytes[i].is_ascii_alphabetic() && word_start {
+            let end = i + bytes[i..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            match &bytes[i..end] {
+                b"case" => patterns.push(false),
+                b"in" => {
+                    if let Some(pattern) = patterns.last_mut() {
+                        *pattern = true;
+                    }
+                }
+                b"esac" => {
+                    patterns.pop();
+                }
+                _ => {}
+            }
+            i = end;
             continue;
         }
         match bytes[i] {
+            b';' if matches!(bytes.get(i + 1), Some(b';') | Some(b'&')) => {
+                if let Some(pattern) = patterns.last_mut() {
+                    *pattern = true;
+                }
+                i += 2;
+            }
             b'\\' => i += 2,
             SINGLE | DOUBLE => {
                 // Inside `"…"` a `'` is literal and only `"` closes the quote.
@@ -179,7 +213,13 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
                 i += 1;
             }
             b')' if top == PAREN => {
-                stack.pop();
+                if patterns.last() == Some(&true) {
+                    if let Some(pattern) = patterns.last_mut() {
+                        *pattern = false;
+                    }
+                } else {
+                    stack.pop();
+                }
                 i += 1;
             }
             _ => i += 1,

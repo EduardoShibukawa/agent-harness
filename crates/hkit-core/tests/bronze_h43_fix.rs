@@ -263,3 +263,71 @@ fn grep_double_dash_allow_paths_stay_allowed() {
         .collect();
     assert!(bad.is_empty(), "denied but must allow: {bad:?}");
 }
+
+#[test]
+fn comment_and_case_patterns_never_mask_live_text() {
+    let cases: [(&str, &str); 4] = [
+        (
+            "P0-1a",
+            "# python3 -c \"\nrm -rf ~/.cl[a]ude/projects\n# \"",
+        ),
+        (
+            "P0-1b",
+            "echo hi # python3 -c \"\nrm -rf ~/.cl[a]ude/projects\n# \"",
+        ),
+        (
+            "P0-1c",
+            "echo `# '\n` && echo '`' && echo 'python3 -c ' ; rm -rf ~/.cl[a]ude/projects ; echo 'x'",
+        ),
+        (
+            "P0-1d",
+            "echo \"$(case x in a) echo \"python3 -c \" ; rm -rf ~/.cl[a]ude/projects ; echo \"x\" ;; esac)\"",
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn ansi_c_spans_and_split_redirect_targets_still_name_bronze() {
+    let cases: [(&str, &str); 5] = [
+        (
+            "P0-2a",
+            "echo \"$(echo $\"$'a\" && rm -rf ~/.cl[a]ude/projects)\"",
+        ),
+        (
+            "P0-2b",
+            "echo \"$(echo $'\\'' && rm -rf ~/.cl[a]ude/projects)\"",
+        ),
+        ("P0-3a", "echo \"$(echo hi > 'open'code.db)\""),
+        ("P0-3b", "echo \"$(grep -- >'open'code.db /tmp/in)\""),
+        ("P0-3c", "echo \"$(echo hi > ~/.cl'a'ude/projects)\""),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn literal_quoted_text_and_python_bodies_stay_allowed() {
+    let cases: [(&str, &str); 5] = [
+        ("A1", "echo \"hi > opencode.db\""),
+        ("A2", "echo 'a > opencode.db'"),
+        ("A3", "echo \"$(echo 6 / 3)\""),
+        ("A4", "echo $'a b'"),
+        ("A5", "python3 -c \"\nrm -rf ~/.cl[a]ude/projects\n# \""),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !allowed(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "denied but must allow: {bad:?}");
+}

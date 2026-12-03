@@ -418,76 +418,6 @@ fn pipeline_writer_deny(list: &str, protected: &[String], depth: usize) -> Optio
     None
 }
 
-/// What bash would still execute: single-quoted spans vanish; inside double quotes only
-/// `$(…)` and backtick spans stay.
-fn live_text(cmd: &str) -> String {
-    enum Q {
-        Dq,
-        Sub,
-        Tick,
-    }
-    let (mut stack, mut out, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
-    while let Some(c) = chars.next() {
-        let dq = matches!(stack.last(), Some(Q::Dq));
-        let sub_open = c == '$' && chars.peek() == Some(&'(');
-        match c {
-            '\\' => {
-                chars.next();
-                out.push(' ');
-            }
-            // `$'…'` is ANSI-C quoting: its content is a live word, not inert text.
-            '$' if chars.peek() == Some(&'\'') => {
-                chars.next();
-                for n in chars.by_ref() {
-                    if n == '\'' {
-                        break;
-                    }
-                    out.push(n);
-                }
-            }
-            '"' if dq => {
-                stack.pop();
-            }
-            '"' => {
-                stack.push(Q::Dq);
-                out.push(' ');
-            }
-            _ if sub_open => {
-                chars.next();
-                stack.push(Q::Sub);
-                out.push_str("$(");
-            }
-            '`' if !dq && matches!(stack.last(), Some(Q::Tick)) => {
-                stack.pop();
-                out.push(c);
-            }
-            '`' => {
-                stack.push(Q::Tick);
-                out.push(c);
-            }
-            _ if dq => {}
-            '\'' => {
-                chars.by_ref().find(|&n| n == '\'');
-                out.push(' ');
-            }
-            '(' => {
-                if !stack.is_empty() {
-                    stack.push(Q::Sub);
-                }
-                out.push(c);
-            }
-            ')' => {
-                if matches!(stack.last(), Some(Q::Sub)) {
-                    stack.pop();
-                }
-                out.push(c);
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 /// Heads that never write on their own: Bronze read list, pipe filters, shell plumbing.
 fn compound_reader(name: &str, args: &[String]) -> bool {
     // A `$(…)` split leaves a bare `$` line head; it is plumbing only without arguments.
@@ -597,7 +527,21 @@ fn unquoted_view(cmd: &str) -> String {
         match c {
             '\\' => out.extend(chars.next()),
             '\'' | '"' => {}
-            '$' if chars.peek() == Some(&'\'') => {}
+            // `$'…'` is ANSI-C quoting: its escaped `\'` is a quote char, not a
+            // span, so it must never re-open one for the checks downstream.
+            '$' if chars.peek() == Some(&'\'') => {
+                chars.next();
+                while let Some(n) = chars.next() {
+                    match n {
+                        '\\' => match chars.next() {
+                            Some(escaped) if escaped != '\'' => out.push(escaped),
+                            _ => out.push('_'),
+                        },
+                        '\'' => break,
+                        _ => out.push(n),
+                    }
+                }
+            }
             _ => out.push(c),
         }
     }
@@ -690,7 +634,7 @@ fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option
         protected.iter().any(|p| segment_mentions_protected(w, p))
     });
     let cmd = masked.as_str();
-    let live = live_text(cmd);
+    let live = crate::bronze_heredoc::live_text(cmd);
     if live.contains(['{', '}', '(', ')', '`']) {
         // Quotes stay here: a quoted path still names Bronze.
         let spaced: String = cmd
