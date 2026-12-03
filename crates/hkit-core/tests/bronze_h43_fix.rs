@@ -1,6 +1,8 @@
 //! SPEC-H43 judge regressions: a single-quoted inline body must not unescape its way to
 //! `Clean`, a redirect after `grep --` must still name Bronze, non-ASCII text must not
 //! panic the scan, and a script span never pairs a closing quote with a later opening one.
+//! Round 3: a `#` comment never opens quoting, a digit before `&>` still leaves a redirect,
+//! and `"…"` nests (no `'` toggles, a `"` always closes) without false denials.
 
 use hkit_core::{evaluate_pre_tool_use, Decision, PreToolInput, DEFAULT_PROTECTED_PATHS};
 
@@ -118,6 +120,69 @@ fn closing_quote_never_opens_a_script_span() {
         .map(|(n, _)| *n)
         .collect();
     assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn hash_comment_never_opens_quoting() {
+    let cases: [(&str, &str); 3] = [
+        (
+            "P0-1a",
+            "echo hi # '\necho \"$(echo 'python3 -c ' ; rm -rf ~/.cl[a]ude/projects ; echo 'x')\"",
+        ),
+        (
+            "P0-1b",
+            "echo hi # '\necho \"$(echo 'python3 -c ' ; rm -rf / ; echo 'x')\"",
+        ),
+        (
+            "P0-1c",
+            "echo hi # '\necho \"$(echo 'python3 -c ' ; rm -rf ~ ; echo 'x')\"",
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn fd_number_before_amp_redirect_still_names_bronze() {
+    let cases: [(&str, &str); 4] = [
+        (
+            "P0-2a",
+            "grep -- 1&>/Users/shibuka/.cl[a]ude/projects/x /tmp/in",
+        ),
+        (
+            "P0-2b",
+            "grep -- 2&>/Users/shibuka/.cl[a]ude/projects/x /tmp/in",
+        ),
+        ("P0-2c", "grep -- 12&>>[o]pencode.db /tmp/x"),
+        ("P0-2d", "{ grep -- 1&>[o]pencode.db /tmp/x; }"),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn nested_double_quotes_never_cause_false_denials() {
+    let cases: [(&str, &str); 2] = [
+        ("P2-1a", "{ echo \"a\"; python3 -c \"x = (6) / (3)\"; }"),
+        (
+            "P2-1b",
+            "echo \"$(echo \"a\"; python3 -c \"x = (6) / (3)\")\"",
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !allowed(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "denied but must allow: {bad:?}");
 }
 
 #[test]

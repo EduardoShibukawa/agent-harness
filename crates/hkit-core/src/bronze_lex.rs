@@ -132,10 +132,32 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
             i += 1;
             continue;
         }
+        // A `#` at a word boundary starts a comment: no quote inside it counts.
+        if matches!(top, 0 | PAREN)
+            && bytes[i] == b'#'
+            && (i == 0
+                || matches!(
+                    bytes[i - 1],
+                    b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'{' | b'}'
+                ))
+        {
+            i = bytes[i..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(at, |k| i + k);
+            continue;
+        }
         match bytes[i] {
             b'\\' => i += 2,
             SINGLE | DOUBLE => {
-                stack.push(bytes[i]);
+                // Inside `"…"` a `'` is literal and only `"` closes the quote.
+                if top == DOUBLE {
+                    if bytes[i] == DOUBLE {
+                        stack.pop();
+                    }
+                } else {
+                    stack.push(bytes[i]);
+                }
                 i += 1;
             }
             b'$' if top != TICK && bytes.get(i + 1) == Some(&PAREN) => {
@@ -589,7 +611,9 @@ pub(crate) fn mask_grep_patterns(cmd: &str, keep: &dyn Fn(&str) -> bool) -> Stri
             stack.push(c as u8);
         } else if c == ' ' || c == '\t' {
             split(&mut cur, &mut words);
-        } else if (c == '&' && next == Some('>')) || (matches!(c, '<' | '>') && next == Some('&')) {
+        } else if (c == '&' && next == Some('>') && cur.is_none())
+            || (matches!(c, '<' | '>') && next == Some('&'))
+        {
             cur.get_or_insert((at, String::new())).1.push(c);
         } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' | '`') {
             split(&mut cur, &mut words);

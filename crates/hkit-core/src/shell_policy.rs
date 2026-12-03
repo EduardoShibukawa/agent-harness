@@ -55,6 +55,13 @@ fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
                     push_segment(&mut segments, &mut cur);
                     continue;
                 }
+                // `2>&1`/`<&` and a word-initial `&>`/`&>>` stay redirects; any other
+                // single `&` runs the segment in the background (`1&>x` splits).
+                '&' if amp_keeps_token(&cur, chars.peek().copied()) => {}
+                '&' => {
+                    push_segment(&mut segments, &mut cur);
+                    continue;
+                }
                 '|' => {
                     let is_or = chars.peek() == Some(&'|');
                     if is_or {
@@ -74,6 +81,16 @@ fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
     }
     push_segment(&mut segments, &mut cur);
     segments
+}
+
+fn amp_keeps_token(cur: &str, next: Option<char>) -> bool {
+    let prev = cur.chars().next_back();
+    matches!(prev, Some('>' | '<'))
+        || (next == Some('>')
+            && matches!(
+                prev,
+                None | Some(' ' | '\t' | '\n' | ';' | '|' | '(' | ')' | '{' | '}')
+            ))
 }
 
 fn push_segment(segments: &mut Vec<String>, cur: &mut String) {

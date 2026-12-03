@@ -301,6 +301,9 @@ fn names_protected_depth(
             .collect(),
         _ => Vec::new(),
     };
+    // A lone `/` is only an ancestor a writer can reach; a read head just prints it
+    // (`echo "… (6) / (3) …"`), and the compound fallback still checks real writers.
+    let read_head = is_read_head(cmd_name, tokens.get(1..).unwrap_or_default(), &[]);
     for (index, token) in tokens.iter().enumerate() {
         if exempt == Some(index) || patterns.contains(&index) {
             continue;
@@ -324,8 +327,10 @@ fn names_protected_depth(
             }
         }
         let navigates = matches!(cmd_name, "cd" | "pushd");
+        let root_only = |c: &&str| read_head && *c == "/";
         if candidates.iter().any(|c| {
-            path_hits_protected(c, protected) || (!navigates && names_ancestor(c, protected))
+            path_hits_protected(c, protected)
+                || (!navigates && !root_only(c) && names_ancestor(c, protected))
         }) {
             return true;
         }
