@@ -220,6 +220,7 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         "version: 1\nproject_name: bad\nstacks: [golang]\n",
         "version: 1\nproject_name: bad\nquota_threshold_pct: 0\n",
         "version: 1\nproject_name: bad\nquota_threshold_pct: 101\n",
+        "version: 1\nproject_name: bad\ncompletion_proof_auto_verify: bogus\n",
         "version: 1\n\tproject_name: tabbed\n",
         "version: 1\nproject_name: bad\nverify_commands:\n  python: []\n",
         r#"{"version": 1, "project_name": "ok", "extra": 1}"#,
@@ -245,6 +246,7 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         context_budget: None,
         context_map: None,
         features: Default::default(),
+        completion_proof_auto_verify: Default::default(),
     };
     let dec = validate_harness_config(&invalid_struct);
     assert_eq!(
@@ -335,5 +337,30 @@ post_checks:
             "must fail closed: {doc}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn t06b1_completion_proof_auto_verify_parses() -> Result<(), String> {
+    let absent = "version: 1\nproject_name: p\n";
+    let c = parse_harness_config(absent)?;
+    assert_eq!(
+        c.completion_proof_auto_verify,
+        CompletionProofAutoVerify::Always
+    );
+
+    let always = "version: 1\nproject_name: p\ncompletion_proof_auto_verify: always\n";
+    let c = parse_harness_config(always)?;
+    assert_eq!(
+        c.completion_proof_auto_verify,
+        CompletionProofAutoVerify::Always
+    );
+
+    let receipt = "version: 1\nproject_name: p\ncompletion_proof_auto_verify: receipt\n";
+    let c = parse_harness_config(receipt)?;
+    assert_eq!(
+        c.completion_proof_auto_verify,
+        CompletionProofAutoVerify::Receipt
+    );
     Ok(())
 }

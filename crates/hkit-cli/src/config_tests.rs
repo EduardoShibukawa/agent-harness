@@ -386,6 +386,7 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
             ..hkit_core::ContextMapConfig::default()
         }),
         features: Default::default(),
+        completion_proof_auto_verify: Default::default(),
     }
 }
 

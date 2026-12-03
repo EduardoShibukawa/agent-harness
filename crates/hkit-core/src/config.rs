@@ -210,6 +210,24 @@ impl Default for ContextMapConfig {
         }
     }
 }
+/// SPEC-H39 T06: how the completion_proof stop gate auto-verifies.
+/// `always` (default, absent) runs `hkit verify --diff` at stop as today;
+/// `receipt` skips it when every required command has a valid scoped receipt
+/// bound to the current tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CompletionProofAutoVerify {
+    #[default]
+    Always,
+    Receipt,
+}
+
+impl CompletionProofAutoVerify {
+    pub fn is_always(&self) -> bool {
+        matches!(self, Self::Always)
+    }
+}
+
 /// Thin per-project portability contract matching `schemas/harness_config.schema.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -247,6 +265,9 @@ pub struct HarnessConfig {
     /// Symbol-map setup hook; `None` or `enabled: false` is a complete no-op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_map: Option<ContextMapConfig>,
+    /// SPEC-H39 T06: top-level (not inside `features:`). Absent means `always`.
+    #[serde(default, skip_serializing_if = "CompletionProofAutoVerify::is_always")]
+    pub completion_proof_auto_verify: CompletionProofAutoVerify,
     /// Per-group feature modes (SPEC-H38); absent = every group `deny` (today's behaviour).
     #[serde(default, skip_serializing_if = "crate::FeatureModes::is_default")]
     pub features: crate::features::FeatureModes,
