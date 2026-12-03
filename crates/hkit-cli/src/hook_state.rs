@@ -252,6 +252,27 @@ pub(crate) fn run_hook_post_for_session(
             });
         }
     }
+    // SPEC-H39 T06b2: record a scoped receipt for receipt-mode stop gates.
+    if crate::loop_guard_state::shadow_state::auto_verify_mode(repo)
+        == hkit_core::config::CompletionProofAutoVerify::Receipt
+    {
+        let cmd = crate::hook_state::extract_pre_command(None, payload);
+        if let Some(c) = cmd {
+            let cwd_ok = payload
+                .and_then(|v| {
+                    v.get("tool_input")
+                        .and_then(|t| t.get("workdir").or_else(|| t.get("cwd")))
+                        .or_else(|| v.get("cwd"))
+                        .or_else(|| v.get("workdir"))
+                })
+                .and_then(|x| x.as_str())
+                .map(|w| w == repo.to_string_lossy())
+                .unwrap_or(false);
+            // success explicit: ok true and no failure sig
+            let success = ok && resolved_sig.is_none();
+            crate::scoped_receipts::record_scoped_receipt(repo, &c, cwd_ok, success);
+        }
+    }
     (decision, hint, shadows, shadow_hint)
 }
 
