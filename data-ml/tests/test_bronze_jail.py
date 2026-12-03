@@ -12,10 +12,15 @@ from pathlib import Path
 import pytest
 
 from hkit_data import evidence
-from hkit_data.bronze_jail import enter_jail, jail_profile, jail_roots
+from hkit_data.bronze_jail import _sandboxed, enter_jail, jail_profile, jail_roots
 from hkit_data.medallion import BronzeConfig, run_medallion
 
 _DARWIN = pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec is macOS-only")
+_NESTED = pytest.mark.skipif(
+    sys.platform == "darwin" and _sandboxed(),
+    reason="HG-BRONZE-OS-NESTED: needs an unsandboxed run (owner shell); "
+    "hkit verify fails if bronze_jail changed",
+)
 
 _PROBE = """\
 import sqlite3, subprocess, sys
@@ -68,6 +73,7 @@ def _cfg(tmp_path: Path, **overrides: object) -> BronzeConfig:
 
 
 @_DARWIN
+@_NESTED
 # SPEC-H12:AC-1
 def test_ac1_profile_applied_by_sandbox_exec(tmp_path: Path) -> None:
     root_dir = tmp_path / "bronze-root"
@@ -258,6 +264,7 @@ def test_ac1_jail_roots_rejects_escaping_relative_entries(tmp_path: Path) -> Non
 
 
 @_DARWIN
+@_NESTED
 # SPEC-H12:AC-2
 def test_ac2_cli_reexecs_under_sandbox_exec(tmp_path: Path) -> None:
     repo = tmp_path / "repo"

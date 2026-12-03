@@ -35,7 +35,7 @@ impl HintDelivery {
 
 const MAX_SESSION_HINTS: u32 = 6;
 const MAX_SEARCH_HINTS: u32 = 2;
-const MAX_SESSION_BYTES: usize = 1536;
+pub(crate) const MAX_SESSION_BYTES: usize = 1536;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import duckdb
 
+from hkit_data.bronze_jail import _sandboxed
 from hkit_data.medallion import BronzeConfig, compute_table_checksum, run_medallion
 
 _SECRET = "sk-live-secret9876543210"
@@ -147,6 +148,14 @@ def test_cli_run_project_name_isolates(tmp_path: Path) -> None:
         text=True,
         check=False,
     )
+    if sys.platform == "darwin" and _sandboxed():
+        # Inside a Seatbelt-wrapped agent the jail must refuse to nest (owner decision 1:
+        # medallion never runs inside an agent tree); hkit verify fails if jail code changed.
+        assert proc.returncode != 0, proc.stdout
+        assert "HG-BRONZE-JAIL" in proc.stderr, proc.stderr
+        assert "parent is already sandboxed" in proc.stderr, proc.stderr
+        assert not (out_dir / "projects").exists(), "a refused run must write nothing"
+        return
     assert proc.returncode == 0, proc.stderr
     root = out_dir / "projects" / "agent-harness"
     assert (root / "gold/session_signals.parquet").exists()

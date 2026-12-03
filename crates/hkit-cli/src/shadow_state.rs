@@ -39,8 +39,6 @@ pub(crate) fn profile(repo: &Path) -> String {
         ("HKIT_HINTS", hints.as_deref()),
         ("HKIT_LOOP_SHELL", shell.as_deref()),
     ];
-    // Mix the receipt mode into the hash ONLY when `receipt`, so `always` /
-    // absent keep the historical profile hashes byte-identical.
     if auto_verify_mode(repo) == hkit_core::config::CompletionProofAutoVerify::Receipt {
         envs.push(("COMPLETION_PROOF_AUTO_VERIFY", Some("receipt")));
     }

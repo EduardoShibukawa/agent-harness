@@ -1,6 +1,9 @@
 //! Bronze read-only shell check.
 
-use crate::bronze_lex::{collapse, lex_segment, redirect_op, token_suffixes, unquoted_redirect};
+use crate::bronze_lex::{
+    ancestor_of_entry, ancestor_of_root, collapse, expand_home, glob_names_entry, glob_prefix,
+    home_of, home_spellings, lex_segment, redirect_op, unquoted_redirect,
+};
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
 
@@ -17,6 +20,7 @@ const REDIRECT_HINT: &str =
     "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.";
 const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
 const READ_LIST_HINT: &str = "Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.";
+const NAV_HINT: &str = "Use absolute paths with read-list commands (`ls <path>`, `cat <path>`, `grep -r <pat> <path>`, `find <path> …`); `cd` and loops into Bronze are not allowed.";
 
 fn deny(reason: impl Into<String>, hint: &str) -> HookDecision {
     HookDecision::deny("HG-BRONZE-READONLY", reason, hint)
@@ -35,6 +39,12 @@ pub(crate) fn collect_protected_paths(extra: &[String]) -> Vec<String> {
     paths
 }
 
+/// True when a git remote url (plain path or `file://` path) names a protected root.
+pub fn url_hits_protected(url: &str, protected: &[String]) -> bool {
+    let url = url.trim();
+    path_hits_protected(url.strip_prefix("file://").unwrap_or(url), protected)
+}
+
 pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool {
     let clean = candidate
         .trim()
@@ -43,103 +53,144 @@ pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool
     if clean.is_empty() {
         return false;
     }
+    // `{a/b,c}/../../root` must be checked per alternative before collapsing.
+    let mut variants = Vec::new();
+    crate::bronze_lex::expand_braces(clean, &mut variants);
+    if variants.len() > 1 {
+        return variants.iter().any(|v| path_hits_protected(v, protected));
+    }
+    glob_names_root(clean, protected)
+        || glob_names_entries(clean, protected)
+        || protected.iter().any(|prot| {
+            let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
+            if p.is_empty() {
+                return false;
+            }
+            if p.starts_with('/') {
+                let under = |root: &str| clean == root || clean.starts_with(&format!("{root}/"));
+                // Home spellings are expanded to absolute BEFORE collapsing, so
+                // `~/../<user>/...` cannot pop the home component away.
+                let abs = if clean.starts_with('/') {
+                    Some(collapse(clean))
+                } else {
+                    home_of(p)
+                        .and_then(|home| expand_home(clean, home))
+                        .map(|expanded| collapse(&expanded))
+                };
+                abs.is_some_and(|c| {
+                    let matches = |root: &str| c == root || c.starts_with(&format!("{root}/"));
+                    matches(p) || home_spellings(p).iter().any(|home| matches(home))
+                }) || home_spellings(p).iter().any(|home| under(home))
+            } else {
+                clean == p
+                    || clean.starts_with(&format!("{p}/"))
+                    || clean.ends_with(&format!("/{p}"))
+                    || clean.contains(&format!("/{p}/"))
+            }
+        })
+}
+
+/// Relative protected entries with the `./` and trailing `/` trimmed.
+fn relative_entries(protected: &[String]) -> impl Iterator<Item = &str> {
+    protected
+        .iter()
+        .map(|p| p.trim().trim_start_matches("./").trim_end_matches('/'))
+        .filter(|p| !p.is_empty() && !p.starts_with('/'))
+}
+
+fn glob_names_entries(text: &str, protected: &[String]) -> bool {
+    relative_entries(protected).any(|entry| glob_names_entry(text, entry))
+}
+
+/// A token that is an ancestor of a protected root (`~`, `/`, `~/.claude`): mutating it mutates Bronze.
+pub(crate) fn names_ancestor(text: &str, protected: &[String]) -> bool {
+    let roots = protected.iter().map(|p| p.trim().trim_end_matches('/'));
+    roots
+        .filter(|root| root.starts_with('/'))
+        .any(|root| ancestor_of_root(text, root))
+        || relative_entries(protected).any(|entry| ancestor_of_entry(text, entry))
+}
+
+/// A glob/brace path whose absolute or home-form literal prefix is a prefix of a protected absolute root.
+fn glob_names_root(text: &str, protected: &[String]) -> bool {
+    let Some(prefix) = glob_prefix(text) else {
+        return false;
+    };
     protected.iter().any(|prot| {
-        let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
-        if p.is_empty() {
-            return false;
+        let root = prot.trim().trim_end_matches('/');
+        if prefix.starts_with('/') {
+            // `/*` has only a wildcard component: it must not name every absolute root.
+            let literal = prefix.trim_end_matches('/');
+            return !literal.is_empty() && root.starts_with(&collapse(literal));
         }
-        if p.starts_with('/') {
-            clean == p || clean.starts_with(&format!("{p}/"))
-        } else {
-            clean == p
-                || clean.starts_with(&format!("{p}/"))
-                || clean.ends_with(&format!("/{p}"))
-                || clean.contains(&format!("/{p}/"))
-        }
+        // Expand the home spelling first, then collapse, so `~/../<user>/…` is not
+        // flattened into a relative path before the comparison.
+        home_of(root)
+            .and_then(|home| expand_home(prefix, home))
+            .map(|expanded| collapse(&expanded))
+            .is_some_and(|expanded| root.starts_with(expanded.as_str()))
     })
 }
 
-fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
-    let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
-    if p.is_empty() {
-        return false;
-    }
-    let mut rest = raw_segment;
-    while let Some(pos) = rest.find(p) {
-        let before = rest[..pos].chars().last();
-        let after = rest[pos + p.len()..].chars().next();
-        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-        if p.starts_with('/')
-            || (before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)))
-        {
-            return true;
-        }
-        rest = &rest[pos + p.len()..];
-    }
-    false
+fn cd_reaches_root(target: &str, protected: &[String]) -> bool {
+    protected.iter().any(|prot| {
+        let root = prot.trim().trim_end_matches('/');
+        let home = home_of(root);
+        let abs = if target.starts_with('/') {
+            Some(target.to_string())
+        } else if target.is_empty() {
+            home.map(str::to_string)
+        } else {
+            home.and_then(|h| expand_home(target, h))
+        };
+        abs.is_some_and(|t| {
+            let t = collapse(&t);
+            root.starts_with('/') && (t == "/" || root == t || root.starts_with(&format!("{t}/")))
+        })
+    })
 }
 
-/// A protected path is named literally by a token, a raw segment, a collapsed
-/// token suffix, or (for sed) by a `w`/`W` command over the path.
-pub(crate) fn names_protected(
-    cmd_name: &str,
-    raw_segment: &str,
+/// `cd`/`pushd` into an ancestor of a protected root, with a later segment that
+/// can resolve relative paths against it, is denied.
+pub(crate) fn check_cd_ancestor(
     tokens: &[String],
+    later_segment: bool,
     protected: &[String],
-) -> bool {
-    if protected
-        .iter()
-        .any(|p| segment_mentions_protected(raw_segment, p))
-    {
-        return true;
+) -> Option<HookDecision> {
+    let head = tokens.first()?.as_str();
+    if !later_segment || !matches!(head, "cd" | "pushd") {
+        return None;
     }
-    for token in tokens {
-        let mut candidates = vec![token.as_str()];
-        if let Some((_, rest)) = redirect_op(token) {
-            candidates.push(rest);
-        }
-        if let Some((_, rest)) = token.split_once('=') {
-            candidates.push(rest);
-        }
-        if token.starts_with('-') && !token.starts_with("--") {
-            let body = &token[1..];
-            let letters = body.len()
-                - body
-                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-                    .len();
-            candidates.push(body);
-            for cut in 1..=letters {
-                candidates.push(&body[cut..]);
-            }
-        }
-        if candidates
-            .iter()
-            .any(|c| path_hits_protected(&collapse(c), protected))
-        {
-            return true;
-        }
-        for suffix in token_suffixes(token) {
-            let collapsed = collapse(suffix);
-            if protected
-                .iter()
-                .any(|p| segment_mentions_protected(&collapsed, p))
-            {
-                return true;
-            }
-            if cmd_name == "sed"
-                && protected.iter().any(|p| {
-                    let name = p.trim().trim_start_matches("./").trim_end_matches('/');
-                    !name.is_empty()
-                        && (collapsed.contains(&format!("w{name}"))
-                            || collapsed.contains(&format!("W{name}")))
-                })
-            {
-                return true;
-            }
-        }
-    }
-    false
+    let target = cd_target(&tokens[1..]).unwrap_or("");
+    cd_reaches_root(target, protected).then(|| {
+        deny(
+            format!("blocked '{head}' into an ancestor of a protected Bronze path"),
+            NAV_HINT,
+        )
+    })
 }
+
+/// The directory argument of `cd`/`pushd`: skip every option before `--`, including
+/// combined (`-LP`) and obscure (`-e`, `-@`) forms, then take the first positional.
+fn cd_target(args: &[String]) -> Option<&str> {
+    let mut after_dd = false;
+    for arg in args {
+        let arg = arg.as_str();
+        if !after_dd {
+            if arg == "--" {
+                after_dd = true;
+                continue;
+            }
+            if arg.starts_with('-') && arg != "-" {
+                continue;
+            }
+        }
+        return Some(arg);
+    }
+    None
+}
+
+pub(crate) use crate::bronze_names::names_protected;
 
 const NO_CONDITION_READS: &[&str] = &[
     "ls",
@@ -302,6 +353,13 @@ const SQLITE_WRITE_WORDS: &[&str] = &[
     "attach",
     "vacuum",
     "backup",
+    "delete",
+    "insert",
+    "update",
+    "drop",
+    "create",
+    "alter",
+    "replace",
 ];
 
 fn is_word_byte(b: u8) -> bool {
@@ -322,6 +380,11 @@ fn contains_write_word(sql: &str) -> bool {
 }
 
 fn sqlite3_sql_ok(sql: &str) -> bool {
+    // A newline lets a second line start with a dot-command (`.shell`, `.output`,
+    // `.once`), which bypasses the `starts_with('.')` check on the first byte.
+    if sql.contains(['\n', '\r']) {
+        return false;
+    }
     if let Some(name) = sql.strip_prefix(".schema ") {
         return name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.is_empty();
     }
@@ -331,13 +394,13 @@ fn sqlite3_sql_ok(sql: &str) -> bool {
     !sql.starts_with('.') && !contains_write_word(sql)
 }
 
-fn sqlite3_sql(args: &[String]) -> Option<&str> {
+fn sqlite3_sql<'a>(args: &[&'a str]) -> Option<&'a str> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut after_double_dash = false;
     let mut readonly = false;
     let mut i = 0;
     while i < args.len() {
-        let arg = args[i].as_str();
+        let arg = args[i];
         if after_double_dash {
             positionals.push(arg);
         } else if arg == "--" {
@@ -363,6 +426,22 @@ fn sqlite3_sql(args: &[String]) -> Option<&str> {
     }
     let sql = positionals[1];
     sqlite3_sql_ok(sql).then_some(sql)
+}
+
+/// Bronze read-list heads whose arguments pass their per-command grammar.
+pub(crate) fn is_read_head(cmd_name: &str, args: &[String], sqlite_args: &[&str]) -> bool {
+    NO_CONDITION_READS.contains(&cmd_name)
+        || match cmd_name {
+            "file" => file_allowed(args),
+            "find" => find_allowed(args),
+            "sort" => short_positionals(args, SORT_GRAMMAR).is_some(),
+            "uniq" => short_positionals(args, UNIQ_GRAMMAR).is_some_and(|p| p.len() <= 1),
+            "sed" => short_positionals(args, SED_GRAMMAR)
+                .and_then(|p| p.first().copied())
+                .is_some_and(sed_program_ok),
+            "sqlite3" => sqlite3_sql(sqlite_args).is_some(),
+            _ => false,
+        }
 }
 
 fn read_list_deny(cmd_name: &str) -> HookDecision {
@@ -442,6 +521,21 @@ fn text_flags_only_mention(
     !names_protected(cmd_name, &reduced.join(" "), &reduced, protected)
 }
 
+/// A segment with no command head (bare `KEY=value`) that names Bronze could
+/// feed a later segment through a variable.
+pub(crate) fn check_headless_mention(
+    raw_segment: &str,
+    tokens: &[String],
+    protected: &[String],
+) -> Option<HookDecision> {
+    names_protected("", raw_segment, tokens, protected).then(|| {
+        deny(
+            "blocked shell segment naming a protected Bronze path with no command head",
+            NAV_HINT,
+        )
+    })
+}
+
 pub(crate) fn check_protected_shell_mutation(
     cmd_name: &str,
     raw_segment: &str,
@@ -450,6 +544,12 @@ pub(crate) fn check_protected_shell_mutation(
 ) -> Option<HookDecision> {
     if !names_protected(cmd_name, raw_segment, tokens, protected) {
         return None;
+    }
+    if matches!(cmd_name, "cd" | "pushd" | "for") {
+        return Some(deny(
+            format!("blocked '{cmd_name}' naming a protected Bronze path"),
+            NAV_HINT,
+        ));
     }
     let lexed = lex_segment(raw_segment);
     if !lexed.plain {
@@ -490,7 +590,7 @@ pub(crate) fn check_protected_shell_mutation(
             if !rest.is_empty()
                 && unquoted_redirect(token).is_none()
                 && (0..prefix).any(|i| token.quoted[i] || token.escaped[i])
-                && path_hits_protected(&collapse(rest), protected)
+                && path_hits_protected(rest, protected)
             {
                 return Some(deny(
                     format!(
@@ -511,7 +611,7 @@ pub(crate) fn check_protected_shell_mutation(
         } else {
             Some(rest)
         };
-        if target.is_some_and(|t| path_hits_protected(&collapse(t), protected)) {
+        if target.is_some_and(|t| path_hits_protected(t, protected)) {
             return Some(deny(
                 format!(
                     "blocked shell output redirection to protected Bronze path in '{cmd_name}'"
@@ -522,7 +622,7 @@ pub(crate) fn check_protected_shell_mutation(
     }
     if let Some(head) = tokens.first() {
         let collapsed = collapse(head);
-        if collapsed.contains('/') && path_hits_protected(&collapsed, protected) {
+        if collapsed.contains('/') && path_hits_protected(head, protected) {
             return Some(deny(
                 format!("blocked executable under a protected Bronze path in '{cmd_name}'"),
                 READ_ONLY_HINT,
@@ -543,21 +643,8 @@ pub(crate) fn check_protected_shell_mutation(
         ));
     }
     let args: &[String] = tokens.split_first().map_or(&[], |(_, rest)| rest);
-    let allowed = if NO_CONDITION_READS.contains(&cmd_name) {
-        true
-    } else {
-        match cmd_name {
-            "file" => file_allowed(args),
-            "find" => find_allowed(args),
-            "sort" => short_positionals(args, SORT_GRAMMAR).is_some(),
-            "uniq" => short_positionals(args, UNIQ_GRAMMAR).is_some_and(|p| p.len() <= 1),
-            "sed" => short_positionals(args, SED_GRAMMAR)
-                .and_then(|p| p.first().copied())
-                .is_some_and(sed_program_ok),
-            "sqlite3" => sqlite3_sql(args).is_some(),
-            _ => false,
-        }
-    };
+    let sqlite_args = bronze_git::git_args(&lexed.tokens[cmd_idx + 1..]);
+    let allowed = is_read_head(cmd_name, args, &sqlite_args);
     if allowed {
         None
     } else {
@@ -566,7 +653,7 @@ pub(crate) fn check_protected_shell_mutation(
 }
 
 #[path = "bronze_git.rs"]
-mod bronze_git;
+pub(crate) mod bronze_git;
 
 #[cfg(test)]
 #[path = "bronze_tests.rs"]

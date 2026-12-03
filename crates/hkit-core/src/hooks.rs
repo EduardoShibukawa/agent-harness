@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::shell_policy::{
     check_git_segment, check_protected_shell_mutation, check_worktree_removal,
-    collect_protected_paths, is_sleep_polling_loop, path_hits_protected, strip_inert_heredoc,
+    collect_protected_paths, is_sleep_polling_loop, path_hits_protected,
 };
 pub use crate::shell_policy::{
     find_command_head, is_git_commit_command, is_worker_done_success_command, split_shell_lists,
@@ -69,14 +69,26 @@ pub fn evaluate_pre_tool_use_modes(
     modes: &crate::features::FeatureModes,
 ) -> (HookDecision, Option<HookDecision>) {
     let protected = collect_protected_paths(&input.protected_paths);
-    if let Some(target) = input.target_path.as_deref() {
+    // A patch or multi-path tool carries every path it writes; checking only the first
+    // one let an allow-path prefix hide a Bronze write.
+    let mut targets: Vec<&str> = input.target_path.iter().map(String::as_str).collect();
+    targets.extend(input.target_paths.iter().map(String::as_str));
+    for target in targets {
         if !crate::loop_guard::is_read_only_tool(&input.tool_name)
             && path_hits_protected(target, &protected)
         {
-            let memory_write = input.command.is_none()
-                && crate::hook_payload::is_mutating_tool(&input.tool_name)
-                && crate::shell_policy::is_agent_memory_path(target);
-            if !memory_write {
+            let own_artifact = input.target_paths.is_empty()
+                && input.command.is_none()
+                && ((crate::hook_payload::is_mutating_tool(&input.tool_name)
+                    && !matches!(
+                        input.tool_name.to_ascii_lowercase().as_str(),
+                        "apply_patch" | "patch"
+                    )
+                    && crate::allowlist::is_agent_memory_path_in(target, &protected))
+                    || (input.host == Some(crate::hook_payload::HostKind::Agy)
+                        && crate::hook_payload::is_single_file_write_tool(&input.tool_name)
+                        && crate::allowlist::is_agy_brain_artifact(target, &protected)));
+            if !own_artifact {
                 return (
                     HookDecision::deny(
                         "HG-BRONZE-READONLY",
@@ -107,7 +119,27 @@ pub fn evaluate_pre_tool_use_modes(
             None,
         );
     }
-    let segments = split_shell_segments(strip_inert_heredoc(cmd));
+    let (extracted, body_hit) = crate::bronze_heredoc::extract_heredocs(cmd, &protected);
+    if body_hit {
+        return (
+            HookDecision::deny(
+                "HG-BRONZE-READONLY",
+                "blocked heredoc script body that names a protected Bronze path",
+                "Bronze is read-only; keep scripts away from protected paths.",
+            ),
+            None,
+        );
+    }
+    let body = extracted.as_str();
+    if let Some(decision) = crate::bronze_dynamic::check_dynamic_exec(body) {
+        return (decision, None);
+    }
+    for list in split_shell_lists(body) {
+        if let Some(decision) = crate::bronze_names::check_pipeline_writers(&list, &protected) {
+            return (decision, None);
+        }
+    }
+    let segments = split_shell_segments(body);
     let anti_mode = crate::features::mode(modes, crate::features::Group::AntiLoop);
     let mut shadowed: Option<HookDecision> = None;
     let sleep_deny = if anti_mode != crate::features::Mode::Off && is_sleep_polling_loop(&segments)
@@ -131,9 +163,13 @@ pub fn evaluate_pre_tool_use_modes(
         }
     }
     // Off: do not call is_sleep_polling_loop at all.
-    for seg in &segments {
+    for (seg_idx, seg) in segments.iter().enumerate() {
         let tokens = tokenize_shell(seg);
         let Some((cmd_idx, cmd_name)) = find_command_head(&tokens) else {
+            if let Some(decision) = crate::bronze::check_headless_mention(seg, &tokens, &protected)
+            {
+                return (decision, None);
+            }
             continue;
         };
         if cmd_name == "git" {
@@ -144,11 +180,22 @@ pub fn evaluate_pre_tool_use_modes(
         if let Some(decision) = check_worktree_removal(cmd_name, &tokens[cmd_idx + 1..]) {
             return (decision, None);
         }
+        let later_segment = seg_idx + 1 < segments.len();
+        if let Some(decision) =
+            crate::bronze::check_cd_ancestor(&tokens[cmd_idx..], later_segment, &protected)
+        {
+            return (decision, None);
+        }
         if let Some(decision) =
             check_protected_shell_mutation(cmd_name, seg, &tokens[cmd_idx..], &protected)
         {
             return (decision, None);
         }
+    }
+    // Last resort for grouping/substitution the per-segment checks above cannot nest; running
+    // it after them keeps their specific denials and hints.
+    if let Some(decision) = crate::bronze_names::check_compound_writers(body, &protected) {
+        return (decision, None);
     }
     (
         HookDecision::allow("HG-PRE-OK", "command satisfies PreToolUse invariants"),
@@ -315,7 +362,7 @@ mod hook_tests {
     use super::*;
 
     fn bash(c: &str) -> PreToolInput {
-        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, protected_paths: vec![] }
+        PreToolInput { tool_name: "Bash".into(), command: Some(c.into()), target_path: None, target_paths: Vec::new(), protected_paths: vec![], host: None }
     }
 
     #[test]
@@ -381,7 +428,9 @@ mod hook_tests {
             tool_name: "Bash".into(),
             command: Some(c.into()),
             target_path: None,
+            target_paths: Vec::new(),
             protected_paths: vec![],
+            host: None,
         };
         let sleep = "while true; do sleep 5; done";
         let shadow = crate::features::FeatureModes {

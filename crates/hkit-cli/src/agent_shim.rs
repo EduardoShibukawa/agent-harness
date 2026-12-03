@@ -68,6 +68,37 @@ fn is_our_shim(content: &str, agent: &AgentShim) -> bool {
         || agent.legacy_markers.iter().any(|m| content.contains(m))
 }
 
+/// Doctor's `path_shims`: for each agent, is the first PATH hit our shim, and is
+/// `HKIT_AGENT_REAL` set (a warning: the real binary is being launched directly)?
+/// Tests pass a temp PATH and `HKIT_AGENT_REAL` state, never the real ones.
+pub(crate) fn doctor_path_shims_with(
+    path: &std::ffi::OsStr,
+    agent_real_set: bool,
+) -> serde_json::Map<String, serde_json::Value> {
+    AGENTS
+        .iter()
+        .map(|agent| {
+            let first = std::env::split_paths(&path)
+                .map(|dir| dir.join(agent.name))
+                .find(|p| p.is_file());
+            let shim = first
+                .and_then(|p| {
+                    let mut file = fs::File::open(p).ok()?;
+                    let mut buf = [0u8; 4096];
+                    let n = std::io::Read::read(&mut file, &mut buf).ok()?;
+                    std::str::from_utf8(&buf[..n])
+                        .ok()
+                        .map(|head| is_our_shim(head, agent))
+                })
+                .unwrap_or(false);
+            (
+                agent.name.to_string(),
+                serde_json::json!({"is_our_shim": shim, "agent_real_set": agent_real_set}),
+            )
+        })
+        .collect()
+}
+
 /// Resolve a concrete bun executable for the shebang. `env bun` can resolve to
 /// a mise shim that errors outside a mise-pinned cwd; baking a real path keeps
 /// the shim fail-open everywhere Orca might launch an agent.

@@ -176,6 +176,7 @@ fn test_shim_skips_utility_subcommands_but_wraps_agent_sessions() {
             .env("HKIT_BIN", &hkit)
             .env("ORCA_AGENT", "opencode")
             .env("ORCA_AGENT_SESSION_ID", "sess-42")
+            .env("HKIT_OS_BRONZE", "off")
             .env_remove("HKIT_NO_WRAP")
             .current_dir(&dir)
             .output()
@@ -286,4 +287,224 @@ echo NEW\n",
     assert_eq!(status("codex"), Some("broken"));
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&brew);
+}
+
+// SPEC-H42 T02c: OS profile layer in the shim.
+const SBX: &str = "/usr/bin/sandbox-exec";
+
+fn test_nested() -> bool {
+    std::process::Command::new(SBX)
+        .args([
+            "-p",
+            crate::bronze_os::NESTED_PROBE_PROFILE,
+            "/usr/bin/true",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|o| o.status.code() == Some(71))
+        .unwrap_or(false)
+}
+
+fn skip_nested() -> bool {
+    let nested = test_nested();
+    if nested {
+        println!("skipped: HG-BRONZE-OS-NESTED (run unsandboxed)");
+    }
+    nested
+}
+
+/// Render `name`'s shim next to a fake `hkit` and fake real binary; returns (dir, shim, hkit).
+fn os_fixture(
+    tag: &str,
+    name: &'static str,
+    hkit: &str,
+    real: &str,
+) -> (PathBuf, PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir(tag);
+    let (hk, rl, shim) = (
+        dir.join("hkit"),
+        dir.join(format!("{name}.real")),
+        dir.join(name),
+    );
+    let rendered = render_shim(
+        &AgentShim {
+            name,
+            bin_rel: ".local/bin",
+            brew_bin: None,
+            legacy_markers: &[],
+        },
+        &rl,
+        &test_bun(),
+    );
+    for (p, body) in [(&hk, hkit), (&rl, real), (&shim, rendered.as_str())] {
+        fs::write(p, body).unwrap_or_default();
+        let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+    }
+    (dir, shim, hk)
+}
+
+/// Fake hkit: `bronze-profile` prints a profile denying writes under `$STAND_IN`; `run wrap -- X` execs X.
+fn fake_hkit(profile_ok: bool) -> String {
+    let profile = if profile_ok {
+        "printf '(version 1)(allow default)(deny file-write* (subpath \"%s\"))\\n' \"$STAND_IN\"; exit 0"
+    } else {
+        "echo 'HG-BRONZE-OS-UNAVAILABLE: fake failure' >&2; exit 1"
+    };
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = bronze-profile ]; then {profile}; fi\n\
+         if [ \"$1\" = run ]; then while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"; fi\nexit 9\n"
+    )
+}
+
+fn run3(c: &mut std::process::Command) -> (String, String, Option<i32>) {
+    c.output().map_or_else(
+        |_| (String::new(), String::new(), None),
+        |o| {
+            (
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+                o.status.code(),
+            )
+        },
+    )
+}
+
+fn shim_cmd(shim: &Path, hkit: &Path, args: &[&str]) -> std::process::Command {
+    let mut c = std::process::Command::new(shim);
+    c.args(args)
+        .env("HKIT_BIN", hkit)
+        .env_remove("HKIT_NO_WRAP")
+        .env_remove("HKIT_OS_BRONZE")
+        .env_remove("ORCA_AGENT_SESSION_ID");
+    c
+}
+
+#[test]
+fn test_os_layer_off_runs_real_and_logs_off() {
+    let (dir, shim, hkit) = os_fixture(
+        "os-off",
+        "claude",
+        &fake_hkit(true),
+        "#!/bin/sh\necho REAL \"$@\"\n",
+    );
+    let (so, se, _) = run3(shim_cmd(&shim, &hkit, &["a"]).env("HKIT_OS_BRONZE", "off"));
+    assert_eq!(so, "REAL a\n");
+    assert!(se.contains("HG-BRONZE-OS-OFF"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_os_layer_profile_failure_runs_real_and_passes_exit_code() {
+    let (dir, shim, hkit) = os_fixture(
+        "os-unavail",
+        "claude",
+        &fake_hkit(false),
+        "#!/bin/sh\necho REAL\nexit 7\n",
+    );
+    let (so, se, code) = run3(&mut shim_cmd(&shim, &hkit, &[]));
+    assert_eq!(so, "REAL\n");
+    assert_eq!(code, Some(7));
+    // Inside a sandboxed tree the shim's nested probe exits 71 and the shim returns before
+    // calling `hkit bronze-profile`, by design (silent; the outer profile binds the tree), so the
+    // profile-failure path is reachable only unsandboxed. Assert the behaviour each case owes.
+    if test_nested() {
+        assert!(
+            !se.contains("HG-BRONZE-OS"),
+            "nested start must stay silent: {se}"
+        );
+    } else {
+        assert!(se.contains("HG-BRONZE-OS-UNAVAILABLE"), "stderr: {se}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_os_layer_applied_blocks_write_and_keeps_stdout_clean() {
+    if skip_nested() {
+        return;
+    }
+    let root = temp_dir("os-applied-root")
+        .canonicalize()
+        .unwrap_or_default();
+    let real = "#!/bin/sh\nprintf '{\"k\":1}\\n'\ntouch \"$STAND_IN/x\" 2>&2\n";
+    let (dir, shim, hkit) = os_fixture("os-applied", "claude", &fake_hkit(true), real);
+    // Plain CLI, HKIT_NO_WRAP=1 and a missing harness.yaml all still get the profile.
+    for no_wrap in [false, true] {
+        let mut c = shim_cmd(&shim, &hkit, &[]);
+        c.env("STAND_IN", &root).current_dir(&dir);
+        if no_wrap {
+            c.env("HKIT_NO_WRAP", "1");
+        }
+        let (so, se, _) = run3(&mut c);
+        assert_eq!(so, "{\"k\":1}\n");
+        assert!(se.contains("Operation not permitted"));
+        assert!(!root.join("x").exists());
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn test_os_layer_nested_runs_real_silently() {
+    if skip_nested() {
+        return;
+    }
+    let (dir, shim, hkit) = os_fixture(
+        "os-nested",
+        "claude",
+        &fake_hkit(true),
+        "#!/bin/sh\nprintf '{\"k\":1}\\n'\n",
+    );
+    let mut outer = std::process::Command::new(SBX);
+    outer
+        // A deny rule makes the outer profile restrictive, so any nested apply exits 71.
+        .args([
+            "-p",
+            "(version 1)(allow default)(deny file-write* (subpath \"/private/tmp/h42-none\"))",
+        ])
+        .arg(&shim)
+        .env("HKIT_BIN", &hkit)
+        .env("STAND_IN", &dir)
+        .env_remove("HKIT_OS_BRONZE");
+    let (so, se, code) = run3(&mut outer);
+    assert_eq!(so, "{\"k\":1}\n", "{se}");
+    assert_eq!(code, Some(0));
+    assert!(!se.contains("HG-BRONZE-OS"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_os_layer_codex_gets_inner_sandbox_off_only_when_profile_applied() {
+    let real = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGV_OUT\"\n";
+    let (dir, shim, hkit) = os_fixture("os-codex", "codex", &fake_hkit(true), real);
+    let (argv, root) = (
+        dir.join("argv.txt"),
+        temp_dir("os-codex-root").canonicalize().unwrap_or_default(),
+    );
+    let run = |off: bool, session: bool| -> String {
+        let _ = fs::remove_file(&argv);
+        let mut c = shim_cmd(&shim, &hkit, &["run", "x"]);
+        c.env("ARGV_OUT", &argv)
+            .env("STAND_IN", &root)
+            .current_dir(&dir);
+        if off {
+            c.env("HKIT_OS_BRONZE", "off");
+        }
+        if session {
+            c.env("ORCA_AGENT_SESSION_ID", "s1");
+        }
+        let _ = c.output();
+        fs::read_to_string(&argv).unwrap_or_default()
+    };
+    fs::write(dir.join("harness.yaml"), "version: 1\n").unwrap_or_default();
+    assert_eq!(run(true, false), "run\nx\n");
+    assert_eq!(run(true, true), "run\nx\n");
+    if !skip_nested() {
+        let want = "-c\nsandbox_mode=\"danger-full-access\"\nrun\nx\n";
+        assert_eq!(run(false, false), want, "unwrapped form");
+        assert_eq!(run(false, true), want, "hkit run wrap form");
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&root);
 }

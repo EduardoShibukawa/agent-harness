@@ -211,9 +211,6 @@ impl Default for ContextMapConfig {
     }
 }
 /// SPEC-H39 T06: how the completion_proof stop gate auto-verifies.
-/// `always` (default, absent) runs `hkit verify --diff` at stop as today;
-/// `receipt` skips it when every required command has a valid scoped receipt
-/// bound to the current tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum CompletionProofAutoVerify {

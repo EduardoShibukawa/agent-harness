@@ -1,0 +1,94 @@
+diff --git a/harness/ab_test.py b/harness/ab_test.py
+index a0542c9..f08a3c9 100644
+--- a/harness/ab_test.py
++++ b/harness/ab_test.py
+@@ -8,6 +8,7 @@ via eval pipeline, and returns comparison results.
+ from __future__ import annotations
+ 
+ import json
++import math
+ import os
+ import subprocess
+ import sys
+@@ -52,6 +53,28 @@ DEFAULT_SAMPLE_TASKS = [
+ ]
+ 
+ 
++def wilson_interval(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
++    """Return the Wilson score interval for a binomial proportion.
++
++    The result is ``(lower, upper)``, each clamped to ``[0.0, 1.0]`` and
++    rounded to 4 decimals. ``n == 0`` yields ``(0.0, 1.0)``; negative counts,
++    ``successes > n``, or ``z <= 0`` raise ``ValueError``.
++    """
++    if n < 0 or successes < 0 or successes > n:
++        raise ValueError("successes and n must be non-negative with successes <= n")
++    if z <= 0:
++        raise ValueError("z must be positive")
++    if n == 0:
++        return (0.0, 1.0)
++    p = successes / n
++    denom = 1.0 + z * z / n
++    centre = (p + z * z / (2.0 * n)) / denom
++    half = (z / denom) * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n))
++    lower = max(0.0, centre - half)
++    upper = min(1.0, centre + half)
++    return (round(lower, 4), round(upper, 4))
++
++
+ def resolve_sample_tasks(repo_root: Path | None = None, golden_dir: Path | None = None) -> list[str]:
+     """Resolve repo-grounded sample tasks before falling back to DEFAULT_SAMPLE_TASKS."""
+     base = repo_root or Path.cwd()
+diff --git a/harness/tests/test_wilson.py b/harness/tests/test_wilson.py
+new file mode 100644
+index 0000000..ec4b01e
+--- /dev/null
++++ b/harness/tests/test_wilson.py
+@@ -0,0 +1,47 @@
++"""Visible tests for the Wilson score interval helper."""
++
++from __future__ import annotations
++
++import random
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT))
++
++from harness.ab_test import wilson_interval
++
++
++@pytest.mark.parametrize(
++    ("successes", "n", "expected"),
++    [
++        (0, 5, (0.0, 0.4345)),
++        (5, 5, (0.5655, 1.0)),
++        (3, 5, (0.2307, 0.8824)),
++        (1, 10, (0.0179, 0.4042)),
++        (7, 20, (0.1812, 0.5671)),
++        (0, 0, (0.0, 1.0)),
++    ],
++)
++def test_wilson_interval_values(successes: int, n: int, expected: tuple[float, float]) -> None:
++    assert wilson_interval(successes, n) == expected
++
++
++@pytest.mark.parametrize(
++    ("successes", "n", "z"),
++    [(6, 5, 1.96), (-1, 5, 1.96), (1, -1, 1.96), (1, 5, 0.0)],
++)
++def test_wilson_interval_rejects_invalid(successes: int, n: int, z: float) -> None:
++    with pytest.raises(ValueError):
++        wilson_interval(successes, n, z=z)
++
++
++def test_wilson_interval_ordered_on_random_pairs() -> None:
++    rng = random.Random(42)
++    for _ in range(50):
++        n = rng.randint(0, 200)
++        successes = rng.randint(0, n)
++        lower, upper = wilson_interval(successes, n)
++        assert 0.0 <= lower <= upper <= 1.0

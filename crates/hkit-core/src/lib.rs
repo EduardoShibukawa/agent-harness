@@ -7,7 +7,11 @@ use std::fmt;
 pub mod allowlist;
 pub mod atr;
 pub mod bronze;
+pub mod bronze_dynamic;
+mod bronze_heredoc;
 mod bronze_lex;
+mod bronze_names;
+mod bronze_script;
 pub mod comment;
 pub mod complexity;
 pub mod config;
@@ -27,6 +31,7 @@ pub mod providers;
 pub mod quota;
 pub mod route;
 pub mod shell_policy;
+mod shell_scan;
 pub mod verify;
 
 #[cfg(test)]
@@ -103,8 +108,14 @@ pub struct PreToolInput {
     pub tool_name: String,
     pub command: Option<String>,
     pub target_path: Option<String>,
+    /// Every path a multi-file tool writes (`apply_patch`, `patch`); empty for single-path tools.
+    #[serde(default)]
+    pub target_paths: Vec<String>,
     #[serde(default)]
     pub protected_paths: Vec<String>,
+    /// Host that produced the payload; missing means no host-specific exemption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<crate::hook_payload::HostKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,7 +309,9 @@ mod tests {
             tool_name: "Bash".to_string(),
             command: Some(cmd.to_string()),
             target_path: None,
+            target_paths: Vec::new(),
             protected_paths: Vec::new(),
+            host: None,
         }
     }
 
@@ -309,10 +322,15 @@ mod tests {
             "git status && sed -n 1,5p Cargo.toml",
             "pytest -n auto",
             "git -C /Users/shibuka/orca/workspaces/alti/grouper status --porcelain",
-            "git -C /Users/shibuka/orca/workspaces/alti/grouper worktree add --detach /tmp/alti-mvp1-smoke HEAD",
+            "git -C /Users/shibuka/orca/workspaces/alti/grouper log --oneline",
+            "git clone --shared /Users/shibuka/orca/workspaces/alti/grouper /tmp/alti-mvp1-smoke",
             "git commit -m 'fix -n flag docs'",
         ] {
-            assert_eq!(evaluate_pre_tool_use(&bash(ok)).decision, Decision::Allow, "expected Allow: {ok}");
+            assert_eq!(
+                evaluate_pre_tool_use(&bash(ok)).decision,
+                Decision::Allow,
+                "expected Allow: {ok}"
+            );
         }
         for bad in [
             "git commit -n -m 'wip'",
@@ -332,7 +350,9 @@ mod tests {
             tool_name: "Write".to_string(),
             command: None,
             target_path: Some("/Users/shibuka/orca/workspaces/alti/grouper/README.md".to_string()),
+            target_paths: Vec::new(),
             protected_paths: Vec::new(),
+            host: None,
         };
         assert_eq!(evaluate_pre_tool_use(&edit).decision, Decision::Deny);
     }
@@ -353,25 +373,31 @@ mod tests {
             tool_name: "Write".to_string(),
             command: None,
             target_path: Some("data/bronze.csv".to_string()),
+            target_paths: Vec::new(),
             protected_paths: vec!["data/".to_string()],
+            host: None,
         };
         assert_eq!(evaluate_pre_tool_use(&write_data).exit_code, 2);
         let write_data_ml = PreToolInput {
             tool_name: "Write".to_string(),
             command: None,
             target_path: Some("data-ml/medallion.py".to_string()),
+            target_paths: Vec::new(),
             protected_paths: vec!["data/".to_string()],
+            host: None,
         };
         assert_eq!(
             evaluate_pre_tool_use(&write_data_ml).decision,
             Decision::Allow
         );
         let rm_data = PreToolInput {
+            target_paths: Vec::new(),
             protected_paths: vec!["data/".to_string()],
             ..bash("rm -rf data/raw.parquet")
         };
         assert_eq!(evaluate_pre_tool_use(&rm_data).exit_code, 2);
         let allow_meta = PreToolInput {
+            target_paths: Vec::new(),
             protected_paths: vec!["data/".to_string()],
             ..bash("rm -rf metadata.json")
         };

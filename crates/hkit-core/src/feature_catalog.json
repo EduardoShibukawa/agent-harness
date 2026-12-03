@@ -6,6 +6,7 @@
   },
   "informational": [
     "HG-AGY-STOP-ALLOW",
+    "HG-BRONZE-OS-UNAVAILABLE",
     "HG-CONFIG-OK",
     "HG-CONFIG-RECOVERY",
     "HG-CURATE-OK",
@@ -108,6 +109,17 @@
       "code": ["crates/hkit-cli/src/verify.rs:475"],
       "current_toggle": "none",
       "metric": "HG-PACK-INVALID deny count across pack validation runs.",
+      "toggleable": false
+    },
+    {
+      "id": "bronze_os_nested_verify",
+      "group": "safety",
+      "job": "Blocks verification from a nested Seatbelt sandbox when OS-level Bronze guard files changed.",
+      "rule_ids": ["HG-BRONZE-OS-NESTED-VERIFY"],
+      "surface": "verify",
+      "code": ["crates/hkit-cli/src/verify.rs:481", "crates/hkit-cli/src/verify_rules.rs:26"],
+      "current_toggle": "none",
+      "metric": "HG-BRONZE-OS-NESTED-VERIFY deny count; zero means no verify served or ran inside a nested sandbox over Bronze OS files.",
       "toggleable": false
     },
     {

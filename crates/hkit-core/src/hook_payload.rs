@@ -86,6 +86,15 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "notebook_edit",
 ];
 
+/// File tools that write exactly one path, so `extract_target_path` sees all of
+/// it. Never add multi-file editors (`apply_patch`, `patch`, `multiedit`).
+pub const SINGLE_FILE_WRITE_TOOLS: &[&str] = &[
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+];
+
 const SHELL_ALIASES: &[&str] = &["exec_command", "run_command", "shell", "bash", "sh", "zsh"];
 const QUESTION_ALIASES: &[&str] = &[
     "ask_question",
@@ -98,6 +107,12 @@ const QUESTION_ALIASES: &[&str] = &[
 pub fn is_mutating_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     MUTATING_TOOLS.iter().any(|known| lower == *known)
+}
+
+/// True for single-path file writers (case-insensitive).
+pub fn is_single_file_write_tool(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    SINGLE_FILE_WRITE_TOOLS.iter().any(|known| lower == *known)
 }
 
 /// True for every spelling of an interactive question tool.
@@ -318,15 +333,32 @@ const PATCH_MARKERS: &[&str] = &[
     "*** Move to: ",
 ];
 
-/// True when `text` carries a Codex/OpenCode `apply_patch` header.
+/// True when `text` carries a Codex/OpenCode `apply_patch` header or a unified diff.
 pub fn looks_like_patch(text: &str) -> bool {
     PATCH_MARKERS.iter().any(|marker| text.contains(marker))
+        || (text.lines().any(|l| l.starts_with("+++ "))
+            && text.lines().any(|l| l.starts_with("@@ ")))
 }
 
 /// Every touched path in an `apply_patch` body, de-duplicated, in order.
 pub fn extract_patch_paths(patch_text: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for line in patch_text.lines() {
+        // Unified diffs: `+++ b/path` / `--- a/path`; `/dev/null` is not a target.
+        if let Some(raw) = line
+            .strip_prefix("+++ ")
+            .or_else(|| line.strip_prefix("--- "))
+        {
+            let raw = raw.split('\t').next().unwrap_or(raw).trim();
+            let path = raw
+                .strip_prefix("b/")
+                .or_else(|| raw.strip_prefix("a/"))
+                .unwrap_or(raw)
+                .trim_start_matches("./");
+            if !path.is_empty() && path != "/dev/null" && !paths.iter().any(|known| known == path) {
+                paths.push(path.to_string());
+            }
+        }
         for marker in PATCH_MARKERS {
             if let Some(raw) = line.strip_prefix(marker) {
                 let path = raw.trim().trim_start_matches("./");
@@ -343,7 +375,7 @@ pub fn extract_patch_paths(patch_text: &str) -> Vec<String> {
 /// Prefer `patch`/`patchText`; accept Codex `input`/`cmd` only when they carry
 /// patch markers so a plain command string is never mistaken for a patch.
 fn extract_patch_text(value: &Value, args: Option<&Value>) -> Option<String> {
-    const KEYS: &[&str] = &["patchText", "patch", "input", "cmd"];
+    const KEYS: &[&str] = &["patchText", "patch_text", "patch", "input", "cmd"];
     if let Some(bag) = args {
         for key in KEYS {
             if let Some(text) = str_field(bag, key) {
@@ -366,7 +398,13 @@ fn extract_patch_text(value: &Value, args: Option<&Value>) -> Option<String> {
 // ---- field extraction -----------------------------------------------------
 
 fn extract_target_path(value: &Value, args: Option<&Value>, patch: Option<&str>) -> Option<String> {
-    let standard = ["file_path", "notebook_path", "path"];
+    let standard = [
+        "file_path",
+        "filePath",
+        "target_path",
+        "notebook_path",
+        "path",
+    ];
     let agy = ["Path", "TargetFile", "AbsolutePath"];
     if let Some(bag) = args {
         if let Some(path) = first_str(bag, &standard).or_else(|| first_str(bag, &agy)) {
@@ -377,6 +415,24 @@ fn extract_target_path(value: &Value, args: Option<&Value>, patch: Option<&str>)
         return Some(path);
     }
     patch.and_then(|text| extract_patch_paths(text).into_iter().next())
+}
+
+/// Every path in a `multiedit`-style `edits[]` array (OpenCode / Claude shapes).
+pub fn extract_edit_paths(value: &Value) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for bag in [Some(value), tool_args(value)].into_iter().flatten() {
+        let edits = bag.get("edits").and_then(Value::as_array);
+        for edit in edits.into_iter().flatten() {
+            let found = ["filePath", "file_path", "target_path", "path"]
+                .iter()
+                .find_map(|k| edit.get(*k).and_then(Value::as_str))
+                .filter(|p| !p.is_empty());
+            if let Some(path) = found.filter(|p| !paths.iter().any(|known| known == p)) {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    paths
 }
 
 fn extract_command(value: &Value, args: Option<&Value>) -> Option<String> {

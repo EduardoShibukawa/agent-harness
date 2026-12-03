@@ -16,6 +16,7 @@ use std::path::Path;
 const MAX_CAPSULE_FILES: usize = 16;
 const CAPSULE_EXTS: &[&str] = &["html", "htm", "rs", "py", "ts", "tsx", "js", "jsx"];
 const FALLBACK_VERIFY: &str = "hkit verify --repo .";
+pub(crate) const CAPSULE_MAX_BYTES: usize = 6144;
 
 fn git_lines(repo: &Path, args: &[&str]) -> Vec<String> {
     let (_, out) = run_cmd_in(repo, "git", args);
@@ -161,7 +162,7 @@ pub(crate) fn dispatch_compact(
             return 0;
         }
     }
-    let capsule = format_post_compact_capsule(&build_input(root), 6144);
+    let capsule = format_post_compact_capsule(&build_input(root), CAPSULE_MAX_BYTES);
     let event_name = payload
         .and_then(|p| p.get("hook_event_name").and_then(Value::as_str))
         .unwrap_or("PostToolUse");

@@ -1,10 +1,10 @@
 //! Read-only git forms allowed on Bronze (SPEC-H18 §2.1).
 
 use crate::bronze::path_hits_protected;
-use crate::bronze_lex::{collapse, unquoted_redirect, LexToken};
+use crate::bronze_lex::{unquoted_redirect, LexToken};
 use crate::HookDecision;
 
-const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git -C <bronze> worktree add --detach /tmp/<dir>` and work there.";
+const GIT_HINT: &str = "Bronze is read-only: use a read-only git subcommand, or `git clone --shared <bronze> /tmp/<dir>` and work there; never push back. A `git gc`/`prune` in the source can break an old --shared clone, so re-clone.";
 const CONFIG_WRITE_OPTIONS: &[&str] = &[
     "add",
     "append",
@@ -36,21 +36,31 @@ fn short_cluster_writes(arg: &str) -> bool {
         .is_some_and(|body| body.contains('e') || body.contains('f'))
 }
 
-fn git_worktree_allowed(args: &[&str], protected: &[String]) -> bool {
+fn git_worktree_allowed(args: &[&str]) -> bool {
     match args.first().copied() {
         Some("list") => args[1..].iter().all(|arg| *arg == "--porcelain"),
-        Some("add") => {
-            let Some(target) = args.get(2).copied() else {
-                return false;
-            };
-            args.get(1).copied() == Some("--detach")
-                && target.starts_with('/')
-                && !path_hits_protected(&collapse(target), protected)
-                && args.get(3).is_none_or(|commit| !commit.starts_with('-'))
-                && args.len() <= 4
-        }
         _ => false,
     }
+}
+
+/// `git clone (--shared|-s) [-q|--quiet] [-n|--no-checkout] <src> <abs dst>` and nothing else.
+fn git_clone_shared_allowed(args: &[&str], protected: &[String]) -> bool {
+    let (mut shared, mut positional) = (false, Vec::new());
+    for arg in args {
+        match *arg {
+            "--shared" | "-s" => shared = true,
+            "-q" | "--quiet" | "-n" | "--no-checkout" => {}
+            other if other.starts_with('-') => return false,
+            other => positional.push(other),
+        }
+    }
+    let [_, dst] = positional[..] else {
+        return false;
+    };
+    shared
+        && dst.starts_with('/')
+        && !path_hits_protected(dst, protected)
+        && !crate::bronze::names_ancestor(dst, protected)
 }
 
 fn git_branch_list_only(args: &[&str]) -> bool {
@@ -97,7 +107,7 @@ fn git_remote_get_url(args: &[&str]) -> bool {
 }
 
 /// `rest` without unquoted redirect tokens; a detached target (`2> /dev/null`) drops the next token too.
-fn git_args(tokens: &[LexToken]) -> Vec<&str> {
+pub(super) fn git_args(tokens: &[LexToken]) -> Vec<&str> {
     let mut args = Vec::new();
     let mut skip_target = false;
     for token in tokens {
@@ -111,6 +121,13 @@ fn git_args(tokens: &[LexToken]) -> Vec<&str> {
         }
     }
     args
+}
+
+/// A relative value with a `..` component cannot be resolved without the cwd, so it counts as Bronze.
+fn names_bronze_repo(value: &str, protected: &[String]) -> bool {
+    path_hits_protected(value, protected)
+        || crate::bronze::names_ancestor(value, protected)
+        || (!value.starts_with('/') && value.split('/').any(|part| part == ".."))
 }
 
 pub(crate) fn check_read_only_git(
@@ -147,8 +164,20 @@ pub(crate) fn check_read_only_git(
                 let Some(dir) = tokens.get(i + 1) else {
                     return Some(git_deny());
                 };
-                bronze_repo = path_hits_protected(&collapse(&dir.text), protected);
+                bronze_repo |= names_bronze_repo(&dir.text, protected);
                 i += 2;
+            }
+            "--git-dir" | "--work-tree" => {
+                let Some(dir) = tokens.get(i + 1) else {
+                    return Some(git_deny());
+                };
+                bronze_repo |= names_bronze_repo(&dir.text, protected);
+                i += 2;
+            }
+            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => {
+                let value = arg.split_once('=').map_or("", |(_, v)| v);
+                bronze_repo |= names_bronze_repo(value, protected);
+                i += 1;
             }
             arg if arg.starts_with('-') => return Some(git_deny()),
             arg => {
@@ -177,8 +206,15 @@ pub(crate) fn check_read_only_git(
         "blame" => !long_banned(&["textconv"]),
         "log" | "diff" | "show" => !long_banned(&["ext-diff", "textconv", "output"]),
         "grep" => !long_banned(&["textconv", "open-files-in-pager"]) && !short_o,
-        "add" | "commit" => true,
-        "worktree" => git_worktree_allowed(&rest, protected),
+        // Staging a Bronze path mutates that repo's index even without -C.
+        "add" => !rest.iter().any(|arg| {
+            !arg.starts_with('-')
+                && (arg.starts_with('/') || arg.starts_with('~') || arg.starts_with('$'))
+                && path_hits_protected(arg, protected)
+        }),
+        "commit" => true,
+        "clone" => git_clone_shared_allowed(&rest, protected),
+        "worktree" => git_worktree_allowed(&rest),
         "count-objects" => true,
         "branch" => git_branch_list_only(&rest),
         "remote" => match rest.first().copied() {
@@ -194,5 +230,83 @@ pub(crate) fn check_read_only_git(
         None
     } else {
         Some(git_deny())
+    }
+}
+
+/// Subcommands `check_read_only_git` accepts unconditionally (never `add`, `commit`, `worktree`, ...).
+fn is_read_only_git_subcommand(sub: &str) -> bool {
+    matches!(
+        sub,
+        "status"
+            | "rev-parse"
+            | "ls-files"
+            | "describe"
+            | "ls-tree"
+            | "rev-list"
+            | "for-each-ref"
+            | "show-ref"
+            | "merge-base"
+            | "shortlog"
+            | "count-objects"
+            | "cat-file"
+            | "blame"
+            | "log"
+            | "diff"
+            | "show"
+            | "grep"
+    )
+}
+
+/// `git` is a reader in the compound fallback only for an always-read subcommand after known
+/// global options, and when the regular Bronze segment check accepts it. Unclear means writer.
+pub(crate) fn compound_git_reader(sub: &str, words: &[String], protected: &[String]) -> bool {
+    let mut i = 1;
+    let subcommand = loop {
+        let Some(word) = words.get(i) else {
+            return false;
+        };
+        match word.as_str() {
+            "--no-pager" => i += 1,
+            "-C" | "--git-dir" | "--work-tree" => i += 2,
+            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => i += 1,
+            arg if arg.starts_with('-') => return false,
+            arg => break arg,
+        }
+    };
+    is_read_only_git_subcommand(subcommand)
+        && crate::bronze::check_protected_shell_mutation("git", sub, words, protected).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{evaluate_pre_tool_use, Decision, PreToolInput};
+
+    const ALTI: &str = "/Users/shibuka/Projetos/alti";
+
+    fn decision(cmd: &str) -> Result<Decision, String> {
+        let input: PreToolInput =
+            serde_json::from_value(serde_json::json!({"tool_name": "Bash", "command": cmd}))
+                .map_err(|e| e.to_string())?;
+        Ok(evaluate_pre_tool_use(&input).decision)
+    }
+
+    #[test]
+    fn relative_dotdot_repo_denies_add_and_commit() -> Result<(), String> {
+        for cmd in [
+            format!("git -C ../..{ALTI} commit -m x"),
+            format!("git -C /tmp --git-dir=..{ALTI}/.git commit -m x"),
+            format!("git --git-dir=../..{ALTI}/.git commit -m x"),
+            format!("git --work-tree=../..{ALTI} add ."),
+        ] {
+            assert_eq!(decision(&cmd)?, Decision::Deny, "cmd={cmd}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn relative_dotdot_repo_keeps_read_subcommands() -> Result<(), String> {
+        let cmd = format!("git --git-dir=..{ALTI}/.git log");
+        assert_eq!(decision(&cmd)?, Decision::Allow, "cmd={cmd}");
+        Ok(())
     }
 }
