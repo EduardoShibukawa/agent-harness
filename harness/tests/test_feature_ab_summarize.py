@@ -225,3 +225,39 @@ def test_shadow_allow_fires_in_shadow_arm(tmp_path, capsys):
 def test_markdown_states_firing_definition(tmp_path, capsys):
     code, out, _ = run(tmp_path, [row()], capsys)
     assert "fired:" in out and "HG-POST-COMPACT" in out and "shadow_allow" in out
+
+
+def test_trigger_tables_cover_arms_present(tmp_path, capsys):
+    rows = [
+        row(rep=0, rules={"HG-BRONZE-READONLY": {"deny": 1}}),
+        row(arm="completion_proof-off", rep=0, rules={"HG-BRONZE-READONLY": {"deny": 2}}),
+    ]
+    code, out, _ = run(tmp_path, rows, capsys, ["--json"])
+    assert code == 0
+    data = json.loads(out)
+    assert {t["arm"] for t in data["triggers"]} == {"deny", "completion_proof-off"}
+    safety = triggers_by_key(data)[("safety", "completion_proof-off")]
+    assert (safety["fired_runs"], safety["n"], safety["total"]) == (1, 1, 2)
+    bronze = {r["rule_id"]: r for r in data["rules"]}["HG-BRONZE-READONLY"]
+    assert (bronze["deny"], bronze["deny (deny)"], bronze["deny (completion_proof-off)"]) == (3, 1, 2)
+
+
+def test_trigger_tables_keep_deny_shadow_and_add_noharness_zero(tmp_path, capsys):
+    rows = [
+        row(rep=0, rules={"HG-BRONZE-READONLY": {"deny": 1}}),
+        row(arm="shadow", rep=0, rules={"HG-BRONZE-READONLY": {"shadow_deny": 2}}),
+        row(arm="noharness", rep=0),
+    ]
+    code, out, _ = run(tmp_path, rows, capsys, ["--json"])
+    assert code == 0
+    data = json.loads(out)
+    trig = triggers_by_key(data)
+    d = trig[("safety", "deny")]
+    sh = trig[("safety", "shadow")]
+    assert (d["fired_runs"], d["n"], d["total"]) == (1, 1, 1)
+    assert (sh["fired_runs"], sh["n"], sh["total"]) == (1, 1, 2)
+    noharness = [t for (_, a), t in trig.items() if a == "noharness"]
+    assert noharness and all((t["fired_runs"], t["n"], t["total"]) == (0, 1, 0) for t in noharness)
+    bronze = {r["rule_id"]: r for r in data["rules"]}["HG-BRONZE-READONLY"]
+    assert (bronze["deny"], bronze["shadow_deny"], bronze["shadow_allow"]) == (1, 2, 0)
+    assert bronze["deny (noharness)"] == 0
