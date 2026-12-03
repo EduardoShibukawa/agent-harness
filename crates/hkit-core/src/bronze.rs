@@ -39,6 +39,12 @@ pub(crate) fn collect_protected_paths(extra: &[String]) -> Vec<String> {
     paths
 }
 
+/// True when a git remote url (plain path or `file://` path) names a protected root.
+pub fn url_hits_protected(url: &str, protected: &[String]) -> bool {
+    let url = url.trim();
+    path_hits_protected(url.strip_prefix("file://").unwrap_or(url), protected)
+}
+
 pub(crate) fn path_hits_protected(candidate: &str, protected: &[String]) -> bool {
     let clean = candidate
         .trim()

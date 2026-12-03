@@ -300,11 +300,44 @@ pub(crate) fn doctor_payload(repo: &Path, home_override: Option<&Path>) -> serde
         "symbol_map": symbol_map,
         "packs": {"valid": packs_ok, "items": pack_names},
         "adapters": adapters,
+        "bronze_os": crate::bronze_os::doctor_object(&repo_abs, home.as_deref()),
         "dream_plugin": dream_plugin,
         "orca_quotas": quota_probe,
         "install": doctor_install(&repo_abs),
         "decision": if overall_ok { Decision::Allow } else { Decision::Deny },
     })
+}
+
+/// Stderr `WARN [doctor]` bodies derived from the `bronze_os` payload.
+fn bronze_os_warnings(bronze_os: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(shims) = bronze_os.get("path_shims").and_then(|v| v.as_object()) {
+        for (agent, v) in shims {
+            if v.get("agent_real_set").and_then(|x| x.as_bool()) == Some(true) {
+                out.push(format!("bronze_os: HKIT_AGENT_REAL is set for {agent}"));
+            }
+        }
+    }
+    if bronze_os.get("layer").and_then(|v| v.as_str()) != Some("on") {
+        let layer = bronze_os
+            .get("layer")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        out.push(format!(
+            "bronze_os: layer {layer}; foreign repos are lexical-only for every host"
+        ));
+    }
+    if bronze_os
+        .get("claude_sandbox_conflict")
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        out.push(
+            "bronze_os: Claude sandbox.enabled is true; every Bash call fails under the Bronze profile (exit 71)"
+                .to_string(),
+        );
+    }
+    out
 }
 
 /// Doctor variant parameterized by `OutputMode`.
@@ -365,6 +398,13 @@ pub(crate) fn run_doctor_with_mode(
         eprintln!("WARN [doctor] {warning}; upgrade hkit-dream to match hkit");
     }
     for warning in adapter_warnings(&adapters) {
+        eprintln!("WARN [doctor] {warning}");
+    }
+    let bronze_os = payload
+        .get("bronze_os")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    for warning in bronze_os_warnings(&bronze_os) {
         eprintln!("WARN [doctor] {warning}");
     }
     if overall_ok {

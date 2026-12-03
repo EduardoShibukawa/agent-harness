@@ -43,8 +43,18 @@ class LeakError(RuntimeError):
 
 
 def arm_modes(arm: str) -> dict[str, str] | None:
-    """Feature modes for an arm; `noharness` has none (no harness config change)."""
-    return None if arm == "noharness" else {g: arm for g in GROUPS}
+    """Feature modes for an arm; `noharness` has none (no harness config change).
+
+    `<group>-off` ablates exactly one toggleable group: that group is `off`, the rest `deny`.
+    """
+    if arm == "noharness":
+        return None
+    if arm in ("deny", "shadow"):
+        return {g: arm for g in GROUPS}
+    for group in GROUPS:
+        if arm == f"{group}-off":
+            return {g: "off" if g == group else "deny" for g in GROUPS}
+    raise ValueError(f"unknown arm: {arm}")
 
 
 def set_features_block(yaml_text: str, modes: dict[str, str]) -> str:
@@ -62,7 +72,9 @@ def set_features_block(yaml_text: str, modes: dict[str, str]) -> str:
     text = "".join(out)
     if text and not text.endswith("\n"):
         text += "\n"
-    return text + "features:\n" + "".join(f"  {g}: {m}\n" for g, m in modes.items())
+    # Quote `off`: YAML 1.1 readers (e.g. PyYAML) coerce a bare `off` to boolean false.
+    lines = "".join(f"  {g}: '{m}'\n" if m == "off" else f"  {g}: {m}\n" for g, m in modes.items())
+    return text + "features:\n" + lines
 
 
 def build_env(workdir: Path, xdg: Path) -> dict[str, str]:
@@ -403,6 +415,13 @@ def main(argv: list[str] | None = None) -> int:
         return probe([m for m in a.probe.split(",") if m])
     if not a.model:
         ap.error("--model is required for a batch (or use --probe)")
+    arms = a.arms.split(",")
+    try:
+        for arm in arms:
+            arm_modes(arm)
+    except ValueError as e:
+        print(f"invalid --arms entry: {e}", file=sys.stderr)
+        return 2
     if SERVE_RE.search(ps_output()):
         print(
             "refusing: `opencode.real serve --service` is running (contaminates runs); stop it first", file=sys.stderr
@@ -411,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     results = a.results or a.repo / ".storage" / "feature_ab" / "results.jsonl"
     results.parent.mkdir(parents=True, exist_ok=True)
     rows = read_events(results)
-    tasks, arms = a.tasks.split(","), a.arms.split(",")
+    tasks = a.tasks.split(",")
     plan = [(t, arm, rep, a.model) for rep in range(1, a.reps + 1) for t in tasks for arm in arms]
     todo = pending(plan, rows)
     print(f"{len(todo)}/{len(plan)} runs pending", file=sys.stderr)

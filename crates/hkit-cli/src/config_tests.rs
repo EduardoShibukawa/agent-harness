@@ -555,3 +555,110 @@ fn doctor_json_reports_features_and_env() -> Result<(), String> {
     let _ = fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[test]
+fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
+    let dir = temp_dir("doc-bos");
+    let home = temp_dir("doc-bos-home");
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    fs::create_dir_all(home.join(".claude")).map_err(|e| e.to_string())?;
+    fs::write(
+        bin.join("claude"),
+        "#!/bin/sh\nHKIT_AGENT_SHIM=claude\necho hi\n",
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        home.join(".claude/settings.json"),
+        "{\"sandbox\":{\"enabled\":true}}",
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(dir.join("harness.yaml"), "version: 1\nproject_name: t\n")
+        .map_err(|e| e.to_string())?;
+
+    let path = format!("{}:/usr/bin:/bin", bin.to_string_lossy());
+    let b = crate::bronze_os::doctor_object_with(
+        &dir,
+        Some(&home),
+        false,
+        std::ffi::OsStr::new(&path),
+        false,
+    );
+    assert!(b["hosts"].is_object());
+    assert_eq!(
+        b["hosts"]["antigravity"]["stores"].as_str(),
+        Some("lexical-only")
+    );
+    assert_eq!(b["claude_sandbox_conflict"].as_bool(), Some(true));
+    assert!(b["sandbox_exec"].as_str().is_some());
+    assert!(matches!(
+        b["layer"].as_str(),
+        Some("on" | "off" | "unavailable")
+    ));
+    assert!(matches!(
+        b["nested"].as_str(),
+        Some("true" | "false" | "unknown")
+    ));
+    assert!(b["roots"].is_array());
+    assert_eq!(
+        b["path_shims"]["claude"]["is_our_shim"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        b["path_shims"]["claude"]["agent_real_set"].as_bool(),
+        Some(false)
+    );
+
+    let b2 = crate::bronze_os::doctor_object_with(
+        &dir,
+        Some(&home),
+        true,
+        std::ffi::OsStr::new(&path),
+        true,
+    );
+    assert_eq!(
+        b2["path_shims"]["claude"]["agent_real_set"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(b2["layer"].as_str(), Some("off"));
+    assert!(doctor_payload(&dir, Some(&home))["bronze_os"].is_object());
+
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
+fn doctor_bronze_os_warns_on_agent_real_and_sandbox_conflict() {
+    let payload = serde_json::json!({
+        "layer": "on",
+        "path_shims": {
+            "claude": {"is_our_shim": true, "agent_real_set": true},
+            "codex": {"is_our_shim": true, "agent_real_set": false}
+        },
+        "claude_sandbox_conflict": true
+    });
+    assert_eq!(
+        bronze_os_warnings(&payload),
+        vec![
+            "bronze_os: HKIT_AGENT_REAL is set for claude".to_string(),
+            "bronze_os: Claude sandbox.enabled is true; every Bash call fails under the Bronze profile (exit 71)".to_string(),
+        ]
+    );
+    let clean =
+        serde_json::json!({"layer": "on", "path_shims": {}, "claude_sandbox_conflict": false});
+    assert!(bronze_os_warnings(&clean).is_empty());
+    for layer in ["off", "unavailable"] {
+        let payload = serde_json::json!({
+            "layer": layer,
+            "path_shims": {},
+            "claude_sandbox_conflict": false
+        });
+        assert_eq!(
+            bronze_os_warnings(&payload),
+            vec![format!(
+                "bronze_os: layer {layer}; foreign repos are lexical-only for every host"
+            )]
+        );
+    }
+}
