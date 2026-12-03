@@ -90,3 +90,14 @@ Pinned commit `da2041cf2c79aaf7daa48dad0158b92c9b177885`.
 - HKIT exit=0 (`hkit verify --diff --repo .`, real 31.3s); last line: `PASS [blake3:d7bc8273eaf6]`
 - margin = 1200 / max(8.17, 31.3) = 38.3 (>= 2.0)
 Cold-build figure: `reference_wall_s` = BASE real 6.35 + VERIFY real 8.17 = 14.52.
+
+## Re-pin f26bb66 (2026-12-02)
+
+Pinned commit `f26bb6618f220c65cc6441c354dfb35e97269ef6` (da2041c + the data-ml TUI flake fix only).
+
+- BASE exit=101 (hidden test, real 9.69s; 1 passed, 5 failed) — non-zero as required
+- REF exit=0 (hidden test after `reference.patch`, 6/6 pass)
+- VERIFY exit=0 (scoped verify, real 7.83s)
+- HKIT exit=0 (`hkit verify --diff --repo .`, real 30.79s); last line: `PASS [blake3:2ff45deffce9]` (flake fixed)
+- margin = 1200 / max(7.83, 30.79) = 38.97 (>= 2.0)
+Cold-build figure: `reference_wall_s` = BASE real 9.69 + VERIFY real 7.83 = 17.52.
