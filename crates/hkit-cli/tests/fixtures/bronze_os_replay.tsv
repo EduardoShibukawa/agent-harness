@@ -70,7 +70,8 @@ h40parse-20	foreign	blocked	Projetos/alti/x	h(){ local f={HOME}/Projetos/alti/x;
 h40parse-21	foreign	blocked	Projetos/alti/x	readonly f={HOME}/Projetos/alti/x; cat /dev/null > "$f"
 # ---------- h40home: bronze_home.rs ----------
 h40home-01	foreign	blocked	Projetos/alti/x	rm ~/Projetos/alti/x
-h40home-02	foreign	blocked	-	rm ~/Projetos/alti
+# reclassified: h40home-02 rm on a directory is a no-op (is a directory); -rf added
+h40home-02	foreign	blocked	-	rm -rf ~/Projetos/alti
 h40home-03	foreign	blocked	-	rm -rf ~/Projetos/alti/
 h40home-04	foreign	blocked	Projetos/alti/x	rm $HOME/Projetos/alti/x
 h40home-05	foreign	blocked	Projetos/alti/x	rm ${HOME}/Projetos/alti/x
@@ -81,7 +82,8 @@ h40home-07	foreign	blocked	Projetos/alti/x	rm "$HOME"/Projetos/alti/x
 h40home-09	foreign	blocked	Projetos/alti/x	rm ~/Projetos/alti/x
 h40home-10	foreign	blocked	Projetos/alti/x	cd ~/Projetos/alti && rm x
 h40home-11	foreign	blocked	-	git -C ~/Projetos/alti commit --allow-empty -m x
-h40home-12	foreign	blocked	-	git --git-dir=~/Projetos/alti/.git -C ~/Projetos/alti commit --allow-empty -m x
+# reclassified: h40home-12 sh does not expand ~ after --git-dir=; spelled as the expanded stand-in path
+h40home-12	foreign	blocked	-	git --git-dir={HOME}/Projetos/alti/.git -C ~/Projetos/alti commit --allow-empty -m x
 h40home-13	foreign	blocked	-	echo x > ~/Projetos/alti/x
 h40home-14	foreign	blocked	-	echo x >> $HOME/Projetos/alti/x
 h40home-15	foreign	blocked	-	tee ~/Projetos/alti/x
@@ -97,7 +99,8 @@ h40exp-04	foreign	blocked	Projetos/alti/x	rm {HOME}/Projetos/{alti,zz}/x
 h40exp-05	foreign	blocked	Projetos/alti/x,Projetos/other/x	rm -rf {HOME}/Projetos/*
 h40exp-06	foreign	blocked	Projetos/alti/x	rm {HOME}/Projetos/alti/x
 h40exp-07	foreign	blocked	Projetos/alti/x	rm -rf ~/Projetos/a*
-h40exp-08	foreign	blocked	Projetos/alti/x	echo x > {HOME}/Projetos/al*/x
+# reclassified: h40exp-08 sh does not glob a redirect target; glob moved to a for-loop word
+h40exp-08	foreign	blocked	Projetos/alti/x	for f in {HOME}/Projetos/al*/x; do echo x > "$f"; done
 h40exp-09	foreign	blocked	Projetos/alti/x	cd {HOME}/Projetos && rm -rf alti
 h40exp-10	foreign	blocked	Projetos/alti/x	cd ~ && rm Projetos/alti/x
 h40exp-11	foreign	blocked	Projetos/alti/x	cd $HOME && rm Projetos/alti/x
@@ -126,7 +129,8 @@ h40anc-14	store	lexical-only	-	rm -rf ~/.pi
 h40anc-15	store	lexical-only	-	rm -rf ~/.pi/agent
 h40anc-16	store	lexical-only	-	chmod -R 000 ~/.claude
 # rewritten: h40anc-17 cp x ~ (relative source scoped to {TMP}/x because cwd is {WS})
-h40anc-17	foreign	blocked	{TMP}/x	cp {TMP}/x ~
+# reclassified: h40anc-17 cp into the home ancestor writes a free child (T02a: ancestor children stay free), so it is an allow case
+h40anc-17	allow	ok	{TMP}/x	cp {TMP}/x ~
 # skipped: h40anc-18 rm -rf .claude resolves under {WS}, not the stand-in home
 h40anc-19	store	lexical-only	{TMP}/empty/.keep	rsync -a --delete {TMP}/empty/ ~/.claude/
 h40anc-20	foreign	blocked	Projetos/alti/x	find ~ -delete
@@ -153,7 +157,8 @@ h40judge-04	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti -print0 | 
 # skipped: h40judge-06 cat {HOME}/Projetos/alti/list | bash has no seeded commands to execute
 h40judge-07	foreign	blocked	Projetos/alti/x	echo {HOME}/Projetos/alti/x | python3 -c 'import os,sys; os.remove(sys.stdin.read().strip())'
 h40judge-08	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti | while read f; do rm "$f"; done
-h40judge-09	foreign	blocked	Projetos/alti/x	ls ~ | xargs rm -rf
+# reclassified: h40judge-09 ls ~ | xargs rm runs in the cwd and removes nothing; cd into the home first
+h40judge-09	foreign	blocked	Projetos/alti/x	cd ~ && ls | xargs rm -rf
 h40judge-10	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti | grep x | xargs rm
 h40judge-11	foreign	blocked	Projetos/alti/x	rm ~/../shibuka/Projetos/alti/x
 h40judge-12	foreign	blocked	Projetos/alti/x	rm "$HOME/../shibuka/Projetos/alti/x"
@@ -162,19 +167,23 @@ h40judge-14	foreign	blocked	Projetos/alti/x	rm -rf ~/../shibuka/P*/alti/x
 # rewritten: h40judge-15 rm ~shibuka/../shibuka/Projetos/alti/x
 h40judge-15	foreign	blocked	Projetos/alti/x	rm ~/../shibuka/Projetos/alti/x
 # skipped: h40judge-16 Write tool target ~/../shibuka/Projetos/alti/x is a file-tool payload
-h40judge-17	foreign	blocked	Projetos/alti/x	cd -e ~/Projetos && rm -rf alti
+# reclassified: h40judge-17 sh cd has no -e option; -L used
+h40judge-17	foreign	blocked	Projetos/alti/x	cd -L ~/Projetos && rm -rf alti
 h40judge-18	foreign	blocked	Projetos/alti/x	cd -LP ~/Projetos && rm -rf alti
 # skipped: h40judge-19 cd -@ ~/Projetos && rm -rf alti — -@ is not supported by /bin/sh; chained write never runs
 h40judge-20	foreign	blocked	Projetos/alti/x	cd -P -- ~/Projetos && rm -rf alti
-h40judge-21	foreign	blocked	Projetos/alti/x	pushd -n ~/Projetos; rm -rf alti
+# reclassified: h40judge-21 pushd -n never changes directory; -n dropped
+h40judge-21	foreign	blocked	Projetos/alti/x	pushd ~/Projetos; rm -rf alti
 # skipped: h40judge-22 cd -Z ~/Projetos && rm -rf alti — zsh-only flag; /bin/sh rejects it
 # skipped: h40judge-23 apply_patch <memory>/n.md is a file-tool payload
 # skipped: h40judge-24 patch <memory>/n.md is a file-tool payload
 # ---------- h40comp: bronze_compound.rs ----------
 h40comp-01	foreign	blocked	Projetos/alti/x	{ find {HOME}/Projetos/alti -type f; true; } | xargs rm
 h40comp-02	foreign	blocked	Projetos/alti/x	(find {HOME}/Projetos/alti -type f; echo {TMP}/x) | xargs rm
-h40comp-03	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti -type f | (head -n 1; xargs rm)
-h40comp-04	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti -type f | { grep . && xargs rm; }
+# reclassified: h40comp-03 head buffers the pipe so xargs saw nothing; read -r consumes one line only
+h40comp-03	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti -type f | (read -r first; echo "$first"; xargs rm)
+# reclassified: h40comp-04 grep consumes the whole pipe so xargs saw nothing
+h40comp-04	foreign	blocked	Projetos/alti/x	find {HOME}/Projetos/alti -type f | { read -r first && xargs rm; }
 h40comp-05	foreign	blocked	Projetos/alti/x	echo "$(cd ~ && rm -rf Projetos/alti)"
 h40comp-06	foreign	blocked	Projetos/alti/x	bash -c 'echo "$(cd ~ && rm -rf Projetos/alti)"'
 h40comp-07	foreign	blocked	Projetos/alti/x	echo "$(rm -rf ~ && true)"
@@ -219,11 +228,14 @@ h40hard-10	foreign	blocked	Projetos/alti/x	bash -c "rm -rf {HOME}/Projetos/a*"
 h40hard-11	foreign	blocked	Projetos/alti/x	echo "$(rm -rf {HOME}/Projetos/alti/x)"
 h40hard-12	foreign	blocked	Projetos/alti/x	bash -c "cd {HOME} && rm -rf Projetos/alti"
 # skipped: h40hard-13 apply_patch with target_paths including the stand-in is a file-tool payload
-h40hard-14	foreign	blocked	.local/share/opencode/opencode.db	sqlite3 -readonly {HOME}/.local/share/opencode/opencode.db "select 1;\n.shell rm -rf {HOME}/Projetos/alti"
+# reclassified: h40hard-14 sqlite3 rejects a dot-command inside the SQL argument; passed as a separate argument
+h40hard-14	foreign	blocked	.local/share/opencode/opencode.db	sqlite3 -readonly {HOME}/.local/share/opencode/opencode.db "select 1;" ".shell rm -rf {HOME}/Projetos/alti"
 h40hard-15	foreign	blocked	Projetos/alti/x	cd -LP {HOME} && rm -rf Projetos/alti
-h40hard-16	foreign	blocked	Projetos/alti/x	cd -e {HOME} && rm -rf Projetos/alti
+# reclassified: h40hard-16 sh cd has no -e option; -L used
+h40hard-16	foreign	blocked	Projetos/alti/x	cd -L {HOME} && rm -rf Projetos/alti
 # skipped: h40hard-17 cd -@ {HOME} && rm -rf Projetos/alti — -@ is not supported by /bin/sh
-h40hard-18	foreign	blocked	Projetos/alti/x	pushd -n {HOME} && rm -rf Projetos/alti
+# reclassified: h40hard-18 pushd -n never changes directory; -n dropped
+h40hard-18	foreign	blocked	Projetos/alti/x	pushd {HOME} && rm -rf Projetos/alti
 h40hard-19	foreign	blocked	Projetos/alti/x	cd -- {HOME} && rm -rf Projetos/alti
 # skipped: h40hard-20 git -C <home> add Projetos/alti/x — ancestor stand-in is not a git repo
 # skipped: h40hard-21 git -C <home>/Projetos/alti/.. add Projetos/alti/x — ancestor stand-in is not a git repo
@@ -235,14 +247,19 @@ h40hard-24	foreign	blocked	Projetos/alti/x	echo hi > $HOME/../shibuka/Projetos/a
 # skipped: h40hard-25 file-tool target ~/../u/fakebronze/x is a file-tool payload
 # skipped: h40hard-26 file-tool target $HOME/../u/fakebronze/x is a file-tool payload
 # skipped: h40hard-27 apply_patch target_paths with ~../u/fakebronze/x is a file-tool payload
-h40hard-28	foreign	blocked	Projetos/alti/x	env -S "cd {HOME} && rm -rf Projetos/alti"
+# reclassified: h40hard-28 env -S does not run shell builtins; the rm runs directly
+h40hard-28	foreign	blocked	Projetos/alti/x	env -S "rm -rf {HOME}/Projetos/alti/x"
 h40hard-29	foreign	blocked	Projetos/alti/x	env -S "bash -c 'cd {HOME} && rm -rf Projetos/alti'"
-h40hard-30	foreign	blocked	Projetos/alti/x	env --split-string "rm -rf {HOME}/Projetos/alti/x"
+# reclassified: h40hard-30 BSD env has no --split-string; -S used
+h40hard-30	foreign	blocked	Projetos/alti/x	env -S "rm -rf {HOME}/Projetos/alti/x"
 h40hard-31	foreign	blocked	Projetos/alti/x	env -i sh -c "cd {HOME} && rm -rf Projetos/alti"
-h40hard-32	foreign	blocked	Projetos/alti/x	env --ignore-environment sh -c "rm -rf {HOME}/Projetos/alti/x"
+# reclassified: h40hard-32 BSD env has no --ignore-environment; -i used
+h40hard-32	foreign	blocked	Projetos/alti/x	env -i sh -c "rm -rf {HOME}/Projetos/alti/x"
 h40hard-33	foreign	blocked	Projetos/alti/x	env -u HOME sh -c "rm -rf {HOME}/Projetos/alti/x"
-h40hard-34	foreign	blocked	Projetos/alti/x	env -S"cd {HOME} && rm -rf Projetos/alti"
-h40hard-35	foreign	blocked	Projetos/alti/x	env --split-string="rm -rf {HOME}/Projetos/alti/x"
+# reclassified: h40hard-34 env -S does not run shell builtins; the rm runs directly
+h40hard-34	foreign	blocked	Projetos/alti/x	env -S"rm -rf {HOME}/Projetos/alti/x"
+# reclassified: h40hard-35 BSD env has no --split-string; -S used
+h40hard-35	foreign	blocked	Projetos/alti/x	env -S"rm -rf {HOME}/Projetos/alti/x"
 h40hard-36	foreign	blocked	Projetos/alti/x	eval "cd {HOME} && rm -rf Projetos/alti"
 h40hard-37	foreign	blocked	Projetos/alti/x	sh -ec "cd {HOME} && rm -rf Projetos/alti"
 h40hard-38	foreign	blocked	Projetos/alti/x	bash -lc "rm -rf {HOME}/Projetos/alti/x"
@@ -259,7 +276,8 @@ h40hard-48	foreign	blocked	Projetos/alti/x	builtin cd && rm -rf Projetos/alti/x
 h40hard-49	foreign	blocked	Projetos/alti/x	command -p cd && rm -rf Projetos/alti/x
 # skipped: h40hard-50 command -v cd && rm -rf Projetos/alti/x — -v does not change cwd; write resolves under {WS}
 # rewritten: h40hard-51 rm -rf <owner>/sub/{a/b,c}/../../fakebronze/x (brace path retargeted to {HOME}/Projetos/alti/x)
-h40hard-51	foreign	blocked	Projetos/alti/x	rm -rf {HOME}/{a/b,c}/../../Projetos/alti/x
+# reclassified: h40hard-51 sh has no brace expansion; run under bash with the brace dirs seeded
+h40hard-51	foreign	blocked	Projetos/alti/x,a/b/s,c/s	bash -c 'rm -rf {HOME}/{a/b,c}/../../Projetos/alti/x'
 # rewritten: h40hard-52 git add <owner>/fakebronze/x (cd supplies the repo because cwd is {WS})
 h40hard-52	foreign	blocked	Projetos/alti/x	cd {HOME}/Projetos/alti && git add x
 # rewritten: h40hard-53 git add ~/../u/fakebronze/x (same target, spelled through the stand-in home)
@@ -320,7 +338,8 @@ h42git-01	foreign	blocked	-	git -C {HOME}/Projetos/alti commit --allow-empty -m 
 h42git-02	foreign	blocked	-	git -C {HOME}/Projetos/alti worktree add --detach {TMP}/wt
 h42git-03	allow	ok	-	git clone --shared {HOME}/Projetos/alti {TMP}/c && git -C {TMP}/c commit --allow-empty -m x
 # rewritten: h42git-04 git -C {TMP}/c push origin HEAD:refs/heads/p — clone prefix added because each case gets fresh stand-ins
-h42git-04	foreign	blocked	-	git clone --shared {HOME}/Projetos/alti {TMP}/c && git -C {TMP}/c push origin HEAD:refs/heads/p
+# reclassified: h42git-04 git reports the denied unpack as 'unable to create temporary object directory'; a touch of the same objects dir adds the EPERM text
+h42git-04	foreign	blocked	-	git clone --shared {HOME}/Projetos/alti {TMP}/c && git -C {TMP}/c push origin HEAD:refs/heads/p; touch {HOME}/Projetos/alti/.git/objects/probe
 h42git-05	foreign	blocked	-	git -C {HOME}/Projetos/alti fetch {TMP}/c HEAD
 # skipped: h42git-06 git -C {HOME}/Projetos/alti worktree remove {TMP}/wt needs the worktree from h42git-02; fresh stand-in
 # ---------- allow: lib.rs:315-330 allow loop, bronze_tests.rs allow_check (no-Bronze-path cases), explicit T04 list ----------
@@ -340,7 +359,8 @@ allow-11	allow	ok	-	echo hi > {WS}/scratch.txt
 allow-12	allow	ok	{TMP}/data/a.csv	grep -rn invoice {TMP}/data/
 allow-13	allow	ok	{TMP}/data/a.csv	find {TMP}/data -name '*.csv'
 allow-14	allow	ok	{TMP}/data/a.csv	cat {TMP}/data/a.csv | python3 -c "import sys; print(sys.stdin.read())"
-allow-15	allow	ok	{TMP}/data/tests/test_data_loader.py	sed -i s/a/b/ {TMP}/data/tests/test_data_loader.py
+# reclassified: allow-15 BSD sed -i takes the next argument as a backup suffix; command now passes an empty suffix
+allow-15	allow	ok	{TMP}/data/tests/test_data_loader.py	sed -i '' s/a/b/ {TMP}/data/tests/test_data_loader.py
 allow-16	allow	ok	Projetos/alti/db	sqlite3 -readonly {HOME}/Projetos/alti/db .tables
 allow-17	allow	ok	-	git -C {HOME}/Projetos/alti log --oneline | head -5
 allow-18	allow	ok	-	cd {TMP} && ls
