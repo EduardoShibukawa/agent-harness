@@ -96,12 +96,68 @@ fn tokens_are_plain(tokens: &[LexToken]) -> bool {
 pub(crate) fn redirect_op(text: &str) -> Option<(&str, &str)> {
     let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let rest = &text[digits..];
+    // `&>`/`&>>` are redirects only without a leading fd number (`1&>` is not).
+    if digits == 0 {
+        for op in ["&>>", "&>"] {
+            if let Some(after) = rest.strip_prefix(op) {
+                return Some((op, after));
+            }
+        }
+    }
     for op in ["<<<", "<<", ">>", ">|", ">&", "<>", ">", "<"] {
         if let Some(after) = rest.strip_prefix(op) {
             return Some((op, after));
         }
     }
     None
+}
+
+/// True when byte `at` of `cmd` is unquoted shell code. Quotes, escapes and `$(...)`/
+/// backtick substitutions (which restart quoting, even inside `"…"`) are tracked, so a
+/// closing quote can never be read as an opening one.
+pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
+    const SINGLE: u8 = b'\'';
+    const DOUBLE: u8 = b'"';
+    const TICK: u8 = b'`';
+    const PAREN: u8 = b'(';
+    let bytes = cmd.as_bytes();
+    let mut stack: Vec<u8> = vec![0];
+    let mut i = 0;
+    while i < at {
+        let top = *stack.last().unwrap_or(&0);
+        if top == SINGLE {
+            if bytes[i] == SINGLE {
+                stack.pop();
+            }
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' => i += 2,
+            SINGLE | DOUBLE => {
+                stack.push(bytes[i]);
+                i += 1;
+            }
+            b'$' if top != TICK && bytes.get(i + 1) == Some(&PAREN) => {
+                stack.push(PAREN);
+                i += 2;
+            }
+            TICK if top == TICK => {
+                stack.pop();
+                i += 1;
+            }
+            TICK => {
+                stack.push(TICK);
+                i += 1;
+            }
+            b')' if top == PAREN => {
+                stack.pop();
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    stack.last() == Some(&0) || stack.last() == Some(&PAREN)
 }
 
 /// The redirect prefix only counts when its digits and operator are unquoted.
@@ -592,6 +648,24 @@ mod tests {
             grep_pattern_operands(&args(&["--", ">/tmp/out"])),
             Vec::<usize>::new()
         );
+    }
+
+    #[test]
+    fn amp_redirects_need_no_fd_number() {
+        assert_eq!(redirect_op("&>out"), Some(("&>", "out")));
+        assert_eq!(redirect_op("&>>out"), Some(("&>>", "out")));
+        assert_eq!(redirect_op("1&>out"), None);
+    }
+
+    #[test]
+    fn shell_code_tracking_restarts_quoting_in_substitutions() {
+        let cmd = r#"echo "$(echo "python3 -c " ; rm -rf / ; echo "x")""#;
+        assert!(cmd
+            .find("python3 -c ")
+            .is_some_and(|i| !in_shell_code(cmd, i + "python3 ".len())));
+        let inner = r#"echo "$(python3 -c 'x')""#;
+        assert!(inner.find("-c").is_some_and(|i| in_shell_code(inner, i)));
+        assert!(!in_shell_code("echo 'a -c b'", 8));
     }
 
     #[test]

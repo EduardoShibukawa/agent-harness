@@ -4,8 +4,8 @@ use crate::bronze::{
     check_cd_ancestor, is_read_head, names_ancestor, path_hits_protected, INLINE_INTERPRETERS,
 };
 use crate::bronze_lex::{
-    collapse, grep_pattern_operands, home_spellings, mask_grep_patterns, redirect_op,
-    token_suffixes,
+    collapse, grep_pattern_operands, home_spellings, in_shell_code, mask_grep_patterns,
+    redirect_op, token_suffixes,
 };
 use crate::bronze_script::{script_names_protected, Lang, Verdict};
 use crate::shell_policy::find_command_head;
@@ -639,10 +639,16 @@ fn mask_clean_scripts(cmd: &str, protected: &[String]) -> String {
     let (mut out, mut from) = (String::new(), 0);
     let mut k = 0;
     while k < cmd.len() {
+        // A multi-byte char has continuation bytes that must not be sliced through.
+        if !cmd.is_char_boundary(k) {
+            k += 1;
+            continue;
+        }
         let flag = ["--eval", "-c", "-e"]
             .into_iter()
             .find(|f| cmd[k..].starts_with(f) && (k == 0 || cmd.as_bytes()[k - 1] == b' '));
-        let (Some(flag), true) = (flag, cmd.is_char_boundary(k)) else {
+        // Only an unquoted flag can take a script: a closing quote after `-c` is not a `-c`.
+        let (Some(flag), true) = (flag, in_shell_code(cmd, k)) else {
             k += 1;
             continue;
         };

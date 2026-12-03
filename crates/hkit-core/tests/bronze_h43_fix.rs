@@ -1,5 +1,6 @@
 //! SPEC-H43 judge regressions: a single-quoted inline body must not unescape its way to
-//! `Clean`, and a redirect after `grep --` must still name Bronze.
+//! `Clean`, a redirect after `grep --` must still name Bronze, non-ASCII text must not
+//! panic the scan, and a script span never pairs a closing quote with a later opening one.
 
 use hkit_core::{evaluate_pre_tool_use, Decision, PreToolInput, DEFAULT_PROTECTED_PATHS};
 
@@ -60,6 +61,56 @@ fn grep_double_dash_redirect_still_names_bronze() {
             "grep -- >/Users/shibuka/.cl[a]ude/projects/x /tmp/in",
         ),
         ("P0-2d", "grep -e x -- >[o]pencode.db /tmp/in"),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn non_ascii_commands_do_not_panic() {
+    let cases = ["echo é", "echo \"héllo\"", "grep -e é /tmp/x", "é -c é"];
+    for cmd in cases {
+        assert!(allowed(cmd), "must allow: {cmd}");
+    }
+}
+
+#[test]
+fn amp_redirect_after_grep_double_dash_still_names_bronze() {
+    let cases: [(&str, &str); 3] = [
+        ("P0-3a", "grep -- &>[o]pencode.db /tmp/x"),
+        ("P0-3b", "{ grep -- &>[o]pencode.db /tmp/x; }"),
+        (
+            "P0-3c",
+            "grep -- &>/Users/shibuka/.cl[a]ude/projects/x /tmp/in",
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn closing_quote_never_opens_a_script_span() {
+    let cases: [(&str, &str); 3] = [
+        (
+            "P0-2e",
+            r#"echo "$(echo "python3 -c " ; rm -rf / ; echo "x")""#,
+        ),
+        (
+            "P0-2f",
+            r#"echo "$(echo 'python3 -c ' ; rm -rf / ; echo 'x')""#,
+        ),
+        (
+            "P0-2g",
+            r#"echo "$(echo "python3 -c " ; rm -rf ~ ; echo "x")""#,
+        ),
     ];
     let bad: Vec<&str> = cases
         .iter()
