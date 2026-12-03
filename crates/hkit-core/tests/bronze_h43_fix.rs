@@ -1,0 +1,86 @@
+//! SPEC-H43 judge regressions: a single-quoted inline body must not unescape its way to
+//! `Clean`, and a redirect after `grep --` must still name Bronze.
+
+use hkit_core::{evaluate_pre_tool_use, Decision, PreToolInput, DEFAULT_PROTECTED_PATHS};
+
+fn bash(cmd: &str) -> PreToolInput {
+    PreToolInput {
+        tool_name: "Bash".into(),
+        command: Some(cmd.into()),
+        target_path: None,
+        target_paths: Vec::new(),
+        protected_paths: DEFAULT_PROTECTED_PATHS
+            .iter()
+            .map(|p| (*p).to_string())
+            .collect(),
+        host: None,
+    }
+}
+
+fn allowed(cmd: &str) -> bool {
+    evaluate_pre_tool_use(&bash(cmd)).decision == Decision::Allow
+}
+
+fn denied(cmd: &str) -> bool {
+    let d = evaluate_pre_tool_use(&bash(cmd));
+    d.decision == Decision::Deny && d.rule_id == "HG-BRONZE-READONLY"
+}
+
+#[test]
+fn single_quoted_inline_body_never_unescapes_to_clean() {
+    let cases: [(&str, &str); 3] = [
+        (
+            "P0-1a",
+            r#"echo "$(python3 -c 'x = "\\"; import shutil; shutil.rmtree("/") # "')""#,
+        ),
+        (
+            "P0-1b",
+            r#"echo "$(python3 -c 'x = "\\"; import os; os.system("rm -rf ~") # "')""#,
+        ),
+        (
+            "P0-1c",
+            r#"python3 -c 'x = "\\"; import shutil; shutil.rmtree("/") # "''"#,
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn grep_double_dash_redirect_still_names_bronze() {
+    let cases: [(&str, &str); 4] = [
+        ("P0-2a", "grep -- >[o]pencode.db /tmp/x"),
+        ("P0-2b", "{ grep -- >[o]pencode.db /tmp/x; }"),
+        (
+            "P0-2c",
+            "grep -- >/Users/shibuka/.cl[a]ude/projects/x /tmp/in",
+        ),
+        ("P0-2d", "grep -e x -- >[o]pencode.db /tmp/in"),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn grep_double_dash_allow_paths_stay_allowed() {
+    let cases: [(&str, &str); 4] = [
+        ("A1", "grep -- pattern /tmp/x"),
+        ("A2", "grep -- >/tmp/out pattern /tmp/x"),
+        ("A3", "{ grep -- pattern; }"),
+        ("A4", "grep -e 'a b' -- pattern"),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !allowed(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "denied but must allow: {bad:?}");
+}
