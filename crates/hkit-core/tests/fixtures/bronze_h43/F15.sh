@@ -1,0 +1,1 @@
+cd /Users/shibuka/orca/workspaces/agent-harness/h39-orch/.storage/feature_ab/ablation/runs && grep -l 'rc=1' m-*/hidden.txt | while read f; do d=$(dirname $f); echo "$d: $(grep -o 'FAILED [^ ]*' $f | head -2 | tr '\n' ' ')"; done
