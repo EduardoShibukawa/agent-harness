@@ -189,3 +189,56 @@ fn nested_probe_detects_outer_sandbox() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// SPEC-H42 T03a: per-host lines use injected state only; no real HOME or PATH is read.
+#[test]
+fn doctor_hosts_report_foreign_repos_per_host() -> Result<(), String> {
+    let dir = temp_dir("hosts")?;
+    let home = temp_dir("hosts-home")?;
+    fs::write(dir.join("harness.yaml"), "version: 1\nproject_name: t\n")
+        .map_err(|e| e.to_string())?;
+    let path = std::ffi::OsStr::new("/usr/bin:/bin");
+    let on = doctor_object_with(&dir, Some(&home), false, path, false);
+    let off = doctor_object_with(&dir, Some(&home), true, path, false);
+
+    assert_eq!(off["layer"].as_str(), Some("off"));
+    for name in ["claude", "opencode", "pi", "dsh", "codex", "antigravity"] {
+        assert_eq!(
+            off["hosts"][name]["foreign_repos"].as_str(),
+            Some("lexical-only"),
+            "{name} with HKIT_OS_BRONZE=off"
+        );
+        assert_eq!(off["hosts"][name]["stores"].as_str(), Some("lexical-only"));
+        assert!(off["hosts"][name].get("native_sandbox").is_none());
+    }
+
+    let expected = if on["layer"].as_str() == Some("on") {
+        "os-profile"
+    } else {
+        "lexical-only"
+    };
+    for name in ["claude", "opencode", "pi", "dsh", "codex"] {
+        assert_eq!(
+            on["hosts"][name]["foreign_repos"].as_str(),
+            Some(expected),
+            "{name} foreign_repos"
+        );
+        assert_eq!(on["hosts"][name]["stores"].as_str(), Some("lexical-only"));
+    }
+    assert_eq!(
+        on["hosts"]["antigravity"]["foreign_repos"].as_str(),
+        Some("lexical-only")
+    );
+    if on["layer"].as_str() == Some("on") {
+        assert_eq!(
+            on["hosts"]["codex"]["native_sandbox"].as_str(),
+            Some("off-under-profile")
+        );
+    } else {
+        assert!(on["hosts"]["codex"].get("native_sandbox").is_none());
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&home);
+    Ok(())
+}

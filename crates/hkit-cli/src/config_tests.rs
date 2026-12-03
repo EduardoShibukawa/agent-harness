@@ -584,7 +584,11 @@ fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
         std::ffi::OsStr::new(&path),
         false,
     );
-    assert_eq!(b["stores"].as_str(), Some("lexical-only"));
+    assert!(b["hosts"].is_object());
+    assert_eq!(
+        b["hosts"]["antigravity"]["stores"].as_str(),
+        Some("lexical-only")
+    );
     assert_eq!(b["claude_sandbox_conflict"].as_bool(), Some(true));
     assert!(b["sandbox_exec"].as_str().is_some());
     assert!(matches!(
@@ -627,6 +631,7 @@ fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
 #[test]
 fn doctor_bronze_os_warns_on_agent_real_and_sandbox_conflict() {
     let payload = serde_json::json!({
+        "layer": "on",
         "path_shims": {
             "claude": {"is_our_shim": true, "agent_real_set": true},
             "codex": {"is_our_shim": true, "agent_real_set": false}
@@ -640,6 +645,20 @@ fn doctor_bronze_os_warns_on_agent_real_and_sandbox_conflict() {
             "bronze_os: Claude sandbox.enabled is true; every Bash call fails under the Bronze profile (exit 71)".to_string(),
         ]
     );
-    let clean = serde_json::json!({"path_shims": {}, "claude_sandbox_conflict": false});
+    let clean =
+        serde_json::json!({"layer": "on", "path_shims": {}, "claude_sandbox_conflict": false});
     assert!(bronze_os_warnings(&clean).is_empty());
+    for layer in ["off", "unavailable"] {
+        let payload = serde_json::json!({
+            "layer": layer,
+            "path_shims": {},
+            "claude_sandbox_conflict": false
+        });
+        assert_eq!(
+            bronze_os_warnings(&payload),
+            vec![format!(
+                "bronze_os: layer {layer}; foreign repos are lexical-only for every host"
+            )]
+        );
+    }
 }
