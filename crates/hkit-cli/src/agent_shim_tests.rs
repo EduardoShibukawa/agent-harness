@@ -404,8 +404,18 @@ fn test_os_layer_profile_failure_runs_real_and_passes_exit_code() {
     );
     let (so, se, code) = run3(&mut shim_cmd(&shim, &hkit, &[]));
     assert_eq!(so, "REAL\n");
-    assert!(se.contains("HG-BRONZE-OS-UNAVAILABLE"));
     assert_eq!(code, Some(7));
+    // Inside a sandboxed tree the shim's nested probe exits 71 and the shim returns before
+    // calling `hkit bronze-profile`, by design (silent; the outer profile binds the tree), so the
+    // profile-failure path is reachable only unsandboxed. Assert the behaviour each case owes.
+    if test_nested() {
+        assert!(
+            !se.contains("HG-BRONZE-OS"),
+            "nested start must stay silent: {se}"
+        );
+    } else {
+        assert!(se.contains("HG-BRONZE-OS-UNAVAILABLE"), "stderr: {se}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
