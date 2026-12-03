@@ -9,6 +9,7 @@ pub mod atr;
 pub mod bronze;
 mod bronze_lex;
 mod bronze_names;
+mod bronze_script;
 pub mod comment;
 pub mod complexity;
 pub mod config;
