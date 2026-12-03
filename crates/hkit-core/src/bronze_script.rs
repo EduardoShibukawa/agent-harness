@@ -279,6 +279,53 @@ mod tests {
     }
 
     #[test]
+    fn heredoc_extraction_follows_the_first_delimiter() {
+        // A quoted sink body is inert; a live line after the first `EOF` is still checked.
+        assert!(!denied("cat <<'EOF'\nrm -rf /tmp/scratch\nEOF"));
+        assert!(denied("cat <<'EOF'\nEOF\nrm -rf ~/.claude/projects\nEOF"));
+        // An unquoted delimiter and a pipe on the operator line keep the body live.
+        assert!(denied("cat <<EOF\nrm -rf ~/.claude/projects\nEOF"));
+        assert!(denied("cat <<'EOF' | sh\nrm -rf ~/.claude/projects\nEOF"));
+        // Grouping, substitution and a second `<<` keep the body verbatim.
+        assert!(denied(
+            "{\ncat <<'EOF'\nrm -rf ~/.claude/projects\nEOF\n} | bash"
+        ));
+        assert!(denied("$(\ncat <<'EOF'\nrm -rf ~/.claude/projects\nEOF\n)"));
+        assert!(denied(
+            "cat <<'A' <<'B'\nx\nA\nrm -rf ~/.claude/projects\nB"
+        ));
+    }
+
+    #[test]
+    fn heredoc_body_is_judged_by_the_resolved_interpreter() {
+        assert!(!denied("uv run python - <<'PY'\nx = 6 / 3\nPY"));
+        assert!(denied(
+            "uv run bash - <<'SH'\nrm -rf ~/.claude/projects\nSH"
+        ));
+    }
+
+    #[test]
+    fn repeated_suffix_offset_and_grep_pattern_operands() {
+        // The second `/.` in one token is still active after `:`.
+        assert!(denied("rm -rf x/.:${X:-/.}"));
+        assert!(!denied(r#"orca x --note "x/.""#));
+        // A regex operand is not a path; a `-f FILE` value and a file operand still are.
+        let keep = |_: &str| false;
+        let mask = |cmd| crate::bronze_lex::mask_grep_patterns(cmd, &keep);
+        assert_eq!(mask("grep -e 'FAILED [^ ]*' f"), "grep -e PATTERN f");
+        assert_eq!(mask("grep -f [o]pencode.db x"), "grep -f [o]pencode.db x");
+        assert_eq!(
+            mask("grep -e pat [o]pencode.db"),
+            "grep -e PATTERN [o]pencode.db"
+        );
+        // `grep -f` names a path, so a write through it still denies.
+        assert!(denied(
+            "grep -f [o]pencode.db /tmp/x > /Users/shibuka/.claude/projects/y"
+        ));
+        assert!(!denied("grep -e 'FAILED [^ ]*' /tmp/x"));
+    }
+
+    #[test]
     fn language_resolution_is_strict_and_other_interpreters_stay_denied() {
         for cmd in [
             r#"uv run --with python3 bash -c "rm -rf /""#,

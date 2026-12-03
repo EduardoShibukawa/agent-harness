@@ -3,7 +3,10 @@
 use crate::bronze::{
     check_cd_ancestor, is_read_head, names_ancestor, path_hits_protected, INLINE_INTERPRETERS,
 };
-use crate::bronze_lex::{collapse, home_spellings, redirect_op, token_suffixes};
+use crate::bronze_lex::{
+    collapse, grep_pattern_operands, home_spellings, mask_grep_patterns, redirect_op,
+    token_suffixes,
+};
 use crate::bronze_script::{script_names_protected, Lang, Verdict};
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
@@ -83,7 +86,7 @@ fn is_assignment(t: &str) -> bool {
 
 /// The interpreter language and head index, resolved from `tokens[0]` through
 /// `command`/`exec`/`env`/`uv run` with known flags only; anything else is `None`.
-fn interpreter(tokens: &[String]) -> Option<(Lang, usize)> {
+pub(crate) fn interpreter(tokens: &[String]) -> Option<(Lang, usize)> {
     let mut i = 0;
     loop {
         let t = tokens.get(i)?.as_str();
@@ -290,8 +293,16 @@ fn names_protected_depth(
         }
         exempt = clean;
     }
+    // A grep pattern is a regex, not a path or glob; literal mentions were checked above.
+    let patterns: Vec<usize> = match find_command_head(tokens) {
+        Some((h, "grep")) => grep_pattern_operands(&tokens[h + 1..])
+            .into_iter()
+            .map(|k| k + h + 1)
+            .collect(),
+        _ => Vec::new(),
+    };
     for (index, token) in tokens.iter().enumerate() {
-        if exempt == Some(index) {
+        if exempt == Some(index) || patterns.contains(&index) {
             continue;
         }
         let mut candidates = vec![token.as_str()];
@@ -323,11 +334,17 @@ fn names_protected_depth(
             // larger token (`$(rm -rf ~)`, `bash -c "rm -rf /u/fakebronze"`).
             let suffix = trim_shell_delims(suffix);
             let collapsed = collapse(suffix);
+            // `ablation/.` is a name, not the root: a bare `/` after an identifier byte is inert.
+            let at = suffix.as_ptr() as usize - token.as_ptr() as usize;
+            let mid_word = collapsed == "/"
+                && at > 0
+                && (token.as_bytes()[at - 1].is_ascii_alphanumeric()
+                    || matches!(token.as_bytes()[at - 1], b'_' | b'.'));
             if protected
                 .iter()
                 .any(|p| segment_mentions_protected(&collapsed, p))
                 || path_hits_protected(suffix, protected)
-                || (!navigates && suffix != "/" && names_ancestor(suffix, protected))
+                || (!navigates && suffix != "/" && !mid_word && names_ancestor(suffix, protected))
             {
                 return true;
             }
@@ -657,6 +674,9 @@ fn mask_clean_scripts(cmd: &str, protected: &[String]) -> String {
 
 fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option<HookDecision> {
     let masked = mask_clean_scripts(cmd, protected);
+    let masked = mask_grep_patterns(&masked, &|w| {
+        protected.iter().any(|p| segment_mentions_protected(w, p))
+    });
     let cmd = masked.as_str();
     let live = live_text(cmd);
     if live.contains(['{', '}', '(', ')', '`']) {

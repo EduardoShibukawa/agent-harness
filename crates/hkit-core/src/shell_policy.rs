@@ -261,7 +261,7 @@ pub fn strip_inert_heredoc(cmd: &str) -> &str {
 
 /// Conditions 2 and 3: a clean operator line ending in a quoted delimiter.
 /// Returns `(delimiter, <<- flag)`, with the delimiter borrowed from `line`.
-fn scan_operator_line(line: &str) -> Option<(&str, bool)> {
+pub(crate) fn scan_operator_line(line: &str) -> Option<(&str, bool)> {
     let b = line.as_bytes();
     let (mut in_single, mut in_double, mut escaped, mut heredoc) = (false, false, false, None);
     let mut i = 0;

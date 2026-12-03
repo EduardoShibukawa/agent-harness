@@ -362,3 +362,200 @@ pub(crate) fn glob_names_entry(token: &str, entry: &str) -> bool {
         })
     })
 }
+
+const GREP_FLAG_LETTERS: &str = "aEFGHIJLPRTUZVbchilnoqrsvwxyz0123456789";
+const GREP_LONG_FLAGS: &[&str] = &[
+    "recursive",
+    "dereference-recursive",
+    "ignore-case",
+    "no-ignore-case",
+    "invert-match",
+    "word-regexp",
+    "line-regexp",
+    "count",
+    "files-with-matches",
+    "files-without-match",
+    "only-matching",
+    "quiet",
+    "silent",
+    "no-messages",
+    "line-number",
+    "with-filename",
+    "no-filename",
+    "text",
+    "null",
+    "extended-regexp",
+    "fixed-strings",
+    "basic-regexp",
+    "perl-regexp",
+    "byte-offset",
+    "initial-tab",
+    "null-data",
+    "line-buffered",
+];
+
+/// Indices into `args` (the words after `grep`) of the pattern operand(s): every `-e` /
+/// `--regexp=` value, else the first positional. `-f FILE` values and file operands are paths.
+/// An unknown flag before the first positional may take a value, so no positional is exempt.
+pub(crate) fn grep_pattern_operands(args: &[String]) -> Vec<usize> {
+    let (mut out, mut first, mut explicit, mut unsure, mut i) = (vec![], None, false, false, 0);
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some((_, rest)) = redirect_op(a) {
+            i += 1 + usize::from(rest.is_empty());
+            continue;
+        }
+        if a == "--" {
+            first = first.or((!unsure && i + 1 < args.len()).then_some(i + 1));
+            break;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            let name = long.split('=').next().unwrap_or(long);
+            let value = long.contains('=');
+            match name {
+                "regexp" if value => {
+                    explicit = true;
+                    out.push(i);
+                }
+                "regexp" => {
+                    explicit = true;
+                    out.extend((i + 1 < args.len()).then_some(i + 1));
+                    i += 1;
+                }
+                "file" => {
+                    explicit = true;
+                    i += usize::from(!value);
+                }
+                _ if GREP_LONG_FLAGS.contains(&name) => {}
+                _ => unsure |= first.is_none(),
+            }
+        } else if a.starts_with('-') && a.len() > 1 {
+            let body = &a[1..];
+            let found = body
+                .find(|c: char| !GREP_FLAG_LETTERS.contains(c))
+                .map(|p| (body.as_bytes()[p], p));
+            let tail = |p: usize| usize::from(p + 1 == body.len());
+            match found {
+                None => {}
+                Some((b'e', p)) => {
+                    explicit = true;
+                    if tail(p) == 1 {
+                        out.extend((i + 1 < args.len()).then_some(i + 1));
+                    } else {
+                        out.push(i);
+                    }
+                    i += tail(p);
+                }
+                Some((b'f', p)) => {
+                    explicit = true;
+                    i += tail(p);
+                }
+                Some((b'm' | b'A' | b'B' | b'C' | b'd' | b'D', p)) => {
+                    unsure |= first.is_none();
+                    i += tail(p);
+                }
+                Some(_) => unsure |= first.is_none(),
+            }
+        } else {
+            first = first.or((!unsure).then_some(i));
+        }
+        i += 1;
+    }
+    if explicit {
+        out
+    } else {
+        first.into_iter().collect()
+    }
+}
+
+type Word = (usize, usize, String);
+
+/// Close the current sub-command: record the span of each `grep` pattern word.
+fn end_sub(words: &mut Vec<Word>, spans: &mut Vec<(usize, usize)>, keep: &dyn Fn(&str) -> bool) {
+    let texts: Vec<String> = words.iter().map(|w| w.2.clone()).collect();
+    if let Some((h, "grep")) = crate::shell_policy::find_command_head(&texts) {
+        for k in grep_pattern_operands(&texts[h + 1..]) {
+            let w = &words[h + 1 + k];
+            if !keep(&w.2) {
+                spans.push((w.0, w.1));
+            }
+        }
+    }
+    words.clear();
+}
+
+/// `cmd` with each `grep` pattern word replaced by `PATTERN` (a regex is not a path or glob).
+/// Sub-commands split on unquoted `|`, `;`, `&`, newlines, grouping, `$(` and backticks, with
+/// quotes nesting. A word for which `keep` holds (a literal protected mention) stays.
+pub(crate) fn mask_grep_patterns(cmd: &str, keep: &dyn Fn(&str) -> bool) -> String {
+    let (mut stack, mut words, mut spans) = (Vec::<u8>::new(), Vec::<Word>::new(), vec![]);
+    let mut cur: Option<(usize, String)> = None;
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, n)| n);
+        let top = stack.last().copied();
+        let in_dq = top == Some(b'"');
+        let split = |cur: &mut Option<(usize, String)>, words: &mut Vec<Word>| {
+            if let Some((start, text)) = cur.take() {
+                words.push((start, at, text));
+            }
+        };
+        if top == Some(b'\'') {
+            if c == '\'' {
+                stack.pop();
+            } else if let Some(w) = cur.as_mut() {
+                w.1.push(c);
+            }
+        } else if c == '\\' {
+            let w = cur.get_or_insert((at, String::new()));
+            w.1.extend(chars.next().map(|(_, n)| n));
+        } else if in_dq && c == '"' {
+            stack.pop();
+        } else if (c == '$' && next == Some('(')) || (c == '`' && top != Some(b'`')) {
+            if c == '$' {
+                chars.next();
+            }
+            split(&mut cur, &mut words);
+            end_sub(&mut words, &mut spans, keep);
+            stack.push(if c == '$' { b'(' } else { b'`' });
+        } else if in_dq {
+            cur.get_or_insert((at, String::new())).1.push(c);
+        } else if c == '\'' || c == '"' {
+            cur.get_or_insert((at, String::new()));
+            stack.push(c as u8);
+        } else if c == ' ' || c == '\t' {
+            split(&mut cur, &mut words);
+        } else if matches!(c, '&' | '<' | '>')
+            && (next == Some('&') || (c == '&' && next == Some('>')))
+        {
+            cur.get_or_insert((at, String::new())).1.push(c);
+        } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' | '`') {
+            split(&mut cur, &mut words);
+            end_sub(&mut words, &mut spans, keep);
+            match c {
+                '(' => stack.push(b'('),
+                ')' if top == Some(b'(') => {
+                    stack.pop();
+                }
+                '`' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        } else {
+            cur.get_or_insert((at, String::new())).1.push(c);
+        }
+    }
+    if let Some((start, text)) = cur.take() {
+        words.push((start, cmd.len(), text));
+    }
+    end_sub(&mut words, &mut spans, keep);
+    let (mut out, mut from) = (String::new(), 0);
+    for (s, e) in spans {
+        out.push_str(&cmd[from..s]);
+        out.push_str("PATTERN");
+        from = e;
+    }
+    out.push_str(&cmd[from..]);
+    out
+}

@@ -7,6 +7,7 @@ use std::fmt;
 pub mod allowlist;
 pub mod atr;
 pub mod bronze;
+mod bronze_heredoc;
 mod bronze_lex;
 mod bronze_names;
 mod bronze_script;
