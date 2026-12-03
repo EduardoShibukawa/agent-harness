@@ -435,6 +435,16 @@ fn live_text(cmd: &str) -> String {
                 chars.next();
                 out.push(' ');
             }
+            // `$'…'` is ANSI-C quoting: its content is a live word, not inert text.
+            '$' if chars.peek() == Some(&'\'') => {
+                chars.next();
+                for n in chars.by_ref() {
+                    if n == '\'' {
+                        break;
+                    }
+                    out.push(n);
+                }
+            }
             '"' if dq => {
                 stack.pop();
             }
@@ -480,6 +490,10 @@ fn live_text(cmd: &str) -> String {
 
 /// Heads that never write on their own: Bronze read list, pipe filters, shell plumbing.
 fn compound_reader(name: &str, args: &[String]) -> bool {
+    // A `$(…)` split leaves a bare `$` line head; it is plumbing only without arguments.
+    if name == "$" {
+        return args.is_empty();
+    }
     let sqlite_args: Vec<&str> = args.iter().map(String::as_str).collect();
     is_read_head(name, args, &sqlite_args)
         || PIPE_FILTERS.contains(&name)
@@ -487,8 +501,6 @@ fn compound_reader(name: &str, args: &[String]) -> bool {
             name,
             "cd" | "pushd"
                 | "popd"
-                // A `$(…)` split leaves a bare `$` as a line head; it is plumbing, not a writer.
-                | "$"
                 | "true"
                 | "false"
                 | "done"
@@ -500,50 +512,6 @@ fn compound_reader(name: &str, args: &[String]) -> bool {
         )
 }
 
-/// Subcommands `check_read_only_git` accepts unconditionally (never `add`, `commit`, `worktree`, ...).
-fn is_read_only_git_subcommand(sub: &str) -> bool {
-    matches!(
-        sub,
-        "status"
-            | "rev-parse"
-            | "ls-files"
-            | "describe"
-            | "ls-tree"
-            | "rev-list"
-            | "for-each-ref"
-            | "show-ref"
-            | "merge-base"
-            | "shortlog"
-            | "count-objects"
-            | "cat-file"
-            | "blame"
-            | "log"
-            | "diff"
-            | "show"
-            | "grep"
-    )
-}
-
-/// `git` is a reader in the compound fallback only for an always-read subcommand after known
-/// global options, and when the regular Bronze segment check accepts it. Unclear means writer.
-fn compound_git_reader(sub: &str, words: &[String], protected: &[String]) -> bool {
-    let mut i = 1;
-    let subcommand = loop {
-        let Some(word) = words.get(i) else {
-            return false;
-        };
-        match word.as_str() {
-            "--no-pager" => i += 1,
-            "-C" | "--git-dir" | "--work-tree" => i += 2,
-            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => i += 1,
-            arg if arg.starts_with('-') => return false,
-            arg => break arg,
-        }
-    };
-    is_read_only_git_subcommand(subcommand)
-        && crate::bronze::check_protected_shell_mutation("git", sub, words, protected).is_none()
-}
-
 /// First sub-command head (live text split at separators and grouping) that may write.
 /// `git` reads only through `compound_git_reader`.
 fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
@@ -552,22 +520,48 @@ fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
         .iter()
         .enumerate()
         .map(|(i, &c)| match c {
-            // `2>&1` and `&>f` are redirections, not command separators.
+            // `2>&1` is a redirection; `&>`/`&>>` only at a word start, so `1&>` splits.
             '&' if i > 0 && matches!(chars[i - 1], '>' | '<') => ' ',
-            '&' if chars.get(i + 1) == Some(&'>') => ' ',
+            '&' if chars.get(i + 1) == Some(&'>')
+                && (i == 0
+                    || matches!(
+                        chars[i - 1],
+                        ' ' | '\t' | '\n' | ';' | '|' | '(' | ')' | '{' | '}'
+                    )) =>
+            {
+                ' '
+            }
             ';' | '&' | '|' | '{' | '}' | '(' | ')' | '`' => '\n',
             _ => c,
         })
         .collect();
     for sub in split.lines() {
         let mut skip = false;
+        let mut skip_is_target = false;
         let mut words: Vec<String> = Vec::new();
         for token in crate::shell_policy::tokenize_shell(sub) {
             if std::mem::take(&mut skip) {
+                // An output redirect's separate target names Bronze just like an inline one.
+                if std::mem::take(&mut skip_is_target)
+                    && (path_hits_protected(&token, protected) || names_ancestor(&token, protected))
+                {
+                    return Some("redirect".to_string());
+                }
                 continue;
             }
             match redirect_op(&token) {
-                Some((_, target)) => skip = target.is_empty(),
+                Some((op, target)) => {
+                    let output = !matches!(op, "<" | "<<" | "<<<");
+                    if output
+                        && !target.is_empty()
+                        && (path_hits_protected(target, protected)
+                            || names_ancestor(target, protected))
+                    {
+                        return Some("redirect".to_string());
+                    }
+                    skip = output && target.is_empty();
+                    skip_is_target = skip;
+                }
                 None => words.push(token),
             }
         }
@@ -575,7 +569,7 @@ fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
             continue;
         };
         let reader = if name == "git" {
-            compound_git_reader(sub, &words[idx..], protected)
+            crate::bronze::bronze_git::compound_git_reader(sub, &words[idx..], protected)
         } else {
             compound_reader(name, &words[idx + 1..])
         };

@@ -133,7 +133,8 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
             continue;
         }
         // A `#` at a word boundary starts a comment: no quote inside it counts.
-        if matches!(top, 0 | PAREN)
+        // In backticks the closing backtick still ends the substitution.
+        if matches!(top, 0 | PAREN | TICK)
             && bytes[i] == b'#'
             && (i == 0
                 || matches!(
@@ -143,7 +144,7 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
         {
             i = bytes[i..]
                 .iter()
-                .position(|&b| b == b'\n')
+                .position(|&b| b == b'\n' || (top == TICK && b == TICK))
                 .map_or(at, |k| i + k);
             continue;
         }
@@ -170,6 +171,11 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
             }
             TICK => {
                 stack.push(TICK);
+                i += 1;
+            }
+            // An inner subshell/arithmetic `(` must not close the outer `$(` on its `)`.
+            b'(' if top == PAREN => {
+                stack.push(PAREN);
                 i += 1;
             }
             b')' if top == PAREN => {

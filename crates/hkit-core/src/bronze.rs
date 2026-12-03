@@ -653,7 +653,7 @@ pub(crate) fn check_protected_shell_mutation(
 }
 
 #[path = "bronze_git.rs"]
-mod bronze_git;
+pub(crate) mod bronze_git;
 
 #[cfg(test)]
 #[path = "bronze_tests.rs"]

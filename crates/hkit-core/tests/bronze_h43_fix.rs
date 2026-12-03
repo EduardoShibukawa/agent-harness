@@ -188,6 +188,67 @@ fn nested_double_quotes_never_cause_false_denials() {
 }
 
 #[test]
+fn tick_comment_and_inner_parens_hold_quoting() {
+    let cases: [(&str, &str); 4] = [
+        (
+            "P0-1a",
+            "echo `echo # '\n` && echo '`' && echo 'python3 -c ' ; rm -rf ~/.cl[a]ude/projects ; echo 'x'",
+        ),
+        (
+            "P0-1b",
+            "echo \"$( (true); echo \"python3 -c \" ; rm -rf ~/.cl[a]ude/projects ; echo \"x\" )\"",
+        ),
+        (
+            "P0-1c",
+            "echo \"$( $((1)); echo \"python3 -c \" ; rm -rf ~/.cl[a]ude/projects ; echo \"x\" )\"",
+        ),
+        (
+            "P0-1d",
+            "echo \"$(case x in (a); esac; echo \"python3 -c \" ; rm -rf ~/.cl[a]ude/projects ; echo \"x\" )\"",
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn substitution_redirect_targets_still_name_bronze() {
+    let cases: [(&str, &str); 4] = [
+        ("P0-2a", "echo \"$(grep -- 1&>[o]pencode.db /tmp/x)\""),
+        ("P0-2b", "echo \"$(grep -- &>[o]pencode.db /tmp/x)\""),
+        ("P0-2c", "echo \"$(echo hi >.cl[a]ude/projects x)\""),
+        (
+            "P0-2d",
+            "echo \"$(grep -- 1&>/Users/shibuka/.cl[a]ude/projects x)\"",
+        ),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
+fn ansi_c_quotes_are_not_inert() {
+    let cases: [(&str, &str); 2] = [
+        ("P0-3a", "echo \"$($'rm' -rf /)\""),
+        ("P0-3b", "echo \"$(true && $'rm' -rf /)\""),
+    ];
+    let bad: Vec<&str> = cases
+        .iter()
+        .filter(|(_, c)| !denied(c))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(bad.is_empty(), "must deny but allowed: {bad:?}");
+}
+
+#[test]
 fn grep_double_dash_allow_paths_stay_allowed() {
     let cases: [(&str, &str); 4] = [
         ("A1", "grep -- pattern /tmp/x"),
