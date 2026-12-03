@@ -487,6 +487,8 @@ fn compound_reader(name: &str, args: &[String]) -> bool {
             name,
             "cd" | "pushd"
                 | "popd"
+                // A `$(…)` split leaves a bare `$` as a line head; it is plumbing, not a writer.
+                | "$"
                 | "true"
                 | "false"
                 | "done"

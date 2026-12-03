@@ -170,12 +170,14 @@ fn fd_number_before_amp_redirect_still_names_bronze() {
 
 #[test]
 fn nested_double_quotes_never_cause_false_denials() {
-    let cases: [(&str, &str); 2] = [
+    let cases: [(&str, &str); 4] = [
         ("P2-1a", "{ echo \"a\"; python3 -c \"x = (6) / (3)\"; }"),
         (
             "P2-1b",
             "echo \"$(echo \"a\"; python3 -c \"x = (6) / (3)\")\"",
         ),
+        ("P2-1c", "echo \"$(echo 6 / 3)\""),
+        ("P2-1d", "printf \"%s\\n\" \"$(echo 6 / 3)\""),
     ];
     let bad: Vec<&str> = cases
         .iter()
