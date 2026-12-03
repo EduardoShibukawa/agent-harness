@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / ".storage" / "feature_ab" / "results.jsonl"
 DEFAULT_CATALOG = ROOT / "crates" / "hkit-core" / "src" / "feature_catalog.json"
 TASK_ORDER = ["s", "m", "c", "z"]
-ARM_ORDER = ["deny", "shadow", "noharness"]
+ARM_ORDER = ["deny", "shadow", "noharness", "completion_proof-receipt"]
 # allow-path advisories that count as firing in the deny arm (HG-POST-RECORDED is an allow on every
 # recorded failure and would inflate anti_loop, so it is deliberately absent).
 ADVISORY_RULES = {"HG-POST-COMPACT"}

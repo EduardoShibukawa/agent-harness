@@ -51,6 +51,8 @@ def arm_modes(arm: str) -> dict[str, str] | None:
         return None
     if arm in ("deny", "shadow"):
         return {g: arm for g in GROUPS}
+    if arm == "completion_proof-receipt":
+        return {g: "deny" for g in GROUPS}
     for group in GROUPS:
         if arm == f"{group}-off":
             return {g: "off" if g == group else "deny" for g in GROUPS}
@@ -242,11 +244,33 @@ def read_events(path: Path) -> list[dict]:
 # --------------------------------------------------------------------------- one run
 
 
+def set_top_level_key(yaml_text: str, key: str, value: str) -> str:
+    """Set or replace a top-level scalar key in the YAML text."""
+    lines = yaml_text.splitlines(keepends=True)
+    out: list[str] = []
+    skipping = False
+    for line in lines:
+        if re.match(rf"{re.escape(key)}\s*:", line):
+            skipping = True
+            continue
+        if skipping and (not line.strip() or line[0] in " \t"):
+            continue
+        skipping = False
+        out.append(line)
+    text = "".join(out)
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text + f"{key}: {value}\n"
+
+
 def _prepare_arm(clone: Path, arm: str) -> None:
     modes = arm_modes(arm)
     if modes is not None:
         cfg = clone / "harness.yaml"
-        cfg.write_text(set_features_block(cfg.read_text(), modes))
+        text = set_features_block(cfg.read_text(), modes)
+        if arm == "completion_proof-receipt":
+            text = set_top_level_key(text, "completion_proof_auto_verify", "receipt")
+        cfg.write_text(text)
     else:
         shutil.rmtree(clone / ".opencode" / "plugins", ignore_errors=True)
     if _git(clone, "status", "--porcelain").strip():
@@ -258,6 +282,8 @@ def _flaky_check(clone: Path, env: dict, events: list[dict], row: dict) -> None:
     if row["stop_verdict_fail"] and row["arm"] == "deny":
         r = _run(["hkit", "verify", "--diff", "--repo", str(clone)], clone, env, 600)
         row["flaky"] = r["rc"] == 0
+        if not row["flaky"]:
+            row["real_catches"] = row["stop_verdict_fail"]
 
 
 def diff_vs_base(clone: Path, base: str) -> tuple[int, str, int]:
@@ -332,6 +358,10 @@ def run_one(repo: Path, task: str, arm: str, rep: int, model: str, runs_dir: Pat
         "hook_events": 0,
         "rules": {},
         "stop_verdict_fail": 0,
+        "first_stop_verdict": None,
+        "auto_verify_s": None,
+        "scoped_receipt_stops": 0,
+        "real_catches": 0,
         "flaky": False,
         "changed_files": None,
         "hidden_pass": False,
@@ -366,8 +396,15 @@ def run_one(repo: Path, task: str, arm: str, rep: int, model: str, runs_dir: Pat
         ev_path = clone / EVENTS_REL
         if ev_path.is_file():
             shutil.copyfile(ev_path, art / "hook_events.jsonl")
+        for rel in (".storage/harness/end-gate.log", ".storage/harness/history.jsonl", ".storage/harness/scoped_receipts.json"):
+            src = clone / rel
+            if src.is_file():
+                shutil.copyfile(src, art / Path(rel).name)
         events = read_events(ev_path)
         row.update(hook_events=len(events), features_profile=features_profile(events), rules=rule_counts(events))
+        row["scoped_receipt_stops"] = sum(1 for e in events if e.get("rule_id") == "HG-STOP-SCOPED-RECEIPT")
+        verdicts = [e.get("rule_id") for e in events if str(e.get("rule_id", "")).startswith("HG-STOP")]
+        row["first_stop_verdict"] = verdicts[0] if verdicts else None
         row["status"] = arm_status(arm, clone)
         if row["status"] == "ok":
             _flaky_check(clone, env, events, row)
