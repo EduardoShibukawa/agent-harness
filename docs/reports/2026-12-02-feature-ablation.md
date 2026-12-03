@@ -1,6 +1,6 @@
 # Feature ablation: completion_proof off vs deny (SPEC-H39 T05, AC-4)
 
-- **Date:** 2026-12-02 (n=5 batch 10:45–14:30 UTC, n=10 extension 14:31–16:06 UTC)
+- **Date:** 2026-12-02 (n=5 batch 10:45–12:23 UTC (n=5 summary checked 14:30 UTC), n=10 extension 14:31–16:06 UTC)
 - **Spec:** `docs/specs/SPEC-H39-feature-baseline-and-ablation.md` AC-4; contract `docs/tasks/SPEC-H39/T05.md`. The owner approved the group list (`completion_proof` only) after the AC-3 report `docs/reports/2026-12-02-feature-baseline.md`.
 - **Model:** `opencode-go/hy4-flash` for all 80 runs (same model as the baseline).
 - **Arms:** a **fresh** `deny` arm (all 5 toggleable groups `deny`) vs `completion_proof-off` (that group `off`, the other 4 `deny`). Both arms ran interleaved in the same batch (`for rep: for task: for arm`).
@@ -17,7 +17,7 @@ uv run python -m harness.feature_ab.runner --model opencode-go/hy4-flash --tasks
 uv run python -m harness.feature_ab.summarize --results .storage/feature_ab/ablation/results.jsonl
 ```
 
-Run from the `h39-orch` worktree root. The runner resumes, so re-running only fills missing keys. The `<group>-off` arm is T05a (`d93a1a0`). It writes `completion_proof: 'off'` quoted, because a bare `off` is boolean `false` in YAML 1.1. The installed hkit's `hkit doctor` reads it as `"off"`.
+Run from the `h39-orch` worktree root. The runner resumes, so re-running only fills missing keys. The `<group>-off` arm is T05a (`d93a1a0`). It writes `completion_proof: 'off'` quoted, because a bare `off` is boolean `false` in YAML 1.1. The installed hkit's `hkit doctor` reads it as `"off"`. After the T05c `summarize` fix, the same command lists trigger counts for every arm present, including the off arm: re-run 2026-12-03, the `safety` row shows **deny 3/40** and **completion_proof-off 5/40**.
 
 **Smoke test** (task s, one run per arm, `.storage/feature_ab/ablation-smoke/`):
 - **completion_proof-off:** the stop event is `HG-STOP-OK` with reason "completion_proof off: stop rule not applied". No auto-verify ran; 55 s.
@@ -67,7 +67,7 @@ The 7/10 vs 5/10 gap on m is therefore model variance in how much the agent trim
 | `HG-STOP-VERDICT-FAIL` | 0 |
 | flaky stop verdicts (runner re-check) | 0 |
 
-**It blocked nothing in 40 runs.** Every deny run stopped on the first auto-verify, which passed. Combined with the baseline, `completion_proof` has now made **0 blocks that caught a real defect in 60 deny runs**. It made 4 false blocks, all in the baseline, all caused by the flaky `test_tui_cursor_tracking`.
+**It blocked nothing in 40 runs.** Every deny run stopped on the first auto-verify, which passed. Combined with the baseline, `completion_proof` has now made **0 blocks that caught a real defect in 60 deny runs**. It made 4 false blocks, all in the baseline, all caused by the flaky `tests/test_verify_cli.py::test_tui_cursor_tracking` and `test_tui_probe_env_layers_over_term`.
 
 ## 4. Comparison with the baseline deny arm
 
@@ -87,6 +87,14 @@ The baseline ran with the installed hkit from SPEC-H38. This ablation ran with h
 **It fired in 8 of 80 runs (10%): 12 `HG-BRONZE-READONLY` denies.** That was 4 denies in 3 deny-arm runs and 8 in 5 off-arm runs. The baseline had 0.
 
 **All 12 are false positives.** Every blocked command was an inline interpreter run inside the run's own clone: `python3 -c`, or a `python3` / `uv run python` heredoc. The check tokenized the Python source as shell, then reported words such as `return`, `orig_path` or `orig.__file__` as commands "outside the Bronze read list", or as "naming a protected Bronze path". None of those commands touched a path in `harness.yaml` `protected_paths`.
+
+By failure mode, the 8 runs (deny count in parentheses; `<task>/<arm>/<rep>`):
+
+- **Inline `python3 -c` with a `/` operator** (`nested_script_protected`), reason `blocked inline interpreter 'python3' …`: `s/deny/1` (2), `s/deny/6` (1), `s/completion_proof-off/3` (1) — 4 denies in 3 runs.
+- **Inline `python3 -c` via `compound_writer_deny`**, reason `… runs 'import'`: `s/completion_proof-off/5` (1 of its 2 denies).
+- **Python heredoc bodies split into shell segments**, reasons `blocked command 'p'|'return'|'orig_path' outside the Bronze read list` and `blocked non-plain shell segment … in 'p'|'orig.__file__'|'runs'`: `z/deny/1` (1), `m/completion_proof-off/3` (3), `c/completion_proof-off/3` (1), `s/completion_proof-off/4` (1), `s/completion_proof-off/5` (the other 1) — 7 denies in 5 runs.
+
+That is 4 denies in 3 deny-arm runs and 8 in 5 off-arm runs, 12 in 8 distinct runs. The counts are `HG-BRONZE-READONLY.deny` in each row's `rules` in `.storage/feature_ab/ablation/results.jsonl`; the verbatim commands and full reason strings are in `docs/specs/SPEC-H43-fixtures.md` (F01–F12).
 
 All 8 affected runs still passed their hidden tests. `safety` is non-toggleable, so these blocks hit both arms alike and do not bias the comparison. They are, however, a new measured harness cost. The coordinator session also hit the same rule 3 times on read-only shell commands (a `for` loop, a `while read` loop, and an `orca` status update).
 
