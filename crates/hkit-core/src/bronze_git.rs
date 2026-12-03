@@ -233,6 +233,50 @@ pub(crate) fn check_read_only_git(
     }
 }
 
+/// Subcommands `check_read_only_git` accepts unconditionally (never `add`, `commit`, `worktree`, ...).
+fn is_read_only_git_subcommand(sub: &str) -> bool {
+    matches!(
+        sub,
+        "status"
+            | "rev-parse"
+            | "ls-files"
+            | "describe"
+            | "ls-tree"
+            | "rev-list"
+            | "for-each-ref"
+            | "show-ref"
+            | "merge-base"
+            | "shortlog"
+            | "count-objects"
+            | "cat-file"
+            | "blame"
+            | "log"
+            | "diff"
+            | "show"
+            | "grep"
+    )
+}
+
+/// `git` is a reader in the compound fallback only for an always-read subcommand after known
+/// global options, and when the regular Bronze segment check accepts it. Unclear means writer.
+pub(crate) fn compound_git_reader(sub: &str, words: &[String], protected: &[String]) -> bool {
+    let mut i = 1;
+    let subcommand = loop {
+        let Some(word) = words.get(i) else {
+            return false;
+        };
+        match word.as_str() {
+            "--no-pager" => i += 1,
+            "-C" | "--git-dir" | "--work-tree" => i += 2,
+            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => i += 1,
+            arg if arg.starts_with('-') => return false,
+            arg => break arg,
+        }
+    };
+    is_read_only_git_subcommand(subcommand)
+        && crate::bronze::check_protected_shell_mutation("git", sub, words, protected).is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{evaluate_pre_tool_use, Decision, PreToolInput};

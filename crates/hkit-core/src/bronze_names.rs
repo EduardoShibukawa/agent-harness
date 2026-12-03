@@ -3,7 +3,11 @@
 use crate::bronze::{
     check_cd_ancestor, is_read_head, names_ancestor, path_hits_protected, INLINE_INTERPRETERS,
 };
-use crate::bronze_lex::{collapse, home_spellings, redirect_op, token_suffixes};
+use crate::bronze_lex::{
+    collapse, grep_pattern_operands, home_spellings, in_shell_code, mask_grep_patterns,
+    redirect_op, token_suffixes,
+};
+use crate::bronze_script::{script_names_protected, Lang, Verdict};
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
 
@@ -12,7 +16,7 @@ fn trim_shell_delims(token: &str) -> &str {
     token.trim_end_matches([')', ';', '"', '\'', ']', '}'])
 }
 
-fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
+pub(crate) fn segment_mentions_protected(raw_segment: &str, prot: &str) -> bool {
     let p = prot.trim().trim_start_matches("./").trim_end_matches('/');
     if p.is_empty() {
         return false;
@@ -52,22 +56,128 @@ pub(crate) fn names_protected(
 
 /// Inline interpreter scripts (`bash -c "…"`, `eval …`, `sh -c`) and `env -S` hide
 /// their commands inside one argument, so each script argument is re-split and checked.
-fn nested_script_protected(tokens: &[String], protected: &[String], depth: usize) -> bool {
+fn nested_script_protected(
+    tokens: &[String],
+    protected: &[String],
+    depth: usize,
+) -> (bool, Option<usize>) {
     if depth >= 3 {
-        return false;
+        return (false, None);
     }
-    for script in script_arguments(tokens) {
-        if analyze_script(&script, protected, depth) {
-            return true;
+    let mut exempt = None;
+    if let Some((i, lang)) = own_script(tokens) {
+        match script_names_protected(lang, &tokens[i], protected) {
+            Verdict::Protected => return (true, None),
+            Verdict::Clean => exempt = Some(i),
+            Verdict::Unsure => {}
         }
     }
-    false
+    let hit = script_arguments(tokens, exempt)
+        .iter()
+        .any(|script| analyze_script(script, protected, depth));
+    (hit, exempt)
+}
+
+fn is_assignment(t: &str) -> bool {
+    t.split_once('=').is_some_and(|(k, _)| {
+        !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// The interpreter language and head index, resolved from `tokens[0]` through
+/// `command`/`exec`/`env`/`uv run` with known flags only; anything else is `None`.
+pub(crate) fn interpreter(tokens: &[String]) -> Option<(Lang, usize)> {
+    let mut i = 0;
+    loop {
+        let t = tokens.get(i)?.as_str();
+        match t.rsplit('/').next().unwrap_or(t) {
+            "command" | "exec" => {
+                i += 1;
+                while let Some(o) = tokens.get(i).filter(|o| o.starts_with('-') && *o != "-") {
+                    i += 1;
+                    if o == "--" {
+                        break;
+                    }
+                }
+            }
+            "env" => {
+                i += 1;
+                loop {
+                    match tokens.get(i)?.as_str() {
+                        "--" => {
+                            i += 1;
+                            break;
+                        }
+                        "-i" | "--ignore-environment" | "-0" | "--null" | "-v" | "--debug" => {
+                            i += 1
+                        }
+                        "-u" | "--unset" | "-C" | "--chdir" => i += 2,
+                        o if o.starts_with('-') && o != "-" => return None,
+                        _ => break,
+                    }
+                }
+                while tokens.get(i).is_some_and(|o| is_assignment(o)) {
+                    i += 1;
+                }
+            }
+            "uv" => {
+                if tokens.get(i + 1)? != "run" {
+                    return None;
+                }
+                i += 2;
+                loop {
+                    match tokens.get(i)?.as_str() {
+                        "-q" | "--quiet" | "--no-sync" | "--frozen" | "--locked" | "--isolated"
+                        | "--no-project" => i += 1,
+                        o if o.starts_with('-') => return None,
+                        _ => break,
+                    }
+                }
+            }
+            "python" | "python3" => return Some((Lang::Python, i)),
+            n if n
+                .strip_prefix("python3.")
+                .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit())) =>
+            {
+                return Some((Lang::Python, i))
+            }
+            "node" | "deno" | "bun" => return Some((Lang::Js, i)),
+            _ => return None,
+        }
+    }
+}
+
+/// Index and language of the resolved interpreter's own `-c` / `-e` / `--eval` script:
+/// only dash-flags may sit between the head and the flag.
+fn own_script(tokens: &[String]) -> Option<(usize, Lang)> {
+    let (lang, head) = interpreter(tokens)?;
+    let letter = if lang == Lang::Python { 'c' } else { 'e' };
+    for (i, t) in tokens.iter().enumerate().skip(head + 1) {
+        let body = t.strip_prefix('-').filter(|b| !b.starts_with('-'));
+        let flag = (lang == Lang::Js && t == "--eval")
+            || body.is_some_and(|b| {
+                !b.is_empty() && b.chars().all(|c| c.is_ascii_alphabetic()) && b.contains(letter)
+            });
+        if flag {
+            return tokens.get(i + 1).map(|_| (i + 1, lang));
+        }
+        if !t.starts_with('-') || t == "-" || t == "--" {
+            return None;
+        }
+    }
+    None
+}
+
+/// Token index of a script the non-shell scanner proved `Clean` (fully exempt).
+fn clean_script(tokens: &[String], protected: &[String]) -> Option<usize> {
+    let (i, lang) = own_script(tokens)?;
+    (script_names_protected(lang, &tokens[i], protected) == Verdict::Clean).then_some(i)
 }
 
 /// The string arguments that hold a command: `-c`, `-S`, `--split-string`, `-e`,
 /// combined short flags carrying `c`/`e` (`sh -ec`, `node -e`), `eval`/`source`
 /// positionals, and any token carrying a command substitution.
-fn script_arguments(tokens: &[String]) -> Vec<String> {
+fn script_arguments(tokens: &[String], skip: Option<usize>) -> Vec<String> {
     let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
     // `-e` means "eval this string" only for interpreters, never for shells (errexit).
     let eval_flag = tokens.iter().any(|t| {
@@ -91,7 +201,7 @@ fn script_arguments(tokens: &[String]) -> Vec<String> {
         if matches!(t, "-c" | "-S" | "--split-string")
             || (eval_flag && matches!(t, "-e" | "--eval"))
         {
-            if let Some(next) = tokens.get(i + 1) {
+            if let Some(next) = tokens.get(i + 1).filter(|_| skip != Some(i + 1)) {
                 out.push(next.clone());
             }
             i += 2;
@@ -104,7 +214,7 @@ fn script_arguments(tokens: &[String]) -> Vec<String> {
             let carries_script = body.chars().all(|c| c.is_ascii_alphabetic())
                 && (body.contains('c') || (eval_flag && body.contains('e')));
             if carries_script {
-                if let Some(next) = tokens.get(i + 1) {
+                if let Some(next) = tokens.get(i + 1).filter(|_| skip != Some(i + 1)) {
                     out.push(next.clone());
                 }
                 i += 2;
@@ -136,7 +246,7 @@ fn script_arguments(tokens: &[String]) -> Vec<String> {
     out
 }
 
-fn analyze_script(script: &str, protected: &[String], depth: usize) -> bool {
+pub(crate) fn analyze_script(script: &str, protected: &[String], depth: usize) -> bool {
     let script = script.trim_matches(['"', '\'']);
     let segments = crate::shell_policy::split_shell_segments(script);
     let last = segments.len().saturating_sub(1);
@@ -175,10 +285,29 @@ fn names_protected_depth(
         || tokens
             .iter()
             .any(|t| matches!(t.as_str(), "-S" | "--split-string"));
-    if scriptish && nested_script_protected(tokens, protected, depth) {
-        return true;
+    let mut exempt = None;
+    if scriptish {
+        let (hit, clean) = nested_script_protected(tokens, protected, depth);
+        if hit {
+            return true;
+        }
+        exempt = clean;
     }
-    for token in tokens {
+    // A grep pattern is a regex, not a path or glob; literal mentions were checked above.
+    let patterns: Vec<usize> = match find_command_head(tokens) {
+        Some((h, "grep")) => grep_pattern_operands(&tokens[h + 1..])
+            .into_iter()
+            .map(|k| k + h + 1)
+            .collect(),
+        _ => Vec::new(),
+    };
+    // A lone `/` is only an ancestor a writer can reach; a read head just prints it
+    // (`echo "… (6) / (3) …"`), and the compound fallback still checks real writers.
+    let read_head = is_read_head(cmd_name, tokens.get(1..).unwrap_or_default(), &[]);
+    for (index, token) in tokens.iter().enumerate() {
+        if exempt == Some(index) || patterns.contains(&index) {
+            continue;
+        }
         let mut candidates = vec![token.as_str()];
         if let Some((_, rest)) = redirect_op(token) {
             candidates.push(rest);
@@ -198,8 +327,10 @@ fn names_protected_depth(
             }
         }
         let navigates = matches!(cmd_name, "cd" | "pushd");
+        let root_only = |c: &&str| read_head && *c == "/";
         if candidates.iter().any(|c| {
-            path_hits_protected(c, protected) || (!navigates && names_ancestor(c, protected))
+            path_hits_protected(c, protected)
+                || (!navigates && !root_only(c) && names_ancestor(c, protected))
         }) {
             return true;
         }
@@ -208,11 +339,17 @@ fn names_protected_depth(
             // larger token (`$(rm -rf ~)`, `bash -c "rm -rf /u/fakebronze"`).
             let suffix = trim_shell_delims(suffix);
             let collapsed = collapse(suffix);
+            // `ablation/.` is a name, not the root: a bare `/` after an identifier byte is inert.
+            let at = suffix.as_ptr() as usize - token.as_ptr() as usize;
+            let mid_word = collapsed == "/"
+                && at > 0
+                && (token.as_bytes()[at - 1].is_ascii_alphanumeric()
+                    || matches!(token.as_bytes()[at - 1], b'_' | b'.'));
             if protected
                 .iter()
                 .any(|p| segment_mentions_protected(&collapsed, p))
                 || path_hits_protected(suffix, protected)
-                || (!navigates && suffix != "/" && names_ancestor(suffix, protected))
+                || (!navigates && suffix != "/" && !mid_word && names_ancestor(suffix, protected))
             {
                 return true;
             }
@@ -267,7 +404,7 @@ fn pipeline_writer_deny(list: &str, protected: &[String], depth: usize) -> Optio
         }
         let own = head.map_or(&tokens[..], |(idx, _)| &tokens[idx..]);
         if depth < 3 {
-            for script in script_arguments(own) {
+            for script in script_arguments(own, clean_script(own, protected)) {
                 let script = script.trim_matches(['"', '\'']);
                 for inner in crate::shell_policy::split_shell_lists(script) {
                     if let Some(d) = pipeline_writer_deny(&inner, protected, depth + 1) {
@@ -281,68 +418,12 @@ fn pipeline_writer_deny(list: &str, protected: &[String], depth: usize) -> Optio
     None
 }
 
-/// What bash would still execute: single-quoted spans vanish; inside double quotes only
-/// `$(…)` and backtick spans stay.
-fn live_text(cmd: &str) -> String {
-    enum Q {
-        Dq,
-        Sub,
-        Tick,
-    }
-    let (mut stack, mut out, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
-    while let Some(c) = chars.next() {
-        let dq = matches!(stack.last(), Some(Q::Dq));
-        let sub_open = c == '$' && chars.peek() == Some(&'(');
-        match c {
-            '\\' => {
-                chars.next();
-                out.push(' ');
-            }
-            '"' if dq => {
-                stack.pop();
-            }
-            '"' => {
-                stack.push(Q::Dq);
-                out.push(' ');
-            }
-            _ if sub_open => {
-                chars.next();
-                stack.push(Q::Sub);
-                out.push_str("$(");
-            }
-            '`' if !dq && matches!(stack.last(), Some(Q::Tick)) => {
-                stack.pop();
-                out.push(c);
-            }
-            '`' => {
-                stack.push(Q::Tick);
-                out.push(c);
-            }
-            _ if dq => {}
-            '\'' => {
-                chars.by_ref().find(|&n| n == '\'');
-                out.push(' ');
-            }
-            '(' => {
-                if !stack.is_empty() {
-                    stack.push(Q::Sub);
-                }
-                out.push(c);
-            }
-            ')' => {
-                if matches!(stack.last(), Some(Q::Sub)) {
-                    stack.pop();
-                }
-                out.push(c);
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 /// Heads that never write on their own: Bronze read list, pipe filters, shell plumbing.
 fn compound_reader(name: &str, args: &[String]) -> bool {
+    // A `$(…)` split leaves a bare `$` line head; it is plumbing only without arguments.
+    if name == "$" {
+        return args.is_empty();
+    }
     let sqlite_args: Vec<&str> = args.iter().map(String::as_str).collect();
     is_read_head(name, args, &sqlite_args)
         || PIPE_FILTERS.contains(&name)
@@ -361,50 +442,6 @@ fn compound_reader(name: &str, args: &[String]) -> bool {
         )
 }
 
-/// Subcommands `check_read_only_git` accepts unconditionally (never `add`, `commit`, `worktree`, ...).
-fn is_read_only_git_subcommand(sub: &str) -> bool {
-    matches!(
-        sub,
-        "status"
-            | "rev-parse"
-            | "ls-files"
-            | "describe"
-            | "ls-tree"
-            | "rev-list"
-            | "for-each-ref"
-            | "show-ref"
-            | "merge-base"
-            | "shortlog"
-            | "count-objects"
-            | "cat-file"
-            | "blame"
-            | "log"
-            | "diff"
-            | "show"
-            | "grep"
-    )
-}
-
-/// `git` is a reader in the compound fallback only for an always-read subcommand after known
-/// global options, and when the regular Bronze segment check accepts it. Unclear means writer.
-fn compound_git_reader(sub: &str, words: &[String], protected: &[String]) -> bool {
-    let mut i = 1;
-    let subcommand = loop {
-        let Some(word) = words.get(i) else {
-            return false;
-        };
-        match word.as_str() {
-            "--no-pager" => i += 1,
-            "-C" | "--git-dir" | "--work-tree" => i += 2,
-            arg if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => i += 1,
-            arg if arg.starts_with('-') => return false,
-            arg => break arg,
-        }
-    };
-    is_read_only_git_subcommand(subcommand)
-        && crate::bronze::check_protected_shell_mutation("git", sub, words, protected).is_none()
-}
-
 /// First sub-command head (live text split at separators and grouping) that may write.
 /// `git` reads only through `compound_git_reader`.
 fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
@@ -413,22 +450,48 @@ fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
         .iter()
         .enumerate()
         .map(|(i, &c)| match c {
-            // `2>&1` and `&>f` are redirections, not command separators.
+            // `2>&1` is a redirection; `&>`/`&>>` only at a word start, so `1&>` splits.
             '&' if i > 0 && matches!(chars[i - 1], '>' | '<') => ' ',
-            '&' if chars.get(i + 1) == Some(&'>') => ' ',
+            '&' if chars.get(i + 1) == Some(&'>')
+                && (i == 0
+                    || matches!(
+                        chars[i - 1],
+                        ' ' | '\t' | '\n' | ';' | '|' | '(' | ')' | '{' | '}'
+                    )) =>
+            {
+                ' '
+            }
             ';' | '&' | '|' | '{' | '}' | '(' | ')' | '`' => '\n',
             _ => c,
         })
         .collect();
     for sub in split.lines() {
         let mut skip = false;
+        let mut skip_is_target = false;
         let mut words: Vec<String> = Vec::new();
         for token in crate::shell_policy::tokenize_shell(sub) {
             if std::mem::take(&mut skip) {
+                // An output redirect's separate target names Bronze just like an inline one.
+                if std::mem::take(&mut skip_is_target)
+                    && (path_hits_protected(&token, protected) || names_ancestor(&token, protected))
+                {
+                    return Some("redirect".to_string());
+                }
                 continue;
             }
             match redirect_op(&token) {
-                Some((_, target)) => skip = target.is_empty(),
+                Some((op, target)) => {
+                    let output = !matches!(op, "<" | "<<" | "<<<");
+                    if output
+                        && !target.is_empty()
+                        && (path_hits_protected(target, protected)
+                            || names_ancestor(target, protected))
+                    {
+                        return Some("redirect".to_string());
+                    }
+                    skip = output && target.is_empty();
+                    skip_is_target = skip;
+                }
                 None => words.push(token),
             }
         }
@@ -436,7 +499,7 @@ fn compound_writer(live: &str, protected: &[String]) -> Option<String> {
             continue;
         };
         let reader = if name == "git" {
-            compound_git_reader(sub, &words[idx..], protected)
+            crate::bronze::bronze_git::compound_git_reader(sub, &words[idx..], protected)
         } else {
             compound_reader(name, &words[idx + 1..])
         };
@@ -459,12 +522,22 @@ pub(crate) fn check_compound_writers(cmd: &str, protected: &[String]) -> Option<
 /// grouping/separators spaced: `Proj'etos'` and `.cl\aude` name the paths they spell.
 fn unquoted_view(cmd: &str) -> String {
     let mut out = String::new();
-    let mut chars = cmd.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
         match c {
-            '\\' => out.extend(chars.next()),
+            '\\' => out.extend(chars.next().map(|(_, n)| n)),
             '\'' | '"' => {}
-            '$' if chars.peek() == Some(&'\'') => {}
+            // `$'...'` is ANSI-C quoting: its escaped `\'` is a quote character, not
+            // a span, so the spelling must never re-open one for the checks downstream.
+            '$' => match crate::shell_scan::ansi_c_span(cmd, i) {
+                Some((body, end)) => {
+                    out.push_str(&crate::shell_scan::ansi_c_neutral(body));
+                    while chars.peek().is_some_and(|(j, _)| *j < end) {
+                        chars.next();
+                    }
+                }
+                None => out.push(c),
+            },
             _ => out.push(c),
         }
     }
@@ -473,8 +546,91 @@ fn unquoted_view(cmd: &str) -> String {
         .collect()
 }
 
+/// End of the quoted span opened at `open` (a quote byte index), honouring `\` in `"`.
+fn quote_end(cmd: &str, open: usize) -> Option<usize> {
+    let q = cmd.as_bytes()[open];
+    let mut k = open + 1;
+    while let Some(&b) = cmd.as_bytes().get(k) {
+        if b == q {
+            return Some(k);
+        }
+        k += if b == b'\\' && q == b'"' { 2 } else { 1 };
+    }
+    None
+}
+
+/// Language of a textual `<head> -flag … -c|-e` prefix: dash-flags only between head and
+/// flag, and the word before the head must not be an option (`uv run --with python3 -c`).
+fn textual_lang(before: &str, flag: &str) -> Option<Lang> {
+    let mut words = before.split_whitespace().rev().peekable();
+    while words.next_if(|w| w.starts_with('-')).is_some() {}
+    let head = words
+        .next()?
+        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    if words.next().is_some_and(|w| w.starts_with('-')) {
+        return None;
+    }
+    let (lang, _) = interpreter(&[head.to_string()])?;
+    ((lang == Lang::Python) == (flag == "-c")).then_some(lang)
+}
+
+/// `cmd` with each quoted `Clean` non-shell script blanked, so its `(6) / (3)` never reads
+/// as shell. Works on the raw text, where nesting (`echo "$(python3 -c '…')"`) keeps quotes.
+fn mask_clean_scripts(cmd: &str, protected: &[String]) -> String {
+    let (mut out, mut from) = (String::new(), 0);
+    let mut k = 0;
+    while k < cmd.len() {
+        // A multi-byte char has continuation bytes that must not be sliced through.
+        if !cmd.is_char_boundary(k) {
+            k += 1;
+            continue;
+        }
+        let flag = ["--eval", "-c", "-e"]
+            .into_iter()
+            .find(|f| cmd[k..].starts_with(f) && (k == 0 || cmd.as_bytes()[k - 1] == b' '));
+        // Only an unquoted flag can take a script: a closing quote after `-c` is not a `-c`.
+        let (Some(flag), true) = (flag, in_shell_code(cmd, k)) else {
+            k += 1;
+            continue;
+        };
+        let after = cmd[k + flag.len()..].trim_start();
+        let open = cmd.len() - after.len();
+        let spaced = open > k + flag.len();
+        let lang = textual_lang(&cmd[..k], if flag == "-c" { "-c" } else { "-e" });
+        if let (true, true, Some(lang), Some(end)) = (
+            spaced,
+            after.starts_with(['\'', '"']),
+            lang,
+            (!after.is_empty()).then(|| quote_end(cmd, open)).flatten(),
+        ) {
+            let raw = &cmd[open + 1..end];
+            // Only a double-quoted body escapes for the shell; inside '…' every byte is literal.
+            let script = if cmd.as_bytes()[open] == b'"' {
+                raw.replace("\\\"", "\"").replace("\\\\", "\\")
+            } else {
+                raw.to_string()
+            };
+            if script_names_protected(lang, &script, protected) == Verdict::Clean {
+                out.push_str(&cmd[from..open + 1]);
+                out.push(' ');
+                from = end;
+                k = end;
+                continue;
+            }
+        }
+        k += flag.len();
+    }
+    out.push_str(&cmd[from..]);
+    out
+}
+
 fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option<HookDecision> {
-    let live = live_text(cmd);
+    let masked = mask_clean_scripts(cmd, protected);
+    let masked = mask_grep_patterns(&masked, &|w| {
+        protected.iter().any(|p| segment_mentions_protected(w, p))
+    });
+    let cmd = masked.as_str();
+    let live = crate::bronze_heredoc::live_text(cmd);
     if live.contains(['{', '}', '(', ')', '`']) {
         // Quotes stay here: a quoted path still names Bronze.
         let spaced: String = cmd
@@ -501,7 +657,7 @@ fn compound_writer_deny(cmd: &str, protected: &[String], depth: usize) -> Option
     for seg in crate::shell_policy::split_shell_segments(cmd) {
         let tokens = crate::shell_policy::tokenize_shell(&seg);
         let own = find_command_head(&tokens).map_or(&tokens[..], |(idx, _)| &tokens[idx..]);
-        for script in script_arguments(own) {
+        for script in script_arguments(own, clean_script(own, protected)) {
             let script = script.trim_matches(['"', '\'']);
             if let Some(d) = compound_writer_deny(script, protected, depth + 1) {
                 return Some(d);

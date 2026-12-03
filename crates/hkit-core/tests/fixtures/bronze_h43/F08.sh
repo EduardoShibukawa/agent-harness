@@ -1,0 +1,1 @@
+python3 -c "import math; f=lambda s,n,z=1.96:(round(max(0.0,min(1.0,((s/n+z*z/(2*n))/(1+z*z/n))-(z/(1+z*z/n))*math.sqrt((s/n)*(1-s/n)/n+z*z/(4*n*n))))),4),round(max(0.0,min(1.0,((s/n+z*z/(2*n))/(1+z*z/n))+(z/(1+z*z/n))*math.sqrt((s/n)*(1-s/n)/n+z*z/(4*n*n))))),4)); print([(x, f(*x)) for x in [(3,5),(1,10),(50,100),(0,7),(7,7),(2,3,1.0),(3,5,2.576)]])"

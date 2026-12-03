@@ -96,12 +96,128 @@ fn tokens_are_plain(tokens: &[LexToken]) -> bool {
 pub(crate) fn redirect_op(text: &str) -> Option<(&str, &str)> {
     let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let rest = &text[digits..];
+    // `&>`/`&>>` are redirects only without a leading fd number (`1&>` is not).
+    if digits == 0 {
+        for op in ["&>>", "&>"] {
+            if let Some(after) = rest.strip_prefix(op) {
+                return Some((op, after));
+            }
+        }
+    }
     for op in ["<<<", "<<", ">>", ">|", ">&", "<>", ">", "<"] {
         if let Some(after) = rest.strip_prefix(op) {
             return Some((op, after));
         }
     }
     None
+}
+
+/// True when byte `at` of `cmd` is unquoted shell code. Quotes, escapes and `$(...)`/
+/// backtick substitutions (which restart quoting, even inside `"…"`) are tracked, so a
+/// closing quote can never be read as an opening one.
+pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
+    const SINGLE: u8 = b'\'';
+    const DOUBLE: u8 = b'"';
+    const TICK: u8 = b'`';
+    const PAREN: u8 = b'(';
+    let bytes = cmd.as_bytes();
+    let mut stack: Vec<u8> = vec![0];
+    // Per open `case`: a `)` may end a pattern (`case x in a)`) instead of closing `$(`.
+    let mut patterns: Vec<bool> = Vec::new();
+    let mut i = 0;
+    while i < at {
+        let top = *stack.last().unwrap_or(&0);
+        if top == SINGLE {
+            if bytes[i] == SINGLE {
+                stack.pop();
+            }
+            i += 1;
+            continue;
+        }
+        // A `#` at a word boundary starts a comment: no quote inside it counts.
+        // In backticks the closing backtick still ends the substitution.
+        if matches!(top, 0 | PAREN | TICK) {
+            if let Some(end) = crate::shell_scan::comment_end(bytes, i, top == TICK) {
+                // A comment that still covers `at` (or never ends) hides it: not shell code.
+                if end >= at {
+                    return false;
+                }
+                i = end;
+                continue;
+            }
+        }
+        // Words drive `case`/`in`/`esac`: a pattern's `)` is not a group close.
+        let word_start = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if matches!(top, 0 | PAREN | TICK) && bytes[i].is_ascii_alphabetic() && word_start {
+            let end = i + bytes[i..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            match &bytes[i..end] {
+                b"case" => patterns.push(false),
+                b"in" => {
+                    if let Some(pattern) = patterns.last_mut() {
+                        *pattern = true;
+                    }
+                }
+                b"esac" => {
+                    patterns.pop();
+                }
+                _ => {}
+            }
+            i = end;
+            continue;
+        }
+        match bytes[i] {
+            b';' if matches!(bytes.get(i + 1), Some(b';') | Some(b'&')) => {
+                if let Some(pattern) = patterns.last_mut() {
+                    *pattern = true;
+                }
+                i += 2;
+            }
+            b'\\' => i += 2,
+            SINGLE | DOUBLE => {
+                // Inside `"…"` a `'` is literal and only `"` closes the quote.
+                if top == DOUBLE {
+                    if bytes[i] == DOUBLE {
+                        stack.pop();
+                    }
+                } else {
+                    stack.push(bytes[i]);
+                }
+                i += 1;
+            }
+            b'$' if top != TICK && bytes.get(i + 1) == Some(&PAREN) => {
+                stack.push(PAREN);
+                i += 2;
+            }
+            TICK if top == TICK => {
+                stack.pop();
+                i += 1;
+            }
+            TICK => {
+                stack.push(TICK);
+                i += 1;
+            }
+            // An inner subshell/arithmetic `(` must not close the outer `$(` on its `)`.
+            b'(' if top == PAREN => {
+                stack.push(PAREN);
+                i += 1;
+            }
+            b')' if top == PAREN => {
+                if patterns.last() == Some(&true) {
+                    if let Some(pattern) = patterns.last_mut() {
+                        *pattern = false;
+                    }
+                } else {
+                    stack.pop();
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    stack.last() == Some(&0) || stack.last() == Some(&PAREN)
 }
 
 /// The redirect prefix only counts when its digits and operator are unquoted.
@@ -361,4 +477,265 @@ pub(crate) fn glob_names_entry(token: &str, entry: &str) -> bool {
                 })
         })
     })
+}
+
+const GREP_FLAG_LETTERS: &str = "aEFGHIJLPRTUZVbchilnoqrsvwxyz0123456789";
+const GREP_LONG_FLAGS: &[&str] = &[
+    "recursive",
+    "dereference-recursive",
+    "ignore-case",
+    "no-ignore-case",
+    "invert-match",
+    "word-regexp",
+    "line-regexp",
+    "count",
+    "files-with-matches",
+    "files-without-match",
+    "only-matching",
+    "quiet",
+    "silent",
+    "no-messages",
+    "line-number",
+    "with-filename",
+    "no-filename",
+    "text",
+    "null",
+    "extended-regexp",
+    "fixed-strings",
+    "basic-regexp",
+    "perl-regexp",
+    "byte-offset",
+    "initial-tab",
+    "null-data",
+    "line-buffered",
+];
+
+/// Indices into `args` (the words after `grep`) of the pattern operand(s): every `-e` /
+/// `--regexp=` value, else the first positional. `-f FILE` values and file operands are paths.
+/// An unknown flag before the first positional may take a value, so no positional is exempt.
+pub(crate) fn grep_pattern_operands(args: &[String]) -> Vec<usize> {
+    let (mut out, mut first, mut explicit, mut unsure, mut i) = (vec![], None, false, false, 0);
+    let mut after_dd = false;
+    while i < args.len() {
+        let a = args[i].as_str();
+        // Redirections stay redirections after `--`; only their targets are not patterns.
+        if let Some((_, rest)) = redirect_op(a) {
+            i += 1 + usize::from(rest.is_empty());
+            continue;
+        }
+        if !after_dd && a == "--" {
+            after_dd = true;
+            i += 1;
+            continue;
+        }
+        if after_dd {
+            first = first.or((!unsure).then_some(i));
+            i += 1;
+            continue;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            let name = long.split('=').next().unwrap_or(long);
+            let value = long.contains('=');
+            match name {
+                "regexp" if value => {
+                    explicit = true;
+                    out.push(i);
+                }
+                "regexp" => {
+                    explicit = true;
+                    out.extend((i + 1 < args.len()).then_some(i + 1));
+                    i += 1;
+                }
+                "file" => {
+                    explicit = true;
+                    i += usize::from(!value);
+                }
+                _ if GREP_LONG_FLAGS.contains(&name) => {}
+                _ => unsure |= first.is_none(),
+            }
+        } else if a.starts_with('-') && a.len() > 1 {
+            let body = &a[1..];
+            let found = body
+                .find(|c: char| !GREP_FLAG_LETTERS.contains(c))
+                .map(|p| (body.as_bytes()[p], p));
+            let tail = |p: usize| usize::from(p + 1 == body.len());
+            match found {
+                None => {}
+                Some((b'e', p)) => {
+                    explicit = true;
+                    if tail(p) == 1 {
+                        out.extend((i + 1 < args.len()).then_some(i + 1));
+                    } else {
+                        out.push(i);
+                    }
+                    i += tail(p);
+                }
+                Some((b'f', p)) => {
+                    explicit = true;
+                    i += tail(p);
+                }
+                Some((b'm' | b'A' | b'B' | b'C' | b'd' | b'D', p)) => {
+                    unsure |= first.is_none();
+                    i += tail(p);
+                }
+                Some(_) => unsure |= first.is_none(),
+            }
+        } else {
+            first = first.or((!unsure).then_some(i));
+        }
+        i += 1;
+    }
+    if explicit {
+        out
+    } else {
+        first.into_iter().collect()
+    }
+}
+
+type Word = (usize, usize, String);
+
+/// Close the current sub-command: record the span of each `grep` pattern word.
+fn end_sub(words: &mut Vec<Word>, spans: &mut Vec<(usize, usize)>, keep: &dyn Fn(&str) -> bool) {
+    let texts: Vec<String> = words.iter().map(|w| w.2.clone()).collect();
+    if let Some((h, "grep")) = crate::shell_policy::find_command_head(&texts) {
+        for k in grep_pattern_operands(&texts[h + 1..]) {
+            let w = &words[h + 1 + k];
+            if !keep(&w.2) {
+                spans.push((w.0, w.1));
+            }
+        }
+    }
+    words.clear();
+}
+
+/// `cmd` with each `grep` pattern word replaced by `PATTERN` (a regex is not a path or glob).
+/// Sub-commands split on unquoted `|`, `;`, `&`, newlines, grouping, `$(` and backticks, with
+/// quotes nesting. A word for which `keep` holds (a literal protected mention) stays.
+pub(crate) fn mask_grep_patterns(cmd: &str, keep: &dyn Fn(&str) -> bool) -> String {
+    let (mut stack, mut words, mut spans) = (Vec::<u8>::new(), Vec::<Word>::new(), vec![]);
+    let mut cur: Option<(usize, String)> = None;
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, n)| n);
+        let top = stack.last().copied();
+        let in_dq = top == Some(b'"');
+        let split = |cur: &mut Option<(usize, String)>, words: &mut Vec<Word>| {
+            if let Some((start, text)) = cur.take() {
+                words.push((start, at, text));
+            }
+        };
+        if top == Some(b'\'') {
+            if c == '\'' {
+                stack.pop();
+            } else if let Some(w) = cur.as_mut() {
+                w.1.push(c);
+            }
+        } else if c == '\\' {
+            let w = cur.get_or_insert((at, String::new()));
+            w.1.extend(chars.next().map(|(_, n)| n));
+        } else if in_dq && c == '"' {
+            stack.pop();
+        } else if (c == '$' && next == Some('(')) || (c == '`' && top != Some(b'`')) {
+            if c == '$' {
+                chars.next();
+            }
+            split(&mut cur, &mut words);
+            end_sub(&mut words, &mut spans, keep);
+            stack.push(if c == '$' { b'(' } else { b'`' });
+        } else if in_dq {
+            cur.get_or_insert((at, String::new())).1.push(c);
+        } else if c == '\'' || c == '"' {
+            cur.get_or_insert((at, String::new()));
+            stack.push(c as u8);
+        } else if c == ' ' || c == '\t' {
+            split(&mut cur, &mut words);
+        } else if (c == '&' && next == Some('>') && cur.is_none())
+            || (matches!(c, '<' | '>') && next == Some('&'))
+        {
+            cur.get_or_insert((at, String::new())).1.push(c);
+        } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' | '`') {
+            split(&mut cur, &mut words);
+            end_sub(&mut words, &mut spans, keep);
+            match c {
+                '(' => stack.push(b'('),
+                ')' if top == Some(b'(') => {
+                    stack.pop();
+                }
+                '`' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        } else {
+            cur.get_or_insert((at, String::new())).1.push(c);
+        }
+    }
+    if let Some((start, text)) = cur.take() {
+        words.push((start, cmd.len(), text));
+    }
+    end_sub(&mut words, &mut spans, keep);
+    let (mut out, mut from) = (String::new(), 0);
+    for (s, e) in spans {
+        out.push_str(&cmd[from..s]);
+        out.push_str("PATTERN");
+        from = e;
+    }
+    out.push_str(&cmd[from..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn grep_double_dash_skips_redirections_only() {
+        assert_eq!(
+            grep_pattern_operands(&args(&["--", ">[o]pencode.db", "/tmp/x"])),
+            vec![2]
+        );
+        assert_eq!(
+            grep_pattern_operands(&args(&["--", "pattern", "/tmp/f"])),
+            vec![1]
+        );
+        assert_eq!(
+            grep_pattern_operands(&args(&["-e", "x", "--", ">[o]pencode.db"])),
+            vec![1]
+        );
+        assert_eq!(
+            grep_pattern_operands(&args(&["--", ">/tmp/out"])),
+            Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn amp_redirects_need_no_fd_number() {
+        assert_eq!(redirect_op("&>out"), Some(("&>", "out")));
+        assert_eq!(redirect_op("&>>out"), Some(("&>>", "out")));
+        assert_eq!(redirect_op("1&>out"), None);
+    }
+
+    #[test]
+    fn shell_code_tracking_restarts_quoting_in_substitutions() {
+        let cmd = r#"echo "$(echo "python3 -c " ; rm -rf / ; echo "x")""#;
+        assert!(cmd
+            .find("python3 -c ")
+            .is_some_and(|i| !in_shell_code(cmd, i + "python3 ".len())));
+        let inner = r#"echo "$(python3 -c 'x')""#;
+        assert!(inner.find("-c").is_some_and(|i| in_shell_code(inner, i)));
+        assert!(!in_shell_code("echo 'a -c b'", 8));
+    }
+
+    #[test]
+    fn and_and_is_not_a_grep_pattern() {
+        let keep = |_w: &str| false;
+        assert_eq!(
+            mask_grep_patterns("{ grep && echo; }", &keep),
+            "{ grep && echo; }"
+        );
+    }
 }

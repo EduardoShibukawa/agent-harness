@@ -7,8 +7,10 @@ use std::fmt;
 pub mod allowlist;
 pub mod atr;
 pub mod bronze;
+mod bronze_heredoc;
 mod bronze_lex;
 mod bronze_names;
+mod bronze_script;
 pub mod comment;
 pub mod complexity;
 pub mod config;
@@ -28,6 +30,7 @@ pub mod providers;
 pub mod quota;
 pub mod route;
 pub mod shell_policy;
+mod shell_scan;
 pub mod verify;
 
 #[cfg(test)]

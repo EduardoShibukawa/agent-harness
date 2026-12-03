@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::shell_policy::{
     check_git_segment, check_protected_shell_mutation, check_worktree_removal,
-    collect_protected_paths, is_sleep_polling_loop, path_hits_protected, strip_inert_heredoc,
+    collect_protected_paths, is_sleep_polling_loop, path_hits_protected,
 };
 pub use crate::shell_policy::{
     find_command_head, is_git_commit_command, is_worker_done_success_command, split_shell_lists,
@@ -119,7 +119,18 @@ pub fn evaluate_pre_tool_use_modes(
             None,
         );
     }
-    let body = strip_inert_heredoc(cmd);
+    let (extracted, body_hit) = crate::bronze_heredoc::extract_heredocs(cmd, &protected);
+    if body_hit {
+        return (
+            HookDecision::deny(
+                "HG-BRONZE-READONLY",
+                "blocked heredoc script body that names a protected Bronze path",
+                "Bronze is read-only; keep scripts away from protected paths.",
+            ),
+            None,
+        );
+    }
+    let body = extracted.as_str();
     for list in split_shell_lists(body) {
         if let Some(decision) = crate::bronze_names::check_pipeline_writers(&list, &protected) {
             return (decision, None);
