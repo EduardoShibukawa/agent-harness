@@ -23,7 +23,9 @@ pub(crate) struct RuleRun {
 }
 
 /// Files whose tests/profiles depend on an unsandboxed Seatbelt environment (SPEC-H42 T02d).
-pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 8] = [
+/// `reporting.py` is the only caller of `enter_jail` and `test_wave7.py` runs the jailed CLI;
+/// `medallion.py` is not listed because its pipeline still runs in-process when nested.
+pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 10] = [
     "data-ml/src/hkit_data/bronze_jail.py",
     "data-ml/tests/test_bronze_jail.py",
     "crates/hkit-cli/src/bronze_os.rs",
@@ -32,6 +34,8 @@ pub(crate) const SEATBELT_DEPENDENT_FILES: [&str; 8] = [
     "crates/hkit-cli/src/agent_shim_tests.rs",
     "crates/hkit-cli/tests/bronze_os_layer.rs",
     "crates/hkit-cli/tests/fixtures/bronze_os_replay.tsv",
+    "data-ml/src/hkit_data/reporting.py",
+    "data-ml/tests/test_wave7.py",
 ];
 pub(crate) const NESTED_VERIFY_MESSAGE: &str = "Seatbelt-dependent files changed inside a sandboxed agent; run hkit verify from the owner's unwrapped shell";
 
@@ -511,7 +515,13 @@ mod tests {
             Some(true)
         ));
         assert!(nested_verify_changed(&[format!("./{watched}")], Some(true)));
-        assert_eq!(SEATBELT_DEPENDENT_FILES.len(), 8);
+        assert_eq!(SEATBELT_DEPENDENT_FILES.len(), 10);
+        for jail_path in [
+            "data-ml/src/hkit_data/reporting.py",
+            "data-ml/tests/test_wave7.py",
+        ] {
+            assert!(nested_verify_changed(&[jail_path.to_string()], Some(true)));
+        }
     }
 
     #[test]
