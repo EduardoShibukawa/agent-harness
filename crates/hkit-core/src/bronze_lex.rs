@@ -136,23 +136,15 @@ pub(crate) fn in_shell_code(cmd: &str, at: usize) -> bool {
         }
         // A `#` at a word boundary starts a comment: no quote inside it counts.
         // In backticks the closing backtick still ends the substitution.
-        if matches!(top, 0 | PAREN | TICK)
-            && bytes[i] == b'#'
-            && (i == 0
-                || matches!(
-                    bytes[i - 1],
-                    b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'{' | b'}' | b'`'
-                ))
-        {
-            // A comment that still covers `at` (or never ends) hides it: not shell code.
-            match bytes[i..]
-                .iter()
-                .position(|&b| b == b'\n' || (top == TICK && b == TICK))
-            {
-                Some(k) if i + k < at => i += k,
-                _ => return false,
+        if matches!(top, 0 | PAREN | TICK) {
+            if let Some(end) = crate::shell_scan::comment_end(bytes, i, top == TICK) {
+                // A comment that still covers `at` (or never ends) hides it: not shell code.
+                if end >= at {
+                    return false;
+                }
+                i = end;
+                continue;
             }
-            continue;
         }
         // Words drive `case`/`in`/`esac`: a pattern's `)` is not a group close.
         let word_start = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');

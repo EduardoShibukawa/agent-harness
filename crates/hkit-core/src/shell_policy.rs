@@ -21,9 +21,10 @@ pub fn split_shell_lists(cmd: &str) -> Vec<String> {
 }
 
 fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
-    let (mut segments, mut cur, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
+    let (mut segments, mut cur) = (Vec::new(), String::new());
     let (mut in_single, mut in_double, mut escaped) = (false, false, false);
-    while let Some(ch) = chars.next() {
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
         if escaped {
             cur.push(ch);
             escaped = false;
@@ -34,21 +35,24 @@ fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
             escaped = true;
             continue;
         }
-        // `$'…'` is ANSI-C quoting: one word whose escapes never toggle a quote.
-        if ch == '$' && chars.peek() == Some(&'\'') && !in_single && !in_double {
-            cur.push('$');
-            chars.next();
-            while let Some(n) = chars.next() {
-                cur.push(n);
-                if n == '\\' {
-                    if let Some(escaped) = chars.next() {
-                        cur.push(escaped);
-                    }
-                } else if n == '\'' {
-                    break;
+        if !in_single && !in_double {
+            // A `#` at a word start comments out the rest of its line, so what it
+            // holds (`echo "` ... `rm -rf x`) never counts as one segment.
+            if let Some(end) = crate::shell_scan::comment_end(cmd.as_bytes(), i, false) {
+                push_segment(&mut segments, &mut cur);
+                while chars.peek().is_some_and(|(j, _)| *j <= end) {
+                    chars.next();
                 }
+                continue;
             }
-            continue;
+            // `$'...'` is ANSI-C quoting: one word whose escapes never toggle a quote.
+            if let Some((_, end)) = crate::shell_scan::ansi_c_span(cmd, i) {
+                while chars.peek().is_some_and(|(j, _)| *j < end) {
+                    chars.next();
+                }
+                cur.push_str(&cmd[i..end]);
+                continue;
+            }
         }
         if ch == '\'' && !in_double {
             in_single = !in_single;
@@ -61,38 +65,26 @@ fn split_shell_with(cmd: &str, split_pipes: bool) -> Vec<String> {
             continue;
         }
         if !in_single && !in_double {
-            // A `#` at a word start comments out the rest of its line, so what it
-            // holds (`echo "` … `\n` `rm -rf x`) never counts as one segment.
-            if ch == '#'
-                && cur
-                    .chars()
-                    .next_back()
-                    .is_none_or(|p| " \t\n;&|(){}`".contains(p))
-            {
-                push_segment(&mut segments, &mut cur);
-                chars.find(|&n| n == '\n');
-                continue;
-            }
+            let next = chars.peek().map(|(_, c)| *c);
             match ch {
                 ';' | '\n' => {
                     push_segment(&mut segments, &mut cur);
                     continue;
                 }
-                '&' if chars.peek() == Some(&'&') => {
+                '&' if next == Some('&') => {
                     chars.next();
                     push_segment(&mut segments, &mut cur);
                     continue;
                 }
                 // `2>&1`/`<&` and a word-initial `&>`/`&>>` stay redirects; any other
                 // single `&` runs the segment in the background (`1&>x` splits).
-                '&' if amp_keeps_token(&cur, chars.peek().copied()) => {}
+                '&' if amp_keeps_token(&cur, next) => {}
                 '&' => {
                     push_segment(&mut segments, &mut cur);
                     continue;
                 }
                 '|' => {
-                    let is_or = chars.peek() == Some(&'|');
-                    if is_or {
+                    if next == Some('|') {
                         chars.next();
                         push_segment(&mut segments, &mut cur);
                         continue;
@@ -136,8 +128,8 @@ fn push_segment(segments: &mut Vec<String>, cur: &mut String) {
 pub fn tokenize_shell(seg: &str) -> Vec<String> {
     let (mut tokens, mut cur) = (Vec::new(), String::new());
     let (mut in_single, mut in_double, mut escaped, mut had_token) = (false, false, false, false);
-    let mut chars = seg.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut chars = seg.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
         if escaped {
             cur.push(ch);
             escaped = false;
@@ -149,22 +141,17 @@ pub fn tokenize_shell(seg: &str) -> Vec<String> {
             had_token = true;
             continue;
         }
-        // `$'…'` is ANSI-C quoting: one word whose escapes never toggle a quote.
-        if ch == '$' && chars.peek() == Some(&'\'') && !in_single && !in_double {
-            cur.push('$');
-            chars.next();
-            while let Some(n) = chars.next() {
-                cur.push(n);
-                if n == '\\' {
-                    if let Some(escaped) = chars.next() {
-                        cur.push(escaped);
-                    }
-                } else if n == '\'' {
-                    break;
+        // `$'...'` is ANSI-C quoting: one word whose escapes never toggle a quote.
+        if !in_single && !in_double {
+            if let Some((body, end)) = crate::shell_scan::ansi_c_span(seg, i) {
+                cur.push('$');
+                cur.push_str(&crate::shell_scan::ansi_c_word(body));
+                while chars.peek().is_some_and(|(j, _)| *j < end) {
+                    chars.next();
                 }
+                had_token = true;
+                continue;
             }
-            had_token = true;
-            continue;
         }
         if ch == '\'' && !in_double {
             in_single = !in_single;

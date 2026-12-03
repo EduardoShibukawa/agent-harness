@@ -188,48 +188,46 @@ pub(crate) fn extract_heredocs(cmd: &str, protected: &[String]) -> (String, bool
 }
 
 /// What bash would still execute: single-quoted spans vanish; inside double quotes only
-/// `$(…)` and backtick spans stay.
+/// `$(...)` and backtick spans stay.
 pub(crate) fn live_text(cmd: &str) -> String {
     enum Q {
         Dq,
         Sub,
         Tick,
     }
-    let (mut stack, mut out, mut chars) = (Vec::new(), String::new(), cmd.chars().peekable());
-    while let Some(c) = chars.next() {
+    let (mut stack, mut out) = (Vec::new(), String::new());
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
         let dq = matches!(stack.last(), Some(Q::Dq));
-        let sub_open = c == '$' && chars.peek() == Some(&'(');
+        let next = chars.peek().map(|(_, n)| *n);
         match c {
             '\\' => {
                 chars.next();
                 out.push(' ');
             }
-            // `$'…'` is ANSI-C quoting — its content is live, but only unquoted: inside
-            // `"…"` it is a literal `$` and `'`.
-            '$' if !dq && chars.peek() == Some(&'\'') => {
-                chars.next();
-                while let Some(n) = chars.next() {
-                    match n {
-                        // `\'` is an escaped quote, not the end of the span.
-                        '\\' => {
-                            chars.next();
-                        }
-                        '\'' => break,
-                        _ => out.push(n),
+            // `$'...'` is ANSI-C quoting: its content is live, but only unquoted:
+            // inside `"..."` it is a literal `$` and `'`.
+            '$' => match crate::shell_scan::ansi_c_span(cmd, i).filter(|_| !dq) {
+                Some((body, end)) => {
+                    out.push_str(&crate::shell_scan::ansi_c_word(body));
+                    while chars.peek().is_some_and(|(j, _)| *j < end) {
+                        chars.next();
                     }
                 }
-            }
+                None if next == Some('(') => {
+                    chars.next();
+                    stack.push(Q::Sub);
+                    out.push_str("$(");
+                }
+                None if dq => {}
+                None => out.push(c),
+            },
             '"' if dq => {
                 stack.pop();
             }
             '"' => {
                 stack.push(Q::Dq);
                 out.push(' ');
-            }
-            _ if sub_open => {
-                chars.next();
-                stack.push(Q::Sub);
-                out.push_str("$(");
             }
             '`' if !dq && matches!(stack.last(), Some(Q::Tick)) => {
                 stack.pop();
@@ -242,19 +240,19 @@ pub(crate) fn live_text(cmd: &str) -> String {
             _ if dq => {}
             '\'' => {
                 // A word-joined span (`>'open'code.db`, `~/.cl'a'ude`) is part of one word,
-                // so its content stays live; a standalone `'…'` is inert text.
+                // so its content stays live; a standalone `'...'` is inert text.
                 let delim = |c: char| " \t\n;&|(){}<>`".contains(c);
                 let glued = out.chars().last().is_some_and(|p| !delim(p));
                 let start = out.len();
                 let mut closed = false;
-                for n in chars.by_ref() {
+                for (_, n) in chars.by_ref() {
                     if n == '\'' {
                         closed = true;
                         break;
                     }
                     out.push(n);
                 }
-                let joins = glued || chars.peek().is_some_and(|n| !delim(*n));
+                let joins = glued || chars.peek().is_some_and(|(_, n)| !delim(*n));
                 let kept: String = out[start..]
                     .chars()
                     .map(|c| if delim(c) { '_' } else { c })

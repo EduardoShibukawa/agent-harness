@@ -522,26 +522,22 @@ pub(crate) fn check_compound_writers(cmd: &str, protected: &[String]) -> Option<
 /// grouping/separators spaced: `Proj'etos'` and `.cl\aude` name the paths they spell.
 fn unquoted_view(cmd: &str) -> String {
     let mut out = String::new();
-    let mut chars = cmd.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
         match c {
-            '\\' => out.extend(chars.next()),
+            '\\' => out.extend(chars.next().map(|(_, n)| n)),
             '\'' | '"' => {}
-            // `$'…'` is ANSI-C quoting: its escaped `\'` is a quote char, not a
-            // span, so it must never re-open one for the checks downstream.
-            '$' if chars.peek() == Some(&'\'') => {
-                chars.next();
-                while let Some(n) = chars.next() {
-                    match n {
-                        '\\' => match chars.next() {
-                            Some(escaped) if escaped != '\'' => out.push(escaped),
-                            _ => out.push('_'),
-                        },
-                        '\'' => break,
-                        _ => out.push(n),
+            // `$'...'` is ANSI-C quoting: its escaped `\'` is a quote character, not
+            // a span, so the spelling must never re-open one for the checks downstream.
+            '$' => match crate::shell_scan::ansi_c_span(cmd, i) {
+                Some((body, end)) => {
+                    out.push_str(&crate::shell_scan::ansi_c_neutral(body));
+                    while chars.peek().is_some_and(|(j, _)| *j < end) {
+                        chars.next();
                     }
                 }
-            }
+                None => out.push(c),
+            },
             _ => out.push(c),
         }
     }
