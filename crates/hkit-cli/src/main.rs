@@ -12,7 +12,6 @@ mod hints;
 mod hints_tests;
 mod hook;
 mod hook_state;
-mod scoped_receipts;
 #[cfg(test)]
 mod injected_budget_tests;
 mod intel;
@@ -21,6 +20,7 @@ mod loop_guard_state;
 mod mise;
 mod mutation;
 mod output;
+mod scoped_receipts;
 
 mod agent_shim;
 mod ast;
