@@ -64,7 +64,11 @@ _WRITE_TOOLS = frozenset({"write", "edit", "apply_patch", "create_file"})
 _SHELL_TOOLS = frozenset({"shell", "bash"})
 
 
-def _results(domain: str) -> Path:
+def _results(domain: str, out: str | None = None) -> Path:
+    """Results path. `--out` isolates concurrent model runs (the resume counter
+    is per-file, so two models must never share one file)."""
+    if out:
+        return STORAGE / out
     name = "results.json" if domain == "simple" else f"results_{domain}.json"
     return STORAGE / name
 
@@ -473,10 +477,11 @@ def main() -> int:
     ap.add_argument("--model", default="cent-ai/hy4-flash-free")
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--keep", action="store_true", help="keep sandboxes for debugging")
+    ap.add_argument("--out", help="result filename in .storage (isolates models; e.g. results_feature_hy4.json)")
     args = ap.parse_args()
 
     STORAGE.mkdir(parents=True, exist_ok=True)
-    results_path = _results(args.domain)
+    results_path = _results(args.domain, args.out)
     prior: list[dict] = []
     if results_path.is_file():
         try:

@@ -150,10 +150,10 @@ def _level_summary(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _report(domain: str, rows: list[dict]) -> str:
+def _report(domain: str, rows: list[dict], path: Path | None = None) -> str:
     valid = [r for r in rows if r.get("tests_executed", 0) > 0]
     invalid = [r for r in rows if r.get("tests_executed", 0) == 0]
-    path = _results_path(domain)
+    path = path or _results_path(domain)
     table = _fmt(rows)
     ntests = max((r.get("tests_executed", 0) for r in valid), default=0)
     nonzero = [r for r in rows if r.get("agent_rc", 0) not in (0, None)]
@@ -225,20 +225,26 @@ def _report(domain: str, rows: list[dict]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Aggregate egd_probe results")
     ap.add_argument("--domain", choices=["simple", "complex", "feature", "discovery", "all"], default="simple")
+    ap.add_argument("--results", help="override results filename in .storage (e.g. results_feature_hy4.json)")
     args = ap.parse_args()
 
     domains = ["simple", "complex", "feature", "discovery"] if args.domain == "all" else [args.domain]
     parts = []
     for domain in domains:
-        path = _results_path(domain)
+        path = BASE / args.results if args.results else _results_path(domain)
         if not path.is_file():
             print(f"no results at {path}", file=sys.stderr)
             return 1
         rows = json.loads(path.read_text(encoding="utf-8"))
-        text = _report(domain, rows)
-        out = BASE / (f"report_{domain}.md" if domain != "simple" else "report.md")
+        text = _report(domain, rows, path)
+        report_name = (
+            f"report_{path.stem[len('results_') :]}.md"
+            if args.results
+            else (f"report_{domain}.md" if domain != "simple" else "report.md")
+        )
+        out = BASE / report_name
         out.write_text(text, encoding="utf-8")
-        parts.append(f"=== {domain} ===\n{_fmt(rows)}\n\nwrote {out.relative_to(ROOT)}")
+        parts.append(f"=== {domain} ({path.name}) ===\n{_fmt(rows)}\n\nwrote {out.relative_to(ROOT)}")
     print("\n".join(parts))
     return 0
 
