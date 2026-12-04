@@ -1,0 +1,59 @@
+diff --git a/crates/hkit-core/src/quota.rs b/crates/hkit-core/src/quota.rs
+index cfc6e64..6f1c82f 100644
+--- a/crates/hkit-core/src/quota.rs
++++ b/crates/hkit-core/src/quota.rs
+@@ -136,11 +136,11 @@ pub fn parse_orca_account_list_json(
+         let session_used = p_obj
+             .get("session")
+             .and_then(|s| s.get("usedPercent"))
+-            .and_then(parse_pct);
++            .and_then(parse_pct_ceiling);
+         let weekly_used = p_obj
+             .get("weekly")
+             .and_then(|w| w.get("usedPercent"))
+-            .and_then(parse_pct);
++            .and_then(parse_pct_ceiling);
+         let buckets = parse_buckets(p_obj.get("buckets"));
+         let max_bucket = buckets.iter().map(|b| b.used_pct).max().unwrap_or(0);
+         let used_pct = session_used
+@@ -167,10 +167,10 @@ pub fn parse_orca_account_list_json(
+     })
+ }
+ 
+-fn parse_pct(v: &Value) -> Option<u8> {
++fn parse_pct_ceiling(v: &Value) -> Option<u8> {
+     v.as_u64()
+         .map(|n| n.min(100) as u8)
+-        .or_else(|| v.as_f64().map(|f| f.round().clamp(0.0, 100.0) as u8))
++        .or_else(|| v.as_f64().map(|f| f.ceil().clamp(0.0, 100.0) as u8))
+ }
+ 
+ fn parse_buckets(val: Option<&Value>) -> Vec<QuotaBucket> {
+@@ -185,7 +185,7 @@ fn parse_buckets(val: Option<&Value>) -> Vec<QuotaBucket> {
+                 .and_then(Value::as_str)
+                 .unwrap_or(&name)
+                 .to_string();
+-            let used_pct = item.get("usedPercent").and_then(parse_pct)?;
++            let used_pct = item.get("usedPercent").and_then(parse_pct_ceiling)?;
+             let window_minutes = item
+                 .get("windowMinutes")
+                 .and_then(Value::as_u64)
+@@ -589,6 +589,18 @@ mod tests {
+         }
+         Ok(())
+     }
++
++    #[test]
++    fn provider_fractional_quota_rounds_up_but_bucket_display_stays_nearest() -> Result<(), String>
++    {
++        let raw = r#"{"rateLimits":{"test":{"provider":"test","status":"ok","session":{"usedPercent":90.1},"weekly":{"usedPercent":87.6},"buckets":[{"name":"window","usedPercent":87.1}]}}}"#;
++        let snap = parse_orca_account_list_json(raw, 1, "test")?;
++        assert_eq!(snap.providers[0].session_used_pct, Some(91));
++        assert_eq!(snap.providers[0].weekly_used_pct, Some(88));
++        assert_eq!(snap.providers[0].buckets[0].used_pct, 87);
++        assert_eq!(snap.providers[0].used_pct, 91);
++        Ok(())
++    }
+     #[test]
+     fn test_cloud_quota_checks_block_exhausted_provider() -> Result<(), String> {
+         let models = vec![

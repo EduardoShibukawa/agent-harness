@@ -570,8 +570,25 @@ pub(crate) fn run_hook_pre(
     repo: &Path,
 ) -> HookDecision {
     let repo_abs = canonical_repo(repo);
-    match parse_pre_tool_input(cmd, tool, path, HookHost::Auto, None) {
-        Ok(input) => evaluate_pre(input, &repo_abs).0,
+    let cmd_for_parse = cmd.clone();
+    match parse_pre_tool_input(cmd_for_parse, tool, path, HookHost::Auto, None) {
+        Ok(input) => {
+            let d = evaluate_pre(input, &repo_abs).0;
+            if crate::loop_guard_state::shadow_state::auto_verify_mode(&repo_abs)
+                == hkit_core::config::CompletionProofAutoVerify::Receipt
+            {
+                if let Some(c) = &cmd {
+                    let required = crate::scoped_receipts::required_commands(&repo_abs);
+                    if required.iter().any(|r| {
+                        r.split_whitespace().collect::<Vec<_>>()
+                            == c.split_whitespace().collect::<Vec<_>>()
+                    }) {
+                        crate::scoped_receipts::record_pre_tree_hash(&repo_abs, c);
+                    }
+                }
+            }
+            d
+        }
         Err(err) => bad_input(err),
     }
 }

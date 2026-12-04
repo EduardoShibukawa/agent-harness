@@ -1,0 +1,58 @@
+diff --git a/fixtures/kinetix/board.js b/fixtures/kinetix/board.js
+index b81919c..a77e7de 100644
+--- a/fixtures/kinetix/board.js
++++ b/fixtures/kinetix/board.js
+@@ -69,13 +69,15 @@
+ 
+   function columnHtml(status) {
+     var tasks = store.byStatus(status);
++    var cap = store.columnCapacity(status);
++    var countText = cap.limit === null ? tasks.length : tasks.length + "/" + cap.limit;
+     var cards = tasks.map(cardHtml).join("");
+     return (
+       '<div class="column" data-testid="column-' + esc(status) + '" data-status="' + esc(status) + '">' +
+         '<div class="column-header">' +
+           '<span class="dot dot-' + esc(status) + '"></span>' +
+           '<span class="column-title">' + esc(store.statusLabel[status]) + "</span>" +
+-          '<span class="column-count" data-testid="count-' + esc(status) + '">' + tasks.length + "</span>" +
++          '<span class="column-count" data-testid="count-' + esc(status) + '">' + countText + "</span>" +
+           '<div class="column-actions">' +
+             '<button class="icon-btn" title="Nova tarefa" aria-label="Nova tarefa">+</button>' +
+             '<button class="icon-btn" title="Opções" aria-label="Opções">⋯</button>' +
+diff --git a/fixtures/kinetix/store.js b/fixtures/kinetix/store.js
+index d6ee0c1..d774b15 100644
+--- a/fixtures/kinetix/store.js
++++ b/fixtures/kinetix/store.js
+@@ -5,6 +5,7 @@
+ 
+   var STORAGE_KEY = "kinetix.tasks.v1";
+   var STATUS_ORDER = ["backlog", "todo", "inprogress", "done"];
++  var WIP_LIMITS = { backlog: null, todo: null, inprogress: 3, done: null };
+ 
+   function cloneTasks() {
+     return JSON.parse(JSON.stringify(window.SEED.tasks));
+@@ -65,12 +66,23 @@
+       return task;
+     },
+ 
++    wipLimits: WIP_LIMITS,
++
++    columnCapacity: function (status) {
++      var count = this.byStatus(status).length;
++      var limit = this.wipLimits[status];
++      if (limit === undefined) limit = null;
++      return { count: count, limit: limit, full: typeof limit === "number" && count >= limit };
++    },
++
+     moveTask: function (id, status) {
+       var t = this.getTask(id);
+-      if (!t || t.status === status) return;
++      if (!t || t.status === status) return false;
++      if (this.columnCapacity(status).full) return false;
+       t.status = status;
+       this.save();
+       this.notify();
++      return true;
+     },
+ 
+     updateTask: function (id, patch) {

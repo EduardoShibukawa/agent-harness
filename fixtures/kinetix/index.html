@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kinetix — Gerenciador de Tarefas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- ============ SIDEBAR ============ -->
+    <aside class="sidebar">
+      <div class="sidebar-logo">
+        <span class="logo-mark">K</span>
+        <span class="logo-text">Kinetix</span>
+      </div>
+
+      <div class="workspace-selector">
+        <div class="workspace-name">Acme Corp Studio</div>
+        <div class="workspace-plan">Plano Enterprise</div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Visualizações</div>
+        <button class="nav-item active" data-testid="nav-board">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1" y="2" width="5" height="12" rx="1" fill="currentColor"/><rect x="8" y="2" width="5" height="12" rx="1" fill="currentColor" opacity="0.5"/></svg>
+          <span>Board</span>
+        </button>
+        <button class="nav-item" data-testid="nav-list">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1" y="2" width="14" height="2" rx="1" fill="currentColor"/><rect x="1" y="6" width="14" height="2" rx="1" fill="currentColor" opacity="0.5"/><rect x="1" y="10" width="14" height="2" rx="1" fill="currentColor" opacity="0.5"/></svg>
+          <span>Lista</span>
+        </button>
+        <button class="nav-item" data-testid="nav-detail">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2.5" fill="currentColor"/></svg>
+          <span>Detalhes</span>
+        </button>
+        <button class="nav-item" data-testid="nav-metrics">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1" y="8" width="3" height="6" rx="1" fill="currentColor"/><rect x="6" y="4" width="3" height="10" rx="1" fill="currentColor" opacity="0.7"/><rect x="11" y="2" width="3" height="12" rx="1" fill="currentColor" opacity="0.45"/></svg>
+          <span>Métricas &amp; Timeline</span>
+        </button>
+      </nav>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Projetos</div>
+        <button class="nav-item project-item">
+          <span class="project-dot dot-violet"></span>
+          <span class="project-name">Design System 2.0</span>
+          <span class="project-count">12</span>
+        </button>
+        <button class="nav-item project-item">
+          <span class="project-dot dot-indigo"></span>
+          <span class="project-name">Mobile App Redesign</span>
+          <span class="project-count">8</span>
+        </button>
+        <button class="nav-item project-item">
+          <span class="project-dot dot-emerald"></span>
+          <span class="project-name">Growth Sprint</span>
+          <span class="project-count">5</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="footer-item">Filtros salvos</button>
+        <button class="footer-item">
+          <span class="footer-label">Notificações</span>
+          <span class="badge">3</span>
+        </button>
+        <button class="footer-item">Configurações</button>
+      </div>
+    </aside>
+
+    <!-- ============ MAIN ============ -->
+    <main class="main">
+      <!-- Topbar -->
+      <header class="topbar">
+        <nav class="breadcrumb">
+          <span>Workspace</span><span class="crumb-sep">/</span><span>Acme Studio</span><span class="crumb-sep">/</span><span class="crumb-current">Sprint 24</span>
+        </nav>
+        <div class="topbar-actions">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><line x1="10.5" y1="10.5" x2="14" y2="14" stroke="currentColor" stroke-width="1.5"/></svg>
+            <input type="text" id="search" data-testid="search" placeholder="Buscar ou pressione ⌘K" autocomplete="off" />
+            <kbd class="search-kbd">⌘K</kbd>
+          </div>
+          <button class="btn-ghost">Filtros</button>
+          <button class="btn-ghost">Ordenar</button>
+          <div class="avatar-stack">
+            <span class="avatar avatar-sm">JD</span>
+            <span class="avatar avatar-sm">CL</span>
+            <span class="avatar avatar-sm avatar-more">+4</span>
+          </div>
+          <button class="btn-primary" data-testid="new-task">+ Nova Tarefa</button>
+          <span class="avatar avatar-user" title="Você">US</span>
+        </div>
+      </header>
+
+      <!-- ============ VIEWS ============ -->
+      <div class="view active" data-testid="view-board" id="view-board">
+        <div class="board-filters">
+          <div class="filter-tabs">
+            <button class="filter-tab active">Status</button>
+            <button class="filter-tab">Sprints</button>
+            <button class="filter-tab">Prioridade</button>
+          </div>
+          <div class="filter-chips">
+            <button class="chip">Design</button>
+            <button class="chip">Eng</button>
+            <button class="chip">QA</button>
+            <button class="chip">Marketing</button>
+            <span class="chip chip-velocity">Velocidade 42 pts</span>
+          </div>
+        </div>
+        <div class="board-columns" id="board-columns"></div>
+      </div>
+
+      <div class="view" data-testid="view-list">
+        <div id="list-content"></div>
+      </div>
+
+      <div class="view" data-testid="view-metrics">
+        <div id="metrics-content"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============ DRAWER ============ -->
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" data-testid="task-drawer" id="task-drawer">
+    <div class="drawer-header">
+      <div class="drawer-breadcrumb">Tarefas <span class="crumb-sep">/</span> <span id="drawer-id">—</span></div>
+      <div class="drawer-actions">
+        <button class="icon-btn" id="drawer-copy" title="Copiar link">Copiar link</button>
+        <button class="icon-btn" data-testid="drawer-close" id="drawer-close" aria-label="Fechar">✕</button>
+      </div>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <!-- ============ MODAL ============ -->
+  <div class="modal-backdrop" id="modal-backdrop"></div>
+  <div class="modal" data-testid="task-modal" id="task-modal">
+    <div class="modal-header">
+      <h2>Nova Tarefa</h2>
+      <button class="icon-btn" data-testid="task-modal-close" aria-label="Fechar">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span class="field-label">Título</span>
+        <input type="text" data-testid="task-title" placeholder="Ex.: Nova tarefa" />
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">Prioridade</span>
+          <select data-testid="task-priority">
+            <option value="urgent">Urgente</option>
+            <option value="high">Alta</option>
+            <option value="medium" selected>Média</option>
+            <option value="low">Baixa</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Responsável</span>
+          <select data-testid="task-assignee">
+            <option value="">Sem responsável</option>
+            <option value="MS">Mariana Souza</option>
+            <option value="CV">Carlos Vieira</option>
+            <option value="AK">André Kato</option>
+            <option value="LM">Lucas Martins</option>
+            <option value="FR">Fernanda Ribeiro</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">Pontos</span>
+          <input type="number" data-testid="task-points" min="0" value="1" />
+        </label>
+        <label class="field">
+          <span class="field-label">Tag</span>
+          <input type="text" data-testid="task-tag" placeholder="Ex.: Design" />
+        </label>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-ghost" data-testid="task-cancel">Cancelar</button>
+      <button class="btn-primary" data-testid="task-submit">Criar tarefa</button>
+    </div>
+  </div>
+
+  <script src="seed.js"></script>
+  <script src="store.js"></script>
+  <script src="board.js"></script>
+  <script src="views.js"></script>
+  <script src="metrics.js"></script>
+  <script>
+    // Bootstrap
+    (function () {
+      window.KinetixBoard.init();
+      window.KinetixViews.init();
+      window.KinetixStore.on(function () {
+        // re-render a visão ativa + drawer aberto
+        var store = window.KinetixStore;
+        if (store.view === "board") window.KinetixBoard.render();
+        if (store.view === "list") window.KinetixViews.renderList();
+        if (store.view === "metrics") window.KinetixMetrics.render();
+        var drawer = document.getElementById("task-drawer");
+        if (drawer && drawer.classList.contains("open")) {
+          window.KinetixViews.openDrawer(store.selectedId);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

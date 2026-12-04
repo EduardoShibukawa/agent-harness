@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / ".storage" / "feature_ab" / "results.jsonl"
 DEFAULT_CATALOG = ROOT / "crates" / "hkit-core" / "src" / "feature_catalog.json"
 TASK_ORDER = ["s", "m", "c", "z"]
-ARM_ORDER = ["deny", "shadow", "noharness"]
+ARM_ORDER = ["deny", "shadow", "noharness", "completion_proof-receipt"]
 # allow-path advisories that count as firing in the deny arm (HG-POST-RECORDED is an allow on every
 # recorded failure and would inflate anti_loop, so it is deliberately absent).
 ADVISORY_RULES = {"HG-POST-COMPACT"}
@@ -174,7 +174,7 @@ def build_summary(rows: list[dict], catalog: dict, results_path: str) -> dict:
             outcome.append(outcome_row(task, arm, [r for r in arm_runs if r["task"] == task]))
         outcome.append(outcome_row("all", arm, arm_runs))
     triggers, rules = trigger_tables(runs, catalog)
-    failing = [r for r in runs if r["arm"] == "deny" and (r.get("stop_verdict_fail") or 0) > 0]
+    failing = [r for r in runs if r["arm"] != "shadow" and (r.get("stop_verdict_fail") or 0) > 0]
     return {
         "outcome": outcome,
         "triggers": triggers,
@@ -182,6 +182,15 @@ def build_summary(rows: list[dict], catalog: dict, results_path: str) -> dict:
         "flaky": {
             "stop_verdict_fail_runs": len(failing),
             "flaky_runs": sum(1 for r in failing if r.get("flaky")),
+            "real_catches": sum(int(r.get("real_catches") or 0) for r in failing),
+            "by_arm": {
+                arm: {
+                    "stop_verdict_fail_runs": sum(1 for r in failing if r["arm"] == arm),
+                    "flaky_runs": sum(1 for r in failing if r["arm"] == arm and r.get("flaky")),
+                    "real_catches": sum(int(r.get("real_catches") or 0) for r in failing if r["arm"] == arm),
+                }
+                for arm in _ordered({r["arm"] for r in failing}, ARM_ORDER)
+            },
         },
         "footer": {
             "results": results_path,
@@ -251,7 +260,7 @@ def render_markdown(s: dict) -> str:
         "",
         "## Flaky stop verdicts",
         "",
-        f"deny-arm runs with stop_verdict_fail > 0: {fl['stop_verdict_fail_runs']}; of those flaky: {fl['flaky_runs']}",
+        f"runs with stop_verdict_fail > 0: {fl['stop_verdict_fail_runs']}; of those flaky: {fl['flaky_runs']}; real catches: {fl['real_catches']}",
         "",
         "---",
         f"results: {f['results']}",

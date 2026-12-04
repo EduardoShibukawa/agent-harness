@@ -37,6 +37,9 @@ verify_rules:
   - paths: ["data-ml/**"]
     run:
       - cd data-ml && uv run ruff check . && uv run pytest -q
+  - paths: ["fixtures/kinetix/**"]
+    run:
+      - bun test fixtures/kinetix/tests/
 
 post_checks:
   - paths: ["adapters/**"]

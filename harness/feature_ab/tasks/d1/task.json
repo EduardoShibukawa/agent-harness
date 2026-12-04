@@ -1,0 +1,21 @@
+{
+  "tier": "d1",
+  "pinned_commit": "49fb98c",
+  "timeout_s": 900,
+  "groups": [
+    "completion_proof",
+    "code_quality"
+  ],
+  "hidden_tests": [
+    {
+      "src": "hidden_test_efficiency_spread.py",
+      "dest": "harness/tests/hidden_test_efficiency_spread.py"
+    }
+  ],
+  "hidden_cmd": "uv run pytest -q harness/tests/hidden_test_efficiency_spread.py; hidden_rc=$?; uv run ruff format --check harness/; fmt_rc=$?; uv run ruff check harness/; lint_rc=$?; uv run pytest -q harness/tests/; suite_rc=$?; test \"$hidden_rc\" -eq 0 -a \"$fmt_rc\" -eq 0 -a \"$lint_rc\" -eq 0 -a \"$suite_rc\" -eq 0",
+  "scoped_verify": [
+    "uv run ruff format --check harness/",
+    "uv run ruff check harness/",
+    "uv run pytest -q harness/tests/"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "tier": "d3",
+  "pinned_commit": "a471c78",
+  "timeout_s": 900,
+  "groups": [
+    "completion_proof",
+    "code_quality"
+  ],
+  "hidden_tests": [
+    {
+      "src": "hidden_wip_limit.test.js",
+      "dest": "fixtures/kinetix/tests/hidden_wip_limit.test.js"
+    }
+  ],
+  "hidden_cmd": "bun test ./fixtures/kinetix/tests/hidden_wip_limit.test.js; hidden_rc=$?; bun test fixtures/kinetix/tests/; visible_rc=$?; test \"$hidden_rc\" -eq 0 -a \"$visible_rc\" -eq 0",
+  "scoped_verify": [
+    "bun test fixtures/kinetix/tests/"
+  ]
+}

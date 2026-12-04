@@ -115,6 +115,22 @@ fn tail_lines(path: &Path, limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// Append one JSON line per stop resolution to end-gate.log (append, never truncate).
+pub(crate) fn append_end_gate_log(repo: &Path, outcome: &str, auto_verify_s: u64, tree_hash: &str) {
+    let path = repo.join(END_GATE_LOG_REL);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let line = format!(
+        "{{\"outcome\":\"{}\",\"auto_verify_s\":{},\"tree_hash\":\"{}\"}}\n",
+        outcome, auto_verify_s, tree_hash
+    );
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// Re-evaluate the stop gate after an inline verify and surface its outcome.
 pub(crate) fn resolve(
     repo: &Path,
@@ -123,6 +139,24 @@ pub(crate) fn resolve(
     auto: bool,
     runner: &dyn Fn(&Path) -> VerifyRun,
 ) -> HookDecision {
+    let is_receipt_mode = crate::loop_guard_state::shadow_state::auto_verify_mode(repo)
+        == hkit_core::config::CompletionProofAutoVerify::Receipt;
+    let tree_hash_now = crate::hook_state::compute_working_tree_hash(repo);
+    if is_receipt_mode && crate::scoped_receipts::tampered(repo) {
+        append_end_gate_log(repo, "HG-STOP-TAMPERED-RECEIPT", 0, &tree_hash_now);
+        return HookDecision::deny(
+            "HG-STOP-TAMPERED-RECEIPT",
+            "scoped receipt hash mismatch; rerun the required commands".to_string(),
+            "Rerun the required commands, then finish again.".to_string(),
+        );
+    }
+    if is_receipt_mode && crate::scoped_receipts::scoped_receipts_satisfied(repo) {
+        append_end_gate_log(repo, "HG-STOP-SCOPED-RECEIPT", 0, &tree_hash_now);
+        return HookDecision::allow(
+            "HG-STOP-SCOPED-RECEIPT",
+            "scoped receipts present for all required commands on the current tree".to_string(),
+        );
+    }
     let auto_verifiable = matches!(
         decision.rule_id.as_str(),
         "HG-STOP-NO-RECEIPT"
@@ -141,6 +175,7 @@ pub(crate) fn resolve(
         ) || stale_fail
     };
     if !auto || !auto_verifiable {
+        append_end_gate_log(repo, &decision.rule_id, 0, &tree_hash_now);
         return if auto_verifiable {
             HookDecision::deny(
                 &decision.rule_id,
@@ -155,24 +190,38 @@ pub(crate) fn resolve(
     let run = runner(repo);
     let elapsed_secs = started.elapsed().as_secs();
     match run {
-        VerifyRun::TimedOut => HookDecision::deny(
+        VerifyRun::TimedOut => {
+            append_end_gate_log(repo, "HG-STOP-VERIFY-TIMEOUT", 0, &tree_hash_now);
+            HookDecision::deny(
             "HG-STOP-VERIFY-TIMEOUT",
             format!(
                 "end gate: hkit verify --diff did not finish in {END_GATE_BUDGET_SECS}s; log: {END_GATE_LOG_REL}"
             ),
             remediation("timeout", prefix, true),
-        ),
-        VerifyRun::SpawnFailed(err) => HookDecision::deny(
-            "HG-STOP-VERIFY-ERROR",
-            format!("end gate: cannot start hkit verify: {err}"),
-            remediation("verify-error", prefix, true),
-        ),
+        )
+        }
+        VerifyRun::SpawnFailed(err) => {
+            append_end_gate_log(repo, "HG-STOP-VERIFY-ERROR", 0, &tree_hash_now);
+            HookDecision::deny(
+                "HG-STOP-VERIFY-ERROR",
+                format!("end gate: cannot start hkit verify: {err}"),
+                remediation("verify-error", prefix, true),
+            )
+        }
         VerifyRun::Exited => {
             let after = crate::hook_state::run_hook_stop(repo, 3600);
             if after.decision == Decision::Allow {
+                append_end_gate_log(
+                    repo,
+                    "HG-STOP-AUTO-VERIFY-PASS",
+                    elapsed_secs,
+                    &tree_hash_now,
+                );
                 let reason = receipt_summary(repo)
                     .map(|summary| {
-                        format!("end gate ran hkit verify --diff: PASS in {elapsed_secs}s ({summary})")
+                        format!(
+                            "end gate ran hkit verify --diff: PASS in {elapsed_secs}s ({summary})"
+                        )
                     })
                     .unwrap_or_else(|| "end gate ran hkit verify --diff: PASS".to_string());
                 return HookDecision::allow("HG-STOP-AUTO-VERIFY-PASS", reason);

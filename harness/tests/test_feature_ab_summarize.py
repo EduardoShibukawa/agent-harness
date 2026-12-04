@@ -157,7 +157,13 @@ def test_counts_and_flaky_stop_verdicts(tmp_path, capsys):
     data = json.loads(out)
     r = outcome(data, "s", "deny")
     assert (r["defect_escapes"], r["no_change"], r["timeouts"]) == (1, 1, 1)
-    assert data["flaky"] == {"stop_verdict_fail_runs": 2, "flaky_runs": 1}
+    fl = data["flaky"]
+    assert (fl["stop_verdict_fail_runs"], fl["flaky_runs"], fl["real_catches"]) == (2, 1, 0)
+    assert fl["by_arm"]["deny"] == {
+        "stop_verdict_fail_runs": 2,
+        "flaky_runs": 1,
+        "real_catches": 0,
+    }
 
 
 def test_markdown_has_shadow_footer_note(tmp_path, capsys):
@@ -261,3 +267,38 @@ def test_trigger_tables_keep_deny_shadow_and_add_noharness_zero(tmp_path, capsys
     bronze = {r["rule_id"]: r for r in data["rules"]}["HG-BRONZE-READONLY"]
     assert (bronze["deny"], bronze["shadow_deny"], bronze["shadow_allow"]) == (1, 2, 0)
     assert bronze["deny (noharness)"] == 0
+
+
+def test_flaky_and_trigger_tables_take_every_arm_present(tmp_path, capsys):
+    rows = [
+        row(
+            arm="deny",
+            stop_verdict_fail=1,
+            flaky=True,
+            rules={"HG-STOP-VERDICT-FAIL": {"deny": 1}},
+        ),
+        row(
+            arm="completion_proof-receipt",
+            rep=1,
+            stop_verdict_fail=2,
+            flaky=False,
+            real_catches=2,
+            rules={"HG-STOP-SCOPED-RECEIPT": {"allow": 1}},
+        ),
+        row(arm="completion_proof-off", rep=2),
+    ]
+    code, out, _ = run(tmp_path, rows, capsys, ["--json"])
+    assert code == 0
+    data = json.loads(out)
+    fl = data["flaky"]
+    assert fl["stop_verdict_fail_runs"] == 2
+    assert fl["flaky_runs"] == 1
+    assert fl["real_catches"] == 2
+    assert fl["by_arm"]["deny"]["flaky_runs"] == 1
+    assert fl["by_arm"]["completion_proof-receipt"]["real_catches"] == 2
+    assert {r["arm"] for r in data["outcome"]} >= {
+        "deny",
+        "completion_proof-receipt",
+        "completion_proof-off",
+    }
+    assert ("completion_proof", "completion_proof-receipt") in triggers_by_key(data)

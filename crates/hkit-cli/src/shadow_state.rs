@@ -19,6 +19,14 @@ pub(crate) fn modes(repo: &Path) -> features::FeatureModes {
         .unwrap_or_default()
 }
 
+pub(crate) fn auto_verify_mode(repo: &Path) -> hkit_core::config::CompletionProofAutoVerify {
+    crate::config::load_harness_config(repo)
+        .ok()
+        .flatten()
+        .map(|c| c.completion_proof_auto_verify)
+        .unwrap_or_default()
+}
+
 pub(crate) fn profile(repo: &Path) -> String {
     let env = |k: &str| std::env::var(k).ok();
     let (auto, hints, shell) = (
@@ -26,14 +34,15 @@ pub(crate) fn profile(repo: &Path) -> String {
         env("HKIT_HINTS"),
         env("HKIT_LOOP_SHELL"),
     );
-    features::profile_hash(
-        &modes(repo),
-        &[
-            ("HKIT_AUTO_VERIFY", auto.as_deref()),
-            ("HKIT_HINTS", hints.as_deref()),
-            ("HKIT_LOOP_SHELL", shell.as_deref()),
-        ],
-    )
+    let mut envs: Vec<(&str, Option<&str>)> = vec![
+        ("HKIT_AUTO_VERIFY", auto.as_deref()),
+        ("HKIT_HINTS", hints.as_deref()),
+        ("HKIT_LOOP_SHELL", shell.as_deref()),
+    ];
+    if auto_verify_mode(repo) == hkit_core::config::CompletionProofAutoVerify::Receipt {
+        envs.push(("COMPLETION_PROOF_AUTO_VERIFY", Some("receipt")));
+    }
+    features::profile_hash(&modes(repo), &envs)
 }
 
 pub(crate) fn record(
@@ -131,3 +140,7 @@ pub(crate) fn record_shadows(
         record(root, inputs, sh, basis.as_deref());
     }
 }
+
+#[cfg(test)]
+#[path = "shadow_state_tests.rs"]
+mod tests;

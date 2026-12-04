@@ -20,6 +20,7 @@ mod loop_guard_state;
 mod mise;
 mod mutation;
 mod output;
+mod scoped_receipts;
 
 mod agent_shim;
 mod ast;

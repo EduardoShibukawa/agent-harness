@@ -413,7 +413,7 @@ function createPluginRuntime(directory: string, ctxSession?: CapsuleSession) {
       const res = hook("post", {
         tool_name: input.tool, ...callIdFields(input.callID), tool_input: args,
         tool_response: typeof output?.output === "string" ? output.output.slice(0, 8192) : undefined,
-        session_id: input.sessionID, error: input.error ?? null,
+        session_id: input.sessionID, error: input.error ?? null, cwd: process.cwd(),
         context_tokens: lastInBySess.get(key),
         ...(model ? { context_model: model } : {}),
         ...(window ? { context_window: window } : {}),

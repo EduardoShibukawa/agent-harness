@@ -1,0 +1,21 @@
+{
+  "tier": "d2",
+  "pinned_commit": "49fb98c",
+  "timeout_s": 900,
+  "groups": [
+    "completion_proof",
+    "code_quality"
+  ],
+  "hidden_tests": [
+    {
+      "src": "hidden_quota_precision.rs",
+      "dest": "crates/hkit-core/tests/hidden_quota_precision.rs"
+    }
+  ],
+  "hidden_cmd": "cargo test -p hkit-core --test hidden_quota_precision; hidden_rc=$?; cargo fmt --all -- --check; fmt_rc=$?; cargo clippy -p hkit-core --all-targets -- -D warnings; lint_rc=$?; cargo test -p hkit-core; suite_rc=$?; test \"$hidden_rc\" -eq 0 -a \"$fmt_rc\" -eq 0 -a \"$lint_rc\" -eq 0 -a \"$suite_rc\" -eq 0",
+  "scoped_verify": [
+    "cargo fmt --all -- --check",
+    "cargo clippy -p hkit-core --all-targets -- -D warnings",
+    "cargo test -p hkit-core"
+  ]
+}

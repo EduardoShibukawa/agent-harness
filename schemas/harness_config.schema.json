@@ -136,6 +136,11 @@
         "context_economy": { "enum": ["off", "shadow", "deny"] }
       }
     },
+    "completion_proof_auto_verify": {
+      "type": "string",
+      "enum": ["always", "receipt"],
+      "default": "always"
+    },
     "routing_overrides": {
       "type": "object",
       "additionalProperties": false,

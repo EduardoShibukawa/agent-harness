@@ -227,3 +227,68 @@ def test_main_rejects_invalid_arm_before_running(monkeypatch, capsys):
     rc = runner.main(["--model", "m", "--arms", "deny,bogus"])
     assert rc == 2
     assert "bogus" in capsys.readouterr().err
+
+
+def _arm_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "harness.yaml").write_text("version: 1\nproject_name: t06\nfeatures:\n  anti_loop: deny\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "init")
+    return repo
+
+
+def test_receipt_arm_keeps_all_groups_deny_and_writes_the_top_level_key(tmp_path):
+    repo = _arm_repo(tmp_path)
+    runner._prepare_arm(repo, "completion_proof-receipt")
+    cfg = yaml.safe_load((repo / "harness.yaml").read_text())
+    assert cfg["completion_proof_auto_verify"] == "receipt"
+    assert cfg["features"] == {g: "deny" for g in runner.GROUPS}
+    assert runner.arm_modes("completion_proof-receipt") == {g: "deny" for g in runner.GROUPS}
+    assert not _git(repo, "status", "--porcelain").strip()
+
+
+def test_set_top_level_key_replaces_and_appends():
+    text = "version: 1\ncompletion_proof_auto_verify: always\nstacks: [rust]\n"
+    out = runner.set_top_level_key(text, "completion_proof_auto_verify", "receipt")
+    cfg = yaml.safe_load(out)
+    assert out.count("completion_proof_auto_verify:") == 1
+    assert cfg["completion_proof_auto_verify"] == "receipt"
+    assert cfg["stacks"] == ["rust"]
+
+
+def test_classify_flaky_uses_the_tree_hash_and_the_recheck():
+    assert runner.classify_flaky(["h1"], "h1", True) == {
+        "flaky": True,
+        "real_catches": 0,
+    }
+    assert runner.classify_flaky(["h1"], "h2", True) == {
+        "flaky": False,
+        "real_catches": 1,
+    }
+    assert runner.classify_flaky(["h1"], "h1", False) == {
+        "flaky": False,
+        "real_catches": 1,
+    }
+    assert runner.classify_flaky([], "h1", True) == {
+        "flaky": False,
+        "real_catches": 0,
+    }
+
+
+def test_end_gate_records_reads_the_append_log(tmp_path):
+    log = tmp_path / ".storage" / "receipts" / "end-gate.log"
+    log.parent.mkdir(parents=True)
+    log.write_text(
+        '{"outcome":"HG-STOP-VERDICT-FAIL","auto_verify_s":61,"tree_hash":"h1"}\n'
+        '{"outcome":"HG-STOP-SCOPED-RECEIPT","auto_verify_s":0,"tree_hash":"h1"}\n'
+        "not json\n"
+    )
+    recs = runner.end_gate_records(tmp_path)
+    assert [r["outcome"] for r in recs] == [
+        "HG-STOP-VERDICT-FAIL",
+        "HG-STOP-SCOPED-RECEIPT",
+    ]
+    assert recs[0]["auto_verify_s"] == 61
+    assert runner.end_gate_records(tmp_path / "missing") == []

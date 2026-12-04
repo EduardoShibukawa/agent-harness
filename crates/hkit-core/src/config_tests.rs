@@ -245,6 +245,7 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         context_budget: None,
         context_map: None,
         features: Default::default(),
+        completion_proof_auto_verify: Default::default(),
     };
     let dec = validate_harness_config(&invalid_struct);
     assert_eq!(
@@ -335,5 +336,36 @@ post_checks:
             "must fail closed: {doc}"
         );
     }
+    Ok(())
+}
+
+// SPEC-H39 T06b1: absent/always/receipt parse; an invalid value fails closed.
+#[test]
+fn t06_completion_proof_auto_verify_parses_and_rejects_invalid() -> Result<(), String> {
+    let base = "version: 1\nproject_name: t06\n";
+
+    let absent = parse_harness_config(base)?;
+    assert_eq!(
+        absent.completion_proof_auto_verify,
+        CompletionProofAutoVerify::Always
+    );
+
+    let always = parse_harness_config(&format!("{base}completion_proof_auto_verify: always\n"))?;
+    assert_eq!(
+        always.completion_proof_auto_verify,
+        CompletionProofAutoVerify::Always
+    );
+
+    let receipt = parse_harness_config(&format!("{base}completion_proof_auto_verify: receipt\n"))?;
+    assert_eq!(
+        receipt.completion_proof_auto_verify,
+        CompletionProofAutoVerify::Receipt
+    );
+
+    let invalid = parse_harness_config(&format!("{base}completion_proof_auto_verify: sometimes\n"));
+    assert!(
+        invalid.is_err(),
+        "an unknown mode must fail closed: {invalid:?}"
+    );
     Ok(())
 }
