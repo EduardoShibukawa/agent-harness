@@ -96,7 +96,7 @@ Implement -> GREEN**, and (4) **Receipt Audit before `DONE`** (ZoomInfo / Brian
 Kennedy) checking every spec clause line-by-line against executed pytest
 receipts.
 
-Within the EGD family and its agent-adapted extensions (9 arms total with
+Within the EGD family and its agent-adapted extensions (11 arms total with
 `baseline` and `property`), the arms are:
 
 | id | prompt shape | maps to |
@@ -109,6 +109,7 @@ Within the EGD family and its agent-adapted extensions (9 arms total with
 | `egd` | concrete executable examples first, guide implementation one at a time (no Gherkin / acceptance table / property ritual) | the umbrella made concrete — a generic instance, not the parent |
 | `egd_agent` | write ONE spec file with examples + acceptance criteria + invariants, run it once to see it fail, implement in one pass | same 3 big ideas, ceremony dropped for a single LLM agent |
 | `egd_judicious` | clarify ambiguous rules with `ask_expert.py` (when present), write selective high-risk/boundary/negative tests + 2-3 fast bounded invariants, run RED -> Implement -> GREEN, audit every spec clause against pytest receipts before `DONE` | Kerievsky's "judicious" EGD + Wynne discovery + Pryce negative/edge focus + ZoomInfo receipt audit |
+| `egd_judicious_v2` | as `egd_judicious`, plus one explicit multi-rule stateful sequence checked step by step; spend the expert budget on rule *interactions*, not only listed ambiguities | diagnosis of discovery: `composition` (an unsignalled 8th rule) scored 0.0 in the weak reps because selective single-rule examples never exercise interactions |
 | `property` | write invariants / property checks first (e.g. ranges/grids), observe RED, then implement | Pryce's "beyond examples" extension |
 
 The `property` arm is NOT EGD proper: the article is non-committal on whether
@@ -125,13 +126,16 @@ Pryce's fuzz/property approach still fits the name. `baseline` is the control.
 | `discovery` | `CreditLedger` in `ledger.py` with `check`-only `ask_expert.py` oracle (5 queries, max 12 ops/call) — underspecified rules requiring concrete example probes | deterministic hidden suite + rule-weighted + artifact receipts (`gherkin_bound`) |
 
 EGD family completeness: the article names exactly four practices (TDD, BDD,
-ATDD, SbE). All four now have an arm. The prompt catalogue defines **9 arms**
-(`baseline`, `tdd`, `bdd`, `atdd`, `sbe`, `egd`, `egd_agent`, `egd_judicious`,
-`property`) across **4 domains** (`simple`, `complex`, `feature`, `discovery`).
+ATDD, SbE). All four now have an arm. The prompt catalogue defines **10 arms**
+(`baseline`, `test_after`, `tdd`, `bdd`, `atdd`, `sbe`, `egd`, `egd_agent`,
+`egd_judicious`, `property`) across **4 domains**
+(`simple`, `complex`, `feature`, `discovery`).
 `atdd` and `egd_agent` were added after the earlier simple/complex batches, so
 those two frozen batches have 6 arms each; the earlier `feature` batch (24 runs)
 has 8 arms, while `egd_judicious` and `discovery` extend the probe to 9 arms and
-4 domains.
+4 domains. `egd_judicious_v2` was tried as a corrective canary (n=3,
+`discovery`, hy4) and dropped; all pre-existing AC-4 data belongs to the
+original arms and is left intact.
 
 Only the process prompt varies *within* a domain; spec, model, timeout and
 hidden suite are identical across arms (including uniform availability of
@@ -192,6 +196,54 @@ quanto exemplos isolados ou propriedades isoladas, enquanto recibos determiníst
 todas as execuções (provedor não reporta custo); o custo comparável é tokens
 ativos e tempo. `report.py` mantém 4 casas decimais para que um `0.9973` nunca
 vire `1.0` falsamente.
+
+## Diagnóstico: por que `egd_judicious` foi ruim em `discovery` (2026-11-30)
+
+Na rodada AC-4 (n=3, `cent-ai/hy4-flash-free`), `egd_judicious` em `discovery`
+teve mediana `q 0.8667` (runs `1.0`, `0.8667`, `0.7667`) contra `1.0` do
+`baseline`, e `+~80%` tokens — o pior resultado entre os braços. O diagnóstico
+(com base em `.storage/harness/egd_probe/results_discovery_hy4.json`) é:
+
+- **Não é erro de execução.** As 12 runs tiveram `agent_rc=0`, `collection_error=False`
+  e `final_local_pytest_pass=True` — os testes *locais* do agente passaram; o que
+  falhou foram os testes ocultos. `quality` é hidden-test pass rate, não defect
+  escape medido (`report.py`).
+- **A causa é uma regra invisível.** O `discovery_spec.md` sinaliza 5 ambiguidades
+  e o `ask_expert.py` oferece exatamente 5 tópicos (`MAX_EXPERT_QUERIES = 5`),
+  mas o grader tem **8 regras** (`DISCOVERY_RULE_MAP`). `composition` e `rounding`
+  não são tópicos do expert nem ambiguidades destacadas no spec.
+- **`composition` cravou 0.0 nas duas reps fracas.** É o
+  `test_composition_reference_parity_matrix` (11 operações stateful comparadas
+  passo a passo contra um oracle). As reps fracas escreveram 53 linhas, 5–8
+  exemplos de regras **isoladas** + 1 fuzz curto (`random.Random(42)`, ~25 seqs)
+  — nunca testaram a interação entre regras. Daí também os erros em
+  `dispute_hold` (0.4), `refund_clawback` (0.75), `consumption_order` (0.6) e
+  `rollover_cap` (0.5): todos casos de refund-após-dispute, rollover-após-consume,
+  promo+dispute+expiry.
+- **Não foi o orçamento do expert.** A rep boa usou 1 chamada (5 queries); as
+  fracas, 6 chamadas — mas ainda 5 queries e 5 checks. Com n=3 isto é correlação,
+  não causalidade.
+- **O prompt pode incentivar o comportamento.** `egd_judicious` limita a `<= 60`
+  linhas e `5–8` exemplos seletivos e manda "probe every ambiguous rule" — como só
+  5 regras são ambíguas no spec, o agente gasta o orçamento nelas e não busca
+  interações.
+
+**Correção (pós-canário v2):** atribuir a lacuna *exclusivamente* ao desenho
+seletivo do `egd_judicious` foi uma sobreafirmação. Todos os braços cravaram
+`composition=0.0` em pelo menos 1 rep dos 3 (baseline `[0,1,1]`, test_after
+`[1,0,1]`, egd_judicious `[1,0,0]`, property `[1,0,1]`, v2 `[0,1,0]`). Logo a
+lacuna é em grande parte **ruído cross-arm** numa regra stateful de 11 operações,
+agravado pelo fato de ela não ser sinalizada no spec/expert. Não há evidência de
+que seja um defeito específico de nenhum prompt.
+
+O braço aditivo `egd_judicious_v2` foi executado como canário isolado (n=3,
+`discovery`, hy4, `results_discovery_hy4_v2.json`): quality idêntica ao v1
+(0.8667) e `composition` ainda 0.0 em 2/3 — **a correção não fechou a lacuna**.
+As medianas de tokens (93k vs 148k) e wall (296s vs 432s) sugeriram ganho de
+custo, mas com n=3 e distribuição bimodal (um rep de 170k tokens) isso é apenas
+*sugestivo*, não estabelecido. Por decisão do owner a linha foi **encerrada em
+v2**: sem v3, sem sinalizar composição (AC-1), sem mexer no oracle. Nenhum número
+aqui promove `ADR-H06`.
 
 ## Fairness controls
 

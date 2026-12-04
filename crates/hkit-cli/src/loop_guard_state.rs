@@ -348,10 +348,29 @@ pub(crate) fn write_signature_from_payload(
 
 /// Clear write-thrash counters in every session shard after a verifying PASS.
 pub(crate) fn reset_all_write_thrash(repo: &Path) {
+    // Real shards.
     let Ok(entries) = fs::read_dir(state_store::sessions_root(repo)) else {
         return;
     };
     for entry in entries.flatten() {
+        let path = entry.path().join("loop_guard.json");
+        if !path.is_file() {
+            continue;
+        }
+        let _ = with_locked_json_or_default::<LoopGuardStore, ()>(&path, &mut |store| {
+            for state in store.sessions.values_mut() {
+                state.write_thrash_counts.clear();
+                state.write_block_counts.clear();
+            }
+        });
+    }
+    // Shadow shards (SPEC-H38 P2): clear write-thrash counters there too so a
+    // verify PASS resets shadow-mode anti_loop sessions.
+    let shadow_root = repo.join(".storage/harness/shadow");
+    let Ok(shadow_entries) = fs::read_dir(&shadow_root) else {
+        return;
+    };
+    for entry in shadow_entries.flatten() {
         let path = entry.path().join("loop_guard.json");
         if !path.is_file() {
             continue;
