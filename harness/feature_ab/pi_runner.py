@@ -35,6 +35,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(prog="python -m harness.feature_ab.pi_runner")
     ap.add_argument("--task", default="s")
+    ap.add_argument("--arm", default="deny")
     ap.add_argument("--model", default="nvidia/nemotron-3.5-lightning-30b-a3b")
     ap.add_argument("--repo", type=Path, default=ROOT)
     ap.add_argument("--results", type=Path, default=ROOT / ".storage" / "feature_ab" / "results_pi.jsonl")
@@ -48,7 +49,7 @@ def main() -> int:
     try:
         clone = make_clone(args.repo, spec.get("pinned_commit", "HEAD"), tmp)
         assert_no_leak(clone)
-        _prepare_arm(clone, "deny")
+        _prepare_arm(clone, args.arm)
         xdg_tmp = tmp / "xdg"
         xdg_tmp.mkdir(parents=True, exist_ok=True)
         env = pi_env(tmp)
@@ -61,6 +62,7 @@ def main() -> int:
         events = read_events(ev_path)
         row = {
             "host": "pi",
+            "arm": args.arm,
             "task": args.task,
             "model": args.model,
             "wall_s": wall,
@@ -82,5 +84,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-EOF
-python -c "import ast; ast.parse(open('harness/feature_ab/pi_runner.py').read()); print('syntax ok')"
