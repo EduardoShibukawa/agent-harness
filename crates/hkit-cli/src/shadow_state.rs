@@ -140,3 +140,7 @@ pub(crate) fn record_shadows(
         record(root, inputs, sh, basis.as_deref());
     }
 }
+
+#[cfg(test)]
+#[path = "shadow_state_tests.rs"]
+mod tests;

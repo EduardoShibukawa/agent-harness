@@ -142,6 +142,14 @@ pub(crate) fn resolve(
     let is_receipt_mode = crate::loop_guard_state::shadow_state::auto_verify_mode(repo)
         == hkit_core::config::CompletionProofAutoVerify::Receipt;
     let tree_hash_now = crate::hook_state::compute_working_tree_hash(repo);
+    if is_receipt_mode && crate::scoped_receipts::tampered(repo) {
+        append_end_gate_log(repo, "HG-STOP-TAMPERED-RECEIPT", 0, &tree_hash_now);
+        return HookDecision::deny(
+            "HG-STOP-TAMPERED-RECEIPT",
+            "scoped receipt hash mismatch; rerun the required commands".to_string(),
+            "Rerun the required commands, then finish again.".to_string(),
+        );
+    }
     if is_receipt_mode && crate::scoped_receipts::scoped_receipts_satisfied(repo) {
         append_end_gate_log(repo, "HG-STOP-SCOPED-RECEIPT", 0, &tree_hash_now);
         return HookDecision::allow(

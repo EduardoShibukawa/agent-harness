@@ -202,3 +202,7 @@ pub fn clear(repo: &Path) {
     let _ = fs::remove_file(receipts_path(repo));
     let _ = fs::remove_file(pre_hashes_path(repo));
 }
+
+#[cfg(test)]
+#[path = "scoped_receipts_tests.rs"]
+mod tests;

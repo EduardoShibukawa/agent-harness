@@ -411,3 +411,86 @@ fn done_gate_remaps_and_commit_gate_is_unchanged() {
     drop(guard);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H39 T06b2: `completion_proof_auto_verify: receipt`
+fn enable_receipt(dir: &Path) {
+    let cfg = fs::read_to_string(dir.join("harness.yaml")).unwrap_or_default();
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        format!("{cfg}completion_proof_auto_verify: receipt\n"),
+    );
+}
+
+fn seed_scoped_receipt(dir: &Path, command: &str) {
+    crate::scoped_receipts::record_pre_tree_hash(dir, command);
+    crate::scoped_receipts::record_scoped_receipt(dir, command, true, true);
+}
+
+#[test]
+fn receipt_mode_allows_without_spawning_when_receipts_cover_the_tree() {
+    let dir = gate_repo("receipt-ok", PASS_SCRIPT, PASS_BODY);
+    enable_receipt(&dir);
+    dirty(&dir);
+    seed_scoped_receipt(&dir, "./pass.sh");
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.decision, Decision::Allow);
+    assert_eq!(decision.rule_id, "HG-STOP-SCOPED-RECEIPT");
+    assert_eq!(calls.get(), 0, "a covered tree must not auto-verify");
+    let log = fs::read_to_string(dir.join(".storage/receipts/end-gate.log")).unwrap_or_default();
+    assert!(
+        log.contains("\"outcome\":\"HG-STOP-SCOPED-RECEIPT\"")
+            && log.contains("\"auto_verify_s\":0"),
+        "every stop resolution is logged: {log}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn receipt_mode_spawns_when_the_tree_changed_after_the_receipt() {
+    let dir = gate_repo("receipt-stale", PASS_SCRIPT, PASS_BODY);
+    enable_receipt(&dir);
+    dirty(&dir);
+    seed_scoped_receipt(&dir, "./pass.sh");
+    let _ = fs::write(dir.join("src/test_x.py"), "def x():\n    return 3\n");
+    let calls = Cell::new(0);
+    let noop = |_: &Path| {
+        calls.set(calls.get() + 1);
+        VerifyRun::Exited
+    };
+    let decision = resolve(&dir, run_hook_stop(&dir, 3600), "HG-STOP", true, &noop);
+    assert_ne!(decision.rule_id, "HG-STOP-SCOPED-RECEIPT");
+    assert_eq!(calls.get(), 1, "a stale receipt must auto-verify");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn receipt_mode_tampered_receipt_denies_without_spawning() {
+    let dir = gate_repo("receipt-tamper", PASS_SCRIPT, PASS_BODY);
+    enable_receipt(&dir);
+    dirty(&dir);
+    seed_scoped_receipt(&dir, "./pass.sh");
+    let path = dir.join(".storage/harness/scoped_receipts.json");
+    if let Ok(raw) = fs::read_to_string(&path) {
+        let tampered = raw.replacen("\"./pass.sh\"", "\"true\"", 1);
+        let _ = fs::write(&path, tampered);
+    }
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.decision, Decision::Deny);
+    assert_eq!(decision.rule_id, "HG-STOP-TAMPERED-RECEIPT");
+    assert_eq!(calls.get(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}

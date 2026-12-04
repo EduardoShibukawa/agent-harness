@@ -277,13 +277,40 @@ def _prepare_arm(clone: Path, arm: str) -> None:
         _git(clone, *GIT_ID, "commit", "-qam", f"feature_ab: arm {arm}")
 
 
+def end_gate_records(clone: Path) -> list[dict]:
+    """The stop resolutions appended to `.storage/receipts/end-gate.log`."""
+    path = clone / ".storage" / "receipts" / "end-gate.log"
+    if not path.is_file():
+        return []
+    return [o for o in _json_lines(path.read_text(errors="replace")) if isinstance(o, dict)]
+
+
+def classify_flaky(fail_hashes: list, final_hash, recheck_pass: bool) -> dict:
+    """Split `HG-STOP-VERDICT-FAIL` resolutions into flaky vs real catches.
+
+    A failure is flaky only when it resolved on the same tree hash the run ended on
+    and the offline re-check passes. A tree that changed after the block is a real
+    catch, even when the final tree passes.
+    """
+    if not fail_hashes:
+        return {"flaky": False, "real_catches": 0}
+    same_tree = [h for h in fail_hashes if str(h) == str(final_hash)]
+    flaky = bool(recheck_pass) and len(same_tree) == len(fail_hashes)
+    return {"flaky": flaky, "real_catches": 0 if flaky else len(fail_hashes)}
+
+
 def _flaky_check(clone: Path, env: dict, events: list[dict], row: dict) -> None:
     row["stop_verdict_fail"] = sum(1 for e in events if e.get("rule_id") == "HG-STOP-VERDICT-FAIL")
-    if row["stop_verdict_fail"] and row["arm"] == "deny":
+    records = end_gate_records(clone)
+    row["auto_verify_s"] = sum(int(r.get("auto_verify_s") or 0) for r in records)
+    fails = [r for r in records if r.get("outcome") == "HG-STOP-VERDICT-FAIL"]
+    if fails:
+        final_hash = records[-1].get("tree_hash")
         r = _run(["hkit", "verify", "--diff", "--repo", str(clone)], clone, env, 600)
-        row["flaky"] = r["rc"] == 0
-        if not row["flaky"]:
-            row["real_catches"] = row["stop_verdict_fail"]
+        row.update(classify_flaky([f.get("tree_hash") for f in fails], final_hash, r["rc"] == 0))
+    elif row["stop_verdict_fail"]:
+        # No log (an older pin): a failed verdict cannot be proven flaky.
+        row["real_catches"] = row["stop_verdict_fail"]
 
 
 def diff_vs_base(clone: Path, base: str) -> tuple[int, str, int]:
@@ -396,7 +423,11 @@ def run_one(repo: Path, task: str, arm: str, rep: int, model: str, runs_dir: Pat
         ev_path = clone / EVENTS_REL
         if ev_path.is_file():
             shutil.copyfile(ev_path, art / "hook_events.jsonl")
-        for rel in (".storage/harness/end-gate.log", ".storage/harness/history.jsonl", ".storage/harness/scoped_receipts.json"):
+        for rel in (
+            ".storage/receipts/end-gate.log",
+            ".storage/receipts/history.jsonl",
+            ".storage/harness/scoped_receipts.json",
+        ):
             src = clone / rel
             if src.is_file():
                 shutil.copyfile(src, art / Path(rel).name)
