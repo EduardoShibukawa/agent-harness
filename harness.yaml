@@ -107,3 +107,10 @@ self_improvement:
     model: "opencode/hy4-flash-free"
     temperature: 0.3
     max_tokens: 8192
+
+features:
+  context_economy: deny
+  anti_loop: deny
+  completion_proof: deny
+  sdlc_discipline: deny
+  code_quality: deny

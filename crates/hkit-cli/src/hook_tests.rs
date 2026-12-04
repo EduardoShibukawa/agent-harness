@@ -1002,6 +1002,37 @@ fn ac2_receipt_gate_after_shadowed_pre_gate() {
 }
 
 #[test]
+fn ac2_all_toggleable_groups_off_safety_still_denies() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let dir = temp_repo("ac2-all-off");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: t\nprotected_paths:\n  - data/\nfeatures:\n  context_economy: off\n  anti_loop: off\n  completion_proof: off\n  sdlc_discipline: off\n  code_quality: off\n",
+    );
+    let _ = fs::write(dir.join("README.md"), "changed\n");
+    let _ = fs::create_dir_all(dir.join(".storage/receipts"));
+    let _ = fs::write(
+        dir.join(".storage/receipts/latest.json"),
+        r#"{"receipt_id":"r","git_sha":"abc","working_tree_hash":"blake3:tree","receipt_hash":"blake3:wrong","verdict":"PASS","tests_run":1,"tests_passed":1,"tests_failed":0,"stacks_checked":[],"layers_checked":[],"ratchet_status":"PASS","timestamp_utc":"x","epoch_secs":1000,"command":"hkit verify --diff","summary":"x"}"#,
+    );
+    let code = dispatch_pre(
+        (Some("git commit -m x".into()), Some("Bash".into()), None),
+        &dir,
+        HookHost::Claude,
+        true,
+        None,
+    );
+    assert_eq!(code, 2);
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(events.contains("HG-COMMIT-TAMPERED-RECEIPT"));
+    let _ = dir;
+}
+
+#[test]
 fn spec_h38_t03a_post_anti_loop_modes() {
     let dir = config_repo(
         "t03a-sh",

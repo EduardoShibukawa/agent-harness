@@ -503,3 +503,29 @@ fn test_runner_shell_post_delivers_no_hint() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// SPEC-M3: Read-window cut note (port)
+#[test]
+#[allow(clippy::unwrap_used)]
+fn read_window_cut_note_emits_hint() {
+    let (_guard, _env) = lock_hints_env();
+    std::env::set_var("HKIT_HINTS", "both");
+    let dir = hints_tmp_repo("readcut");
+    let mut src = String::from("pub fn big() {\n");
+    for i in 0..30 {
+        src.push_str(&format!("    let x{i} = {i};\n"));
+    }
+    src.push_str("}\n");
+    let _ = std::fs::write(dir.join("src/big.rs"), &src);
+    let payload = json!({
+        "tool_name": "Read",
+        "session_id": "rc1",
+        "tool_input": {"file_path": "src/big.rs", "offset": 5, "limit": 5}
+    });
+    let hint = crate::hints::build_post_hint(&dir, Some(&payload), &[], false);
+    assert!(hint.is_some(), "expected cut note, got None");
+    let h = hint.unwrap();
+    assert_eq!(h.kind, "search");
+    assert!(h.text.contains("big"), "got: {}", h.text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
