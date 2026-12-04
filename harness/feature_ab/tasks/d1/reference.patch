@@ -1,0 +1,74 @@
+diff --git a/harness/efficiency_eval.py b/harness/efficiency_eval.py
+index 3f537ba..17ec589 100644
+--- a/harness/efficiency_eval.py
++++ b/harness/efficiency_eval.py
+@@ -148,6 +148,23 @@ def median_metrics(runs: list[RunMetrics]) -> RunMetrics:
+     return recompute_derived_metrics(RunMetrics(**values))
+ 
+ 
++def spread_metrics(runs: list[RunMetrics]) -> dict[str, dict[str, float]]:
++    """Return min, max, and inclusive IQR for each recomputed numeric metric."""
++    if not runs:
++        raise EfficiencyConfigError("spread_metrics requires at least one run")
++    recomputed = [recompute_derived_metrics(_copy(run)) for run in runs]
++    result = {}
++    for key in _NUMERIC_KEYS:
++        values = [float(getattr(run, key)) for run in recomputed]
++        quartiles = statistics.quantiles(values, n=4, method="inclusive") if len(values) > 1 else [values[0]] * 3
++        result[key] = {
++            "min": round(min(values), 6),
++            "max": round(max(values), 6),
++            "iqr": round(quartiles[2] - quartiles[0], 6) if len(values) > 1 else 0.0,
++        }
++    return result
++
++
+ def _median_or_none(values: list[float | None]) -> float | None:
+     present = [v for v in values if v is not None]
+     return round(_median_value(present), 6) if present else None
+@@ -683,6 +700,7 @@ def build_parser() -> argparse.ArgumentParser:
+     parser.add_argument("--gate-mode", choices=("advisory_until_n3_arms", "enforced"), default=None)
+     parser.add_argument("--enforce-no-harness", action="store_true")
+     parser.add_argument("--print-rebase-patch", action="store_true")
++    parser.add_argument("--spread", action="store_true", help="Inclui dispersão das métricas por run")
+     parser.add_argument("--output", type=Path, help="Escreve o relatório JSON neste caminho")
+     return parser
+ 
+@@ -729,6 +747,8 @@ def main(argv: list[str] | None = None) -> int:
+         total_runs=len(runs),
+         telemetry_ok=all(telemetry_complete(r) for r in runs),
+     )
++    if args.spread:
++        report["spread"] = spread_metrics(runs)
+     serialized = json.dumps(report, indent=2, sort_keys=True)
+     if args.output is not None:
+         args.output.parent.mkdir(parents=True, exist_ok=True)
+diff --git a/harness/tests/test_efficiency_eval.py b/harness/tests/test_efficiency_eval.py
+index 7fc38af..d323fcb 100644
+--- a/harness/tests/test_efficiency_eval.py
++++ b/harness/tests/test_efficiency_eval.py
+@@ -29,6 +29,7 @@ from harness.efficiency_eval import (
+     load_efficiency_baseline,
+     main,
+     median_metrics,
++    spread_metrics,
+     metrics_from_opencode_export,
+     print_rebase_patch,
+ )
+@@ -170,6 +171,16 @@ def test_median_metrics_recomputes_derived_and_uses_middle_value() -> None:
+     assert median.run_id.startswith("median_")
+ 
+ 
++def test_spread_metrics_empty_input_fails_closed() -> None:
++    with pytest.raises(EfficiencyConfigError):
++        spread_metrics([])
++
++
++def test_spread_metrics_uses_recomputed_values() -> None:
++    runs = [_good_metrics(tokens_input=10), _good_metrics(tokens_input=30)]
++    assert spread_metrics(runs)["tokens_input"] == {"min": 10.0, "max": 30.0, "iqr": 10.0}
++
++
+ def test_median_metrics_status_mixed_and_booleans_via_all() -> None:
+     runs = [
+         _good_metrics(),
