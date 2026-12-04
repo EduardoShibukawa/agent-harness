@@ -182,6 +182,12 @@ def main(argv: list[str] | None = None) -> int:
         "transcript", type=Path, help="JSON file: list of messages or {messages: [...]}."
     )
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument(
+        "--repeats",
+        action="store_true",
+        help="Print only files repeated after a compaction, sorted by repeat count.",
+    )
+    ap.add_argument("--top", type=int, default=20, help="Max rows with --repeats.")
     args = ap.parse_args(argv)
     raw = _json.loads(args.transcript.read_text(encoding="utf-8"))
     transcript = raw.get("messages") if isinstance(raw, dict) else raw
@@ -189,7 +195,13 @@ def main(argv: list[str] | None = None) -> int:
         print("transcript must be a list", file=sys.stderr)
         return 2
     result = analyze_repeats(transcript)
-    text = _json.dumps(result, indent=2, sort_keys=True)
+    if args.repeats:
+        rows = [f for f in result["files"] if f["repeats"] > 0]
+        rows.sort(key=lambda f: (-f["repeats"], f["file"]))
+        rows = rows[: args.top]
+        text = _json.dumps(rows, indent=2, sort_keys=True)
+    else:
+        text = _json.dumps(result, indent=2, sort_keys=True)
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text + "\n", encoding="utf-8")
