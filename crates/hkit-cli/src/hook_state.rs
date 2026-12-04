@@ -643,10 +643,16 @@ pub(crate) fn evaluate_stop_with_cap(
     if let Some(skipped) = stop_rule_mode(modes, &raw) {
         return skipped;
     }
-    if features::mode(modes, Group::CompletionProof) != Mode::Deny {
-        return (raw, None);
-    }
-    let decision = end_gate::resolve_default(repo, raw, "HG-STOP");
+    // end_gate (auto-verify) only runs when completion_proof is in Deny mode;
+    // otherwise the raw deny (which may come from another deny-mode group such
+    // as sdlc_discipline/code_quality) is kept as-is. The stop_gate cap below
+    // still applies to any non-safety Deny that survived stop_rule_mode, so a
+    // shadow/off completion_proof cannot disable the retry cap for other groups.
+    let decision = if features::mode(modes, Group::CompletionProof) == Mode::Deny {
+        end_gate::resolve_default(repo, raw, "HG-STOP")
+    } else {
+        raw
+    };
     if !scoped {
         return (decision, None);
     }
