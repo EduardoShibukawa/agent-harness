@@ -1,0 +1,13 @@
+# Artefatos de execução do experimento (nunca commitar).
+experiments/results/
+experiments/results_smoke/
+experiments/results*/
+experiments/mvp2/results/
+experiments/self_dogfood/results/
+experiments/vision_gaps/results/
+
+# Ambientes e caches locais.
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,36 @@
+# Config ilustrativa do MVP-2 (spec + dogfood — NÃO é suportada pelo loader MVP-1).
+# Copie/adapte; o runner de dogfood gera a config real em results/dogfood/gauntlet.yaml.
+# O loader de config.py (MVP-1) IGNORA o bloco `review:` — ver MVP2_SPEC.md §5/§9.
+version: 1
+task: "bug off-by-one em sample_lib.py: take_last_n deve retornar os últimos n itens"
+scope:
+  paths: ["sample_lib.py"]
+  max_files: 3
+verify:
+  commands:
+    - "python -m pytest -q"
+  hkit_verify: false
+builder:
+  agent: "staged-fixture"
+  repo: "."
+  command: "python experiments/apply_stage.py experiments/mvp2/results/dogfood/builder_spec.json"
+  fix_command: "python experiments/apply_stage.py experiments/mvp2/results/dogfood/builder_spec.json"
+  timeout_seconds: 60
+review:
+  enabled: true
+  reviewers:
+    - correctness
+    - security
+    - simplicity
+    - edge_cases
+  # Reviewers reais e determinísticos (stdlib, read-only): uma lente por processo.
+  adapter: 'python -m gauntlet.reviewers {reviewer} "$GAUNTLET_REVIEW_INPUT"'
+  timeout_seconds: 120
+cost:
+  spent_usd: 0.25
+  per_round_usd: 0.05
+limits:
+  max_rounds: 2
+  timeout_seconds: 60
+  budget_usd: 2.00
+run_dir: ".storage/gauntlet/runs"

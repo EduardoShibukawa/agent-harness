@@ -1,0 +1,58 @@
+# Exemplo de config para o scaffold MVP-1. Copie para gauntlet.yaml e ajuste.
+version: 1
+mode: loop                      # single | loop | council_loop | auto (heurística determinística)
+task: "Corrigir parsing de datas em src/dates.py"
+task_file: null
+scope:
+  paths: ["src/**/*.py"]         # allowlist; vazia = sem restrição de paths
+  max_files: 5                   # guardrail contra escopo crescente
+verify:
+  commands:
+    - "python -m pytest -q"
+  hkit_verify: false             # true -> executa hkit_command como check extra
+  hkit_command: "hkit verify --diff --ratchet --layer all"
+builder:
+  agent: "claude"                # rótulo informativo; execução usa command/fix_command
+  model: null
+  repo: "."                      # raiz do repo onde o comando roda e o diff é capturado
+  command: null                  # ex.: "python -c '...'"; null = stub explícito
+  fix_command: null              # ex.: comando de correção com $GAUNTLET_FEEDBACK
+  timeout_seconds: 900           # por invocação do builder/fix
+cost:                            # injeção determinística; 0.0 = custo desconhecido
+  spent_usd: 0.0                 # valor fixo reportado (ex.: medido externamente)
+  per_round_usd: 0.0             # acrescentado por rodada executada
+  # command: "python tools/cost.py" # opcional: stdout JSON {"cost":0.42,"currency":"USD"} ou número
+limits:
+  max_rounds: 3
+  timeout_seconds: 900
+  budget_usd: 2.00
+plan:
+  enabled: false                 # true ativa estágio plan/council antes do build
+  timeout_seconds: 60
+  adapter: null                  # null = planner determinístico (gauntlet.planner)
+  # Adapter plugável: lê GAUNTLET_PLAN_INPUT e imprime plan.json no stdout.
+
+review:
+  enabled: false                 # true ativa estágio review (MVP-2)
+  reviewers: [correctness, security, simplicity, edge_cases]
+  timeout_seconds: 60            # por reviewer
+  adapter: null                  # null = reviewers reais determinísticos (gauntlet.reviewers)
+  # Adapter plugável: qualquer comando que leia o pacote JSON ($GAUNTLET_REVIEW_INPUT)
+  # e imprima um JSON de review no stdout pode ser usado, inclusive um reviewer LLM
+  # externo. Exemplo (NÃO acoplado; sem credencial hardcoded):
+  # adapter: "python tools/my_llm_reviewer.py {reviewer} $GAUNTLET_REVIEW_INPUT"
+  # O comando deve respeitar o contrato: schema_version, reviewer, verdict, severity,
+  # findings[] (reason_code+evidence), summary. Falha/timeout vira ERROR (fail-closed).
+
+best_of_n:
+  enabled: false                 # opt-in: N tentativas, vencedor por oráculo determinístico
+  n: 1                           # tentativas a executar (<= max_attempts)
+  max_attempts: 3                # limite de segurança
+  isolation: none                # none|copy|worktree (worktree: git worktree --detach, fail-closed)
+  # isolated_workdir: true       # compat: equivale a isolation: copy
+
+policies:
+  require_clean_scope: true      # escopo sujo => ESCALATE (fail-closed)
+  max_critical_findings: null    # ex.: 0 para bloquear qualquer critical; null desativa
+  auto_merge: false              # SEMPRE false - sem auto-merge
+run_dir: ".storage/gauntlet/runs"
