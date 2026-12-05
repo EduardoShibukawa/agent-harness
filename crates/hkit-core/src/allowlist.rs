@@ -175,6 +175,10 @@ pub(crate) fn is_agent_memory_path_in(path: &str, protected: &[String]) -> bool 
 
 /// True only for `hkit verify ... && git commit ...`, optionally prefixed by a
 /// bare `git add ... &&`, with no other operator.
+///
+/// Nuance (M5, atlas routable): unlike atlas, which keys off the *last*
+/// `&&`-separated step, hkit evaluates the whole command text here. A tail
+/// such as `|| echo ...` (atlas exit-mark) is therefore never accepted.
 pub fn is_verify_then_commit(cmd: &str) -> bool {
     if cmd.contains(|c: char| {
         matches!(

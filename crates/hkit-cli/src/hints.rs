@@ -338,10 +338,12 @@ pub(crate) fn build_post_hint(
         tool.as_str(),
         "grep" | "glob" | "grep_search" | "find_by_name"
     );
+    let read = tool.as_str() == "read";
     let edit = crate::hook_state::is_mutating_tool(tool.as_str());
+    let search_like = search || read;
     if mode == HintMode::Off
-        || (!search && !edit)
-        || (search && mode == HintMode::Edit)
+        || (!search_like && !edit)
+        || (search_like && mode == HintMode::Edit)
         || (edit && mode == HintMode::Search)
     {
         return None;
@@ -356,6 +358,45 @@ pub(crate) fn build_post_hint(
             search_lines(repo, payload, &locations, &files),
             files.into_iter().take(5).collect(),
         )
+    } else if read {
+        // Read-window cut note: when a windowed Read cuts through a symbol,
+        // name the cut items and where they end.
+        let raw_path = crate::hook_state::extract_touched_path(Some(payload))?;
+        let file = crate::rel(
+            repo,
+            std::path::Path::new(raw_path.trim_start_matches("./")),
+        );
+        let norm = hkit_core::normalize_hook_payload(payload);
+        let start = norm.offset.unwrap_or(1).max(1) as u32;
+        let limit = norm.limit;
+        // A full-file read (no offset>1 and no limit) cuts nothing.
+        if norm.offset.unwrap_or(1) <= 1 && limit.is_none() {
+            return None;
+        }
+        let end = match limit {
+            Some(l) => start.saturating_add(l as u32).saturating_sub(1),
+            None => u32::MAX,
+        };
+        let facts = crate::codeintel::cached_facts_for_paths(repo, std::slice::from_ref(&file));
+        let ff = facts.get(&file)?;
+        let mut cut: Vec<String> = Vec::new();
+        for span in &ff.spans {
+            let overlaps = span.start_line <= end && span.end_line >= start;
+            let cuts_top = span.start_line < start;
+            let cuts_bottom = span.end_line > end;
+            if overlaps && (cuts_top || cuts_bottom) {
+                cut.push(format!(
+                    "{} {}-{}",
+                    span.name, span.start_line, span.end_line
+                ));
+            }
+        }
+        cut.sort();
+        cut.dedup();
+        if cut.is_empty() {
+            return None;
+        }
+        (cut, vec![file])
     } else {
         let touched = crate::hook_state::extract_touched_path(Some(payload)).map(|p| [p]);
         let source = touched.as_ref().map(|a| a.as_slice()).unwrap_or(changed);
@@ -376,10 +417,10 @@ pub(crate) fn build_post_hint(
     };
     let text = render_post_hint(&lines, 1536)?;
     let id = blake3::hash(text.as_bytes()).to_hex()[..12].to_string();
-    if !claim(repo, &session, &id, text.len(), search, dry_run) {
+    if !claim(repo, &session, &id, text.len(), search_like, dry_run) {
         return None;
     }
-    let kind = if search { "search" } else { "edit" };
+    let kind = if search_like { "search" } else { "edit" };
     Some(HintDelivery {
         id,
         text,

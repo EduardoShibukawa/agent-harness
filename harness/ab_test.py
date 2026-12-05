@@ -557,6 +557,41 @@ def save_ab_test_result(result: ABTestResult, output_path: Path) -> None:
         json.dump(data, f, indent=2)
 
 
+def wilson_interval(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Return the Wilson score interval (lower, upper) for a binomial proportion.
+
+    Args:
+        successes: Number of successes.
+        n: Number of trials.
+        z: Normal deviate (default 1.96 for 95% confidence).
+
+    Returns:
+        (lower, upper) interval clamped to [0.0, 1.0] and rounded to 4 decimals.
+
+    Raises:
+        ValueError: If n < 0, successes < 0, successes > n, or z <= 0.
+    """
+    if n < 0 or successes < 0 or successes > n:
+        raise ValueError("Invalid: n must be >= 0, 0 <= successes <= n")
+    if z <= 0:
+        raise ValueError("z must be > 0")
+    if n == 0:
+        return (0.0, 1.0)
+
+    p_hat = successes / n
+    z_sq = z * z
+    denom = 1 + z_sq / n
+    center = p_hat + z_sq / (2 * n)
+    sqrt_term = z * ((p_hat * (1 - p_hat) / n) + (z_sq / (4 * n * n))) ** 0.5
+
+    lower = (center - sqrt_term) / denom
+    upper = (center + sqrt_term) / denom
+
+    lower = max(0.0, min(1.0, round(lower, 4)))
+    upper = max(0.0, min(1.0, round(upper, 4)))
+    return (lower, upper)
+
+
 def main() -> int:
     import argparse
 
