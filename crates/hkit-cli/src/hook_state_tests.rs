@@ -1,5 +1,47 @@
 use super::*;
 use serde_json::json;
+use std::ffi::OsString;
+use std::sync::MutexGuard;
+
+/// Hold ENV_LOCK and force `HKIT_AUTO_VERIFY=0` for deterministic cap tests.
+struct EnvOff {
+    _guard: MutexGuard<'static, ()>,
+    saved_auto: Option<OsString>,
+    saved_require: Option<OsString>,
+}
+
+impl EnvOff {
+    fn new(auto: &str, require_edit: Option<&str>) -> EnvOff {
+        let guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let saved_auto = std::env::var_os("HKIT_AUTO_VERIFY");
+        let saved_require = std::env::var_os("HKIT_REQUIRE_EDIT");
+        std::env::set_var("HKIT_AUTO_VERIFY", auto);
+        match require_edit {
+            Some(v) => std::env::set_var("HKIT_REQUIRE_EDIT", v),
+            None => std::env::remove_var("HKIT_REQUIRE_EDIT"),
+        }
+        EnvOff {
+            _guard: guard,
+            saved_auto,
+            saved_require,
+        }
+    }
+}
+
+impl Drop for EnvOff {
+    fn drop(&mut self) {
+        match &self.saved_auto {
+            Some(v) => std::env::set_var("HKIT_AUTO_VERIFY", v),
+            None => std::env::remove_var("HKIT_AUTO_VERIFY"),
+        }
+        match &self.saved_require {
+            Some(v) => std::env::set_var("HKIT_REQUIRE_EDIT", v),
+            None => std::env::remove_var("HKIT_REQUIRE_EDIT"),
+        }
+    }
+}
 
 fn temp_repo(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-post-{tag}-{}", std::process::id()));
@@ -100,6 +142,7 @@ fn stop_cap_clean_tree_scoped_allows_without_receipt() {
 
 #[test]
 fn stop_cap_unscoped_preserves_deny() {
+    let _env = EnvOff::new("0", None);
     let dir = git_repo("cap-unscoped");
     let _ = fs::write(dir.join("new.txt"), "dirty\n");
     let d = evaluate_stop_with_cap(
@@ -116,6 +159,7 @@ fn stop_cap_unscoped_preserves_deny() {
 
 #[test]
 fn stop_cap_exhaustion_allows_after_three_denies() {
+    let _env = EnvOff::new("0", None);
     let dir = git_repo("cap-exhaust");
     let _ = fs::write(dir.join("new.txt"), "dirty\n");
     let payload = json!({"session_id": "s-exhaust"});
@@ -143,6 +187,7 @@ fn stop_cap_exhaustion_allows_after_three_denies() {
 
 #[test]
 fn stop_cap_consecutive_active_streak_survives_tree_churn() {
+    let _env = EnvOff::new("0", None);
     let dir = git_repo("cap-active");
     let payload = json!({"session_id": "s-active", "stop_hook_active": true});
     let norm = normalize_hook_payload(&payload);
@@ -816,5 +861,108 @@ fn spec_h38_t03c_stop_safety_and_unknown_ignore_every_mode() {
         context_economy: Mode::Off,
     };
     assert_eq!(rule_mode(&off, "HG-STOP-NOT-A-RULE"), Mode::Deny);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Task 3: default (`HKIT_REQUIRE_EDIT` unset or "0") preserves the interactive
+// read-only/Q&A behavior: a clean tree always allows.
+#[test]
+fn require_edit_default_keeps_clean_tree_allow() {
+    for value in [None, Some("0")] {
+        let _env = EnvOff::new("0", value);
+        let dir = git_repo(&format!("req-edit-default-{}", value.unwrap_or("unset")));
+        let payload = json!({"require_dirty": true, "session_id": "s-def"});
+        let d = evaluate_stop_with_cap(
+            &dir,
+            Some(&normalize_hook_payload(&payload)),
+            3600,
+            &Default::default(),
+        )
+        .0;
+        assert_eq!(d.decision, hkit_core::Decision::Allow);
+        assert_eq!(d.rule_id, "HG-STOP-CLEAN-TREE");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// Task 3: `HKIT_REQUIRE_EDIT=1` on a clean tree with zero session edits denies
+// with a plain domain message (no internal jargon).
+#[test]
+fn require_edit_zero_edits_denies_clean_tree() {
+    let _env = EnvOff::new("0", Some("1"));
+    let dir = git_repo("req-edit-zero");
+    let payload = json!({"require_dirty": true, "session_id": "s-zero"});
+    let d = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload)),
+        3600,
+        &Default::default(),
+    )
+    .0;
+    assert_eq!(d.decision, hkit_core::Decision::Deny);
+    assert_eq!(d.rule_id, "HG-STOP-ZERO-EDITS");
+    assert_eq!(
+        d.remediation.as_deref(),
+        Some("No files have been modified yet. Implement and verify the fix before finishing.")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Task 3: after the session edits a file (post hook records it), the same clean
+// tree is allowed again — the guard only blocks zero-action exits.
+#[test]
+fn require_edit_allows_after_session_edit() {
+    let _env = EnvOff::new("0", Some("1"));
+    let dir = git_repo("req-edit-after");
+    let session = json!({
+        "session_id": "s-after",
+        "tool_name": "edit",
+        "tool_input": {"filePath": "src/a.rs", "newText": "pub fn alpha() -> u8 { 2 }\n"}
+    });
+    let (decision, _) = run_hook_post(&dir, None, true, Some(&session));
+    assert_eq!(decision.decision, hkit_core::Decision::Allow);
+    assert!(session_has_edits(&dir, Some("s-after")));
+    // Still a clean tree (the marker is state, not a file change), but the edit
+    // is recorded: the zero-action deny no longer applies.
+    let payload = json!({"require_dirty": true, "session_id": "s-after"});
+    let d = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload)),
+        3600,
+        &Default::default(),
+    )
+    .0;
+    assert_eq!(d.decision, hkit_core::Decision::Allow);
+    assert_eq!(d.rule_id, "HG-STOP-CLEAN-TREE");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Task 3: the zero-edit deny is still bounded by the stop_gate.json retry cap,
+// so it can never loop forever.
+#[test]
+fn require_edit_zero_edit_deny_is_capped() {
+    let _env = EnvOff::new("0", Some("1"));
+    let dir = git_repo("req-edit-cap");
+    let payload = json!({"require_dirty": true, "session_id": "s-cap"});
+    for expected in ["HG-STOP-ZERO-EDITS", "HG-STOP-ZERO-EDITS"] {
+        let d = evaluate_stop_with_cap(
+            &dir,
+            Some(&normalize_hook_payload(&payload)),
+            3600,
+            &Default::default(),
+        )
+        .0;
+        assert_eq!(d.decision, hkit_core::Decision::Deny);
+        assert_eq!(d.rule_id, expected);
+    }
+    let d = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload)),
+        3600,
+        &Default::default(),
+    )
+    .0;
+    assert_eq!(d.decision, hkit_core::Decision::Allow);
+    assert_eq!(d.rule_id, "HG-STOP-UNSATISFIED");
     let _ = fs::remove_dir_all(&dir);
 }

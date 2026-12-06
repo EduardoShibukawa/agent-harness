@@ -74,6 +74,19 @@ pub fn now_millis() -> u64 {
 use crate::config::load_harness_config;
 use crate::verify_rules::{filter_stacks_for_diff, select_verify_rules};
 
+/// True when the repo configures at least one verify command for the current diff.
+pub fn has_required_commands(repo: &Path) -> bool {
+    !required_commands(repo).is_empty()
+}
+
+/// True when `cmd` (whitespace-normalized) matches a configured required command.
+pub fn command_matches_required(repo: &Path, cmd: &str) -> bool {
+    let wanted = normalize_ws(cmd);
+    required_commands(repo)
+        .iter()
+        .any(|c| normalize_ws(c) == wanted)
+}
+
 pub fn required_commands(repo: &Path) -> Vec<String> {
     checked_required_commands(repo).unwrap_or_default()
 }
@@ -173,6 +186,16 @@ fn read_pre_hash(repo: &Path, command: &str) -> Option<String> {
 
 fn normalize_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Record the working-tree hash observed just before a required command runs, so a
+/// post-hook receipt is only written when the tree did not change in between.
+pub fn maybe_record_pre_tree_hash(repo: &Path, cmd: Option<&str>) {
+    if let Some(c) = cmd.filter(|s| !s.trim().is_empty()) {
+        if command_matches_required(repo, c) {
+            record_pre_tree_hash(repo, c);
+        }
+    }
 }
 
 pub fn scoped_receipts_satisfied(repo: &Path) -> bool {

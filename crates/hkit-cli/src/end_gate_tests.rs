@@ -122,9 +122,7 @@ fn auto_pass_runs_once_and_allows() {
     assert_eq!(decision.decision, Decision::Allow);
     assert_eq!(decision.rule_id, "HG-STOP-AUTO-VERIFY-PASS");
     assert!(
-        decision
-            .reason
-            .starts_with("end gate ran hkit verify --diff: PASS in"),
+        decision.reason.starts_with("all checks passed in"),
         "{}",
         decision.reason
     );
@@ -298,18 +296,20 @@ fn timeout_denies_with_prefix_remediation() {
     };
     let stop = resolve(&dir, run_hook_stop(&dir, 3600), "HG-STOP", true, &timed);
     assert_eq!(stop.rule_id, "HG-STOP-VERIFY-TIMEOUT");
-    assert_eq!(
-        stop.reason,
-        "end gate: hkit verify --diff did not finish in 300s; log: .storage/receipts/end-gate.log"
-    );
+    assert_eq!(stop.reason, "verification did not finish within 300s");
     assert_eq!(
         stop.remediation.as_deref(),
-        Some("Run: hkit verify --diff, then finish again.")
+        Some("Fix the slow or hanging check above, then finish again.")
+    );
+    assert!(
+        !stop.reason.contains("hkit verify") && !stop.reason.contains(".storage"),
+        "deny text must stay neutral: {}",
+        stop.reason
     );
     let done = resolve(&dir, run_hook_stop(&dir, 3600), "HG-DONE", true, &timed);
     assert_eq!(
         done.remediation.as_deref(),
-        Some("Run: hkit verify --diff, then resend the same command.")
+        Some("Fix the slow or hanging check above, then resend the same command.")
     );
     assert_eq!(calls.get(), 2);
     let _ = fs::remove_dir_all(&dir);
@@ -335,7 +335,7 @@ fn exited_without_receipt_denies_with_log_tail() {
     assert!(decision.reason.contains("no-stack"), "{}", decision.reason);
     assert_eq!(
         decision.remediation.as_deref(),
-        Some("Inspect .storage/receipts/end-gate.log, fix it, then resend the same command.")
+        Some("Fix the verification error above, then resend the same command.")
     );
     assert_eq!(calls.get(), 1);
     let _ = fs::remove_dir_all(&dir);
@@ -388,7 +388,8 @@ fn done_gate_remaps_and_commit_gate_is_unchanged() {
         Err(err) => err.into_inner(),
     };
     let _restore = EnvRestore(std::env::var_os("HKIT_AUTO_VERIFY"));
-    std::env::remove_var("HKIT_AUTO_VERIFY");
+    // Explicit opt-out: `HKIT_AUTO_VERIFY=0` keeps the manual-verify remediation.
+    std::env::set_var("HKIT_AUTO_VERIFY", "0");
     let dir = gate_repo("ac4", PASS_SCRIPT, PASS_BODY);
     dirty(&dir);
     let done = crate::hook_state::pre_receipt_gate(
@@ -492,5 +493,64 @@ fn receipt_mode_tampered_receipt_denies_without_spawning() {
     assert_eq!(decision.decision, Decision::Deny);
     assert_eq!(decision.rule_id, "HG-STOP-TAMPERED-RECEIPT");
     assert_eq!(calls.get(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Task 1: inline auto-verify defaults ON; only `HKIT_AUTO_VERIFY=0` opts out.
+#[test]
+fn auto_verify_defaults_on_unless_explicitly_disabled() {
+    let guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let _restore = EnvRestore(std::env::var_os("HKIT_AUTO_VERIFY"));
+    std::env::remove_var("HKIT_AUTO_VERIFY");
+    assert!(auto_verify_enabled(), "unset must default to ON");
+    std::env::set_var("HKIT_AUTO_VERIFY", "1");
+    assert!(auto_verify_enabled());
+    std::env::set_var("HKIT_AUTO_VERIFY", "0");
+    assert!(!auto_verify_enabled(), "explicit 0 is the kill switch");
+    drop(guard);
+}
+
+// Task 2: default (`always`) mode reuses a post-hook scoped receipt on the
+// unchanged working tree instead of spawning a duplicate verify run.
+#[test]
+fn always_mode_reuses_scoped_receipt_without_spawning() {
+    let dir = gate_repo("always-receipt-ok", PASS_SCRIPT, PASS_BODY);
+    // No `completion_proof_auto_verify` key: the mode defaults to `always`.
+    dirty(&dir);
+    seed_scoped_receipt(&dir, "./pass.sh");
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.decision, Decision::Allow);
+    assert_eq!(decision.rule_id, "HG-STOP-SCOPED-RECEIPT");
+    assert_eq!(calls.get(), 0, "a covered tree must not re-verify");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Task 2: any edit after the recorded run invalidates it (working_tree_hash binding).
+#[test]
+fn always_mode_edit_after_receipt_triggers_fresh_verify() {
+    let dir = gate_repo("always-receipt-stale", PASS_SCRIPT, PASS_BODY);
+    dirty(&dir);
+    seed_scoped_receipt(&dir, "./pass.sh");
+    let _ = fs::write(dir.join("src/test_x.py"), "def x():\n    return 3\n");
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_ne!(decision.rule_id, "HG-STOP-SCOPED-RECEIPT");
+    assert_eq!(calls.get(), 1, "a changed tree must re-verify");
     let _ = fs::remove_dir_all(&dir);
 }

@@ -69,6 +69,7 @@ pub(crate) fn spawn_bounded(
 }
 
 fn remediation(kind: &str, prefix: &str, auto: bool) -> String {
+    // Explicit opt-out (`HKIT_AUTO_VERIFY=0`): the agent must run verification itself.
     if !auto {
         return if prefix == "HG-DONE" {
             "Run: hkit verify --diff, then resend the same command.".to_string()
@@ -76,26 +77,17 @@ fn remediation(kind: &str, prefix: &str, auto: bool) -> String {
             "Run: hkit verify --diff, then finish again.".to_string()
         };
     }
+    // Auto-verify already ran inline: never send the agent back to run it manually;
+    // point at the actionable failure text carried in the reason instead.
+    let tail = if prefix == "HG-DONE" {
+        "resend the same command."
+    } else {
+        "finish again."
+    };
     match kind {
-        "fail" | "verify-error" | "timeout" => {
-            let tail = if prefix == "HG-DONE" {
-                "resend the same command."
-            } else {
-                "finish again."
-            };
-            if kind == "verify-error" {
-                format!("Inspect {END_GATE_LOG_REL}, fix it, then {tail}")
-            } else {
-                format!("Run: hkit verify --diff, then {tail}")
-            }
-        }
-        "fail-remedy" => {
-            if prefix == "HG-DONE" {
-                "Fix the failures above, then resend the same command.".to_string()
-            } else {
-                "Fix the failures above, then finish again.".to_string()
-            }
-        }
+        "fail" | "fail-remedy" => format!("Fix the failures above, then {tail}"),
+        "timeout" => format!("Fix the slow or hanging check above, then {tail}"),
+        "verify-error" => format!("Fix the verification error above, then {tail}"),
         _ => String::new(),
     }
 }
@@ -146,15 +138,33 @@ pub(crate) fn resolve(
         append_end_gate_log(repo, "HG-STOP-TAMPERED-RECEIPT", 0, &tree_hash_now);
         return HookDecision::deny(
             "HG-STOP-TAMPERED-RECEIPT",
-            "scoped receipt hash mismatch; rerun the required commands".to_string(),
-            "Rerun the required commands, then finish again.".to_string(),
+            "a recorded check result failed its integrity check".to_string(),
+            "Run the required checks again on the current files, then finish again.".to_string(),
         );
     }
     if is_receipt_mode && crate::scoped_receipts::scoped_receipts_satisfied(repo) {
         append_end_gate_log(repo, "HG-STOP-SCOPED-RECEIPT", 0, &tree_hash_now);
         return HookDecision::allow(
             "HG-STOP-SCOPED-RECEIPT",
-            "scoped receipts present for all required commands on the current tree".to_string(),
+            "all required checks already passed on the current files".to_string(),
+        );
+    }
+    // Transparent receipt reuse in the default (`always`) mode too: when every
+    // configured verify command already ran successfully on the unchanged working
+    // tree (recorded by the post hook), accept it instead of a duplicate verify run.
+    // A recorded FAIL (HG-STOP-VERDICT-FAIL / HG-STOP-ZERO-TESTS) still re-verifies.
+    if !is_receipt_mode
+        && matches!(
+            decision.rule_id.as_str(),
+            "HG-STOP-NO-RECEIPT" | "HG-STOP-STALE-TREE" | "HG-STOP-EXPIRED-RECEIPT"
+        )
+        && crate::scoped_receipts::has_required_commands(repo)
+        && crate::scoped_receipts::scoped_receipts_satisfied(repo)
+    {
+        append_end_gate_log(repo, "HG-STOP-SCOPED-RECEIPT", 0, &tree_hash_now);
+        return HookDecision::allow(
+            "HG-STOP-SCOPED-RECEIPT",
+            "all required checks already passed on the current files".to_string(),
         );
     }
     let auto_verifiable = matches!(
@@ -192,19 +202,23 @@ pub(crate) fn resolve(
     match run {
         VerifyRun::TimedOut => {
             append_end_gate_log(repo, "HG-STOP-VERIFY-TIMEOUT", 0, &tree_hash_now);
+            let mut reason = format!("verification did not finish within {END_GATE_BUDGET_SECS}s");
+            let lines = failure_lines(repo);
+            if !lines.is_empty() {
+                reason.push_str(": ");
+                reason.push_str(&lines.join("; "));
+            }
             HookDecision::deny(
-            "HG-STOP-VERIFY-TIMEOUT",
-            format!(
-                "end gate: hkit verify --diff did not finish in {END_GATE_BUDGET_SECS}s; log: {END_GATE_LOG_REL}"
-            ),
-            remediation("timeout", prefix, true),
-        )
+                "HG-STOP-VERIFY-TIMEOUT",
+                capped(&reason, 800),
+                remediation("timeout", prefix, true),
+            )
         }
         VerifyRun::SpawnFailed(err) => {
             append_end_gate_log(repo, "HG-STOP-VERIFY-ERROR", 0, &tree_hash_now);
             HookDecision::deny(
                 "HG-STOP-VERIFY-ERROR",
-                format!("end gate: cannot start hkit verify: {err}"),
+                capped(&format!("verification could not start: {err}"), 800),
                 remediation("verify-error", prefix, true),
             )
         }
@@ -218,12 +232,8 @@ pub(crate) fn resolve(
                     &tree_hash_now,
                 );
                 let reason = receipt_summary(repo)
-                    .map(|summary| {
-                        format!(
-                            "end gate ran hkit verify --diff: PASS in {elapsed_secs}s ({summary})"
-                        )
-                    })
-                    .unwrap_or_else(|| "end gate ran hkit verify --diff: PASS".to_string());
+                    .map(|summary| format!("all checks passed in {elapsed_secs}s ({summary})"))
+                    .unwrap_or_else(|| format!("all checks passed in {elapsed_secs}s"));
                 return HookDecision::allow("HG-STOP-AUTO-VERIFY-PASS", reason);
             }
             if matches!(
@@ -257,7 +267,7 @@ pub(crate) fn resolve(
                 let lines = tail_lines(&log, 5).join("\n");
                 return HookDecision::deny(
                     "HG-STOP-VERIFY-ERROR",
-                    format!("end gate: hkit verify wrote no fresh receipt: {lines}"),
+                    capped(&format!("verification produced no result: {lines}"), 800),
                     remediation("verify-error", prefix, true),
                 );
             }
@@ -311,9 +321,15 @@ fn failure_lines(repo: &Path) -> Vec<String> {
     }
 }
 
+/// Inline auto-verify is ON by default; only an explicit `HKIT_AUTO_VERIFY=0`
+/// opts out (kill switch for hosts that must never spawn a verify child).
+pub(crate) fn auto_verify_enabled() -> bool {
+    std::env::var("HKIT_AUTO_VERIFY").as_deref() != Ok("0")
+}
+
 /// Production runner: spawn the installed binary with `--compact verify --diff`.
 pub(crate) fn resolve_default(repo: &Path, decision: HookDecision, prefix: &str) -> HookDecision {
-    let auto = std::env::var("HKIT_AUTO_VERIFY").as_deref() == Ok("1");
+    let auto = auto_verify_enabled();
     let run = |target: &Path| -> VerifyRun {
         let program = match std::env::current_exe() {
             Ok(path) => path,

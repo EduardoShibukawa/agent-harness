@@ -146,16 +146,46 @@ fn lex(lang: Lang, script: &str) -> Option<Vec<Item>> {
     Some(items)
 }
 
-/// A literal that begins a path or ends in a fragment of a protected entry (>= 3 chars).
-fn path_piece(body: &str, protected: &[String]) -> bool {
-    if body.starts_with(['/', '~', '$']) {
-        return true;
-    }
+/// A >= 3-char tail of a protected entry hidden inside a literal.
+fn tail_fragment(body: &str, protected: &[String]) -> bool {
     let chars: Vec<char> = body.chars().collect();
     chars.len() >= 3 && {
         let tail: String = chars[chars.len() - 3..].iter().collect();
         protected.iter().any(|p| p.contains(&tail))
     }
+}
+
+/// A literal that can assemble into a protected path: a home/env prefix, an
+/// absolute literal that is a prefix fragment of a protected root (`'/Us' + 'ers'`,
+/// including a bare `'/'`), or a >= 3-char tail of a protected entry. Scratch
+/// literals joined onto a temp base (`process.env.TMPDIR + '/t.sock'`, `'/tmp/' + n`)
+/// are prefix fragments of no protected root and stay allowed.
+fn path_piece(body: &str, protected: &[String]) -> bool {
+    if body.starts_with(['~', '$']) {
+        return true;
+    }
+    if body.starts_with('/') {
+        return protected
+            .iter()
+            .any(|p| p.starts_with('/') && p.starts_with(body))
+            || tail_fragment(body, protected);
+    }
+    tail_fragment(body, protected)
+}
+
+/// True when the script reads an OS temp/scratch variable (macOS/Linux `TMPDIR`,
+/// Windows `TEMP`/`TMP`). Such a base can never name a protected Bronze root under
+/// a default system configuration, so the generic env-access markers stay inert.
+fn temp_env_referenced(script: &str) -> bool {
+    if script.contains("TMPDIR") {
+        return true;
+    }
+    ["TEMP", "TMP"].iter().any(|key| {
+        script.contains(&format!("\"{key}\""))
+            || script.contains(&format!("'{key}'"))
+            || script.contains(&format!(".{key}"))
+            || script.contains(&format!("${key}"))
+    })
 }
 
 fn lit_body(item: Option<&Item>) -> Option<&str> {
@@ -184,10 +214,18 @@ fn assembles_path(items: &[Item], protected: &[String]) -> bool {
 }
 
 pub(crate) fn script_names_protected(lang: Lang, script: &str, protected: &[String]) -> Verdict {
-    if MARKERS.iter().any(|m| script.contains(m))
-        || protected
-            .iter()
-            .any(|p| segment_mentions_protected(script, p))
+    if protected
+        .iter()
+        .any(|p| segment_mentions_protected(script, p))
+    {
+        return Verdict::Protected;
+    }
+    // A temp-dir base makes only the generic env-access markers inert; the rest
+    // (`HOME`, `os.path.join`, `Path.home`, ...) still flag path assembly.
+    let temp = temp_env_referenced(script);
+    if MARKERS
+        .iter()
+        .any(|m| script.contains(m) && !(temp && matches!(*m, "environ" | "getenv")))
     {
         return Verdict::Protected;
     }
@@ -247,6 +285,10 @@ mod tests {
             (Js, "/* ' */ let y = (1) / 2"),
             (Python, "n = 'ses_' + name"),
             (Python, "n = 's' + name"),
+            // A bare absolute fragment joined onto a variable is not a prefix of
+            // any protected root; `x` would have to BE a protected root, which
+            // requires a protected literal or env marker elsewhere (both denied).
+            (Python, "p = x + '/y'"),
         ];
         for (lang, s) in clean {
             assert_eq!(verdict(lang, s), Verdict::Clean, "{s}");
@@ -266,7 +308,7 @@ mod tests {
             (Python, "open('open' + 'code.db')"),
             (Python, "p = '/Us' + 'ers'"),
             (Python, "p = f'/tmp/{x}'"),
-            (Python, "p = x + '/y'"),
+            (Python, "p = '/' + x"),
             (Python, "os.path.join(a, b)"),
             (Python, "bytes.fromhex('2f')"),
             (Js, "const p = `${a}/b`"),
@@ -275,6 +317,32 @@ mod tests {
         ];
         for (lang, s) in hits {
             assert_eq!(verdict(lang, s), Verdict::Protected, "{s}");
+        }
+    }
+
+    #[test]
+    fn temp_dir_assembly_is_not_bronze() {
+        // LiveBench FP: `node -e "...process.env.TMPDIR+'/t.sock'..."` was denied
+        // as an inline interpreter referencing Bronze; temp-dir paths are scratch.
+        for cmd in [
+            r#"node -e "const net=require('net');const p=process.env.TMPDIR+'/t.sock';console.log(p)""#,
+            r#"node -e "const p='/tmp/'+name;console.log(p)""#,
+            r#"node -e "const s='/var/folders/ab/cd/T/'+n""#,
+            r#"python3 -c "import os;print(os.environ['TMPDIR']+'/x')""#,
+            r#"node -e "fs.mkdtempSync(process.env.TMPDIR+'/p-')""#,
+        ] {
+            assert!(!denied(cmd), "temp scratch must be allowed: {cmd}");
+        }
+        // Genuine Bronze references inside inline scripts stay denied.
+        for cmd in [
+            r#"node -e "fs.readFileSync('/Users/shibuka/Projetos/alti/x')""#,
+            r#"node -e "const p=process.env.TMPDIR+'/Us'+'ers/shibuka'""#,
+            r#"python3 -c "p='/Us'+'ers'""#,
+            r#"node -e "const p=process.env.HOME+'/x'""#,
+            r#"python3 -c "import os;print(os.environ['HOME']+'/.claude/projects/x')""#,
+            r#"node -e "fs.writeFileSync(process.env.TMPDIR+'/.claude/projects/y','x')""#,
+        ] {
+            assert!(denied(cmd), "protected Bronze must stay denied: {cmd}");
         }
     }
 

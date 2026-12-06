@@ -235,7 +235,7 @@ pub fn evaluate_stop_gate(
     let Some(r) = receipt else {
         return HookDecision::deny(
             "HG-STOP-NO-RECEIPT",
-            "no verification EvidenceReceipt found".to_string(),
+            "no passing verification recorded for the current changes".to_string(),
             "Run `hkit verify --diff`.".to_string(),
         );
     };
@@ -264,18 +264,18 @@ pub fn evaluate_stop_gate(
                 && matches!(id, "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS")
             {
                 let summary: String = r.summary.chars().take(300).collect();
-                format!("receipt failed the stop gate: {summary}")
+                format!("verification failed: {summary}")
             } else {
-                "receipt failed the stop gate".to_string()
+                "verification did not pass for the current changes".to_string()
             };
             let remediation = match id {
                 "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS" => {
-                    "Inspect .storage/receipts/last-fail.log, fix the failing command, then rerun `hkit verify --diff`."
+                    "Fix the failing checks listed above, then finish again."
                 }
                 "HG-STOP-STALE-TREE" => {
-                    "Working tree changed since the receipt; rerun `hkit verify --diff`."
+                    "The files changed since the last verification; verify the current changes again."
                 }
-                _ => "Rerun `hkit verify --diff`.",
+                _ => "Verify the current changes again.",
             };
             return HookDecision::deny(id, reason, remediation.to_string());
         }
@@ -410,7 +410,13 @@ mod hook_tests {
         assert!(
             d.remediation
                 .as_deref()
-                .is_some_and(|r| r.contains("last-fail.log"))
+                .is_some_and(|r| r.contains("Fix the failing checks"))
+        );
+        assert!(
+            !d.reason.contains("EvidenceReceipt") && !d.remediation.as_deref().is_some_and(|r| r.contains(".storage")),
+            "deny text must stay neutral: {} / {:?}",
+            d.reason,
+            d.remediation
         );
         r.verdict = "PASS".into();
         r.tests_passed = 1;

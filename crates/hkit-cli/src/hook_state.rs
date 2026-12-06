@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 #[path = "end_gate.rs"]
 mod end_gate;
 
+#[path = "hook_docs_gate.rs"]
+mod hook_docs_gate;
+pub(crate) use hook_docs_gate::{docs_only_dirty, docs_only_stop_decision};
+
 #[path = "hook_emit.rs"]
 mod hook_emit;
 pub(crate) use hook_emit::{emit_decision, emit_stop, stop_render};
@@ -163,6 +167,10 @@ pub(crate) fn run_hook_post_for_session(
     if resolved_sig.is_none() {
         let tool = extract_tool_name(payload);
         let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
+        // Zero-action guard input: any mutating tool use marks the session as editing.
+        if !mutated.is_empty() {
+            note_session_edit(repo, &session);
+        }
         if al != Mode::Off {
             if norm.as_ref().is_some_and(|n| n.is_compaction())
                 || crate::loop_guard_state::is_compaction(payload)
@@ -252,8 +260,9 @@ pub(crate) fn run_hook_post_for_session(
             });
         }
     }
-    if crate::loop_guard_state::shadow_state::auto_verify_mode(repo)
-        == hkit_core::config::CompletionProofAutoVerify::Receipt
+    // Transparent receipt reuse (default mode included): a successful bash run of a
+    // configured verify command on the unchanged working tree is recorded as a scoped
+    // receipt, so `hook stop` accepts it without a duplicate `verify --diff` run.
     {
         let cmd = crate::hook_state::extract_pre_command(None, payload);
         if let Some(c) = cmd {
@@ -439,94 +448,6 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
     format!("blake3:{}", hasher.finalize().to_hex())
 }
 
-/// Dirty paths when every one is an allowlisted documentation file.
-/// A clean tree or any other path takes the full receipt path instead.
-fn docs_only_dirty(repo: &Path) -> Option<Vec<String>> {
-    let (ok, status) = run_cmd_in(
-        repo,
-        "git",
-        &["status", "--porcelain", "--untracked-files=all"],
-    );
-    if !ok {
-        return None;
-    }
-    let mut paths = Vec::new();
-    for line in status.lines() {
-        if line.len() < 4 {
-            continue;
-        }
-        let target = &line[3..];
-        let pieces: Vec<&str> = target
-            .split_once(" -> ")
-            .map_or_else(|| vec![target], |(old, new)| vec![old, new]);
-        for path in pieces {
-            let allowlisted = matches!(
-                path,
-                "README.md"
-                    | "ARCHITECTURE.md"
-                    | "CONVENTIONS.md"
-                    | "VISION_AND_MVP.md"
-                    | "AGENTS.md"
-                    | "CLAUDE.md"
-            ) || ((path.starts_with("docs/") || path.starts_with("templates/"))
-                && path.ends_with(".md"));
-            if !allowlisted {
-                return None;
-            }
-            paths.push(path.to_string());
-        }
-    }
-    (!paths.is_empty()).then_some(paths)
-}
-
-/// Gate a docs-only dirty tree on config, CLAUDE.md budget and (when adopted)
-/// the in-process contract, without requiring a code receipt.
-fn docs_only_stop_decision(repo: &Path, dirty: &[String]) -> HookDecision {
-    let budget = match crate::config::load_harness_config(repo) {
-        Ok(Some(cfg)) => cfg.slop_budget.claude_md_max_lines,
-        Ok(None) => hkit_core::config::SlopBudget::default().claude_md_max_lines,
-        Err(err) => {
-            return HookDecision::deny(
-                "HG-STOP-DOCS-CONFIG",
-                format!("docs-only dirty tree but harness.yaml is invalid: {err}"),
-                "Fix harness.yaml before stopping on a docs-only tree.",
-            )
-        }
-    };
-    for name in ["AGENTS.md", "CLAUDE.md"] {
-        if dirty.iter().any(|p| p == name) {
-            let text = fs::read_to_string(repo.join(name)).ok();
-            let count = text.as_deref().map(|t| t.lines().count());
-            if count.is_none_or(|n| n > budget as usize) {
-                return HookDecision::deny(
-                    "HG-STOP-DOCS-CLAUDE-MD",
-                    format!("{name} line count {count:?} exceeds budget {budget}"),
-                    "Trim AGENTS.md/CLAUDE.md to the configured line budget.",
-                );
-            }
-        }
-    }
-    if repo.join("docs/tasks").exists() {
-        let (ok, log) =
-            crate::contract::check_contract(repo, &crate::layers::LayerInputs::default());
-        if !ok {
-            let first = log
-                .lines()
-                .find(|line| !line.contains("HG-DOC-SKIPPED"))
-                .unwrap_or("contract check failed");
-            return HookDecision::deny(
-                "HG-STOP-DOCS-CONTRACT",
-                format!("docs-only dirty tree failed the contract: {first}"),
-                "Fix the contract finding before stopping on a docs-only tree.",
-            );
-        }
-    }
-    HookDecision::allow(
-        "HG-STOP-DOCS-ONLY",
-        "docs-only dirty tree; no code receipt required",
-    )
-}
-
 /// Stop hook: verify receipt integrity before delegating to the stop gate.
 pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
     use hkit_core::{compute_canonical_receipt_hash, evaluate_stop_gate, EvidenceReceipt};
@@ -569,6 +490,42 @@ pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
         max_age_secs,
         crate::now_epoch_secs(),
     )
+}
+
+/// Opt-in zero-action guard for autonomous issue-solving runs: `HKIT_REQUIRE_EDIT=1`
+/// lets `hook stop` deny a clean tree when the session never edited any file.
+/// Unset/`0` keeps the interactive default (clean tree always allows).
+pub(crate) fn require_edit_enabled() -> bool {
+    matches!(
+        std::env::var("HKIT_REQUIRE_EDIT").as_deref(),
+        Ok("1") | Ok("true")
+    )
+}
+
+fn edit_marker_path(repo: &Path, session_id: &str) -> PathBuf {
+    state_store::session_dir(repo, session_id).join("edit_seen.json")
+}
+
+/// Record that the session performed at least one file edit/write.
+pub(crate) fn note_session_edit(repo: &Path, session_id: &str) {
+    let path = edit_marker_path(repo, session_id);
+    let _ = state_store::with_locked_json_or_default::<Value, _>(&path, &mut |entry| {
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        let n = entry.get("edits").and_then(Value::as_u64).unwrap_or(0) + 1;
+        entry["edits"] = json!(n);
+    });
+}
+
+/// True when the session recorded at least one file edit/write.
+pub(crate) fn session_has_edits(repo: &Path, session_id: Option<&str>) -> bool {
+    let key = session_id.unwrap_or("__default");
+    fs::read_to_string(edit_marker_path(repo, key))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("edits").and_then(Value::as_u64))
+        .is_some_and(|n| n > 0)
 }
 
 /// True when `repo` has uncommitted changes. Non-git fixtures fail closed as dirty.
@@ -616,7 +573,21 @@ pub(crate) fn evaluate_stop_with_cap(
         None => (false, false, None),
     };
     let scoped = require_dirty || stop_hook_active || session_id.is_some();
-    if scoped && !is_working_tree_dirty(repo) {
+    let clean_tree = scoped && !is_working_tree_dirty(repo);
+    // Opt-in zero-action guard (`HKIT_REQUIRE_EDIT=1`): on a clean tree in an
+    // autonomous run, deny when the session never edited a file. The deny flows
+    // through the stop_gate.json retry cap below, so it can never loop forever.
+    let zero_edit_deny =
+        if clean_tree && require_edit_enabled() && !session_has_edits(repo, session_id) {
+            Some(HookDecision::deny(
+                "HG-STOP-ZERO-EDITS",
+                "no files have been modified in this session",
+                "No files have been modified yet. Implement and verify the fix before finishing.",
+            ))
+        } else {
+            None
+        };
+    if clean_tree && zero_edit_deny.is_none() {
         return (
             HookDecision::allow(
                 "HG-STOP-CLEAN-TREE",
@@ -625,7 +596,10 @@ pub(crate) fn evaluate_stop_with_cap(
             None,
         );
     }
-    let raw = run_hook_stop(repo, max_age_secs);
+    let raw = match &zero_edit_deny {
+        Some(d) => d.clone(),
+        None => run_hook_stop(repo, max_age_secs),
+    };
     if let Some(skipped) = stop_rule_mode(modes, &raw) {
         return skipped;
     }
@@ -634,7 +608,10 @@ pub(crate) fn evaluate_stop_with_cap(
     // as sdlc_discipline/code_quality) is kept as-is. The stop_gate cap below
     // still applies to any non-safety Deny that survived stop_rule_mode, so a
     // shadow/off completion_proof cannot disable the retry cap for other groups.
-    let decision = if features::mode(modes, Group::CompletionProof) == Mode::Deny {
+    // A clean-tree zero-edit deny skips auto-verify: there is nothing to verify.
+    let decision = if zero_edit_deny.is_some() {
+        raw
+    } else if features::mode(modes, Group::CompletionProof) == Mode::Deny {
         end_gate::resolve_default(repo, raw, "HG-STOP")
     } else {
         raw

@@ -44,7 +44,7 @@ function seedTraceEnv(): void {
 }
 type HookResult = { block: boolean; reason?: string; context?: string; ruleId?: string };
 const STOP_UNSATISFIED = "HG-STOP-UNSATISFIED";
-const STOP_FALLBACK = "HG-STOP-NO-RECEIPT: run `hkit verify --diff` and fix any failures before finishing.";
+const STOP_FALLBACK = "HG-STOP-NO-RECEIPT: verification has not passed yet; fix any failing checks, then finish again.";
 function runHkit(args: string[], payload: unknown): HookResult {
   const isPost = args[1] === "post", isStop = args[1] === "stop";
   const options: ExecFileSyncOptions = { input: JSON.stringify(payload), stdio: ["pipe", "pipe", "pipe"] };

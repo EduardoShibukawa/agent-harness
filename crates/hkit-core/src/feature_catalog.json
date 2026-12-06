@@ -148,7 +148,7 @@
       "id": "stop_receipt",
       "group": "completion_proof",
       "job": "Prevents an agent from stopping without a fresh, complete, successful verification receipt.",
-      "rule_ids": ["HG-STOP-NO-RECEIPT", "HG-STOP-EXPIRED-RECEIPT", "HG-STOP-ZERO-TESTS", "HG-STOP-VERDICT-FAIL", "HG-STOP-VERIFY-ERROR", "HG-STOP-VERIFY-TIMEOUT", "HG-STOP-UNSATISFIED", "HG-STOP-AUTO-VERIFY-PASS", "HG-STOP-SCOPED-RECEIPT"],
+      "rule_ids": ["HG-STOP-NO-RECEIPT", "HG-STOP-EXPIRED-RECEIPT", "HG-STOP-ZERO-TESTS", "HG-STOP-VERDICT-FAIL", "HG-STOP-VERIFY-ERROR", "HG-STOP-VERIFY-TIMEOUT", "HG-STOP-UNSATISFIED", "HG-STOP-AUTO-VERIFY-PASS", "HG-STOP-SCOPED-RECEIPT", "HG-STOP-ZERO-EDITS"],
       "surface": "stop",
       "code": ["crates/hkit-cli/src/end_gate.rs:128", "crates/hkit-cli/src/end_gate.rs:130", "crates/hkit-cli/src/end_gate.rs:132", "crates/hkit-cli/src/end_gate.rs:131", "crates/hkit-cli/src/end_gate.rs:166", "crates/hkit-cli/src/end_gate.rs:159", "crates/hkit-cli/src/hook_state.rs:572", "crates/hkit-cli/src/end_gate.rs:178"],
       "current_toggle": "none (HKIT_AUTO_VERIFY=1 only auto-runs verify at stop, end_gate.rs:267)",

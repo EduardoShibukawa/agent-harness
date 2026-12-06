@@ -1,5 +1,7 @@
 use super::*;
-use hkit_core::{normalize_hook_payload, HookState, PreToolInput};
+use crate::run_cmd_in;
+use hkit_core::{normalize_hook_payload, should_agy_stop_continue, HookState, PreToolInput};
+use std::fs;
 
 fn temp_repo(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-hook-{tag}-{}", std::process::id()));
