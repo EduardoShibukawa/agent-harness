@@ -147,7 +147,7 @@ pub fn evaluate_pre_tool_use_modes(
         Some(HookDecision::deny(
             "HG-NO-SLEEP-POLL",
             "blocked sleep polling loop in shell command",
-            "Use event-driven orchestration/monitor or deterministic CLI checks instead of sleep polling loops",
+            "Blocked: while/until loops containing sleep, or any loop with sleep >= 2s. Allowed readiness pattern: one-shot pause outside loops, e.g. `server.py --port 8765 & sleep 1; curl -sf http://127.0.0.1:8765/health; kill $!`, or a bounded `for` retry with sleep < 2s; otherwise use event-driven waits or deterministic CLI checks",
         ))
     } else {
         None

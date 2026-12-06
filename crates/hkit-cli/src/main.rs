@@ -50,9 +50,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cli::*;
 pub(crate) use util::{
     agy_allow_json, canonical_repo, collect_changed_paths, collect_repo_source_files, data_ml_dir,
-    enhanced_path, format_utc_iso, git_head_sha, gold_dir, in_comment_or_string, now_epoch_secs,
-    project_name, rel, renameable, run_cmd_bounded, run_cmd_in, run_cmd_unwrapped_in, source_ext,
-    word_match_ranges,
+    enhanced_path, format_utc_iso, git_head_sha, gold_dir, in_comment_or_string, installed_py_tool,
+    now_epoch_secs, project_name, rel, renameable, run_cmd_bounded, run_cmd_in,
+    run_cmd_unwrapped_in, source_ext, word_match_ranges,
 };
 pub(crate) use verify::{collect_slop_metrics, load_active_packs};
 
@@ -203,7 +203,11 @@ fn main() -> ExitCode {
         },
         Commands::InstallUser => user_adapters::run_install_user(None),
         Commands::UninstallUser => user_adapters::run_uninstall_user(None),
-        Commands::Init { repo, force } => config::run_init(&repo, force),
+        Commands::Init {
+            repo,
+            force,
+            layers,
+        } => config::run_init(&repo, force, layers.as_deref()),
         Commands::Run { action } => match action {
             RunAction::Start {
                 spec,

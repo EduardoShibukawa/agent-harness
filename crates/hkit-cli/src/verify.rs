@@ -457,6 +457,14 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
     run_verify_with_mode(options, repo, OutputMode::Normal)
 }
 
+/// Removes the `.rules-running` marker on drop; owned by the outer verify only.
+struct RulesRunningGuard(PathBuf);
+
+impl Drop for RulesRunningGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 /// Verify entry point parameterized by `OutputMode`.
 pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: OutputMode) -> u8 {
     let started_unix_nano = crate::now_nanos();
@@ -523,18 +531,33 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         }
     }
     let mut stacks = configured_or_detected.clone();
-    // Path-scoped rules can run even when no stack manifest is present.
-    let rule_cmds: Vec<&str> = harness_cfg.as_ref().map_or_else(Vec::new, |c| {
-        let changed = if diff_only {
-            collect_changed_paths(&repo_abs)
-        } else {
-            Vec::new()
-        };
-        select_verify_rules(&c.verify_rules, &changed, diff_only)
+    // Recursion guard: while a verify runs commands it marks the repo, so a nested
+    // `hkit verify` (a rule calling `hkit verify`) skips rules. File-based, not
+    // env-based, so hooks/tests never inherit the marker.
+    let guard_path = repo_abs.join(".storage/verify/.rules-running");
+    let nested_verify = guard_path.is_file();
+    let _rules_guard = (!nested_verify).then(|| {
+        let _ = fs::create_dir_all(guard_path.parent().unwrap_or(&repo_abs));
+        let _ = fs::write(&guard_path, std::process::id().to_string());
+        RulesRunningGuard(guard_path)
     });
+    // Path-scoped rules can run even when no stack manifest is present.
+    let rule_cmds: Vec<&str> = if nested_verify {
+        Vec::new()
+    } else {
+        harness_cfg.as_ref().map_or_else(Vec::new, |c| {
+            let changed = if diff_only {
+                collect_changed_paths(&repo_abs)
+            } else {
+                Vec::new()
+            };
+            select_verify_rules(&c.verify_rules, &changed, diff_only)
+        })
+    };
     // SPEC-H06:AC-6 — contract, and cli with an explicit spec, run without a code stack.
-    let stackless_layer =
-        layer == LayerArg::Contract || (layer == LayerArg::Cli && layers.cli_spec.is_some());
+    let stackless_layer = nested_verify
+        || layer == LayerArg::Contract
+        || (layer == LayerArg::Cli && layers.cli_spec.is_some());
     if !stackless_layer && stacks.is_empty() && rule_cmds.is_empty() {
         let msg = format!("no manifest in {}", repo_abs.display());
         crate::output::emit_early_fail(mode, "no-stack", &msg);

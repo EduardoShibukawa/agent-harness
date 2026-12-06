@@ -655,3 +655,65 @@ fn h38_t04_profile_hash_stable_and_sensitive() {
     let env3 = [("HKIT_AUTO_VERIFY", Some("1")), ("HKIT_HINTS", Some("1"))];
     assert_ne!(h, profile_hash(&base, &env3));
 }
+
+#[test]
+fn test_nested_verify_skips_verify_rules_to_prevent_recursion() {
+    // While an outer verify executes commands it marks the repo; a nested verify
+    // seeing the marker must not re-run verify_rules, or a rule invoking
+    // `hkit verify ...` loops forever.
+    let dir = temp_dir("nested-verify-guard");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let pack = r##"{"language":"python","extensions":[".py"],"verify_commands":["echo 1 passed format ok"],"symbol_prefixes":["def "],"suppression_markers":["# noqa"]}"##;
+    let _ = fs::write(dir.join("packs/python.json"), pack);
+    let _ = fs::write(
+        dir.join("pyproject.toml"),
+        "[project]\nname='fixture'\nversion='0.1.0'\n",
+    );
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: nested\nstacks: [python]\nverify_rules:\n  - paths: [\"**\"]\n    run: [\"echo 99 passed\"]\n",
+    );
+    let opts = VerifyOptions {
+        diff: false,
+        force: true,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    };
+    // Top-level: the rule command runs.
+    let code = run_verify_with(opts.clone(), &dir);
+    assert_eq!(code, 0);
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert!(
+        receipt["command"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("echo 99 passed"),
+        "top-level verify must run verify_rules: {}",
+        receipt["command"]
+    );
+    // Nested: the marker is present, so the rule command is skipped.
+    let marker = dir.join(".storage/verify/.rules-running");
+    let _ = fs::create_dir_all(marker.parent().unwrap_or(&dir));
+    let _ = fs::write(&marker, "999999");
+    let code = run_verify_with_mode(opts, &dir, hkit_core::OutputMode::Normal);
+    let _ = fs::remove_file(&marker);
+    assert_eq!(code, 0, "nested verify must pass without re-running rules");
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert!(
+        !receipt["command"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("echo 99 passed"),
+        "nested verify must skip verify_rules: {}",
+        receipt["command"]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

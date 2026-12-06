@@ -2,7 +2,8 @@
 
 use crate::hooks::evaluate_pre_tool_use;
 use crate::shell_policy::{
-    is_agent_memory_path, is_verify_then_commit, recovery_allowed, strip_inert_heredoc,
+    is_agent_memory_path, is_sleep_polling_loop, is_verify_then_commit, recovery_allowed,
+    split_shell_segments, strip_inert_heredoc,
 };
 use crate::{Decision, PreToolInput};
 
@@ -583,5 +584,40 @@ fn prefixed_secret_requires_word_start() {
             d.reason
         );
         assert_eq!(d.rule_id, "HG-SECRET-ARGV", "rule for: {cmd}");
+    }
+}
+
+#[test]
+fn sleep_poll_blocks_unbounded_loops_but_allows_one_shot_pauses() {
+    let blocked = [
+        "while true; do sleep 2; done",
+        "while ! curl -sf http://127.0.0.1:8765/health; do sleep 1; done",
+        "until curl -sf http://127.0.0.1:8765/health; do sleep 0.5; done",
+        "for i in $(seq 1 60); do sleep 5; done",
+        "for i in 1 2; do sleep 2s; done",
+        "for i in 1 2; do sleep 1m; done",
+        "for i in 1 2; do sleep $D; done",
+        "while true; do sleep 1; done & wait",
+    ];
+    let allowed = [
+        "python server.py --port 8765 & PID=$!; sleep 1; curl -sf http://127.0.0.1:8765/health; kill $PID",
+        "python server.py --port 8765 & sleep 0.5 && curl -sf http://127.0.0.1:8765/health",
+        "sleep 1; curl -sf http://127.0.0.1:8765/health",
+        "sleep 30",
+        "for i in 1 2 3; do curl -sf http://127.0.0.1:8765/health && break; sleep 1; done",
+        "for i in 1 2 3; do python main.py; done; sleep 1",
+        "watch -n 2 curl -sf http://127.0.0.1:8765/health",
+    ];
+    for cmd in blocked {
+        assert!(
+            is_sleep_polling_loop(&split_shell_segments(cmd)),
+            "must block: {cmd}"
+        );
+    }
+    for cmd in allowed {
+        assert!(
+            !is_sleep_polling_loop(&split_shell_segments(cmd)),
+            "must allow: {cmd}"
+        );
     }
 }

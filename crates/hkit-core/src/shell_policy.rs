@@ -402,28 +402,38 @@ pub(crate) fn scan_operator_line(line: &str) -> Option<(&str, bool)> {
     Some((word, tabs))
 }
 
+/// A `sleep` in a `while`/`until` body is an unbounded poll; in a bounded `for`
+/// retry only a >= 2s watch blocks. A bare `sleep` outside loop bodies never blocks.
 pub(crate) fn is_sleep_polling_loop(segments: &[String]) -> bool {
-    let mut has_loop = false;
-    let mut has_sleep = false;
+    use crate::shell_scan::FOR_WATCH_SLEEP_SECS;
+    let mut loops: Vec<bool> = Vec::new(); // true = while/until (unbounded), false = for
     for seg in segments {
         let tokens = tokenize_shell(seg);
-        if let Some(first) = tokens.first() {
-            if matches!(first.as_str(), "while" | "until" | "for") {
-                has_loop = true;
-            }
-        }
-        if let Some((_, cmd_name)) = find_command_head(&tokens) {
-            if cmd_name == "sleep" {
-                has_sleep = true;
-            }
-        }
-        if tokens.iter().any(|t| t == "while" || t == "until")
-            && tokens.iter().any(|t| t == "sleep")
+        if tokens
+            .first()
+            .is_some_and(|f| matches!(f.as_str(), "done" | "}"))
         {
-            return true;
+            loops.pop();
+            continue;
+        }
+        let Some((head, cmd)) = find_command_head(&tokens) else {
+            continue;
+        };
+        if matches!(cmd, "while" | "until" | "for") {
+            if cmd != "for" && tokens.iter().any(|t| t == "sleep") {
+                return true;
+            }
+            loops.push(cmd != "for");
+            continue;
+        }
+        if cmd == "sleep" && !loops.is_empty() {
+            let secs = crate::shell_scan::sleep_arg_secs(&tokens, head);
+            if loops.contains(&true) || secs.is_none_or(|s| s >= FOR_WATCH_SLEEP_SECS) {
+                return true;
+            }
         }
     }
-    has_loop && has_sleep
+    false
 }
 
 #[rustfmt::skip]

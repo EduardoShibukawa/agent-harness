@@ -326,13 +326,17 @@ fn test_run_init_generates_valid_harness_yaml_and_fails_closed_without_force() {
     let _ = fs::write(dir.join("Cargo.toml"), "[package]\nname='mini'\n");
     let _ = fs::write(dir.join("pyproject.toml"), "[project]\nname='mini'\n");
 
-    assert_eq!(run_init(&dir, false), 0);
+    assert_eq!(run_init(&dir, false, None), 0);
     let raw = fs::read_to_string(dir.join("harness.yaml")).unwrap_or_default();
     let cfg = parse_harness_config(&raw);
     assert!(cfg.is_ok(), "generated harness.yaml must validate: {cfg:?}");
     assert!(raw.contains("stacks:"), "detected stacks must be written");
-    assert_eq!(run_init(&dir, false), 1, "second run must fail closed");
-    assert_eq!(run_init(&dir, true), 0, "--force must overwrite");
+    assert_eq!(
+        run_init(&dir, false, None),
+        1,
+        "second run must fail closed"
+    );
+    assert_eq!(run_init(&dir, true, None), 0, "--force must overwrite");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -662,4 +666,63 @@ fn doctor_bronze_os_warns_on_agent_real_and_sandbox_conflict() {
             )]
         );
     }
+}
+
+#[test]
+fn test_run_init_detects_layer_surfaces_but_wires_only_on_explicit_layers() {
+    let dir = temp_dir("init-layers");
+    let _ = fs::write(
+        dir.join("pyproject.toml"),
+        "[project]\nname='mini'\ndependencies=[\"fastapi\"]\n[project.scripts]\nlb = \"main:main\"\n",
+    );
+    let _ = fs::write(dir.join("main.py"), "import argparse\n");
+    let _ = fs::write(
+        dir.join("server.py"),
+        "from fastapi import FastAPI\napp = FastAPI()\n",
+    );
+    let _ = fs::write(dir.join("index.html"), "<html></html>\n");
+    let _ = fs::write(dir.join("app.js"), "console.log(1)\n");
+    let _ = fs::write(
+        dir.join("spec.md"),
+        "# Spec\n\n## Design\n\n```yaml probes\n- argv: [python, main.py]\n```\n",
+    );
+
+    assert_eq!(run_init(&dir, false, None), 0);
+    let raw = fs::read_to_string(dir.join("harness.yaml")).unwrap_or_default();
+    assert!(
+        !raw.contains("verify_rules:"),
+        "default init must not auto-wire layer rules: {raw}"
+    );
+    let detected = detect_repo_layers(&dir);
+    assert!(
+        detected.contains(&"cli") && detected.contains(&"ui") && detected.contains(&"api"),
+        "cli/ui/api must be detected: {detected:?}"
+    );
+    assert!(
+        !detected.contains(&"etl"),
+        "no etl surface here: {detected:?}"
+    );
+    assert_eq!(
+        find_cli_spec(&dir)
+            .and_then(|p| p.to_str().map(str::to_string))
+            .as_deref(),
+        Some("spec.md")
+    );
+
+    assert_eq!(
+        run_init(&dir, true, Some("bogus")),
+        1,
+        "unknown layer fails closed"
+    );
+    assert_eq!(run_init(&dir, true, Some("cli,ui")), 0);
+    let raw = fs::read_to_string(dir.join("harness.yaml")).unwrap_or_default();
+    let cfg = parse_harness_config(&raw);
+    assert!(cfg.is_ok(), "generated harness.yaml must validate: {cfg:?}");
+    assert!(raw.contains("hkit verify --layer ui --repo ."), "{raw}");
+    assert!(
+        raw.contains("hkit verify --layer cli --cli-spec spec.md --repo ."),
+        "{raw}"
+    );
+    assert!(!raw.contains(".venv"), "rules must use hkit on PATH: {raw}");
+    let _ = fs::remove_dir_all(&dir);
 }

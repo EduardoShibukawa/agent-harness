@@ -169,7 +169,13 @@ pub fn format_verify_output_with_mode(
     let hex_part = receipt_hash.strip_prefix("blake3:").unwrap_or(receipt_hash);
     let short_hash: String = hex_part.chars().take(12).collect();
     match mode {
-        OutputMode::Normal => format_verify_output(passed, raw_output, receipt_hash),
+        OutputMode::Normal => {
+            let mut out = format_verify_output(passed, raw_output, receipt_hash);
+            if !passed {
+                append_failure_summary(&mut out, raw_output, log_ref);
+            }
+            out
+        }
         OutputMode::Compact => {
             if passed {
                 return format!("PASS [blake3:{short_hash}]");
@@ -202,6 +208,29 @@ pub fn format_verify_output_with_mode(
             serde_json::to_string(&payload).unwrap_or_else(|_| "{\"verdict\":\"FAIL\"}".to_string())
         }
     }
+}
+
+/// Append the actionable deny lines (`[HG-...] ... (hint: ...)`) and the persisted
+/// log pointer after a FAIL body, so truncation never hides the reason.
+fn append_failure_summary(out: &mut String, raw: &str, log_ref: Option<&str>) {
+    let rules: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("[HG-") || l.starts_with("[hkit HG-"))
+        .take(20)
+        .collect();
+    if rules.is_empty() && log_ref.is_none() {
+        return;
+    }
+    out.push_str("\nfailing checks:");
+    for line in rules {
+        out.push('\n');
+        out.push_str(line);
+    }
+    if let Some(path) = log_ref {
+        out.push_str(&format!("\nfull log: {path}"));
+    }
+    out.push('\n');
 }
 
 /// Format a concise single-token success (`ok`) or essential failure + hint.
@@ -298,5 +327,31 @@ assertion `left == right` failed
             infer_failure_hint("verify", "1 file would be reformatted; run ruff format\n"),
             Some("run formatter (`cargo fmt` / `uv run ruff format .`) and re-verify")
         );
+    }
+}
+
+#[cfg(test)]
+mod failure_summary_tests {
+    use super::*;
+
+    #[test]
+    fn normal_fail_appends_hg_rule_lines_and_log_pointer() {
+        let raw = "noise\n[HG-RATCHET-FILE-LINES] max_file_lines=763 exceeds budget 750 (hint: split the file)\nmore noise";
+        let out = format_verify_output_with_mode(
+            OutputMode::Normal,
+            false,
+            raw,
+            "blake3:abcdef",
+            Some(".storage/receipts/last-fail.log"),
+        );
+        assert!(out.contains("failing checks:"), "{out}");
+        assert!(out.contains("[HG-RATCHET-FILE-LINES]"), "{out}");
+        assert!(
+            out.contains("full log: .storage/receipts/last-fail.log"),
+            "{out}"
+        );
+        let pass =
+            format_verify_output_with_mode(OutputMode::Normal, true, raw, "blake3:abcdef", None);
+        assert_eq!(pass, "PASS [blake3:abcdef]");
     }
 }

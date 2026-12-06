@@ -173,6 +173,10 @@ pub(crate) enum Commands {
         repo: PathBuf,
         #[arg(long)]
         force: bool,
+        /// Comma-separated layer checks to wire into `verify_rules` (cli,ui,api,etl);
+        /// omit to get guidance only and choose later.
+        #[arg(long)]
+        layers: Option<String>,
     },
     Run {
         #[command(subcommand)]

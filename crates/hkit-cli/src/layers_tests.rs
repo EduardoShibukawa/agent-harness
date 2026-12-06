@@ -44,3 +44,30 @@ fn ui_spec_reaches_verifier_args_only_with_a_ui_input() {
         vec!["--snapshot", snapshot.as_str(), "--spec", spec.as_str()]
     );
 }
+
+#[test]
+fn data_runner_maps_verify_modules_and_honors_env_override() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    assert_eq!(
+        verifier_tool_bin("hkit_data.verify_cli").as_deref(),
+        Some("hkit-verify-cli")
+    );
+    assert_eq!(
+        verifier_tool_bin("hkit_data.verify_etl").as_deref(),
+        Some("hkit-verify-etl")
+    );
+    assert_eq!(verifier_tool_bin("hkit_data.medallion"), None);
+
+    std::env::set_var("HKIT_DATA_PYTHON", "/custom/bin/python");
+    let resolved = resolve_data_runner("hkit_data.verify_ui");
+    std::env::remove_var("HKIT_DATA_PYTHON");
+    let (bin, prefix) = resolved.unwrap_or_else(|| (String::new(), Vec::new()));
+    assert_eq!(bin, "/custom/bin/python");
+    assert_eq!(
+        prefix,
+        vec!["-m".to_string(), "hkit_data.verify_ui".to_string()]
+    );
+}

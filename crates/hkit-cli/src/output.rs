@@ -48,10 +48,11 @@ pub(crate) fn emit_verify_result(
     } else {
         persist_fail_log(repo, raw_logs)
     };
-    let log_ref = persisted.filter(|_| matches!(mode, OutputMode::Compact | OutputMode::Json));
+    // Normal mode also gets the pointer: its body may be truncated mid-log.
+    let log_ref = persisted.as_deref();
     println!(
         "{}",
-        format_verify_output_with_mode(mode, passed, raw_logs, receipt_hash, log_ref.as_deref())
+        format_verify_output_with_mode(mode, passed, raw_logs, receipt_hash, log_ref)
     );
 }
 

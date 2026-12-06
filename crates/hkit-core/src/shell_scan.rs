@@ -58,6 +58,23 @@ pub(crate) fn ansi_c_neutral(body: &str) -> String {
         .collect()
 }
 
+/// In a bounded `for` retry loop only a sleep at least this long counts as a
+/// watch/polling loop; shorter ones are readiness pauses.
+pub(crate) const FOR_WATCH_SLEEP_SECS: f64 = 2.0;
+
+/// Parse the duration argument following a `sleep` command head (`1`, `0.5`, `2s`, `1m`).
+pub(crate) fn sleep_arg_secs(tokens: &[String], head: usize) -> Option<f64> {
+    let raw = tokens.get(head + 1)?;
+    let (digits, mult) = match raw.as_bytes().last() {
+        Some(b'm') => (&raw[..raw.len() - 1], 60.0),
+        Some(b'h') => (&raw[..raw.len() - 1], 3600.0),
+        Some(b'd') => (&raw[..raw.len() - 1], 86400.0),
+        Some(b's') => (&raw[..raw.len() - 1], 1.0),
+        _ => (raw.as_str(), 1.0),
+    };
+    digits.parse::<f64>().ok().map(|v| v * mult)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

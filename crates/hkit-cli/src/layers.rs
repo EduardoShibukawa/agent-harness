@@ -5,6 +5,7 @@ use crate::{collect_repo_source_files, run_cmd_in, LayerArg};
 use clap::Args;
 use hkit_core::{evaluate_etl_layer, evaluate_ui_api_surface, Decision, EtlLayerMetrics};
 use serde_json::Value;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -187,9 +188,7 @@ fn check_etl_conservation(repo: &Path, layer: LayerArg) -> (bool, String) {
     let py_dir = find_manifest_dir(repo, "pyproject.toml").unwrap_or_else(|| repo.to_path_buf());
     let silver_arg = silver_p.to_string_lossy().into_owned();
     let quar_arg = quar_p.to_string_lossy().into_owned();
-    let argv = [
-        "run",
-        "hkit-verify-etl",
+    let args = [
         "conservation",
         "--silver",
         silver_arg.as_str(),
@@ -197,7 +196,16 @@ fn check_etl_conservation(repo: &Path, layer: LayerArg) -> (bool, String) {
         quar_arg.as_str(),
         "--json",
     ];
-    let (py_ok, py_out) = run_cmd_in(&py_dir, "uv", &argv);
+    let (bin, prefix) = match resolve_data_runner("hkit_data.verify_etl") {
+        Some(resolved) => resolved,
+        None => (
+            "uv".to_string(),
+            vec!["run".to_string(), "hkit-verify-etl".to_string()],
+        ),
+    };
+    let mut argv: Vec<&str> = prefix.iter().map(String::as_str).collect();
+    argv.extend(args);
+    let (py_ok, py_out) = run_cmd_in(&py_dir, &bin, &argv);
     evaluate_conservation_output(bronze_ingested, py_ok, &py_out)
 }
 
@@ -255,7 +263,64 @@ fn push_path_arg(args: &mut Vec<String>, flag: &str, value: &Path, cwd: &Path) {
     args.push(path.to_string_lossy().into_owned());
 }
 
-/// Run one Python verifier module from the Python project dir, writing a run report.
+/// Env override naming an explicit interpreter for `hkit_data` verifier modules.
+const DATA_PYTHON_ENV: &str = "HKIT_DATA_PYTHON";
+
+/// Map `hkit_data.verify_cli` to its uv-tool console script `hkit-verify-cli`.
+fn verifier_tool_bin(module: &str) -> Option<String> {
+    module
+        .strip_prefix("hkit_data.verify_")
+        .map(|m| format!("hkit-verify-{}", m.replace('_', "-")))
+}
+
+/// Candidate interpreters of the `hkit-data` uv tool environment.
+fn uv_tool_pythons() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = env::var_os("UV_TOOL_DIR") {
+        dirs.push(PathBuf::from(dir));
+    }
+    if let Some(xdg) = env::var_os("XDG_DATA_HOME") {
+        dirs.push(PathBuf::from(xdg).join("uv/tools"));
+    }
+    if let Some(home) = env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".local/share/uv/tools"));
+        dirs.push(home.join("Library/Application Support/uv/tools"));
+    }
+    dirs.into_iter()
+        .map(|d| d.join("hkit-data"))
+        .flat_map(|t| [t.join("bin/python"), t.join("Scripts/python.exe")])
+        .collect()
+}
+
+/// Resolve how to run a `hkit_data` verifier module so a target repo's own
+/// `.venv` (which lacks `hkit_data`) is never used. Priority: `HKIT_DATA_PYTHON`
+/// override, then the `hkit-verify-*` console script (sibling of the running
+/// binary, then PATH), then the `hkit-data` uv-tool interpreter. `None` falls
+/// back to `uv run python -m <module>` in the project dir.
+fn resolve_data_runner(module: &str) -> Option<(String, Vec<String>)> {
+    if let Some(py) = env::var_os(DATA_PYTHON_ENV).filter(|v| !v.is_empty()) {
+        return Some((
+            PathBuf::from(py).to_string_lossy().into_owned(),
+            vec!["-m".to_string(), module.to_string()],
+        ));
+    }
+    if let Some(bin) = verifier_tool_bin(module).and_then(|b| crate::installed_py_tool(&b)) {
+        return Some((bin.to_string_lossy().into_owned(), Vec::new()));
+    }
+    uv_tool_pythons()
+        .into_iter()
+        .find(|py| py.is_file())
+        .map(|py| {
+            (
+                py.to_string_lossy().into_owned(),
+                vec!["-m".to_string(), module.to_string()],
+            )
+        })
+}
+
+/// Run one Python verifier module, writing a run report. Returns the command
+/// actually used (`bin` + `prefix`) so callers can fail with a clear message.
 fn run_python_verifier(
     repo: &Path,
     cwd: &Path,
@@ -267,11 +332,23 @@ fn run_python_verifier(
     let out = repo.join(".storage/verify/runs").join(out_name);
     push_path_arg(&mut args, "--out", &out, cwd);
     push_path_arg(&mut args, "--repo", repo, cwd);
-    let mut argv: Vec<&str> = vec!["run", "python", "-m", module];
+    let (bin, prefix) = match resolve_data_runner(module) {
+        Some(resolved) => resolved,
+        None => (
+            "uv".to_string(),
+            vec![
+                "run".to_string(),
+                "python".to_string(),
+                "-m".to_string(),
+                module.to_string(),
+            ],
+        ),
+    };
+    let mut argv: Vec<&str> = prefix.iter().map(String::as_str).collect();
     argv.extend(args.iter().map(String::as_str));
-    let (ok, mut log) = run_cmd_in(&py_dir, "uv", &argv);
+    let (ok, mut log) = run_cmd_in(&py_dir, &bin, &argv);
     if !ok && log.trim().is_empty() {
-        log = format!("\n[HG-LAYER-VERIFY-EXIT] {module} exited non-zero\n");
+        log = format!("\n[HG-LAYER-VERIFY-EXIT] {module} exited non-zero via {bin}\n");
     }
     (ok, log)
 }

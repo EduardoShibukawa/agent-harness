@@ -414,8 +414,129 @@ pub(crate) fn run_doctor_with_mode(
     }
 }
 
+/// All layer surfaces `hkit init` knows how to point at.
+const KNOWN_LAYERS: [&str; 4] = ["cli", "ui", "api", "etl"];
+
+/// Detect LiveBench-style layer surfaces: `cli` (console entrypoint), `ui`
+/// (index.html/app.js), `api` (HTTP server code or OpenAPI spec), `etl`
+/// (pipeline deps or dirs). Informational: init never wires them automatically.
+pub(crate) fn detect_repo_layers(repo: &Path) -> Vec<&'static str> {
+    let pyproject = fs::read_to_string(repo.join("pyproject.toml")).unwrap_or_default();
+    let root_names: Vec<String> = fs::read_dir(repo)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let root_has = |names: &[&str]| names.iter().any(|n| root_names.iter().any(|r| r == n));
+    let cli = pyproject.contains("[project.scripts]")
+        || ["main.py", "cli.py", "app.py"].iter().any(|n| {
+            fs::read_to_string(repo.join(n))
+                .map(|src| {
+                    ["argparse", "click", "typer", "Fire("]
+                        .iter()
+                        .any(|m| src.contains(m))
+                })
+                .unwrap_or(false)
+        });
+    let ui = root_has(&["index.html", "app.js", "app.ts", "main.js", "main.ts"])
+        || ["static", "public", "templates", "www", "web"]
+            .iter()
+            .any(|d| {
+                fs::read_dir(repo.join(d))
+                    .map(|rd| {
+                        rd.flatten().any(|e| {
+                            let n = e.file_name().to_string_lossy().into_owned();
+                            n.ends_with(".html") || n.ends_with("app.js")
+                        })
+                    })
+                    .unwrap_or(false)
+            });
+    let api = root_has(&["openapi.json", "openapi.yaml", "swagger.json"])
+        || root_names.iter().filter(|n| n.ends_with(".py")).any(|n| {
+            fs::read_to_string(repo.join(n))
+                .map(|src| {
+                    [
+                        "FastAPI(",
+                        "Flask(",
+                        "@app.route",
+                        "@app.get(",
+                        "APIRouter(",
+                        "http.server",
+                    ]
+                    .iter()
+                    .any(|m| src.contains(m))
+                })
+                .unwrap_or(false)
+        });
+    let etl = ["duckdb", "pandas", "pyarrow", "polars", "dask"]
+        .iter()
+        .any(|d| pyproject.contains(d))
+        || root_names.iter().any(|n| {
+            matches!(n.as_str(), "etl" | "pipelines" | "transforms") && repo.join(n).is_dir()
+        })
+        || root_has(&["pipeline.py", "etl.py"]);
+    KNOWN_LAYERS
+        .into_iter()
+        .filter(|l| match *l {
+            "cli" => cli,
+            "ui" => ui,
+            "api" => api,
+            _ => etl,
+        })
+        .collect()
+}
+
+/// Find a CLI spec (markdown carrying a `yaml probes` block) at common spots.
+pub(crate) fn find_cli_spec(repo: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = [
+        "spec.md",
+        "SPEC.md",
+        "cli-spec.md",
+        "docs/spec.md",
+        "docs/cli-spec.md",
+    ]
+    .iter()
+    .map(|p| repo.join(p))
+    .collect();
+    if let Ok(rd) = fs::read_dir(repo.join("docs")) {
+        let mut md: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+            .collect();
+        md.sort();
+        candidates.extend(md.into_iter().take(20));
+    }
+    candidates
+        .into_iter()
+        .find(|p| {
+            fs::read_to_string(p)
+                .map(|s| s.contains("yaml probes"))
+                .unwrap_or(false)
+        })
+        .and_then(|p| p.strip_prefix(repo).ok().map(|r| r.to_path_buf()))
+}
+
+/// The `hkit verify --layer <l>` command for a layer, using `hkit` resolved on
+/// PATH (never a project `.venv/bin` shim). `cli` gains `--cli-spec` when found.
+fn layer_rule_command(repo: &Path, layer: &str) -> String {
+    if layer == "cli" {
+        if let Some(spec) = find_cli_spec(repo) {
+            return format!(
+                "hkit verify --layer cli --cli-spec {} --repo .",
+                spec.to_string_lossy()
+            );
+        }
+    }
+    format!("hkit verify --layer {layer} --repo .")
+}
+
 /// Generate a minimal valid `harness.yaml` from detected stacks, fail-closed without `--force`.
-pub(crate) fn run_init(repo: &Path, force: bool) -> u8 {
+/// Layer checks are never wired automatically: init prints them so the user
+/// chooses; `--layers cli,ui,...` is the explicit opt-in that writes them.
+pub(crate) fn run_init(repo: &Path, force: bool, layers: Option<&str>) -> u8 {
     let repo_abs = canonical_repo(repo);
     if !repo_abs.exists() {
         eprintln!("FAIL target repo does not exist: {}", repo_abs.display());
@@ -429,6 +550,24 @@ pub(crate) fn run_init(repo: &Path, force: bool) -> u8 {
         );
         return 1;
     }
+    let chosen: Vec<&str> = match layers {
+        Some(arg) => {
+            let parsed: Vec<&str> = arg
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if let Some(bad) = parsed.iter().find(|l| !KNOWN_LAYERS.contains(l)) {
+                eprintln!(
+                    "FAIL unknown layer '{bad}'; choose from {}",
+                    KNOWN_LAYERS.join(", ")
+                );
+                return 1;
+            }
+            parsed
+        }
+        None => Vec::new(),
+    };
     let project = repo_abs
         .file_name()
         .and_then(|name| name.to_str())
@@ -440,6 +579,13 @@ pub(crate) fn run_init(repo: &Path, force: bool) -> u8 {
         text.push_str("stacks:\n");
         for stack in stacks {
             text.push_str(&format!("  - {stack}\n"));
+        }
+    }
+    if !chosen.is_empty() {
+        text.push_str("verify_rules:\n  - paths: [\"**\"]\n    run:\n");
+        for layer in &chosen {
+            let cmd = layer_rule_command(&repo_abs, layer);
+            text.push_str(&format!("      - {cmd}\n"));
         }
     }
     text.push_str("quota_threshold_pct: 90\n");
@@ -455,6 +601,20 @@ pub(crate) fn run_init(repo: &Path, force: bool) -> u8 {
         let _ = crate::mise::run_mise_sync(&repo_abs);
     }
     println!("wrote {}", path.display());
+    if chosen.is_empty() {
+        let detected = detect_repo_layers(&repo_abs);
+        if !detected.is_empty() {
+            let rules: String = detected
+                .iter()
+                .map(|l| format!("        - {}\n", layer_rule_command(&repo_abs, l)))
+                .collect();
+            println!(
+                "detected layer surfaces: {}\nchoose which layer checks to enforce in harness.yaml verify_rules, e.g.:\n  verify_rules:\n    - paths: [\"**\"]\n      run:\n{rules}or wire them now with: hkit init --force --layers {}",
+                detected.join(", "),
+                detected.join(",")
+            );
+        }
+    }
     0
 }
 
