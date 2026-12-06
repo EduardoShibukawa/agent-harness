@@ -602,3 +602,39 @@ fn h18_ac1_read_only_git_forms() {
         deny_check(&cmd);
     }
 }
+
+#[test]
+fn expansion_only_segments_carry_no_subcommand() {
+    // Parameter expansions (`$HOME`, `${HOME}`, `"$HOME"`) cannot run a
+    // sub-command, so read-only heads may use them; `$(…)`, backticks,
+    // grouping, unquoted `&` and stray redirects still make a segment unsafe.
+    use super::segment_expansion_only;
+    use crate::bronze_lex::lex_segment;
+    let ok = [
+        "echo $HOME",
+        "echo \"$HOME\"",
+        "echo ${HOME}",
+        "echo $HOME/.cht",
+        "HOME=$HOME/.cht chrome --headless",
+        "echo x > /tmp/f",
+        "ls $HOME 2>&1",
+    ];
+    for seg in ok {
+        let lexed = lex_segment(seg);
+        assert!(segment_expansion_only(&lexed), "seg={seg}");
+    }
+    let bad = [
+        "echo $(rm -rf $HOME)",
+        "echo `rm -rf $HOME`",
+        "echo ${HOME:?$(rm x)}",
+        "(rm -rf $HOME)",
+        "echo $HOME & rm -rf $HOME",
+        "echo a>b",
+    ];
+    for seg in bad {
+        assert!(
+            !segment_expansion_only(&lex_segment(seg)),
+            "seg={seg} must not be expansion-only"
+        );
+    }
+}

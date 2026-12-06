@@ -1,8 +1,9 @@
 //! Bronze read-only shell check.
 
 use crate::bronze_lex::{
-    ancestor_of_entry, ancestor_of_root, collapse, expand_home, glob_names_entry, glob_prefix,
-    home_of, home_spellings, lex_segment, redirect_op, unquoted_redirect,
+    ancestor_of_entry, ancestor_of_root, collapse, expand_home, fd_redirect, glob_names_entry,
+    glob_prefix, home_of, home_spellings, lex_segment, redirect_op, unquoted_redirect, LexToken,
+    LexedSegment,
 };
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
@@ -521,13 +522,85 @@ fn text_flags_only_mention(
     !names_protected(cmd_name, &reduced.join(" "), &reduced, protected)
 }
 
+/// True when a token's only non-plain chars are parameter expansions (`$HOME`,
+/// `${HOME}`): no command substitution (`$(`), no backticks, no grouping braces,
+/// no unquoted `&`/`#`, and no stray redirect characters. Such a token can only
+/// expand into a word — it can never run a sub-command — so read-only heads may
+/// safely use it (`echo $HOME`, `HOME=$HOME/.cht cmd …`).
+fn token_expansion_only(token: &LexToken) -> bool {
+    let chars: Vec<char> = token.text.chars().collect();
+    let mut param_depth = 0usize;
+    chars.iter().enumerate().all(|(i, &ch)| {
+        let single = token.single.get(i).copied().unwrap_or(false);
+        let escaped = token.escaped.get(i).copied().unwrap_or(false);
+        if single || escaped {
+            return true;
+        }
+        if ch == '$' {
+            // `$(...)` is command substitution and runs a sub-command.
+            if chars.get(i + 1) == Some(&'(') {
+                return false;
+            }
+            if chars.get(i + 1) == Some(&'{') {
+                param_depth += 1;
+            }
+            return true;
+        }
+        let quoted = token.quoted.get(i).copied().unwrap_or(false);
+        let literal = !quoted && !escaped;
+        let op_len = unquoted_redirect(token).map(|(_, rest)| token.text.len() - rest.len());
+        match ch {
+            '`' => false,
+            '{' if literal => param_depth > 0,
+            '}' if literal => {
+                if param_depth > 0 {
+                    param_depth -= 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            '(' | ')' if literal => false,
+            '#' if literal && i == 0 => false,
+            '&' if literal && !fd_redirect(&token.text) => false,
+            '<' | '>' if literal && op_len.is_none_or(|n| i >= n) => false,
+            _ => true,
+        }
+    })
+}
+
+/// True when every token of a lexed segment is at most a parameter expansion.
+fn segment_expansion_only(lexed: &LexedSegment) -> bool {
+    lexed.tokens.iter().all(token_expansion_only)
+}
+
+/// `KEY=value` with an identifier key, as `find_command_head` recognizes it.
+fn is_env_assignment_token(t: &str) -> bool {
+    let Some((k, _)) = t.split_once('=') else {
+        return false;
+    };
+    !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// A segment with no command head (bare `KEY=value`) that names Bronze could
-/// feed a later segment through a variable.
+/// feed a later segment through a variable. Pure assignments cannot run or
+/// redirect anything, so they are allowed unless a value is itself a protected
+/// Bronze path (e.g. `X=~/Projetos/alti`); the target being a mere ancestor
+/// spelling (`HOME=$HOME`) is harmless because no mutation can follow in-segment.
 pub(crate) fn check_headless_mention(
     raw_segment: &str,
     tokens: &[String],
     protected: &[String],
 ) -> Option<HookDecision> {
+    if !tokens.is_empty()
+        && tokens.iter().all(|t| is_env_assignment_token(t))
+        && !tokens.iter().any(|t| {
+            let value = t.split_once('=').map_or(t.as_str(), |(_, v)| v);
+            path_hits_protected(value, protected) || path_hits_protected(t, protected)
+        })
+    {
+        return None;
+    }
     names_protected("", raw_segment, tokens, protected).then(|| {
         deny(
             "blocked shell segment naming a protected Bronze path with no command head",
@@ -552,7 +625,10 @@ pub(crate) fn check_protected_shell_mutation(
         ));
     }
     let lexed = lex_segment(raw_segment);
-    if !lexed.plain {
+    // A segment whose only non-plain chars are parameter expansions (`$HOME`,
+    // `${HOME}`) can never run a sub-command: let it through to the redirect and
+    // read-list checks below, which still deny writers and Bronze redirects.
+    if !lexed.plain && !segment_expansion_only(&lexed) {
         return Some(deny(
             format!(
                 "blocked non-plain shell segment naming a protected Bronze path in '{cmd_name}'"

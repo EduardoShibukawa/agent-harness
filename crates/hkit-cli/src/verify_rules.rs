@@ -190,6 +190,13 @@ pub(crate) fn execute_rules(
             if p == 0 && f == 0 {
                 run.failed += 1;
             }
+        } else if p == 0 && f == 0 {
+            // An exit-0 command with no parseable test counters (e.g.
+            // `python3 -m py_compile …`, `node --check …`, `hkit-verify-ui --offline`
+            // printing `PASS [verify/2] …`) still counts as one passing check, so a
+            // rules-only PASS is never mistaken for zero tests run. Zero commands
+            // running at all still yields `passed == 0` (fail-closed).
+            run.passed += 1;
         }
         run.commands.push((*cmd).to_string());
         run.logs.push_str(&out);
@@ -495,6 +502,124 @@ mod tests {
         assert!(!bad.ok);
         assert_eq!(bad.failed, 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn execute_rules_counts_exit_zero_without_counters_as_pass() {
+        // `py_compile` / `node --check` / `hkit-verify-ui --offline` print no
+        // pytest/cargo counters; an exit-0 rule must still count as one pass.
+        let dir = std::env::temp_dir().join(format!("hkit-rules-zerocnt-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let run = execute_rules(
+            &dir,
+            &[
+                "echo PASS [verify/2] ui ok",
+                "printf 'ok\\n'",
+                "echo 2 passed",
+            ],
+            |out| crate::verify::count_test_outcomes(out, "failed"),
+        );
+        assert!(run.ok);
+        assert_eq!(run.passed, 4, "two counter-less passes + 2 parsed: {run:?}");
+        assert_eq!(run.failed, 0);
+        // A failing counter-less command still counts as failed, not passed.
+        let bad = execute_rules(&dir, &["false"], |out| {
+            crate::verify::count_test_outcomes(out, "failed")
+        });
+        assert!(!bad.ok);
+        assert_eq!(bad.passed, 0);
+        assert_eq!(bad.failed, 1);
+        // Zero commands running at all keeps passed == 0 (fail-closed zero-tests).
+        let none = execute_rules(&dir, &[], |out| {
+            crate::verify::count_test_outcomes(out, "failed")
+        });
+        assert!(none.ok);
+        assert_eq!(none.passed, 0);
+        assert_eq!(none.failed, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rules_only_diff_with_counterless_pass_command_yields_pass_receipt() -> Result<(), String> {
+        // LiveBench u1-style: verify_rules are `py_compile`/`hkit-verify-ui`, whose
+        // output has no test counters; the receipt must still be PASS with
+        // tests_passed >= 1 so `hook stop` does not hit HG-STOP-ZERO-TESTS.
+        use crate::verify::{run_verify_with, LayerInputs, VerifyOptions};
+        use crate::LayerArg;
+        let dir = std::env::temp_dir().join(format!("hkit-rules-nocnt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("packs"));
+        let _ = fs::create_dir_all(dir.join("src/copilot/ui"));
+        let pack = r##"{"language":"python","extensions":[".py"],"verify_commands":["echo format ok"],"symbol_prefixes":["def "],"suppression_markers":["# noqa"]}"##;
+        let _ = fs::write(dir.join("packs/python.json"), pack);
+        let _ = fs::write(
+            dir.join("pyproject.toml"),
+            "[project]\nname='fixture'\nversion='0.1.0'\n",
+        );
+        let js = dir.join("src/copilot/ui/app.js");
+        let _ = fs::write(&js, "export const x = 0;\n");
+        let harness = "version: 1\nproject_name: nocnt\nstacks: [python]\nverify_rules:\n  - paths: [\"src/copilot/ui/**\"]\n    run: [\"echo PASS [verify/2] ui ok\"]\n";
+        let _ = fs::write(dir.join("harness.yaml"), harness);
+        // Keep derived state out of the working-tree hash, as the real repo does.
+        let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
+        let _ = crate::run_cmd_in(&dir, "git", &["init", "-q"]);
+        let _ = crate::run_cmd_in(&dir, "git", &["add", "-A"]);
+        let _ = crate::run_cmd_in(
+            &dir,
+            "git",
+            &[
+                "-c",
+                "user.email=a@b.c",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "base",
+            ],
+        );
+        let _ = fs::write(&js, "export const x = 1;\n");
+        let opts = VerifyOptions {
+            diff: true,
+            force: false,
+            ratchet: false,
+            update_ratchet: false,
+            layer: LayerArg::All,
+            layers: LayerInputs::default(),
+        };
+        assert_eq!(
+            run_verify_with(opts, &dir),
+            0,
+            "counter-less passing rule must PASS"
+        );
+        let receipt: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(receipt["verdict"], "PASS");
+        assert!(
+            receipt["tests_passed"].as_u64().unwrap_or(0) >= 1,
+            "tests_passed must be >= 1: {receipt}"
+        );
+        assert!(
+            receipt["tests_run"].as_u64().unwrap_or(0) >= 1,
+            "tests_run must be >= 1: {receipt}"
+        );
+        assert_eq!(receipt["tests_failed"], 0);
+        // The same receipt must satisfy the Stop gate (`hook stop`) without
+        // HG-STOP-ZERO-TESTS / HG-STOP-VERDICT-FAIL.
+        let r: hkit_core::EvidenceReceipt =
+            serde_json::from_value(receipt.clone()).map_err(|e| e.to_string())?;
+        let tree = crate::hook_state::compute_working_tree_hash(&dir);
+        let gate = hkit_core::evaluate_stop_gate(Some(&r), &tree, 3600, r.epoch_secs);
+        assert_eq!(
+            gate.decision,
+            hkit_core::Decision::Allow,
+            "stop gate must allow a rules-only PASS receipt: {} ({})",
+            gate.rule_id,
+            gate.reason
+        );
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

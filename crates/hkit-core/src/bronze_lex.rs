@@ -62,7 +62,7 @@ pub(crate) fn lex_segment(segment: &str) -> LexedSegment {
     LexedSegment { tokens, plain }
 }
 
-fn fd_redirect(text: &str) -> bool {
+pub(crate) fn fd_redirect(text: &str) -> bool {
     let Some((head, tail)) = text.split_once(">&") else {
         return false;
     };
