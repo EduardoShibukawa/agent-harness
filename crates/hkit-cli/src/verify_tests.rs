@@ -696,11 +696,11 @@ fn test_nested_verify_skips_verify_rules_to_prevent_recursion() {
         "top-level verify must run verify_rules: {}",
         receipt["command"]
     );
-    // Nested: the marker is present, so the rule command is skipped.
+    // Nested: the marker is owned by a live PID, so the rule command is skipped.
     let marker = dir.join(".storage/verify/.rules-running");
     let _ = fs::create_dir_all(marker.parent().unwrap_or(&dir));
-    let _ = fs::write(&marker, "999999");
-    let code = run_verify_with_mode(opts, &dir, hkit_core::OutputMode::Normal);
+    let _ = fs::write(&marker, std::process::id().to_string());
+    let code = run_verify_with_mode(opts.clone(), &dir, hkit_core::OutputMode::Normal);
     let _ = fs::remove_file(&marker);
     assert_eq!(code, 0, "nested verify must pass without re-running rules");
     let receipt: serde_json::Value = serde_json::from_str(
@@ -715,5 +715,22 @@ fn test_nested_verify_skips_verify_rules_to_prevent_recursion() {
         "nested verify must skip verify_rules: {}",
         receipt["command"]
     );
+    // Stale: the marker's PID is gone, so it must not silence the stacks/rules.
+    let _ = fs::write(&marker, "999999");
+    let code = run_verify_with_mode(opts, &dir, hkit_core::OutputMode::Normal);
+    assert_eq!(code, 0, "stale marker must be replaced, not trusted");
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert!(
+        receipt["command"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("echo 99 passed"),
+        "a stale marker must not skip verify_rules: {}",
+        receipt["command"]
+    );
+    let _ = fs::remove_file(&marker);
     let _ = fs::remove_dir_all(&dir);
 }

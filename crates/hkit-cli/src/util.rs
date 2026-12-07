@@ -427,6 +427,41 @@ pub(crate) fn agy_allow_json(_reason: &str) -> Value {
     json!({"decision": "allow"})
 }
 
+/// Removes the `.rules-running` marker on drop; owned by the outer verify only.
+pub(crate) struct RulesRunningGuard(PathBuf);
+
+impl Drop for RulesRunningGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Mark this process as the outer verify run. Returns `None` when another live
+/// verify owns the marker, so a nested `hkit verify` (a rule calling `hkit verify`)
+/// skips rules instead of recursing. A marker whose PID is gone is stale: it is
+/// replaced, otherwise a killed run would silently skip every stack in later runs.
+pub(crate) fn mark_rules_running(repo: &Path) -> Option<RulesRunningGuard> {
+    let path = repo.join(".storage/verify/.rules-running");
+    let owner = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    if owner.is_some_and(process_alive) {
+        return None;
+    }
+    let _ = fs::create_dir_all(path.parent().unwrap_or(repo));
+    let _ = fs::write(&path, std::process::id().to_string());
+    Some(RulesRunningGuard(path))
+}
+
+/// `kill -0` succeeds only while the PID exists and we may signal it.
+fn process_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{data_ml_dir, gold_dir, run_cmd_unwrapped_in};

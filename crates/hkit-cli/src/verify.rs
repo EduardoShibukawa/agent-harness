@@ -457,14 +457,6 @@ pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
     run_verify_with_mode(options, repo, OutputMode::Normal)
 }
 
-/// Removes the `.rules-running` marker on drop; owned by the outer verify only.
-struct RulesRunningGuard(PathBuf);
-
-impl Drop for RulesRunningGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
 /// Verify entry point parameterized by `OutputMode`.
 pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: OutputMode) -> u8 {
     let started_unix_nano = crate::now_nanos();
@@ -534,13 +526,8 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     // Recursion guard: while a verify runs commands it marks the repo, so a nested
     // `hkit verify` (a rule calling `hkit verify`) skips rules. File-based, not
     // env-based, so hooks/tests never inherit the marker.
-    let guard_path = repo_abs.join(".storage/verify/.rules-running");
-    let nested_verify = guard_path.is_file();
-    let _rules_guard = (!nested_verify).then(|| {
-        let _ = fs::create_dir_all(guard_path.parent().unwrap_or(&repo_abs));
-        let _ = fs::write(&guard_path, std::process::id().to_string());
-        RulesRunningGuard(guard_path)
-    });
+    let _rules_guard = crate::util::mark_rules_running(&repo_abs);
+    let nested_verify = _rules_guard.is_none();
     // Path-scoped rules can run even when no stack manifest is present.
     let rule_cmds: Vec<&str> = if nested_verify {
         Vec::new()
