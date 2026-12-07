@@ -22,6 +22,8 @@ fn shell(host: Option<&str>, cmd: &str) -> Result<HookDecision, String> {
 
 const HOSTS: [Option<&str>; 4] = [Some("agy"), Some("claude"), Some("standard"), None];
 
+// SPEC-H40:AC-4 — the frozen negative suite below stays deny (incl. every judge-round vector).
+// SPEC-H40:AC-2 — `--git-dir`/`--work-tree` and sqlite dot-command forms stay closed.
 #[test]
 fn shell_bypass_vectors_stay_denied() -> Result<(), String> {
     let cmds = [
@@ -130,6 +132,7 @@ fn wrong_host_or_tool_stays_denied() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H40:AC-1 — a single-file Antigravity tool may write its own brain artifact, nothing else.
 #[test]
 fn antigravity_own_artifacts_allowed() -> Result<(), String> {
     let tools = [

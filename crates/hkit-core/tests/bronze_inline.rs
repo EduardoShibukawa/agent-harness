@@ -26,6 +26,7 @@ fn denied(cmd: &str) -> bool {
     d.decision == Decision::Deny && d.rule_id == "HG-BRONZE-READONLY"
 }
 
+// SPEC-H43:AC-1 — inline `bash`-style division/`pathlib` text must allow; no re-split as shell.
 #[test]
 fn red_inline_division_scripts_must_allow() {
     let cases: [(&str, &str); 7] = [
@@ -53,6 +54,7 @@ fn allow_regression_multiplication_stays_allowed() {
     assert!(allowed(r#"python3 -c "print(6 * 3)""#), "mul-print");
 }
 
+// SPEC-H43:AC-3 — literal shell-in-script, path assembly and literal-root vectors stay deny.
 #[test]
 fn must_deny_inline_and_nested_destructive_commands() {
     let cases: Vec<(&str, String)> = vec![

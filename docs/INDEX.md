@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-11-28T20:00:00Z
+updated: 2026-12-07T00:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -68,15 +68,16 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H30** | AGENTS.md Canonical | [AGENTS.md as the Single Instruction File](specs/SPEC-H30-agents-md-canonical.md) | Active (PR #27 merged 2026-11-28, `b39b22a`; alti branch `spec-h30-alti` @ `49289cd`); AGENTS.md canonical + `@AGENTS.md` CLAUDE.md stub; budget counts the larger file; drift ratchet; agent-harness + alti migrate |
 | **SPEC-H31** | Token Reduction (symbol map) | [Generated Symbol Map as an opencode Root Instruction](specs/SPEC-H31-symbol-map.md) | Active (T01–T03 via PR #28; T04 measurement on alti) |
 | **SPEC-H32** | Symbol-map filter | [Exclude virtualenv and caches from the generated symbol map](specs/SPEC-H32-symbol-map-filter.md) | Active (owner approved 2026-11-28 closeout, item 1 of 2) |
-| **SPEC-H33** | Write-loop guard (pre-hook) | [Bloquear loops de escrita idêntica no pre-hook](specs/SPEC-H33-write-loop-guard.md) | Active (owner approved; PRs #30/#31 merged); spec file still on branch `spec-h31`, not yet on `main` |
+| **SPEC-H33** | Write-loop guard (pre-hook) | [Bloquear loops de escrita idêntica no pre-hook](specs/SPEC-H33-write-loop-guard.md) | Active (owner approved; PRs #30/#31 merged; spec file on `main`) |
 | **SPEC-H34** | Post-compaction capsule | [Deterministic Post-Compaction Capsule for OpenCode and CLI Hooks](specs/SPEC-H34-post-compact-capsule.md) | Implemented (PR #33) |
 | **SPEC-H37** | Feature Catalog & Usage Signal | [Feature Catalog and Passive Usage Signal](specs/SPEC-H37-feature-catalog-and-usage-signal.md) | Draft; F0+F1 of the feature-value study: one `feature_catalog.json`, cleaned hook-telemetry miner, precision sample |
 | **SPEC-H38** | Feature Toggles & Shadow Mode | [Feature Toggles with Shadow Mode and Attribution](specs/SPEC-H38-feature-toggles-shadow-mode.md) | Draft; F2: `features:` off/shadow/deny per group, checked at each gate source (no side effects in shadow), `features_profile` in events and receipts |
 | **SPEC-H39** | Feature Baseline & Ablation | [Feature Baseline and Ablation on Real Tasks](specs/SPEC-H39-feature-baseline-and-ablation.md) | Draft; F3+F4: real tasks with hidden oracles, deny/shadow/plugin-isolated noharness at n>=5 on one model, causal value only via gated one-group-off ablation |
-| **SPEC-H40** | Bronze Precision & Hardening | [Bronze Gate Precision and Hardening](specs/SPEC-H40-bronze-precision.md) | Draft; closes false denials and bypasses in `HG-BRONZE-READONLY` (host plumbing, home/glob/ancestor spellings, `cd`/`for` teaching hint); precision replay 0.32 → 0.50 |
+| **SPEC-H40** | Bronze Precision & Hardening | [Bronze Gate Precision and Hardening](specs/SPEC-H40-bronze-precision.md) | Active (merged #40); closes false denials and bypasses in `HG-BRONZE-READONLY` (host plumbing, home/glob/ancestor spellings, `cd`/`for` teaching hint); precision replay 0.32 → 0.50; AC-1..AC-4 cited in the Bronze suites |
 | **SPEC-H41** | atlas Evaluation | [Evaluate atlas: Mine Ideas, Measure Alone and With hkit, Decide per Idea](specs/SPEC-H41-atlas-evaluation.md) | Draft; Track A idea map (no install), Track B none/hkit/atlas/hkit+atlas on Claude Code with isolated pinned install, Track C companion/port/skip per idea |
 | **SPEC-H44** | Open Stack Declaration | [Open Stack Declaration — Pack-Driven Verification for Any Toolchain](specs/SPEC-H44-project-bootstrap-and-project-scope.md) | Active rev. 4 (T01 verified, task [T01](tasks/SPEC-H44/T01.md), [report](reports/2026-12-07-spec-h44-t01-open-stacks.md)); paired with [ARQ-H02](architecture/ARQ-H02-project-archetype-intent.md). One atomic slice after T00: open `stacks` in both schemas, `verify_commands` as a map, merged built-in packs, pack-declared `manifests` and counting enum, fail-closed unknown stack in `verify` and in the production scoped-receipt paths (`hook.rs` untouched). Archetypes, project identity, per-project storage and `hkit bootstrap` withdrawn |
-| **SPEC-H42** | Bronze OS Layer | [OS-Level Read-Only Layer for Bronze Sources](specs/SPEC-H42-bronze-os-layer.md) | Draft; spike per host, Seatbelt profile via hkit shims for foreign repos, host-native tool sandboxes for agent stores, lexical gate kept |
+| **SPEC-H42** | Bronze OS Layer | [OS-Level Read-Only Layer for Bronze Sources](specs/SPEC-H42-bronze-os-layer.md) | Delivered (merged #46: spike, Seatbelt profile via hkit shims for foreign repos, per-host doctor, replay test); spec stays `draft` because AC-1 is a spike report with no test citation |
+| **SPEC-H43** | Bronze inline-interpreter precision | [Bronze Gate Precision for Inline Interpreters and Inert Text](specs/SPEC-H43-bronze-inline-interpreter-precision.md) | Active (merged #50/#51); inline scripts, heredocs, `/.` suffixes and grep patterns no longer false-deny; precision replay 12 → 0 denies with 0 new denies; AC-1..AC-5 cited in `bronze_inline`, `bronze_heredoc`, `bronze_h43_fix` and `test_bronze_replay.py` |
 | **SPEC-H36** | **E5** · Project Skills & Progressive MCP | [Project-Scoped Skill Calibration & Stateless 2-Tool MCP](specs/SPEC-H36-project-skill-calibration-and-mcp.md) | Draft; closes E4 `add_entry` schema gap, adds `.hkit/skills/` surface, `hkit-mcp` (2 meta-tools, `<= 400` turn-1 tokens) |
 | **SPEC-H35** | **E5** · EGD Lite & De-Confounded Eval | [EGD-Judicious Lite, Passive RED Telemetry & De-Confounded Probe](specs/SPEC-H35-egd-judicious-and-deconfounded-probe.md) | Draft; fixes `3/21` doc count, adds `test_after` arm + strips hints in `egd_probe`, pilots `egd_judicious` Lite in `worker_brief.md` |
 

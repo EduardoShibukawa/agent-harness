@@ -14,7 +14,7 @@ related:
   - harness.yaml
   - AGENTS.md
 created: 2026-12-02T00:00:00Z
-updated: 2026-12-02T00:00:00Z
+updated: 2026-12-07T00:00:00Z
 horizon: V2
 adrs: [ADR-H04]
 status: draft
@@ -116,3 +116,4 @@ T01 is a spike: its outcome may shrink T02/T03 (e.g. if Seatbelt breaks a host, 
   T01 is read-and-probe only and decides T02–T04, so there is no r2 before T01 (memory `spec-review-loop-cap`).
 - 2026-12-02: T01 judged PASS with 4 P1 / 3 P2 conditions (`.storage/handoff/h42-t01-judge.md`). Owner approved the three decisions in §1 "After T01". T02 goes with reduced scope (AC-2 "Scope after T01"); `bronze_jail.py` itself is unchanged (no `sandbox_check` probe, judge P1-1); T03 and T04 wait for a separate go.
 - 2026-12-02: T03 decided O-Q2-3: Orca's Codex tool calls run with the native sandbox off under `--dangerously-bypass-approvals-and-sandbox`, so no host template ships and the T02 shim wrap stays the only OS layer for Codex on foreign repos; `hkit doctor` reports per-host `foreign_repos` and a WARN when the layer is not `on` (`docs/tasks/SPEC-H42/T03.md`, `docs/reports/2026-12-02-bronze-os-spike.md`).
+- 2026-12-07: T01-T04 merged to `main` (#46): spike report, shim profile, per-host doctor and the deterministic replay (`crates/hkit-cli/tests/bronze_os_layer.rs`). Status **stays `draft`** on purpose: AC-1 is a spike report with no test citation, and the contract gate requires a cited test plus a task for every AC before a spec can be `active`.

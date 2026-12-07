@@ -17,10 +17,10 @@ related:
   - crates/hkit-cli/src/hook.rs
   - AGENTS.md
 created: 2026-12-01T00:00:00Z
-updated: 2026-12-01T00:00:00Z
+updated: 2026-12-07T00:00:00Z
 horizon: V2
 adrs: [ADR-H04]
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 
@@ -105,3 +105,4 @@ SPEC-H37 sampled 20 `HG-BRONZE-READONLY` denies: TP 3, FP 16, unclear 1 (precisi
 - 2026-12-02: re-judge FAIL @ be4bba9 (2 P0: compound `{}`/`()` pipelines, `"$(…)"` substitutions); coordinator chose one conservative whole-command fallback; T04c RED `aff336e`; frozen `crates/hkit-core/tests/bronze_compound.rs`.
 - 2026-12-02: check r3 FAIL @ aae9f07 (2 P0: unconditional git reader in compound text; quotes inside `$(…)` hide Bronze); T04d RED `2fc301e` closes both; frozen `crates/hkit-core/tests/bronze_check3.rs`; per owner rule the coordinator merges and installs on local evidence.
 - 2026-12-03: SPEC-H43 precision replay on the shared ablation runs (80 runs, 507 commands): 12 Bronze denies before, 0 after, 0 new denies, so every decision recorded above still holds; the frozen suites and the H42 replay list are unchanged.
+- 2026-12-07: implementation merged to `main` (#40); status moved from `draft` to `active`, and AC-1..AC-4 now carry test citations (`bronze_negative.rs`, `bronze_hardening.rs`, `bronze_parser.rs`).

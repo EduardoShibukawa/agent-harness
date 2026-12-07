@@ -82,6 +82,7 @@ fn multi_file_patch_checks_every_path() {
     assert!(denied(&input));
 }
 
+// SPEC-H40:AC-2 — redirect-stripped sqlite args still reject newline/`;` dot commands.
 #[test]
 fn sqlite3_multiline_dot_command_is_denied() {
     let cmd = format!("sqlite3 -readonly {ROOT}/db \"select 1;\n.shell rm -rf {ROOT}\"");

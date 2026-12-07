@@ -3,6 +3,9 @@
 //! panic the scan, and a script span never pairs a closing quote with a later opening one.
 //! Round 3: a `#` comment never opens quoting, a digit before `&>` still leaves a redirect,
 //! and `"…"` nests (no `'` toggles, a `"` always closes) without false denials.
+//!
+//! SPEC-H43:AC-4 — these are the implementation regressions for the suffix (R3) and grep (R4)
+//! rules and the judge rounds that followed them.
 
 use hkit_core::{evaluate_pre_tool_use, Decision, PreToolInput, DEFAULT_PROTECTED_PATHS};
 

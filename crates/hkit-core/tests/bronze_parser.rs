@@ -57,6 +57,7 @@ fn parser_writes_still_denied() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H40:AC-3 — `cd`/`pushd`/`for` into Bronze keep deny and get the teaching hint.
 #[test]
 fn cd_and_loops_get_teaching_hint() -> Result<(), String> {
     let cmds = [

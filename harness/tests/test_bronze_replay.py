@@ -56,6 +56,7 @@ def test_commands_keeps_only_command_strings(tmp_path):
     assert bronze_replay.runs(tmp_path) == {"one": ["echo a", "echo b"]}
 
 
+# SPEC-H43:AC-5 — the replay reports Bronze denies per run before and after.
 def test_counts_denies_per_run_before_and_after(tmp_path, capsys):
     runs = tmp_path / "runs"
     fixture(runs)

@@ -26,6 +26,7 @@ fn denied(cmd: &str) -> bool {
     d.decision == Decision::Deny && d.rule_id == "HG-BRONZE-READONLY"
 }
 
+// SPEC-H43:AC-2 — qualifying heredoc bodies and inert text (markdown, `x/.`, grep pattern) must allow.
 #[test]
 fn red_heredoc_and_inert_text_must_allow() {
     let cases: [(&str, &str); 12] = [
@@ -65,6 +66,7 @@ fn allow_regression_stays_allowed() {
     assert!(bad.is_empty(), "denied but must stay allowed: {bad:?}");
 }
 
+// SPEC-H43:AC-3 — pipe-to-shell, dynamic exec and suffix bypasses stay deny.
 #[test]
 fn must_deny_heredoc_suffix_and_sink_bypasses() {
     let cases: Vec<(&str, &str)> = vec![
