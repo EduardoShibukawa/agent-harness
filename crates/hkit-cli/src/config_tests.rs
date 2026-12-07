@@ -372,7 +372,7 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
         project_name: "h31".into(),
         protected_paths: Vec::new(),
         stacks: None,
-        verify_commands: hkit_core::VerifyCommandOverrides::default(),
+        verify_commands: std::collections::BTreeMap::new(),
         verify_rules: Vec::new(),
         post_checks: Vec::new(),
         slop_budget: hkit_core::SlopBudget::default(),

@@ -468,6 +468,7 @@ fn test_scope_change_rebases_then_denies_real_suppression_regression() {
 }
 
 // SPEC-H08:AC-8 — scope change does not waive a hard SlopBudget cap.
+// SPEC-H44:AC-5 — budget clause: a file over `max_file_lines` is denied by the ratchet.
 #[test]
 fn test_scope_change_still_denies_hard_file_lines_cap() {
     let dir = scope_repository("scope-hard-cap");

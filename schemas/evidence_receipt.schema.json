@@ -33,7 +33,7 @@
     "stacks_checked": {
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string", "enum": ["rust", "python", "typescript"] }
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" }
     },
     "layers_checked": {
       "type": "array",

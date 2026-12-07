@@ -75,29 +75,28 @@ use crate::config::load_harness_config;
 use crate::verify_rules::{filter_stacks_for_diff, select_verify_rules};
 
 pub fn required_commands(repo: &Path) -> Vec<String> {
-    let cfg = load_harness_config(repo).ok().flatten();
-    let packs = crate::verify::load_active_packs(repo).unwrap_or_default();
-    let configured = cfg
-        .as_ref()
-        .and_then(|c| c.stacks.clone())
-        .unwrap_or_else(|| crate::verify::detect_repo_stacks(repo));
-    let mut stacks = configured;
+    checked_required_commands(repo).unwrap_or_default()
+}
+
+/// Required commands, propagating invalid packs and unknown stacks (fail-closed).
+pub fn checked_required_commands(repo: &Path) -> Result<Vec<String>, String> {
+    let cfg = load_harness_config(repo)?;
+    let packs = crate::verify::load_active_packs(repo)
+        .map_err(|invalid| format!("invalid packs: {}", invalid.join(", ")))?;
+    let mut stacks = crate::verify_rules::resolve_declared_stacks(cfg.as_ref(), &packs, repo)?;
     if cfg.is_some() {
-        stacks = filter_stacks_for_diff(repo, &stacks);
+        stacks = filter_stacks_for_diff(repo, &stacks, &packs);
     }
     let mut out: Vec<String> = Vec::new();
     let pack_by_lang: std::collections::HashMap<&str, &crate::verify::ActivePack> =
         packs.iter().map(|p| (p.language.as_str(), p)).collect();
     for stack in &stacks {
-        let override_cmds = cfg
-            .as_ref()
-            .and_then(|c| c.verify_commands.for_stack(stack));
-        let commands = if let Some(oc) = override_cmds {
-            oc
-        } else if let Some(pack) = pack_by_lang.get(stack.as_str()) {
-            &pack.verify_commands
-        } else {
-            continue;
+        let commands: &[String] = match cfg.as_ref().and_then(|c| c.verify_commands.get(stack)) {
+            Some(cmds) => cmds,
+            None => match pack_by_lang.get(stack.as_str()) {
+                Some(pack) => &pack.verify_commands,
+                None => continue,
+            },
         };
         for cmd in commands {
             if !out.contains(cmd) {
@@ -115,7 +114,7 @@ pub fn required_commands(repo: &Path) -> Vec<String> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 pub fn record_pre_tree_hash(repo: &Path, command: &str) {
@@ -136,7 +135,9 @@ pub fn record_scoped_receipt(repo: &Path, command: &str, cwd_ok: bool, success: 
     if !cwd_ok || !success {
         return;
     }
-    let required = required_commands(repo);
+    let Ok(required) = checked_required_commands(repo) else {
+        return;
+    };
     if !required
         .iter()
         .any(|c| normalize_ws(c) == normalize_ws(command))
@@ -178,7 +179,9 @@ pub fn scoped_receipts_satisfied(repo: &Path) -> bool {
     if tampered(repo) {
         return false;
     }
-    let required = required_commands(repo);
+    let Ok(required) = checked_required_commands(repo) else {
+        return false;
+    };
     if required.is_empty() {
         return true;
     }

@@ -3,8 +3,18 @@
 use crate::context_budget::{self, ContextBudget};
 use crate::{HookDecision, ModelPool};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-const VALID_STACKS: &[&str] = &["rust", "python", "typescript"];
+/// Stack identifiers are lowercase snake_case and must name a loaded language pack.
+pub fn is_valid_stack_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+}
 
 const fn default_quota_threshold_pct() -> u8 {
     90
@@ -17,30 +27,6 @@ const fn default_max_file_lines() -> u32 {
 }
 const fn default_max_crates() -> u32 {
     2
-}
-
-/// Optional per-stack verification command overrides declared in `harness.yaml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VerifyCommandOverrides {
-    #[serde(default)]
-    pub rust: Option<Vec<String>>,
-    #[serde(default)]
-    pub python: Option<Vec<String>>,
-    #[serde(default)]
-    pub typescript: Option<Vec<String>>,
-}
-
-impl VerifyCommandOverrides {
-    /// Return overridden verify commands for a stack name, if configured.
-    pub fn for_stack(&self, stack: &str) -> Option<&[String]> {
-        match stack {
-            "rust" => self.rust.as_deref(),
-            "python" => self.python.as_deref(),
-            "typescript" => self.typescript.as_deref(),
-            _ => None,
-        }
-    }
 }
 
 /// A path-scoped command rule from `harness.yaml`. `paths` are glob patterns
@@ -236,7 +222,7 @@ pub struct HarnessConfig {
     #[serde(default)]
     pub stacks: Option<Vec<String>>,
     #[serde(default)]
-    pub verify_commands: VerifyCommandOverrides,
+    pub verify_commands: BTreeMap<String, Vec<String>>,
     /// Path-scoped commands run by `hkit verify` (all commands on non-diff,
     /// diff-matched commands on `--diff`).
     #[serde(default)]
@@ -323,21 +309,17 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
         if stacks.is_empty() {
             return invalid_cfg("stacks must be non-empty when specified".to_string());
         }
-        if let Some(s) = stacks.iter().find(|s| !VALID_STACKS.contains(&s.as_str())) {
-            return invalid_cfg(format!(
-                "unknown stack '{s}'; expected one of rust, python, typescript"
-            ));
+        if let Some(s) = stacks.iter().find(|s| !is_valid_stack_name(s)) {
+            return invalid_cfg(format!("stack '{s}' must match ^[a-z][a-z0-9_]{{0,31}}$"));
         }
     }
-    for (stack, cmds) in [
-        ("rust", &cfg.verify_commands.rust),
-        ("python", &cfg.verify_commands.python),
-        ("typescript", &cfg.verify_commands.typescript),
-    ] {
-        if cmds
-            .as_ref()
-            .is_some_and(|l| l.is_empty() || l.iter().any(|c| c.trim().is_empty()))
-        {
+    for (stack, cmds) in &cfg.verify_commands {
+        if !is_valid_stack_name(stack) {
+            return invalid_cfg(format!(
+                "verify_commands key '{stack}' must match ^[a-z][a-z0-9_]{{0,31}}$"
+            ));
+        }
+        if cmds.is_empty() || cmds.iter().any(|c| c.trim().is_empty()) {
             return invalid_cfg(format!(
                 "verify_commands.{stack} must contain at least one non-empty command"
             ));

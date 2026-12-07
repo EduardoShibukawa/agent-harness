@@ -624,6 +624,39 @@ fn red_gate_looks_up_every_spec_for_a_bare_task() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn red_markers_come_from_the_pack_that_owns_the_extension() {
+    use super::red_assertion_markers;
+    use crate::verify::ActivePack;
+    use hkit_core::OutcomeCounting;
+    use std::collections::HashSet;
+
+    let pack = |language: &str, ext: &str, markers: &[&str]| ActivePack {
+        language: language.to_string(),
+        extensions: HashSet::from([ext.to_string()]),
+        verify_commands: vec!["true".to_string()],
+        suppression_markers: vec!["noqa".to_string()],
+        red_assertion_markers: markers.iter().map(|m| (*m).to_string()).collect(),
+        manifests: Vec::new(),
+        format_commands: Vec::new(),
+        work_dir_manifests: Vec::new(),
+        outcome_counting: OutcomeCounting::Parsed,
+    };
+    let packs = vec![
+        pack("go", ".go", &["--- FAIL:"]),
+        pack("ruby", ".rb", &["Failure:"]),
+    ];
+    assert_eq!(
+        red_assertion_markers(&packs, "main_test.go"),
+        vec!["--- FAIL:".to_string()]
+    );
+    assert_eq!(
+        red_assertion_markers(&packs, "test/calc_test.rb"),
+        vec!["Failure:".to_string()]
+    );
+    assert!(red_assertion_markers(&packs, "Makefile").is_empty());
+}
+
 // SPEC-H28:AC-5
 #[test]
 fn spec_scoped_red_subject_proves_red() {

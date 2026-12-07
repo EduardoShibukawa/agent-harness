@@ -280,6 +280,17 @@ pub struct LayaDecision {
     pub mode: String,
 }
 
+/// How `hkit verify` derives pass/fail counts from a stack's command output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeCounting {
+    /// Parse `X passed / Y failed` windows from command output.
+    #[default]
+    Parsed,
+    /// A command that exits `0` with no parsed counters counts as one passing outcome.
+    ExitCode,
+}
+
 /// Declarative per-language validation profile loaded from `packs/*.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanguagePack {
@@ -290,6 +301,17 @@ pub struct LanguagePack {
     pub suppression_markers: Vec<String>,
     #[serde(default)]
     pub red_assertion_markers: Vec<String>,
+    #[serde(default)]
+    pub outcome_counting: OutcomeCounting,
+    /// Format-check commands run before `verify_commands` when neither is overridden.
+    #[serde(default)]
+    pub format_commands: Vec<String>,
+    /// Manifests probed in order to pick the directory commands run in; empty means the repo root.
+    #[serde(default)]
+    pub work_dir_manifests: Vec<String>,
+    /// Manifest filenames that select this stack under `hkit verify --diff`.
+    #[serde(default)]
+    pub manifests: Vec<String>,
 }
 
 #[cfg(test)]
@@ -632,6 +654,10 @@ mod tests {
             symbol_prefixes: vec!["pub fn ".to_string()],
             suppression_markers: vec!["#[allow(".to_string()],
             red_assertion_markers: vec!["panicked at".to_string()],
+            outcome_counting: OutcomeCounting::Parsed,
+            format_commands: vec!["cargo fmt --all -- --check".to_string()],
+            work_dir_manifests: Vec::new(),
+            manifests: vec!["Cargo.toml".to_string()],
         };
         assert_eq!(validate_language_pack(&good).rule_id, "HG-PACK-OK");
         let bad = LanguagePack {

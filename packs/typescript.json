@@ -1,6 +1,8 @@
 {
   "language": "typescript",
   "extensions": [".ts", ".tsx", ".js", ".jsx"],
+  "outcome_counting": "exit_code",
+  "work_dir_manifests": ["tsconfig.json"],
   "verify_commands": ["npx tsc --noEmit"],
   "symbol_prefixes": ["export "],
   "suppression_markers": ["// @ts-expect-error", "// @ts-ignore"],
