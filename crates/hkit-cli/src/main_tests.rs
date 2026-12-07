@@ -266,6 +266,38 @@ fn h44_pack_outcome_counting_typo_fails_deserialization() {
     assert!(serde_json::from_str::<LanguagePack>(raw).is_err());
 }
 
+// SPEC-H44:AC-3 — a typo in a pack key is rejected instead of silently ignored.
+#[test]
+fn h44_pack_unknown_key_fails_deserialization() {
+    let raw = r##"{"language":"go","extentions":[".go"],"verify_commands":["go test ./..."],"symbol_prefixes":["func "],"suppression_markers":["//nolint"]}"##;
+    assert!(serde_json::from_str::<LanguagePack>(raw).is_err());
+}
+
+// SPEC-H44:AC-3 — a repo pack with a misspelled key fails closed before any receipt.
+#[test]
+fn h44_pack_unknown_key_fails_closed_without_touching_receipt() {
+    let dir = temp_dir("h44-unknown-key");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let go = r##"{"language":"go","extentions":[".go"],"manifests":["go.mod"],"verify_commands":["echo 1 passed"],"symbol_prefixes":["func "],"suppression_markers":["//nolint"]}"##;
+    let _ = fs::write(dir.join("packs/go.json"), go);
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: go-fixture\nstacks: [go]\n",
+    );
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        1,
+        "a pack with an unknown key must fail closed"
+    );
+    assert!(
+        !dir.join(".storage/receipts/latest.json").exists(),
+        "no receipt may be written on pack validation failure"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // SPEC-H44:AC-2 — an unknown stack fails before any receipt is written.
 #[test]
 fn h44_verify_unknown_stack_fails_closed_without_touching_receipt() {

@@ -293,6 +293,7 @@ pub enum OutcomeCounting {
 
 /// Declarative per-language validation profile loaded from `packs/*.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguagePack {
     pub language: String,
     pub extensions: Vec<String>,
