@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use crate::verify::ActivePack;
 use crate::{config::load_harness_config, layers::LayerInputs, run_cmd_in};
 use hkit_core::config::ContractConfig;
 use hkit_core::contract::{
@@ -211,6 +212,23 @@ fn git_files(repo: &Path, sha: &str, findings: &mut Vec<ContractFinding>) -> Vec
         .collect()
 }
 
+/// Markers from the pack that owns `path`'s extension; empty when none does.
+fn red_assertion_markers(packs: &[ActivePack], path: &str) -> Vec<String> {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    packs
+        .iter()
+        .find(|p| {
+            p.extensions
+                .iter()
+                .any(|e| e.trim_start_matches('.') == ext)
+        })
+        .map(|p| p.red_assertion_markers.clone())
+        .unwrap_or_default()
+}
+
 /// Run `done_when` on the RED commit in a detached worktree sharing the build cache.
 /// Returns an empty string on success, else the finding message.
 fn run_red(repo: &Path, red_sha: &str, frozen: &[String], done_when: &str) -> String {
@@ -218,21 +236,7 @@ fn run_red(repo: &Path, red_sha: &str, frozen: &[String], done_when: &str) -> St
         Ok(packs) => packs,
         Err(invalid) => return format!("invalid language packs: {}", invalid.join(", ")),
     };
-    let ext = frozen
-        .first()
-        .and_then(|p| Path::new(p).extension().and_then(|e| e.to_str()))
-        .unwrap_or("");
-    let language = match ext {
-        "rs" => "rust",
-        "py" => "python",
-        "ts" | "tsx" => "typescript",
-        _ => "",
-    };
-    let markers = packs
-        .iter()
-        .find(|p| p.language == language)
-        .map(|p| p.red_assertion_markers.clone())
-        .unwrap_or_default();
+    let markers = red_assertion_markers(&packs, frozen.first().map_or("", String::as_str));
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

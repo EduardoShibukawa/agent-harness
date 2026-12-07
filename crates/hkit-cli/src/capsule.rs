@@ -42,7 +42,7 @@ fn config_verify_commands(repo: &Path) -> Vec<String> {
         out.push(FALLBACK_VERIFY.to_string());
     }
     for stack in stacks {
-        if let Some(cmds) = cfg.verify_commands.for_stack(stack) {
+        if let Some(cmds) = cfg.verify_commands.get(stack) {
             out.extend(cmds.iter().cloned());
         }
     }

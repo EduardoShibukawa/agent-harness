@@ -117,6 +117,31 @@ fn t06_receipts_are_bound_to_the_current_tree_and_tamper_fails_closed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H44:AC-2 — an unknown stack closes the gate and records nothing.
+#[test]
+fn h44_unknown_stack_fails_closed_and_records_nothing() {
+    let dir = repo("unknown-stack");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: scoped\nstacks: [go]\nverify_commands:\n  go:\n    - ./pass.sh\n",
+    );
+    assert!(checked_required_commands(&dir).is_err());
+    assert!(required_commands(&dir).is_empty());
+    assert!(!scoped_receipts_satisfied(&dir));
+    record_pre_tree_hash(&dir, CMD);
+    record_scoped_receipt(&dir, CMD, true, true);
+    assert!(read_receipts(&dir).is_empty());
+
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let go = r##"{"language":"go","extensions":[".go"],"manifests":["go.mod"],"verify_commands":["./pass.sh"],"symbol_prefixes":["func "],"suppression_markers":["//nolint"]}"##;
+    let _ = fs::write(dir.join("packs/go.json"), go);
+    assert_eq!(checked_required_commands(&dir), Ok(vec![CMD.to_string()]));
+    record_pre_tree_hash(&dir, CMD);
+    record_scoped_receipt(&dir, CMD, true, true);
+    assert!(scoped_receipts_satisfied(&dir));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn t06_clear_removes_receipts_and_pre_hashes() {
     let dir = repo("clear");

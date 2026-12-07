@@ -1,6 +1,8 @@
 {
   "language": "python",
   "extensions": [".py"],
+  "manifests": ["pyproject.toml"],
+  "format_commands": ["uv run ruff format --check ."],
   "verify_commands": ["uv run ruff format --check .", "uv run ruff check .", "uv run pytest -q"],
   "symbol_prefixes": ["def", "async def", "class"],
   "suppression_markers": ["# noqa", "# type: ignore"],

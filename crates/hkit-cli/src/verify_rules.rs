@@ -3,8 +3,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use crate::verify::ActivePack;
 use crate::{collect_changed_paths, rel, run_cmd_in};
-use hkit_core::PathCommandRule;
+use hkit_core::{HarnessConfig, PathCommandRule};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -196,9 +197,33 @@ pub(crate) fn execute_rules(
     run
 }
 
-/// Narrow `stacks` to those whose file extensions appear among `changed` paths.
+/// Declared stacks, or detected ones when absent, failing closed on a name with no pack.
+pub(crate) fn resolve_declared_stacks(
+    cfg: Option<&HarnessConfig>,
+    packs: &[ActivePack],
+    repo: &Path,
+) -> Result<Vec<String>, String> {
+    let stacks = cfg
+        .and_then(|c| c.stacks.clone())
+        .unwrap_or_else(|| crate::verify::detect_repo_stacks(repo));
+    if let Some(name) = stacks
+        .iter()
+        .find(|s| !packs.iter().any(|p| &p.language == *s))
+    {
+        return Err(format!(
+            "unknown stack '{name}': no language pack declares it (add packs/{name}.json)"
+        ));
+    }
+    Ok(stacks)
+}
+
+/// Narrow `stacks` to those whose pack manifests or extensions appear among `changed` paths.
 /// Shared config changes and an empty diff keep all stacks (no narrowing).
-pub(crate) fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<String> {
+pub(crate) fn filter_stacks_for_diff(
+    repo: &Path,
+    stacks: &[String],
+    packs: &[ActivePack],
+) -> Vec<String> {
     let changed = collect_changed_paths(repo);
     let touches_shared = changed.iter().any(|p| {
         p.starts_with("schemas/")
@@ -209,25 +234,20 @@ pub(crate) fn filter_stacks_for_diff(repo: &Path, stacks: &[String]) -> Vec<Stri
     if changed.is_empty() || touches_shared {
         return stacks.to_vec();
     }
-    let hit = |pred: fn(&String) -> bool| changed.iter().any(pred);
-    let touched = [
-        (
-            hit(|p| p.ends_with(".rs") || p.ends_with("Cargo.toml") || p.ends_with("Cargo.lock")),
-            "rust",
-        ),
-        (
-            hit(|p| p.ends_with(".py") || p.ends_with("pyproject.toml")),
-            "python",
-        ),
-        (
-            hit(|p| matches!(p.rsplit('.').next(), Some("ts" | "tsx" | "js" | "jsx"))),
-            "typescript",
-        ),
-    ];
-    let filtered: Vec<String> = touched
+    let filtered: Vec<String> = stacks
         .iter()
-        .filter(|(changed_stack, stack)| *changed_stack && stacks.iter().any(|s| s == stack))
-        .map(|(_, stack)| (*stack).to_string())
+        .filter(|stack| {
+            packs
+                .iter()
+                .find(|p| &p.language == *stack)
+                .is_some_and(|pack| {
+                    changed.iter().any(|path| {
+                        pack.manifests.iter().any(|m| path.ends_with(m.as_str()))
+                            || pack.extensions.iter().any(|e| path.ends_with(e.as_str()))
+                    })
+                })
+        })
+        .cloned()
         .collect();
     if filtered.is_empty() {
         stacks.to_vec()
@@ -500,6 +520,54 @@ mod tests {
         assert!(msg.len() <= 600);
         // Same content hash is debounced on immediate retry.
         assert!(maybe_run_post_checks(&dir, Some(&edit_payload)).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // SPEC-H44:AC-4 - diff selection comes from pack manifests and extensions.
+    #[test]
+    fn h44_diff_filter_follows_pack_manifests_and_extensions() {
+        let dir = std::env::temp_dir().join(format!("hkit-rules-h44-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("packs"));
+        let go = r##"{"language":"go","extensions":[".go"],"manifests":["go.mod"],"verify_commands":["go test ./..."],"symbol_prefixes":["func "],"suppression_markers":["//nolint"]}"##;
+        let _ = fs::write(dir.join("packs/go.json"), go);
+        let _ = crate::run_cmd_in(&dir, "git", &["init", "-q"]);
+        let _ = crate::run_cmd_in(&dir, "git", &["add", "-A"]);
+        let _ = crate::run_cmd_in(
+            &dir,
+            "git",
+            &[
+                "-c",
+                "user.email=a@b.c",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "base",
+            ],
+        );
+        let packs = crate::verify::load_active_packs(&dir).unwrap_or_default();
+        let stacks = vec!["rust".to_string(), "python".to_string(), "go".to_string()];
+        let cases: [(&str, &[&str]); 5] = [
+            ("Cargo.toml", &["rust"]),
+            ("pyproject.toml", &["python"]),
+            ("go.mod", &["go"]),
+            ("main.go", &["go"]),
+            ("schemas/x.json", &["rust", "python", "go"]),
+        ];
+        for (path, want) in cases {
+            let full = dir.join(path);
+            if let Some(parent) = full.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(&full, "x\n");
+            assert_eq!(
+                filter_stacks_for_diff(&dir, &stacks, &packs),
+                want.iter().map(|s| (*s).to_string()).collect::<Vec<_>>(),
+                "{path}"
+            );
+            let _ = fs::remove_file(&full);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -80,9 +80,6 @@ const AGY_KEYS: &[&str] = &[
 
 /// Resolve the host family from the explicit flag or a normalized payload.
 fn host_kind(host: HookHost, payload: Option<&Value>) -> HostKind {
-    if host == HookHost::Antigravity {
-        return HostKind::Agy;
-    }
     if is_antigravity(host, payload) {
         return HostKind::Agy;
     }
@@ -287,9 +284,8 @@ pub(crate) fn dispatch_pre(
                     .or_else(|| Some(n.tool_name.clone()))
             })
     });
-    let target_path = path
-        .or_else(|| norm.as_ref().and_then(|n| n.target_path.clone()))
-        .or_else(|| crate::hook_state::extract_touched_path(payload));
+    // The extractor already prefers the normalized payload's target path.
+    let target_path = path.or_else(|| crate::hook_state::extract_touched_path(payload));
     let inputs = HookEventInputs {
         phase: "pre",
         host,
@@ -661,14 +657,7 @@ fn parse_pre_tool_input(
         // or a Bronze path on stdin would hide behind a benign flag.
         let mut input = match payload {
             Some(value) => agy_pre_input(Some(value)),
-            None => PreToolInput {
-                tool_name: "Bash".to_string(),
-                command: None,
-                target_path: None,
-                target_paths: Vec::new(),
-                protected_paths: Vec::new(),
-                host: None,
-            },
+            None => agy_pre_input(None),
         };
         if let Some(tool) = tool {
             input.tool_name = tool;

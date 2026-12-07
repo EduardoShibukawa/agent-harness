@@ -1,7 +1,7 @@
 use super::{Cli, Commands, LayerArg};
 use crate::{hook, verify};
 use clap::Parser;
-use hkit_core::{validate_language_pack, Decision, HookState, LanguagePack};
+use hkit_core::{validate_language_pack, Decision, HookState, LanguagePack, OutcomeCounting};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -38,6 +38,9 @@ fn valid_ts_pack() -> LanguagePack {
             "// @ts-expect-error".to_string(),
         ],
         red_assertion_markers: Vec::new(),
+        outcome_counting: OutcomeCounting::ExitCode,
+        format_commands: Vec::new(),
+        manifests: Vec::new(),
     }
 }
 
@@ -80,8 +83,8 @@ fn test_typescript_pack_detection_slop_markers_and_invalid_pack_fail_closed() {
     );
 
     let packs = verify::load_active_packs(&dir).unwrap_or_default();
-    assert_eq!(packs.len(), 1, "valid TypeScript pack must load");
-    assert_eq!(packs[0].language, "typescript");
+    assert_eq!(packs.len(), 3, "built-ins plus the repo pack must load");
+    assert!(packs.iter().any(|p| p.language == "typescript"));
     let stacks = verify::detect_repo_stacks(&dir);
     assert!(stacks.iter().any(|s| s == "typescript"));
     let metrics = verify::collect_slop_metrics(&dir, &packs);
@@ -97,6 +100,9 @@ fn test_typescript_pack_detection_slop_markers_and_invalid_pack_fail_closed() {
         symbol_prefixes: vec!["export ".to_string()],
         suppression_markers: vec!["// @ts-ignore".to_string()],
         red_assertion_markers: Vec::new(),
+        outcome_counting: OutcomeCounting::ExitCode,
+        format_commands: Vec::new(),
+        manifests: Vec::new(),
     };
     assert_eq!(validate_language_pack(&invalid).decision, Decision::Deny);
     let _ = fs::write(
@@ -210,6 +216,9 @@ fn test_verify_appends_receipt_history_and_one_level_pyproject_detection() {
         symbol_prefixes: vec!["def ".to_string()],
         suppression_markers: vec!["# noqa".to_string()],
         red_assertion_markers: Vec::new(),
+        outcome_counting: OutcomeCounting::Parsed,
+        format_commands: Vec::new(),
+        manifests: vec!["pyproject.toml".to_string()],
     };
     let _ = fs::write(
         dir.join("packs/python.json"),
@@ -244,6 +253,189 @@ fn test_verify_appends_receipt_history_and_one_level_pyproject_detection() {
         serde_json::from_str(history.lines().last().unwrap_or("{}")).unwrap_or_default();
     assert_eq!(last["verdict"], "PASS");
     assert_eq!(last["tests_run"], 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H44:AC-3 — a typo in outcome_counting is an invalid pack, not a silent default.
+#[test]
+fn h44_pack_outcome_counting_typo_fails_deserialization() {
+    let raw = r##"{"language":"go","extensions":[".go"],"verify_commands":["go test ./..."],"symbol_prefixes":["func "],"suppression_markers":["//nolint"],"outcome_counting":"exit-code"}"##;
+    assert!(serde_json::from_str::<LanguagePack>(raw).is_err());
+}
+
+// SPEC-H44:AC-2 — an unknown stack fails before any receipt is written.
+#[test]
+fn h44_verify_unknown_stack_fails_closed_without_touching_receipt() {
+    let dir = temp_dir("h44-unknown");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let go = r##"{"language":"go","extensions":[".go"],"manifests":["go.mod"],"verify_commands":["echo 1 passed"],"symbol_prefixes":["func "],"suppression_markers":["//nolint"]}"##;
+    let _ = fs::write(dir.join("packs/go.json"), go);
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: go-fixture\nstacks: [go]\nverify_commands:\n  go:\n    - echo 1 passed\n",
+    );
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        0,
+        "go pack must run"
+    );
+    let receipt_path = dir.join(".storage/receipts/latest.json");
+    let before = fs::read_to_string(&receipt_path).unwrap_or_default();
+    assert!(before.contains("\"go\""), "receipt must record go");
+
+    let _ = fs::remove_file(dir.join("packs/go.json"));
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        1,
+        "a stack without a pack must fail closed"
+    );
+    assert_eq!(
+        fs::read_to_string(&receipt_path).unwrap_or_default(),
+        before,
+        "no receipt may be written on early failure"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H44:AC-1 — a declared foreign stack runs its pack command and counts it.
+#[test]
+fn h44_foreign_stack_runs_and_counts_with_exit_code() {
+    let dir = temp_dir("h44-ac1");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let pack = serde_json::json!({
+        "language": "go",
+        "extensions": [".go"],
+        "manifests": ["go.mod"],
+        "verify_commands": ["true"],
+        "outcome_counting": "exit_code",
+        "symbol_prefixes": ["func "],
+        "suppression_markers": ["//nolint"],
+    });
+    let _ = fs::write(dir.join("packs/go.json"), pack.to_string());
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: go-fixture\nstacks: [go]\n",
+    );
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        0,
+        "the go pack command must run"
+    );
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(receipt["stacks_checked"], serde_json::json!(["go"]));
+    assert_eq!(
+        receipt["tests_run"], 1,
+        "exit-code counting must count once"
+    );
+    assert_eq!(receipt["tests_failed"], 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H44:AC-4 — `--diff` narrows to the stacks whose pack owns the changed path.
+#[test]
+fn h44_diff_narrows_foreign_stacks_by_pack() {
+    let dir = temp_dir("h44-ac4");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    for (lang, ext, manifest) in [("go", ".go", "go.mod"), ("ruby", ".rb", "Gemfile")] {
+        let pack = serde_json::json!({
+            "language": lang,
+            "extensions": [ext],
+            "manifests": [manifest],
+            "verify_commands": ["echo 1 passed"],
+            "symbol_prefixes": ["func "],
+            "suppression_markers": ["//nolint"],
+        });
+        let _ = fs::write(dir.join(format!("packs/{lang}.json")), pack.to_string());
+    }
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: diff-fixture\nstacks: [go, ruby]\n",
+    );
+    for (path, text) in [
+        ("go.mod", "module x\n"),
+        ("main.go", "package x\n"),
+        ("Gemfile", "source 'x'\n"),
+        ("calc.rb", "module Calc; end\n"),
+    ] {
+        let _ = fs::write(dir.join(path), text);
+    }
+    let _ = crate::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = crate::run_cmd_in(&dir, "git", &["add", "-A"]);
+    let _ = crate::run_cmd_in(
+        &dir,
+        "git",
+        &[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    let _ = fs::write(dir.join("main.go"), "package x\n// changed\n");
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    options.diff = true;
+    assert_eq!(verify::run_verify_with(options, &dir), 0);
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        receipt["stacks_checked"],
+        serde_json::json!(["go"]),
+        "only the go pack owns main.go"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pack_format_commands_run_for_foreign_stacks() {
+    let dir = temp_dir("h44-format-pack");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let write_pack = |fmt: &str| {
+        let pack = serde_json::json!({
+            "language": "go",
+            "extensions": [".go"],
+            "manifests": ["go.mod"],
+            "verify_commands": ["echo 1 passed"],
+            "format_commands": [fmt],
+            "symbol_prefixes": ["func "],
+            "suppression_markers": ["//nolint"],
+        });
+        let _ = fs::write(dir.join("packs/go.json"), pack.to_string());
+    };
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: fmt-fixture\nstacks: [go]\n",
+    );
+    write_pack("true");
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        0,
+        "a passing pack format command must keep the run green"
+    );
+    write_pack("false");
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        1,
+        "a failing pack format command must fail the run"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

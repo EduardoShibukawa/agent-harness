@@ -12,7 +12,7 @@ use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
     evaluate_instruction_files, evaluate_slop_ratchet_with_budget, is_scope_changed, is_stale_tree,
     is_test_path, validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack,
-    OutputMode, SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
+    OutcomeCounting, OutputMode, SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -43,6 +43,9 @@ pub(crate) struct ActivePack {
     pub verify_commands: Vec<String>,
     pub suppression_markers: Vec<String>,
     pub red_assertion_markers: Vec<String>,
+    pub manifests: Vec<String>,
+    pub format_commands: Vec<String>,
+    pub outcome_counting: OutcomeCounting,
 }
 
 /// Slop scan roots used when `harness.yaml` declares none.
@@ -59,52 +62,53 @@ const RUST_PACK: &str = include_str!("../../../packs/rust.json");
 const PYTHON_PACK: &str = include_str!("../../../packs/python.json");
 const TYPESCRIPT_PACK: &str = include_str!("../../../packs/typescript.json");
 
-/// Load active language packs from `repo/packs/*.json`, falling back to built-ins.
-/// Returns `Err` with invalid pack names if any on-disk pack fails validation (fail-closed).
+/// Load built-in packs, then overlay `repo/packs/*.json` by language (repo wins).
+/// Returns `Err` with invalid pack names if any pack fails validation (fail-closed).
 pub(crate) fn load_active_packs(repo: &Path) -> Result<Vec<ActivePack>, Vec<String>> {
-    let packs_dir = repo.join("packs");
-    let sources: Vec<(String, String)> = if packs_dir.is_dir() {
-        let mut entries: Vec<PathBuf> = fs::read_dir(&packs_dir)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-                    .collect()
-            })
-            .unwrap_or_default();
+    let mut sources: Vec<(String, String, bool)> = [
+        ("rust.json", RUST_PACK, false),
+        ("python.json", PYTHON_PACK, false),
+        ("typescript.json", TYPESCRIPT_PACK, false),
+    ]
+    .into_iter()
+    .map(|(n, raw, repo)| (n.to_string(), raw.to_string(), repo))
+    .collect();
+    if let Ok(read_dir) = fs::read_dir(repo.join("packs")) {
+        let mut entries: Vec<PathBuf> = read_dir
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+            .collect();
         entries.sort();
-        entries
-            .into_iter()
-            .map(|path| {
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("?")
-                    .to_string();
-                fs::read_to_string(&path)
-                    .map(|raw| (name.clone(), raw))
-                    .map_err(|_| vec![name])
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        vec![
-            ("rust.json".to_string(), RUST_PACK.to_string()),
-            ("python.json".to_string(), PYTHON_PACK.to_string()),
-            ("typescript.json".to_string(), TYPESCRIPT_PACK.to_string()),
-        ]
-    };
+        for path in entries {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+            let raw = fs::read_to_string(&path).map_err(|_| vec![name.to_string()])?;
+            sources.push((name.to_string(), raw, true));
+        }
+    }
     let mut invalid = Vec::new();
-    let mut packs = Vec::new();
-    for (name, raw) in sources {
+    let mut repo_languages = HashSet::new();
+    let mut packs: Vec<ActivePack> = Vec::new();
+    for (name, raw, is_repo) in sources {
         match serde_json::from_str::<LanguagePack>(&raw) {
             Ok(p) if validate_language_pack(&p).decision == Decision::Allow => {
-                packs.push(ActivePack {
+                if is_repo && !repo_languages.insert(p.language.clone()) {
+                    return Err(vec![name]);
+                }
+                let active = ActivePack {
                     language: p.language,
                     extensions: p.extensions.into_iter().collect(),
                     verify_commands: p.verify_commands,
                     suppression_markers: p.suppression_markers,
                     red_assertion_markers: p.red_assertion_markers,
-                });
+                    manifests: p.manifests,
+                    format_commands: p.format_commands,
+                    outcome_counting: p.outcome_counting,
+                };
+                match packs.iter_mut().find(|x| x.language == active.language) {
+                    Some(slot) => *slot = active,
+                    None => packs.push(active),
+                }
             }
             _ => invalid.push(name),
         }
@@ -463,21 +467,30 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         layers,
     } = options;
     let repo_abs = canonical_repo(repo);
+    let early = |code: &str, msg: &str| {
+        crate::output::emit_early_fail(mode, code, msg);
+        1
+    };
     let harness_cfg = match crate::config::load_harness_config(&repo_abs) {
         Ok(cfg) => cfg,
-        Err(err) => {
-            crate::output::emit_early_fail(mode, "HG-CONFIG-INVALID", &err);
-            return 1;
-        }
+        Err(err) => return early("HG-CONFIG-INVALID", &err),
     };
     let packs = match load_active_packs(&repo_abs) {
         Ok(p) => p,
         Err(invalid) => {
-            let msg = format!("invalid packs: {}", invalid.join(", "));
-            crate::output::emit_early_fail(mode, "HG-PACK-INVALID", &msg);
-            return 1;
+            return early(
+                "HG-PACK-INVALID",
+                &format!("invalid packs: {}", invalid.join(", ")),
+            )
         }
     };
+    // SPEC-H44:AC-2 — a declared stack with no pack fails before the cache lookup.
+    let configured_or_detected =
+        match crate::verify_rules::resolve_declared_stacks(harness_cfg.as_ref(), &packs, &repo_abs)
+        {
+            Ok(stacks) => stacks,
+            Err(msg) => return early("HG-PACK-INVALID", &msg),
+        };
     // SPEC-H42 T02d: fail before the receipt-cache lookup so a cached PASS cannot serve
     // a tree with Seatbelt-dependent files changed inside a sandboxed agent.
     if crate::verify_rules::nested_verify_changed(
@@ -507,10 +520,6 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
             return 0;
         }
     }
-    let configured_or_detected = harness_cfg
-        .as_ref()
-        .and_then(|c| c.stacks.clone())
-        .unwrap_or_else(|| detect_repo_stacks(&repo_abs));
     let mut stacks = configured_or_detected.clone();
     // Path-scoped rules can run even when no stack manifest is present.
     let rule_cmds: Vec<&str> = harness_cfg.as_ref().map_or_else(Vec::new, |c| {
@@ -530,7 +539,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         return 1;
     }
     if diff_only {
-        stacks = filter_stacks_for_diff(&repo_abs, &stacks);
+        stacks = filter_stacks_for_diff(&repo_abs, &stacks, &packs);
         if !stackless_layer && stacks.is_empty() && rule_cmds.is_empty() {
             let msg = format!("no stack changed in {}", repo_abs.display());
             crate::output::emit_early_fail(mode, "no-stack", &msg);
@@ -553,7 +562,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
 
     for stack in &stacks {
         let Some(pack) = pack_by_language.get(stack.as_str()) else {
-            continue;
+            return early("HG-PACK-INVALID", &format!("unknown stack '{stack}'"));
         };
         let work_dir = match stack.as_str() {
             "python" => find_manifest_dir(&repo_abs, "pyproject.toml"),
@@ -563,22 +572,21 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         .unwrap_or_else(|| repo_abs.clone());
         let override_cmds = harness_cfg
             .as_ref()
-            .and_then(|c| c.verify_commands.for_stack(stack));
-        let commands = override_cmds.unwrap_or(&pack.verify_commands);
-        let format_cmd = match stack.as_str() {
-            "rust" => Some("cargo fmt --all -- --check"),
-            "python" => Some("uv run ruff format --check ."),
-            _ => None,
-        };
+            .and_then(|c| c.verify_commands.get(stack));
+        let commands = override_cmds
+            .map(Vec::as_slice)
+            .unwrap_or(&pack.verify_commands);
         let needs_fmt = override_cmds.is_none()
             && !commands
                 .iter()
                 .any(|c| c.contains("fmt") || c.contains("format"));
-        if let Some(fc) = format_cmd.filter(|_| needs_fmt) {
-            cmds_ran.push(fc.to_string());
-            let (ok, out) = run_command_string(&work_dir, fc);
-            logs.push_str(&out);
-            all_ok &= ok;
+        if needs_fmt {
+            for fc in &pack.format_commands {
+                cmds_ran.push(fc.clone());
+                let (ok, out) = run_command_string(&work_dir, fc);
+                logs.push_str(&out);
+                all_ok &= ok;
+            }
         }
         for command in commands {
             cmds_ran.push(command.clone());
@@ -592,7 +600,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
                 if p == 0 && f == 0 {
                     total_failed += 1;
                 }
-            } else if stack == "typescript" && p == 0 && f == 0 {
+            } else if pack.outcome_counting == OutcomeCounting::ExitCode && p == 0 && f == 0 {
                 total_passed += 1;
             }
         }

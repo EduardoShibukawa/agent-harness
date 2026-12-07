@@ -161,7 +161,7 @@ pub(crate) fn run_hook_post_for_session(
     let mut hint = None;
     let mut shadow_hint = None;
     if resolved_sig.is_none() {
-        let tool = normalized_tool_name(norm.as_ref(), payload);
+        let tool = extract_tool_name(payload);
         let mutated = crate::loop_guard_state::mutated_paths_from_payload(repo, payload);
         if al != Mode::Off {
             if norm.as_ref().is_some_and(|n| n.is_compaction())
@@ -272,20 +272,6 @@ pub(crate) fn run_hook_post_for_session(
         }
     }
     (decision, hint, shadows, shadow_hint)
-}
-
-/// Host-agnostic tool name: raw host spelling when available, canonical otherwise.
-fn normalized_tool_name(
-    norm: Option<&NormalizedHookPayload>,
-    payload: Option<&Value>,
-) -> Option<String> {
-    norm.filter(|n| !n.tool_name.is_empty())
-        .and_then(|n| {
-            n.raw_tool_name
-                .clone()
-                .or_else(|| Some(n.tool_name.clone()))
-        })
-        .or_else(|| extract_tool_name(payload))
 }
 
 /// Extract a tool name through the shared normalizer, retaining the legacy

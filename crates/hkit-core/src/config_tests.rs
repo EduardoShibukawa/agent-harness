@@ -69,10 +69,7 @@ routing_overrides:
             .routing_overrides
             .fallback_for_pool(ModelPool::FrontierReasoner)
             .is_none());
-        assert_eq!(
-            cfg.verify_commands.for_stack("python").map(<[String]>::len),
-            Some(2)
-        );
+        assert_eq!(cfg.verify_commands.get("python").map(Vec::len), Some(2));
     }
     let bad_chain = r#"
 version: 1
@@ -217,7 +214,7 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         "",
         "version: 2\nproject_name: bad\n",
         "version: 1\nproject_name: bad\nunknown_key: true\n",
-        "version: 1\nproject_name: bad\nstacks: [golang]\n",
+        "version: 1\nproject_name: bad\nstacks: [Go]\n",
         "version: 1\nproject_name: bad\nquota_threshold_pct: 0\n",
         "version: 1\nproject_name: bad\nquota_threshold_pct: 101\n",
         "version: 1\n\tproject_name: tabbed\n",
@@ -234,7 +231,7 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         project_name: "ok".into(),
         protected_paths: vec![String::new()],
         stacks: None,
-        verify_commands: VerifyCommandOverrides::default(),
+        verify_commands: std::collections::BTreeMap::new(),
         verify_rules: Vec::new(),
         post_checks: Vec::new(),
         slop_budget: SlopBudget::default(),
@@ -368,4 +365,28 @@ fn t06_completion_proof_auto_verify_parses_and_rejects_invalid() -> Result<(), S
         "an unknown mode must fail closed: {invalid:?}"
     );
     Ok(())
+}
+
+// SPEC-H44:AC-3 — parser accepts exactly the stack-name pattern the schemas use.
+#[test]
+fn h44_stack_names_accept_and_reject_like_the_schema() {
+    for name in ["go", "golang", "c_sharp", "elixir", "rust", "x9"] {
+        assert!(
+            is_valid_stack_name(name),
+            "{name} must be a valid stack name"
+        );
+        let raw = format!("version: 1\nproject_name: n\nstacks: [{name}]\n");
+        assert!(parse_harness_config(&raw).is_ok(), "stacks [{name}]");
+        let raw = format!("version: 1\nproject_name: n\nverify_commands:\n  {name}: [echo ok]\n");
+        assert!(parse_harness_config(&raw).is_ok(), "verify_commands.{name}");
+    }
+    let long = "a".repeat(33);
+    for name in ["Go", "../go", "go/go", "", "a-b", "9go", long.as_str()] {
+        assert!(!is_valid_stack_name(name), "{name:?} must be rejected");
+        let raw = format!("version: 1\nproject_name: n\nstacks: [{name}]\n");
+        assert!(parse_harness_config(&raw).is_err(), "stacks [{name:?}]");
+        let raw =
+            format!("version: 1\nproject_name: n\nverify_commands:\n  \"{name}\": [echo ok]\n");
+        assert!(parse_harness_config(&raw).is_err(), "key {name:?}");
+    }
 }

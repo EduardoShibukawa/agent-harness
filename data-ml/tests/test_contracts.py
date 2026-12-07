@@ -462,3 +462,52 @@ def test_evidence_receipt_contract_and_live_hkit_hooks(tmp_path: Path) -> None:
         assert "HG-NO-VERIFY-BYPASS" in events_file.read_text("utf-8")
         size_after = repo_events.stat().st_size if repo_events.exists() else 0
         assert size_after == size_before
+
+
+# SPEC-H44:AC-3 — mirrors the accepted/rejected names in the Rust parser test.
+def test_h44_stack_names_match_the_parser_pattern() -> None:
+    config_schema = load_schema("harness_config.schema.json")
+    config = jsonschema.Draft202012Validator(config_schema)
+    accepted = ["go", "golang", "c_sharp", "elixir"]
+    rejected = ["Go", "../go", "go/go", "", "a-b"]
+    for name in accepted:
+        doc = {
+            "version": 1,
+            "project_name": "n",
+            "stacks": [name],
+            "verify_commands": {name: ["echo ok"]},
+        }
+        assert not list(config.iter_errors(doc)), name
+    for name in rejected:
+        doc = {
+            "version": 1,
+            "project_name": "n",
+            "stacks": [name],
+            "verify_commands": {name: ["echo ok"]},
+        }
+        assert list(config.iter_errors(doc)), name
+
+    receipt_schema = json.loads(
+        (REPO_ROOT / "schemas/evidence_receipt.schema.json").read_text("utf-8")
+    )
+    receipt = {
+        "receipt_id": "rcpt-1",
+        "git_sha": "0123456",
+        "working_tree_hash": "blake3:" + "0" * 64,
+        "receipt_hash": "blake3:" + "1" * 64,
+        "verdict": "PASS",
+        "tests_run": 1,
+        "tests_passed": 1,
+        "tests_failed": 0,
+        "stacks_checked": ["go"],
+        "layers_checked": ["all"],
+        "ratchet_status": "SKIPPED",
+        "timestamp_utc": "2026-01-01T00:00:00Z",
+        "epoch_secs": 0,
+        "command": "hkit verify",
+        "summary": "verdict=PASS",
+    }
+    jsonschema.Draft202012Validator(receipt_schema).validate(receipt)
+    bad_receipt = {**receipt, "stacks_checked": ["Go"]}
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(receipt_schema).validate(bad_receipt)

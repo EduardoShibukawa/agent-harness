@@ -27,28 +27,16 @@
       "minItems": 1,
       "items": {
         "type": "string",
-        "enum": ["rust", "python", "typescript"]
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
       }
     },
     "verify_commands": {
       "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "rust": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
-        },
-        "python": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
-        },
-        "typescript": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
-        }
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string", "minLength": 1 }
       }
     },
     "verify_rules": {
