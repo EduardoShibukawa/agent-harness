@@ -91,6 +91,6 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 
 - SPEC-H05 execution & harness usage: [2026-11-26-spec-h05-harness-usage-report.md](reports/2026-11-26-spec-h05-harness-usage-report.md) (T00–T12 done, open decisions listed).
 - SPEC-H44 T00: [2026-12-06-foreign-stack-fixture.md](reports/2026-12-06-foreign-stack-fixture.md) (Go fixture: `HG-CONFIG-INVALID` first, silent pack skip measured, `--layer contract` does not bypass it).
-- SPEC-H44 T01: [2026-12-07-spec-h44-t01-open-stacks.md](reports/2026-12-07-spec-h44-t01-open-stacks.md) (AC-1..AC-5 green, ratchet PASS, 1599 Rust + 472 Python tests; Go and Ruby fixtures, eight diff-selection cases, contract RED-marker follow-up).
+- SPEC-H44 T01: [2026-12-07-spec-h44-t01-open-stacks.md](reports/2026-12-07-spec-h44-t01-open-stacks.md) (AC-1..AC-5 green, ratchet PASS, 656 Rust + 472 Python stack tests plus path-scoped rules when touched; Go and Ruby fixtures, eight diff-selection cases, contract RED-marker and pack `format_commands`/`work_dir_manifests` follow-ups).
 - Latest calibration: [2026-11-25-hkit-loop-guard-and-gate-hardening.md](reports/2026-11-25-hkit-loop-guard-and-gate-hardening.md) (`dogfood-r5` 4/4 PASS, 0 compactions, `-82.3%` active tokens).
 - Prior milestones: [v3-visao-ideal-findings.md](reports/v3-visao-ideal-findings.md), [v2-self-improvement-findings.md](reports/v2-self-improvement-findings.md), [wave8-closing-vision-findings.md](reports/wave8-closing-vision-findings.md), [wave9-final-polish-findings.md](reports/wave9-final-polish-findings.md).

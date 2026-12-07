@@ -40,6 +40,7 @@ fn valid_ts_pack() -> LanguagePack {
         red_assertion_markers: Vec::new(),
         outcome_counting: OutcomeCounting::ExitCode,
         format_commands: Vec::new(),
+        work_dir_manifests: vec!["tsconfig.json".to_string()],
         manifests: Vec::new(),
     }
 }
@@ -102,6 +103,7 @@ fn test_typescript_pack_detection_slop_markers_and_invalid_pack_fail_closed() {
         red_assertion_markers: Vec::new(),
         outcome_counting: OutcomeCounting::ExitCode,
         format_commands: Vec::new(),
+        work_dir_manifests: Vec::new(),
         manifests: Vec::new(),
     };
     assert_eq!(validate_language_pack(&invalid).decision, Decision::Deny);
@@ -218,6 +220,7 @@ fn test_verify_appends_receipt_history_and_one_level_pyproject_detection() {
         red_assertion_markers: Vec::new(),
         outcome_counting: OutcomeCounting::Parsed,
         format_commands: Vec::new(),
+        work_dir_manifests: vec!["pyproject.toml".to_string()],
         manifests: vec!["pyproject.toml".to_string()],
     };
     let _ = fs::write(
@@ -435,6 +438,50 @@ fn pack_format_commands_run_for_foreign_stacks() {
         verify::run_verify_with(options, &dir),
         1,
         "a failing pack format command must fail the run"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pack_work_dir_manifests_select_the_command_directory() {
+    let dir = temp_dir("h44-work-dir");
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let _ = fs::create_dir_all(dir.join("svc"));
+    let _ = fs::write(dir.join("svc/go.mod"), "module x\n");
+    let write_pack = |work_dir: bool| {
+        let mut pack = serde_json::json!({
+            "language": "go",
+            "extensions": [".go"],
+            "manifests": ["go.mod"],
+            "verify_commands": ["test -f go.mod"],
+            "outcome_counting": "exit_code",
+            "symbol_prefixes": ["func "],
+            "suppression_markers": ["//nolint"],
+        });
+        if work_dir {
+            pack["work_dir_manifests"] = serde_json::json!(["go.mod"]);
+        }
+        let _ = fs::write(dir.join("packs/go.json"), pack.to_string());
+    };
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: work-dir-fixture\nstacks: [go]\n",
+    );
+    write_pack(true);
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        0,
+        "the pack-declared manifest directory must be the command cwd"
+    );
+    write_pack(false);
+    let mut options = verify_options(LayerArg::Ui);
+    options.force = true;
+    assert_eq!(
+        verify::run_verify_with(options, &dir),
+        1,
+        "without the field the command runs at the repo root, where go.mod is absent"
     );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -27,7 +27,7 @@ T00 measured the failure (`2026-12-06-foreign-stack-fixture.md`). This report re
 | `crates/hkit-cli/src/scoped_receipts.rs` | `checked_required_commands` returns `Result`; production record/satisfied paths propagate the error |
 | `crates/hkit-cli/src/capsule.rs` | Reads `.verify_commands.get(stack)` |
 | `crates/hkit-cli/src/contract.rs`, `contract_tests.rs` | Follow-up outside T01's frozen list: RED marker lookup resolves the pack by extension instead of a literal `rs`/`py`/`ts` map |
-| `packs/{rust,python}.json`, `crates/hkit-cli/src/{verify,main_tests}.rs` | Follow-up: the format step moves into the pack as `format_commands`; the hardcoded rust/python match leaves `verify.rs` |
+| `packs/{rust,python,typescript}.json`, `crates/hkit-cli/src/{verify,main_tests,contract_tests}.rs` | Follow-ups: format step and command directory move into the pack (`format_commands`, `work_dir_manifests`); the hardcoded rust/python match and stack-name `work_dir` match leave `verify.rs` |
 
 Tests updated/added: `crates/hkit-cli/src/{main_tests,scoped_receipts_tests,verify_tests,verify_rules_tests}.rs`, `crates/hkit-core/src/{config_tests,config}.rs`, `data-ml/tests/test_contracts.py`.
 
@@ -105,6 +105,8 @@ After the `contract.rs` follow-up, the same command was rerun on the rebuilt bin
 
 After the pack-format follow-up and the AC-1/AC-4 regression tests: `PASS [blake3:085e9a76bee4]`, `ratchet_status PASS`, `tests_passed 1599`, `tests_failed 0`; `mise run test-all` PASS (Rust + 472 Python + catalogs + adapters); `hkit verify --layer contract` PASS with SPEC-H44 `active` and its task brief.
 
+After the work-directory follow-up: `PASS [blake3:dac57f079731]`, `ratchet_status PASS`, `tests_run 1128` = Rust 656 + Python 472. The lower total than 1599 is expected, not a regression: path-scoped rules in `harness.yaml` only run for paths the diff touches, and the two stacks now run their own commands (python alone reports 472, rust alone 656). A non-diff `--layer all` run reports 1837 with the rule commands included. `main_tests.rs` also covers the new behaviour (`pack_work_dir_manifests_select_the_command_directory`).
+
 ## 3. Ratchet debt closed in the same slice
 
 Before T01, `HG-RATCHET-FILE-LINES` denied at HEAD with `hook_state.rs = 763` and `hook.rs = 761` against the 750 budget — pre-existing debt, not introduced here. Since AC-5 requires a green ratchet, both were brought under budget without behaviour change:
@@ -122,7 +124,7 @@ Every reduction is semantic deduplication, not blank-line or comment stripping; 
 - SPEC-H44 §3 said the TypeScript fixture would see `packs.len() == 4`; the real count is 3 (built-ins rust + python + the repo TypeScript pack), and the test asserts 3.
 - Nothing is committed. Code changes are unstaged; documentation was staged with `git add` so the contract gate could see it (`HG-AC-ORPHAN` otherwise).
 - Follow-up closed in the same working tree (owner-directed, outside T01's frozen file list): `contract.rs` previously mapped a frozen test's extension to a language with a literal `rs`/`py`/`ts` match before reading `red_assertion_markers`, so a `.go` or `.rb` frozen test reached `classify_red` with no markers and was denied `HG-RED-UNPROVEN` (`"pack has no red_assertion_markers"`). `red_assertion_markers(packs, path)` now selects the pack whose `extensions` contains the path's extension, so pack markers apply to any stack. Test: `contract_tests.rs::red_markers_come_from_the_pack_that_owns_the_extension` (Go and Ruby markers resolve; an extensionless path stays empty). `contract.rs` 452 → 456 lines, `contract_tests.rs` 645 → 676.
-- Follow-up closed: the format step moved into the pack. `packs/rust.json` and `packs/python.json` now carry the commands that `verify.rs` hardcoded, and a foreign pack can declare its own; `main_tests.rs::pack_format_commands_run_for_foreign_stacks` shows a passing format command keeps the run green and a failing one fails it. Still hardcoded: `work_dir` special-cases the python/typescript manifests and otherwise defaults to the repo root.
+- Follow-ups closed: the format step and the command directory both moved into the pack. `packs/rust.json` and `packs/python.json` carry the commands `verify.rs` hardcoded, `packs/python.json`/`packs/typescript.json` declare `work_dir_manifests`, and any pack can declare its own. Tests: `main_tests.rs::pack_format_commands_run_for_foreign_stacks` (passing format command keeps the run green, failing one fails it) and `main_tests.rs::pack_work_dir_manifests_select_the_command_directory` (a Go pack's `go.mod` in `svc/` becomes the cwd; without the field the command runs at the repo root and fails).
 - Not measured here: any stack whose test output has no counters and whose pack keeps the default `parsed` counting — such a pack must set `outcome_counting: "exit_code"`, as both the Go and Ruby fixtures do.
 - All three fixtures live in `/tmp` and are not committed; they exist only as reproduction scripts above. The diff fixture is a git repository (needed for `--diff`); the other two are not, so their tree hash is static.
 

@@ -306,6 +306,9 @@ pub struct LanguagePack {
     /// Format-check commands run before `verify_commands` when neither is overridden.
     #[serde(default)]
     pub format_commands: Vec<String>,
+    /// Manifests probed in order to pick the directory commands run in; empty means the repo root.
+    #[serde(default)]
+    pub work_dir_manifests: Vec<String>,
     /// Manifest filenames that select this stack under `hkit verify --diff`.
     #[serde(default)]
     pub manifests: Vec<String>,
@@ -653,6 +656,7 @@ mod tests {
             red_assertion_markers: vec!["panicked at".to_string()],
             outcome_counting: OutcomeCounting::Parsed,
             format_commands: vec!["cargo fmt --all -- --check".to_string()],
+            work_dir_manifests: Vec::new(),
             manifests: vec!["Cargo.toml".to_string()],
         };
         assert_eq!(validate_language_pack(&good).rule_id, "HG-PACK-OK");

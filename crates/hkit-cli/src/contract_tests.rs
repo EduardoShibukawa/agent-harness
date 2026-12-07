@@ -639,6 +639,7 @@ fn red_markers_come_from_the_pack_that_owns_the_extension() {
         red_assertion_markers: markers.iter().map(|m| (*m).to_string()).collect(),
         manifests: Vec::new(),
         format_commands: Vec::new(),
+        work_dir_manifests: Vec::new(),
         outcome_counting: OutcomeCounting::Parsed,
     };
     let packs = vec![

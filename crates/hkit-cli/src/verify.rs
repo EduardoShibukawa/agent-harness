@@ -45,6 +45,7 @@ pub(crate) struct ActivePack {
     pub red_assertion_markers: Vec<String>,
     pub manifests: Vec<String>,
     pub format_commands: Vec<String>,
+    pub work_dir_manifests: Vec<String>,
     pub outcome_counting: OutcomeCounting,
 }
 
@@ -103,6 +104,7 @@ pub(crate) fn load_active_packs(repo: &Path) -> Result<Vec<ActivePack>, Vec<Stri
                     red_assertion_markers: p.red_assertion_markers,
                     manifests: p.manifests,
                     format_commands: p.format_commands,
+                    work_dir_manifests: p.work_dir_manifests,
                     outcome_counting: p.outcome_counting,
                 };
                 match packs.iter_mut().find(|x| x.language == active.language) {
@@ -564,12 +566,11 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         let Some(pack) = pack_by_language.get(stack.as_str()) else {
             return early("HG-PACK-INVALID", &format!("unknown stack '{stack}'"));
         };
-        let work_dir = match stack.as_str() {
-            "python" => find_manifest_dir(&repo_abs, "pyproject.toml"),
-            "typescript" => find_manifest_dir(&repo_abs, "tsconfig.json"),
-            _ => None,
-        }
-        .unwrap_or_else(|| repo_abs.clone());
+        let work_dir = pack
+            .work_dir_manifests
+            .iter()
+            .find_map(|m| find_manifest_dir(&repo_abs, m))
+            .unwrap_or_else(|| repo_abs.clone());
         let override_cmds = harness_cfg
             .as_ref()
             .and_then(|c| c.verify_commands.get(stack));
