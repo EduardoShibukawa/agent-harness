@@ -242,4 +242,67 @@ describe("hkit Pi extension", () => {
     const second = await loadPi();
     expect(second.size).toBe(0);
   });
+
+  it("blocks settle when assistant ends with MTPLX suppressed markup notice or broken tool markup, up to bounded cap", async () => {
+    const handlers = await loadPi();
+    const beforeSettle = handlers.get("agent_before_settle")!;
+    const msgEnd = handlers.get("message_end")!;
+    const settled = handlers.get("agent_settled")!;
+
+    // 1. MTPLX notice (tb1 pattern) forces continuation even when hook("stop") allows.
+    msgEnd({
+      message: {
+        role: "assistant",
+        content: [{
+          type: "text",
+          text: '[MTPLX: this reply contained tool-call markup ("write") that could not be parsed into an executable call, so it was suppressed and nothing was executed — there was no output and no error.]',
+        }],
+      },
+    });
+    const firstBlock = beforeSettle({ entries: [], outcome: "completed" }, ctx(SESSION)) as {
+      entries: Record<string, unknown>[]; continue?: boolean;
+    };
+    expect(firstBlock.continue).toBe(true);
+    expect(firstBlock.entries[0]?.customType).toBe("hkit-tooling-guard");
+
+    // 2. Broken [Calling tool: edit(...)] via boundary context (e1 pattern) also forces continuation.
+    const secondBlock = beforeSettle({
+      entries: [],
+      outcome: "completed",
+      context: {
+        contextMessages: [{
+          role: "assistant",
+          content: [{ type: "text", text: 'Core behavior works.\n[Calling tool: edit({"path": "etl.py"' }],
+        }],
+      },
+    }, ctx(SESSION)) as { entries: Record<string, unknown>[]; continue?: boolean };
+    expect(secondBlock.continue).toBe(true);
+    expect(secondBlock.entries[0]?.customType).toBe("hkit-tooling-guard");
+
+    // 3. Consecutive retry cap (MAX_TOOLING_GUARD_CONTINUES = 2) prevents infinite loop.
+    expect(beforeSettle({
+      entries: [],
+      outcome: "completed",
+      context: {
+        contextMessages: [{ role: "assistant", content: [{ type: "text", text: "<tool_call><function=write>" }] }],
+      },
+    }, ctx(SESSION))).toBeUndefined();
+
+    // Clean settle resets state; prose quoting the marker or aborted outcome does not block.
+    settled();
+    expect(beforeSettle({
+      entries: [],
+      outcome: "aborted",
+      context: {
+        contextMessages: [{ role: "assistant", content: [{ type: "text", text: '[Calling tool: edit({"path": "x"})]' }] }],
+      },
+    }, ctx(SESSION))).toBeUndefined();
+    expect(beforeSettle({
+      entries: [],
+      outcome: "completed",
+      context: {
+        contextMessages: [{ role: "assistant", content: [{ type: "text", text: "MTPLX prints [Calling tool: read_file when it starts a tool. Done." }] }],
+      },
+    }, ctx(SESSION))).toBeUndefined();
+  });
 });

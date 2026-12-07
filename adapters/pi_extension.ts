@@ -59,6 +59,56 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
 const nonNeg = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 
+const MAX_TOOLING_GUARD_CONTINUES = 2;
+const BRACKET_CALL_SHAPE_RE = /\[(?:Calling tool|Tool call):\s*[A-Za-z_][\w.-]*\s*\(/i;
+const BARE_TOOL_TAG_LINE_RE = /(?:^|\n)[ \t]*<\/?(?:tool_call\b|function=|parameter=)/i;
+
+function toolingFailureReason(text: string): string | null {
+  if (!text) return null;
+  if (
+    text.includes("[MTPLX: this reply contained tool-call markup")
+    || text.includes("[MTPLX: your reply included tool-call markup")
+    || text.includes("could not be parsed into an executable call")
+  ) {
+    return (
+      "[hkit tooling guard] Your previous assistant turn failed to emit an executable tool call "
+      + "(suppressed malformed tool markup). Retry using a valid declared tool call with valid JSON arguments, "
+      + "or finish with a clean verified summary without tool markup."
+    );
+  }
+  const lowered = text.toLowerCase();
+  const lastOpenTc = lowered.lastIndexOf("<tool_call");
+  const lastCloseTc = lowered.lastIndexOf("</tool_call>");
+  if (
+    (lastOpenTc >= 0 && lastOpenTc > lastCloseTc)
+    || BRACKET_CALL_SHAPE_RE.test(text)
+    || BARE_TOOL_TAG_LINE_RE.test(text)
+  ) {
+    return (
+      "[hkit tooling guard] Your previous assistant turn ended with raw or unclosed tool-call markup "
+      + "instead of an executed tool call. Re-emit a valid declared tool call cleanly, "
+      + "or provide a clean final response without raw tool markup."
+    );
+  }
+  return null;
+}
+
+function lastAssistantMessageFromBoundary(ev: Record<string, unknown>): { text: string; hasToolCall: boolean } | null {
+  const ctxPreview = asRecord(ev.context);
+  const lists = [ctxPreview?.contextMessages, ctxPreview?.llmMessages];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const msg = asRecord(list[i]);
+      if (msg?.role !== "assistant") continue;
+      const content = msg.content;
+      const hasToolCall = Array.isArray(content) && content.some((c) => asRecord(c)?.type === "toolCall");
+      return { text: contentText(content), hasToolCall };
+    }
+  }
+  return null;
+}
+
 // --- WS3b: OpenTelemetry instrumentation -------------------------------------------------------
 // The Pi runtime does not ship @opentelemetry/api to extensions, so spans are emitted directly as
 // OTLP/HTTP JSON. Export and context extraction are strictly best-effort: a broken collector, a
@@ -313,6 +363,22 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
   const hook = (phase: string, payload: unknown): HookResult =>
     root ? runHkit(["hook", phase, "--repo", root, "--require-harness-yaml"], payload) : { block: false };
 
+  let lastAssistantText: string | null = null;
+  let lastAssistantHasToolCall = false;
+  let toolingGuardCount = 0;
+
+  const captureAssistantMessage = (ev: Record<string, unknown>) => {
+    const msg = asRecord(ev.message);
+    if (msg?.role !== "assistant") return;
+    const content = msg.content;
+    lastAssistantHasToolCall = Array.isArray(content)
+      && content.some((item) => asRecord(item)?.type === "toolCall");
+    lastAssistantText = contentText(content);
+    if (lastAssistantHasToolCall || (lastAssistantText && !toolingFailureReason(lastAssistantText))) {
+      toolingGuardCount = 0;
+    }
+  };
+
   pi.on("turn_start", () => { try { tracer?.resume(); } catch { /* telemetry only */ } });
 
   pi.on("tool_call", (ev, ctx) => {
@@ -350,6 +416,7 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
   });
 
   pi.on("message_end", (ev) => {
+    try { captureAssistantMessage(ev); } catch { /* Best-effort guard state */ }
     try {
       if (!tracer) return;
       tracer.resume();
@@ -367,6 +434,7 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
   });
 
   pi.on("turn_end", (ev) => {
+    try { captureAssistantMessage(ev); } catch { /* Best-effort guard state */ }
     try {
       const msg = asRecord(ev.message);
       const id = String(msg?.responseId ?? msg?.id ?? "");
@@ -390,10 +458,29 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
         continue: true,
       };
     }
+    if (ev.outcome !== "aborted" && toolingGuardCount < MAX_TOOLING_GUARD_CONTINUES) {
+      const fromBoundary = lastAssistantMessageFromBoundary(ev);
+      const hasToolCall = fromBoundary ? fromBoundary.hasToolCall : lastAssistantHasToolCall;
+      const assistantText = fromBoundary ? fromBoundary.text : (lastAssistantText ?? "");
+      const defectReason = !hasToolCall ? toolingFailureReason(assistantText) : null;
+      if (defectReason) {
+        toolingGuardCount += 1;
+        return {
+          entries: [
+            ...(Array.isArray(ev.entries) ? ev.entries : []),
+            { type: "custom_message", customType: "hkit-tooling-guard", content: defectReason, display: false },
+          ],
+          continue: true,
+        };
+      }
+    }
     return undefined;
   });
 
   pi.on("agent_settled", () => {
+    toolingGuardCount = 0;
+    lastAssistantText = null;
+    lastAssistantHasToolCall = false;
     try { tracer?.finish(); } catch { /* Never let telemetry fail the turn. */ }
   });
 }
