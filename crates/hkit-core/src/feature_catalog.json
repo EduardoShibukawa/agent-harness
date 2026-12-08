@@ -20,7 +20,8 @@
     "HG-RATCHET-OK",
     "HG-STOP-NO-HARNESS",
     "HG-STOP-OK",
-    "HG-STOP-STRUCT-OK"
+    "HG-STOP-STRUCT-OK",
+    "HG-VERIFY-NO-TESTS"
   ],
   "features": [
     {

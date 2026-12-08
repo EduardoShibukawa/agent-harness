@@ -245,11 +245,25 @@ pub fn evaluate_stop_gate(
             "Run `hkit verify --diff`.".to_string(),
         );
     };
-    let checks = [
-        (
-            r.receipt_hash != compute_canonical_receipt_hash(r),
+    // Tamper check first — always takes precedence.
+    if r.receipt_hash != compute_canonical_receipt_hash(r) {
+        return HookDecision::deny(
             "HG-STOP-TAMPERED-RECEIPT",
-        ),
+            "verification did not pass for the current changes".to_string(),
+            "Verify the current changes again.".to_string(),
+        );
+    }
+    // SPEC-H52:AC-2 — no-tests marker on a FAIL receipt gets a specific stop code
+    // and remediation, distinct from generic verdict-fail.
+    if r.verdict != "PASS" && r.summary.contains("HG-VERIFY-NO-TESTS") {
+        let summary: String = r.summary.chars().take(300).collect();
+        return HookDecision::deny(
+            "HG-STOP-ZERO-TESTS",
+            format!("verification failed: {summary}"),
+            "The test runner collected no tests; nothing is failing. Add a test file that exercises your change (for example tests/test_<module>.py), then finish again.".to_string(),
+        );
+    }
+    let checks = [
         (r.verdict != "PASS", "HG-STOP-VERDICT-FAIL"),
         (
             r.tests_run == 0 || r.tests_failed > 0 || r.tests_passed == 0,
@@ -432,6 +446,45 @@ mod hook_tests {
         let stale = evaluate_stop_gate(Some(&r), "blake3:other", 600, 1200);
         assert_eq!(stale.rule_id, "HG-STOP-STALE-TREE");
         assert!(!stale.reason.contains("verdict=PASS"), "{}", stale.reason);
+    }
+
+    // SPEC-H52:AC-2 — stop gate distinguishes no-tests from generic verdict-fail.
+    #[test]
+    fn spec_h52_ac2_stop_gate_zero_tests_marker() {
+        fn base_receipt(summary: &str) -> EvidenceReceipt {
+            let mut r = EvidenceReceipt {
+                receipt_id: "rcpt-test".into(),
+                git_sha: "abc".into(),
+                working_tree_hash: "blake3:tree".into(),
+                receipt_hash: String::new(),
+                verdict: "FAIL".into(),
+                tests_run: 0,
+                tests_passed: 0,
+                tests_failed: 0,
+                stacks_checked: vec![],
+                layers_checked: vec![],
+                ratchet_status: "FAIL".into(),
+                timestamp_utc: "2026-11-26T00:00:00Z".into(),
+                epoch_secs: 1000,
+                command: "hkit verify --diff".into(),
+                summary: summary.into(),
+                features_profile: None,
+            };
+            r.receipt_hash = compute_canonical_receipt_hash(&r);
+            r
+        }
+        let r = base_receipt("verdict=FAIL, stacks=python, layer=all, ratchet=FAIL, tests_run=0, passed=0, failed=0, no_tests=HG-VERIFY-NO-TESTS");
+        let d = evaluate_stop_gate(Some(&r), "blake3:tree", 600, 1200);
+        assert_eq!(d.rule_id, "HG-STOP-ZERO-TESTS");
+        assert!(d.reason.contains("HG-VERIFY-NO-TESTS"));
+        assert!(d.remediation.as_deref().is_some_and(|m| m.contains("no tests") && m.contains("Add a test file")));
+        let r = base_receipt("verdict=FAIL, stacks=python, layer=all, ratchet=FAIL, tests_run=0, passed=0, failed=0");
+        let d = evaluate_stop_gate(Some(&r), "blake3:tree", 600, 1200);
+        assert_eq!(d.rule_id, "HG-STOP-VERDICT-FAIL");
+        let mut r = base_receipt("verdict=FAIL, stacks=python, layer=all, ratchet=FAIL, tests_run=0, passed=0, failed=0, no_tests=HG-VERIFY-NO-TESTS");
+        r.receipt_hash = "blake3:tampered".into();
+        let d = evaluate_stop_gate(Some(&r), "blake3:tree", 600, 1200);
+        assert_eq!(d.rule_id, "HG-STOP-TAMPERED-RECEIPT");
     }
 
     #[test]
