@@ -227,17 +227,15 @@ fn validate_model(model: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '-'))
 }
 
-/// Advisory for a newly crossed context threshold, counted from the normalized
-/// payload's transcript or its direct token count, and delivered to `slot`.
-/// When `host_agent` is provided and we're inside Orca, the advisory names the
-/// same agent and model to continue with.
-pub(crate) fn context_line(
+/// Core advisory logic extracted from `context_line` so it can be reused by
+/// `merge_post_hints` for logged hints. Returns `(level, text)` or `None`.
+pub(crate) fn context_advisory(
     repo: &Path,
     session: &str,
     norm: &NormalizedHookPayload,
     slot: ContextSlot,
     host_agent: Option<&str>,
-) -> Option<String> {
+) -> Option<(u8, String)> {
     let budget = crate::config::load_harness_config(repo)
         .ok()
         .flatten()?
@@ -292,7 +290,7 @@ pub(crate) fn context_line(
                     continue_with,
                 )?;
                 state.context_warned = level;
-                Some(text)
+                Some((level, text))
             }
             ContextSlot::Owner => {
                 let (level, text) = hkit_core::context_budget::advise(
@@ -304,10 +302,77 @@ pub(crate) fn context_line(
                     continue_with,
                 )?;
                 state.context_shown = level;
-                Some(text)
+                Some((level, text))
             }
         }
     })
+}
+
+/// Advisory for a newly crossed context threshold, counted from the normalized
+/// payload's transcript or its direct token count, and delivered to `slot`.
+/// When `host_agent` is provided and we're inside Orca, the advisory names the
+/// same agent and model to continue with.
+pub(crate) fn context_line(
+    repo: &Path,
+    session: &str,
+    norm: &NormalizedHookPayload,
+    slot: ContextSlot,
+    host_agent: Option<&str>,
+) -> Option<String> {
+    context_advisory(repo, session, norm, slot, host_agent).map(|(_, text)| text)
+}
+
+/// Merges post-hook hints: loop_warnings, post_check, and context advisory
+/// into a single HintDelivery. The context advisory comes from context_advisory.
+/// If no hint exists, creates one with the context budget id/kind.
+/// If a hint exists, keeps existing.text first and appends the new text.
+pub(crate) fn merge_post_hints(
+    mut hint: Option<crate::hints::HintDelivery>,
+    loop_warnings: Vec<String>,
+    post_check: Option<String>,
+    context: Option<(u8, String)>,
+) -> Option<crate::hints::HintDelivery> {
+    let extras: Vec<String> = loop_warnings
+        .into_iter()
+        .chain(post_check)
+        .chain(context.map(|(level, text)| {
+            let id = hkit_core::context_budget::rule_id_for_level(level);
+            // Store the level's rule_id in the text for the merge logic below
+            format!("{}|{}", id, text)
+        }))
+        .collect();
+
+    for extra in extras {
+        if let Some(existing) = hint.as_mut() {
+            // Check if this is a context advisory (contains rule_id prefix)
+            if let Some((id, text)) = extra.split_once('|') {
+                existing.text = format!("{}\n{}", existing.text, text);
+                existing.id = id.to_string();
+                existing.kind = "context_budget";
+                existing.paths.clear();
+            } else {
+                existing.text = format!("{}\n{}", existing.text, extra);
+            }
+        } else {
+            // First hint - check if it's a context advisory
+            if let Some((id, text)) = extra.split_once('|') {
+                hint = Some(crate::hints::HintDelivery {
+                    id: id.to_string(),
+                    kind: "context_budget",
+                    text: text.to_string(),
+                    paths: Vec::new(),
+                });
+            } else {
+                hint = Some(crate::hints::HintDelivery {
+                    id: "loop_guard".to_string(),
+                    kind: "loop_guard",
+                    text: extra,
+                    paths: Vec::new(),
+                });
+            }
+        }
+    }
+    hint
 }
 
 /// The host transcript is only opened read-only after `metadata` rules out a

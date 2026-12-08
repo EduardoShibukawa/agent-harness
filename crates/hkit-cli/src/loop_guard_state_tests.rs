@@ -327,7 +327,7 @@ fn context_advisory(dir: &Path, session: &str, body: Value) -> String {
     hint.map(|h| h.text).unwrap_or_default()
 }
 
-// SPEC-H19:AC-4
+// SPEC-H19:AC-4 (updated for SPEC-H47 T03 ceiling: tokens caps the base)
 #[test]
 fn context_budget_model_window() -> Result<(), String> {
     let cfg =
@@ -335,7 +335,8 @@ fn context_budget_model_window() -> Result<(), String> {
     let dir = context_repo("ctx-model", cfg);
     let model = "cent-ai/deepseek-v4.1-flash-free";
 
-    // A reported window is used and named once, together with the model.
+    // A reported window 100000 < tokens 300000 => base = 100000 (window binds).
+    // 60000 is 60% of 100000, crosses 0.5.
     let text = context_advisory(
         &dir,
         "s-window",
@@ -343,6 +344,10 @@ fn context_budget_model_window() -> Result<(), String> {
     );
     assert!(text.contains("100000"), "reported window: {text}");
     assert!(text.contains(model), "model in advisory: {text}");
+    assert!(
+        !text.contains("budget;"),
+        "window binds, no budget wording: {text}"
+    );
     assert_eq!(text.matches("context-budget").count(), 1, "{text}");
     assert_eq!(context_warned(&dir, "s-window"), 1);
     let repeat = context_advisory(
@@ -355,7 +360,7 @@ fn context_budget_model_window() -> Result<(), String> {
         "advisory once: {repeat}"
     );
 
-    // Without a window the 300000 fallback applies and 60000 does not cross it.
+    // Without a window: base = tokens = 300000. 60000 is 20% of 300000, below 0.5.
     let text = context_advisory(
         &dir,
         "s-fallback",
@@ -364,7 +369,8 @@ fn context_budget_model_window() -> Result<(), String> {
     assert!(!text.contains("context-budget"), "below fallback: {text}");
     assert_eq!(context_warned(&dir, "s-fallback"), 0);
 
-    // harness.yaml `windows` supplies the per-model window instead.
+    // harness.yaml `windows` supplies the per-model window (100000 < tokens 300000).
+    // base = 100000 (window binds). 60000 is 60% of 100000, crosses 0.5.
     let windows_cfg = "version: 1\nproject_name: cb-windows\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.5]\n  windows:\n    deepseek-v4.1-flash: 100000\n";
     let windows_dir = context_repo("ctx-model-windows", windows_cfg);
     let text = context_advisory(
@@ -374,32 +380,47 @@ fn context_budget_model_window() -> Result<(), String> {
     );
     assert!(text.contains("100000"), "configured window: {text}");
     assert!(text.contains("deepseek-v4.1-flash"), "matched key: {text}");
+    assert!(
+        !text.contains("budget;"),
+        "window binds, no budget wording: {text}"
+    );
 
     // A Claude transcript's model and count beat any payload fields.
+    // Built-in window 1_000_000 > tokens 300000 => base = 300000 (tokens binds).
+    // 50% of 300000 = 150000 threshold.
     let transcript = dir.join("claude.jsonl");
     let claude = |tokens: u64| {
         format!(
             "{{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-opus-5-5\",\"usage\":{{\"input_tokens\":{tokens},\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}}}}"
         )
     };
-    fs::write(&transcript, format!("{}\n", claude(400_000))).map_err(|e| e.to_string())?;
+    // 100000 tokens = 33% of base 300000, below 0.5
+    fs::write(&transcript, format!("{}\n", claude(100_000))).map_err(|e| e.to_string())?;
     let text = context_advisory(
         &dir,
         "s-claude-low",
         json!({"context_tokens": 60000, "context_model": model, "context_window": 100000,
                "transcript_path": transcript.to_string_lossy()}),
     );
-    assert!(!text.contains("context-budget"), "40% of 1000000: {text}");
+    assert!(
+        !text.contains("context-budget"),
+        "33% of capped base 300000: {text}"
+    );
     assert_eq!(context_warned(&dir, "s-claude-low"), 0);
 
-    fs::write(&transcript, format!("{}\n", claude(600_000))).map_err(|e| e.to_string())?;
+    // 200000 tokens = 67% of base 300000, crosses 0.5
+    fs::write(&transcript, format!("{}\n", claude(200_000))).map_err(|e| e.to_string())?;
     let text = context_advisory(
         &dir,
         "s-claude-high",
         json!({"context_tokens": 60000, "context_model": model, "context_window": 100000,
                "transcript_path": transcript.to_string_lossy()}),
     );
-    assert!(text.contains("1000000"), "built-in window: {text}");
+    // Window binds wording: "300000 budget; window 1000000"
+    assert!(
+        text.contains("300000 budget; window 1000000"),
+        "capped wording: {text}"
+    );
     assert!(text.contains("claude-opus-5-5"), "transcript model: {text}");
     assert!(!text.contains(model), "payload model must lose: {text}");
 

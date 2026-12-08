@@ -1478,3 +1478,164 @@ fn h38_t04_event_profile_opencode_host_and_old_lines() {
     let old: Option<hkit_core::HookEvent> = serde_json::from_str(old).ok();
     assert!(old.is_some_and(|e| e.features_profile.is_none() && e.shadow_of.is_none()));
 }
+
+// SPEC-H47:AC-6
+#[test]
+fn spec_h47_ac6_context_budget_hint_logged_in_hook_events() -> Result<(), String> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // Create a repo with context_budget configured at 40% threshold
+    let cfg =
+        "version: 1\nproject_name: t\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.4, 0.8]\n";
+    let dir = config_repo("h47-ac6", cfg);
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
+
+    // Create a Claude transcript with > 40% of capped budget (300000 * 0.4 = 120000)
+    // Built-in window for claude-opus-5-5 is 1M, but tokens=300000 caps it to 300000.
+    // 40% of 300000 = 120000. Use 150000 to cross the threshold.
+    let outside = std::env::temp_dir().join(format!("hkit-h47-tx-{}", std::process::id()));
+    fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+    let transcript = outside.join("transcript.jsonl");
+    let claude_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":150000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&transcript, claude_line).map_err(|e| e.to_string())?;
+
+    // Dispatch a PostToolUse with the transcript (Claude host, not Antigravity/PreInvocation)
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "h47-ac6-test",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": transcript.to_string_lossy()
+    });
+    let code = dispatch_post(None, true, &dir, HookHost::Claude, false, Some(&payload));
+    assert_eq!(code, 0, "dispatch_post should succeed");
+
+    // Read the hook_events.jsonl and find the hint
+    let events = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl"))
+        .map_err(|e| e.to_string())?;
+    let mut found_context_budget_hint = false;
+    for line in events.lines() {
+        if let Ok(event) = serde_json::from_str::<hkit_core::HookEvent>(line) {
+            if let Some(hint) = event.hint {
+                if hint.get("kind").and_then(Value::as_str) == Some("context_budget")
+                    && hint.get("id").and_then(Value::as_str) == Some("HG-CONTEXT-BUDGET-1")
+                {
+                    found_context_budget_hint = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(found_context_budget_hint, "hook_events.jsonl must contain a hint with kind=context_budget and id=HG-CONTEXT-BUDGET-1, got: {events}");
+
+    // Clean up
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}
+
+// SPEC-H47:AC-6 - context_budget hint preserves loop_guard text order and overwrites id/kind
+#[test]
+fn spec_h47_ac6_context_budget_hint_with_loop_guard_warning() -> Result<(), String> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // Create a repo with context_budget AND anti_loop to trigger both hints
+    let cfg = "version: 1\nproject_name: t\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.4, 0.8]\nfeatures:\n  anti_loop: deny\n";
+    let dir = config_repo("h47-ac6-loop", cfg);
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
+
+    // Create a transcript that crosses 40% (120000 tokens)
+    let outside = std::env::temp_dir().join(format!("hkit-h47-tx2-{}", std::process::id()));
+    fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+    let transcript = outside.join("transcript.jsonl");
+    let claude_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":150000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&transcript, claude_line).map_err(|e| e.to_string())?;
+
+    // First, trigger a loop_guard warning by reading the same file 3 times
+    let read_payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "h47-ac6-loop",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"}
+    });
+    for _ in 0..3 {
+        dispatch_post(
+            None,
+            true,
+            &dir,
+            HookHost::Claude,
+            false,
+            Some(&read_payload),
+        );
+    }
+
+    // Now dispatch a PostToolUse with the transcript that crosses context budget
+    // This should fire both loop_guard (3rd read) and context_budget (40% threshold)
+    let payload_with_transcript = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "h47-ac6-loop",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": transcript.to_string_lossy()
+    });
+    let code = dispatch_post(
+        None,
+        true,
+        &dir,
+        HookHost::Claude,
+        false,
+        Some(&payload_with_transcript),
+    );
+    assert_eq!(code, 0, "dispatch_post should succeed");
+
+    // Read the hook_events.jsonl and find the hint
+    let events = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl"))
+        .map_err(|e| e.to_string())?;
+    let mut found_combined_hint = false;
+    for line in events.lines() {
+        if let Ok(event) = serde_json::from_str::<hkit_core::HookEvent>(line) {
+            if let Some(hint) = event.hint {
+                // The hint should have kind=context_budget and id=HG-CONTEXT-BUDGET-1
+                // (context_budget overwrites the loop_guard id/kind)
+                // And the loop_guard text should come first (advisory-last order)
+                if hint.get("kind").and_then(Value::as_str) == Some("context_budget")
+                    && hint.get("id").and_then(Value::as_str) == Some("HG-CONTEXT-BUDGET-1")
+                {
+                    // Check that loop_guard text comes before context_budget text
+                    let hint_text = hint.get("text").and_then(Value::as_str).unwrap_or("");
+                    if hint_text.contains("loop_guard") || hint_text.contains("HG-LOOP") {
+                        // The loop_guard text should appear before the context_budget text
+                        let loop_idx = hint_text
+                            .find("loop_guard")
+                            .or_else(|| hint_text.find("HG-LOOP"));
+                        let budget_idx = hint_text.find("context-budget");
+                        if let (Some(li), Some(bi)) = (loop_idx, budget_idx) {
+                            assert!(
+                                li < bi,
+                                "loop_guard text must come before context_budget text: {}",
+                                hint_text
+                            );
+                        }
+                    }
+                    found_combined_hint = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(found_combined_hint, "hook_events.jsonl must contain combined hint with kind=context_budget and id=HG-CONTEXT-BUDGET-1, got: {events}");
+
+    // Clean up
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}

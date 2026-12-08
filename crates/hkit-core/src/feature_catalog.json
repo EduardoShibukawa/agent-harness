@@ -321,6 +321,17 @@
       "toggleable": true
     },
     {
+      "id": "context_budget",
+      "group": "context_economy",
+      "job": "Prevents context budget overruns by firing advisories at configured fractions of the capped effective budget (min(tokens, model window)).",
+      "rule_ids": ["HG-CONTEXT-BUDGET-1", "HG-CONTEXT-BUDGET-2", "HG-CONTEXT-BUDGET"],
+      "surface": "post",
+      "code": ["crates/hkit-core/src/context_budget.rs:202", "crates/hkit-cli/src/loop_guard_state.rs:315"],
+      "current_toggle": "harness.yaml context_budget",
+      "metric": "Advisory fire counts per level in hook_events.jsonl hint field (kind=context_budget).",
+      "toggleable": true
+    },
+    {
       "id": "curate_hotspot",
       "group": "routing",
       "job": "Prevents token-tax hotspots from being auto-merged before a human reviews the de-slop plan.",

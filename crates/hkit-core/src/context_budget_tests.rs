@@ -398,46 +398,60 @@ fn ac3_window_for_resolves_reported_config_builtin_then_fallback() {
     assert_eq!(super::window_for(&plain, None, None), (300_000, None));
 }
 
-// SPEC-H19:AC-3
+// SPEC-H19:AC-3 (updated for SPEC-H47 T03 ceiling: tokens caps the base)
 #[test]
 fn ac3_advise_text_names_the_resolved_window_and_label() -> Result<(), String> {
     let b = budget(1000, &[0.5, 0.8]);
     let suffix = "Write .storage/handoff/HANDOFF.md and continue in a new session.";
 
-    let (level, text) = advise(&b, 1000, Some("claude-opus-5-5"), Some(2000), 0, None)
-        .ok_or("reported window crosses 0.5")?;
+    // reported_window = 2000, tokens = 1000 => base = 1000 (tokens binds)
+    let (level, text) = advise(&b, 500, Some("claude-opus-5-5"), Some(2000), 0, None)
+        .ok_or("reported window crosses 0.5 of capped base 1000")?;
     assert_eq!(level, 1);
     assert_eq!(
         text,
-        format!("[hkit] context-budget: ~1000 tokens in context (50% of 2000 for claude-opus-5-5). {suffix}")
+        format!("[hkit] context-budget: ~500 tokens in context (50% of 1000 budget; window 2000 for claude-opus-5-5). {suffix}")
     );
     let (_, text) =
-        advise(&b, 1000, None, Some(2000), 0, None).ok_or("reported window without model")?;
+        advise(&b, 500, None, Some(2000), 0, None).ok_or("reported window without model")?;
     assert_eq!(
         text,
-        format!("[hkit] context-budget: ~1000 tokens in context (50% of 2000 for the session model). {suffix}")
+        format!("[hkit] context-budget: ~500 tokens in context (50% of 1000 budget; window 2000 for the session model). {suffix}")
     );
 
+    // configured window = 2000, tokens = 1000 => base = 1000 (tokens binds)
     let mut configured = budget(1000, &[0.5]);
     configured.windows.insert("claude-opus-5-5".into(), 2000);
-    let (_, text) = advise(&configured, 1000, Some("claude-opus-5-5"), None, 0, None)
-        .ok_or("configured window crosses 0.5")?;
+    let (_, text) = advise(&configured, 500, Some("claude-opus-5-5"), None, 0, None)
+        .ok_or("configured window crosses 0.5 of capped base 1000")?;
     assert_eq!(
         text,
-        format!("[hkit] context-budget: ~1000 tokens in context (50% of 2000 for claude-opus-5-5). {suffix}")
+        format!("[hkit] context-budget: ~500 tokens in context (50% of 1000 budget; window 2000 for claude-opus-5-5). {suffix}")
     );
 
-    let (_, text) = advise(&b, 500_000, Some("claude-opus-5-5"), None, 0, None)
-        .ok_or("built-in window crosses 0.5")?;
+    // built-in window = 1_000_000, tokens = 1000 => base = 1000 (tokens binds)
+    // Use 600 tokens (60% of 1000) to cross only the first threshold (0.5)
+    let (_, text) = advise(&b, 600, Some("claude-opus-5-5"), None, 0, None)
+        .ok_or("built-in window crosses 0.5 of capped base 1000")?;
     assert_eq!(
         text,
-        format!("[hkit] context-budget: ~500000 tokens in context (50% of 1000000 for claude-opus-5-5). {suffix}")
+        format!("[hkit] context-budget: ~600 tokens in context (60% of 1000 budget; window 1000000 for claude-opus-5-5). {suffix}")
     );
 
+    // fallback: tokens = 1000, no window => base = 1000
     let (_, text) = advise(&b, 500, None, None, 0, None).ok_or("fallback window crosses 0.5")?;
     assert_eq!(
         text,
         format!("[hkit] context-budget: ~500 tokens in context (50% of 1000). {suffix}")
+    );
+
+    // Window binds: tokens >= window, so base = window
+    let b2 = budget(1_000_000, &[0.5, 0.8]);
+    let (_, text) = advise(&b2, 500_000, Some("claude-opus-5-5"), None, 0, None)
+        .ok_or("built-in window crosses 0.5, tokens >= window")?;
+    assert_eq!(
+        text,
+        format!("[hkit] context-budget: ~500000 tokens in context (50% of 1000000 for claude-opus-5-5). {suffix}")
     );
     Ok(())
 }
@@ -520,6 +534,96 @@ fn spec_h47_ac1_advise_names_same_agent_and_model() -> Result<(), String> {
     assert!(
         text_balanced.contains("--agent pi --model claude-opus-5-5"),
         "must contain orca command: {text_balanced}"
+    );
+
+    Ok(())
+}
+
+// SPEC-H47:AC-5
+#[test]
+fn spec_h47_ac5_handoff_at_40_percent_of_capped_budget() -> Result<(), String> {
+    // tokens: 300000, warn_at: [0.4, 0.8]
+    let b = budget(300_000, &[0.4, 0.8]);
+
+    // 1. claude-opus-5-5 (built-in 1M), no reported window:
+    //    base = min(1_000_000, 300_000) = 300_000 (tokens binds)
+    //    level 1 at 120_000 (40% of 300_000), level 2 at 240_000 (80% of 300_000)
+    assert!(
+        advise(&b, 119_999, Some("claude-opus-5-5"), None, 0, None).is_none(),
+        "none at 119999"
+    );
+
+    let (level, text) =
+        advise(&b, 120_000, Some("claude-opus-5-5"), None, 0, None).ok_or("level 1 at 120000")?;
+    assert_eq!(level, 1, "level 1 at 120000");
+    assert!(text.contains("120000"), "text: {text}");
+    assert!(text.contains("40%"), "text: {text}");
+    assert!(
+        text.contains("300000 budget; window 1000000"),
+        "capped wording: {text}"
+    );
+    assert!(
+        !text.contains("Overdue: "),
+        "level 1 must not have Overdue: {text}"
+    );
+    assert!(text.len() <= 400, "text <= 400 chars: {}", text.len());
+
+    let (level, text) =
+        advise(&b, 240_000, Some("claude-opus-5-5"), None, 1, None).ok_or("level 2 at 240000")?;
+    assert_eq!(level, 2, "level 2 at 240000");
+    assert!(text.contains("240000"), "text: {text}");
+    assert!(text.contains("80%"), "text: {text}");
+    assert!(
+        text.contains("Overdue: "),
+        "level 2 (last) must have Overdue: {text}"
+    );
+    assert!(text.len() <= 400, "text <= 400 chars: {}", text.len());
+
+    // 2. reported window 128_000: base = min(128_000, 300_000) = 128_000 (window binds)
+    //    level 1 at 51_200 (40% of 128_000)
+    let (level, text) = advise(&b, 51_200, Some("custom-model"), Some(128_000), 0, None)
+        .ok_or("level 1 at 51200 with reported window 128000")?;
+    assert_eq!(level, 1, "level 1 at 51200");
+    assert!(text.contains("51200"), "text: {text}");
+    assert!(text.contains("40%"), "text: {text}");
+    // Window binds, so no 'budget;' wording
+    assert!(
+        !text.contains("budget;"),
+        "window binds, no budget wording: {text}"
+    );
+    assert!(text.contains("128000"), "text: {text}");
+    assert!(text.len() <= 400, "text <= 400 chars: {}", text.len());
+
+    // 3. single-entry warn_at: [0.5] - level 1 has no Overdue:
+    let b_single = budget(300_000, &[0.5]);
+    let (level, text) = advise(&b_single, 150_000, Some("claude-opus-5-5"), None, 0, None)
+        .ok_or("level 1 at 150000 with single warn_at")?;
+    assert_eq!(level, 1);
+    assert!(
+        !text.contains("Overdue: "),
+        "single warn_at must not have Overdue: {text}"
+    );
+    assert!(text.len() <= 400, "text <= 400 chars: {}", text.len());
+
+    // 4. Every variant is <= 400 chars (tested above)
+    // Also test with continue_with to ensure the orca command fits
+    let (_, text) = advise(
+        &b,
+        120_000,
+        Some("claude-opus-5-5"),
+        None,
+        0,
+        Some(("pi", "claude-opus-5-5")),
+    )
+    .ok_or("with continue_with")?;
+    assert!(
+        text.len() <= 400,
+        "continue_with text <= 400 chars: {}",
+        text.len()
+    );
+    assert!(
+        text.contains("--agent pi --model claude-opus-5-5"),
+        "{text}"
     );
 
     Ok(())

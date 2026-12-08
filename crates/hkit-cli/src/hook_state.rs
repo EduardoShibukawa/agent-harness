@@ -241,13 +241,13 @@ pub(crate) fn run_hook_post_for_session(
             hint = Some(fb_hint);
         }
     }
-    let context_line = if resolved_sig.is_none()
+    let context = if resolved_sig.is_none()
         && ce == Mode::Deny
         && !norm.as_ref().is_some_and(|n| n.is_compaction())
         && matches!(hk, HostKind::Standard | HostKind::Claude)
     {
         norm.as_ref().and_then(|n| {
-            crate::loop_guard_state::context_line(
+            crate::loop_guard_state::context_advisory(
                 repo,
                 &session,
                 n,
@@ -258,22 +258,7 @@ pub(crate) fn run_hook_post_for_session(
     } else {
         None
     };
-    for extra in loop_warnings
-        .into_iter()
-        .chain(post_check)
-        .chain(context_line)
-    {
-        if let Some(existing) = hint.as_mut() {
-            existing.text = format!("{}\n{}", existing.text, extra);
-        } else {
-            hint = Some(crate::hints::HintDelivery {
-                id: "loop_guard".to_string(),
-                text: extra,
-                kind: "loop_guard",
-                paths: Vec::new(),
-            });
-        }
-    }
+    let hint = crate::loop_guard_state::merge_post_hints(hint, loop_warnings, post_check, context);
     // Transparent receipt reuse (default mode included): a successful bash run of a
     // configured verify command on the unchanged working tree is recorded as a scoped
     // receipt, so `hook stop` accepts it without a duplicate `verify --diff` run.
