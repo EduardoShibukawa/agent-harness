@@ -596,15 +596,55 @@ fn h50_regress_invalid_base_refs_fall_back_to_main() {
     commit("commit on p");
     // Create worker branch w from p
     git(&["checkout", "-q", "-b", "w"]);
-    // Test 1: branch.w.base starts with - (flag-like), should be rejected by validation
-    let tmp_path = dir.join("output-injected");
-    git(&["config", "branch.w.base", "-output-injected"]);
+    // Test 1a: real flag-injection via tag refs/tags/--output=<path>
+    // Create a tag whose name looks like a flag, and set branch.w.base to it.
+    let out = dir.join("injected.txt");
+    let v = format!("--output={}", out.display());
+    let (ok, tag_out) = run_cmd_in(
+        &dir,
+        "git",
+        &["update-ref", &format!("refs/tags/{v}"), "HEAD"],
+    );
+    if !ok {
+        eprintln!("git update-ref refs/tags/{v} HEAD failed: {}", tag_out);
+    }
+    assert!(ok, "git update-ref refs/tags/--output=... must succeed");
+    git(&["config", "branch.w.base", &v]);
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         changed.iter().any(|p| p == watched),
-        "flag-like base should fall back to main: {changed:?}"
+        "tag --output= must fall back to main: {changed:?}"
     );
-    assert!(!tmp_path.exists(), "flag-like base must not create file");
+    assert!(!out.exists(), "--output= tag must not create file");
+    // Test 1b: real flag-injection via branch refs/heads/--output=<path>
+    // Create a branch literally named with the flag, pointing to main tip.
+    let out2 = dir.join("injected2.txt");
+    let b = format!("--output={}", out2.display());
+    let (ok, br_out) = run_cmd_in(
+        &dir,
+        "git",
+        &["update-ref", &format!("refs/heads/{b}"), "main"],
+    );
+    if !ok {
+        eprintln!("git update-ref refs/heads/{b} main failed: {}", br_out);
+    }
+    assert!(
+        ok,
+        "git update-ref refs/heads/--output=... main must succeed"
+    );
+    git(&["config", "branch.w.base", &format!("refs/heads/{b}")]);
+    // This branch passes validation (refs/heads/ prefix) and resolves to main tip.
+    // Since p's commit is after main, the merge base is main tip, so the set INCLUDES adapters/agent_shim.ts.
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "refs/heads/--output= must include watched (main tip merge base): {changed:?}"
+    );
+    // diff_base should resolve to main tip OID
+    let main_tip = git(&["rev-parse", "main"]).trim().to_string();
+    let base_oid = diff_base(&dir).unwrap_or_default();
+    assert_eq!(base_oid, main_tip, "diff_base must equal main tip OID");
+    assert!(!out2.exists(), "--output= branch must not create file");
     // Test 2: branch.w.base = HEAD
     git(&["config", "branch.w.base", "HEAD"]);
     let changed = changed_paths_with_branch_commits(&dir);
