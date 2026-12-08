@@ -1273,10 +1273,9 @@ fn spec_h45_t02_file_budget_hint_honours_code_quality() {
         let _ = fs::write(dir.join("src/mod.py"), body);
         dir
     };
-
-    for (tag, feat, expect_hint, expect_shadow, expect_event) in [
+    for (tag, feat, expect_hint, expect_shadow, expect_hint_in_event) in [
         ("deny", "", true, false, true),
-        ("shadow", "shadow", false, true, true),
+        ("shadow", "shadow", false, true, false),
         ("off", "off", false, false, false),
     ] {
         let dir = make_repo(&format!("h45-fb-{tag}"), feat);
@@ -1289,16 +1288,28 @@ fn spec_h45_t02_file_budget_hint_honours_code_quality() {
 
         let ev =
             fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
-        let has_event = ev.lines().any(|l| l.contains("HG-RATCHET-FILE-LINES"));
+        // deny: hint field in event has id/kind/paths
+        let has_hint_field = ev
+            .lines()
+            .any(|l| l.contains("\"hint\":{\"id\":\"HG-RATCHET-FILE-LINES\""));
+        assert_eq!(
+            has_hint_field, expect_hint_in_event,
+            "{tag}: hint field mismatch: {ev}"
+        );
+        // shadow: shadow event has shadow_of=deny and no shadow_basis field (None is skipped)
         let has_shadow = ev
             .lines()
-            .any(|l| l.contains("HG-RATCHET-FILE-LINES") && l.contains("\"shadow_of\":\"deny\""));
-        assert_eq!(has_event, expect_event, "{tag}: event log mismatch: {ev}");
+            .any(|l| l.contains("\"shadow_of\":\"deny\"") && !l.contains("\"shadow_basis\""));
         assert_eq!(has_shadow, expect_shadow, "{tag}: shadow mismatch: {ev}");
+        // off: cq_check_cache.json not created
+        let cache_exists = dir.join(".storage/cq_check_cache.json").exists();
+        assert!(
+            !cache_exists || feat != "off",
+            "{tag}: cache mismatch: cache_exists={cache_exists}"
+        );
     }
 }
 
-// (b) Files outside scan roots, small files with long functions, and files with # noqa should not trigger.
 #[test]
 fn spec_h45_t02_file_budget_exclusions() {
     let _guard = crate::tests::ENV_LOCK

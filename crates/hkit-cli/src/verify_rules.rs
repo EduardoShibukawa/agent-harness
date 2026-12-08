@@ -430,31 +430,37 @@ pub(crate) fn maybe_check_file_budget(
 }
 
 /// Dispatch the file-budget hint according to the `code_quality` feature mode.
-/// - deny: returns (Some(hint_text), Some(rule_id)) so the hint is delivered and logged.
-/// - shadow: pushes a shadow deny to `shadows`; returns (None, None).
-/// - off: returns (None, None).
+/// Returns Some(HintDelivery) for deny mode, None for shadow/off.
+/// For shadow mode, pushes a shadow deny to `shadows` with shadow_basis = None.
 pub(crate) fn dispatch_file_budget_hint(
     repo: &Path,
     payload: Option<&Value>,
     cq_mode: hkit_core::features::Mode,
     shadows: &mut Vec<(hkit_core::HookDecision, Option<String>)>,
-) -> (Option<String>, Option<String>) {
-    let Some((_rel_path, msg)) = maybe_check_file_budget(repo, payload) else {
-        return (None, None);
-    };
+) -> Option<crate::hints::HintDelivery> {
+    // Check mode FIRST - return immediately for Off before any file I/O.
+    if cq_mode == hkit_core::features::Mode::Off {
+        return None;
+    }
+    let (rel_path, msg) = maybe_check_file_budget(repo, payload)?;
     match cq_mode {
-        hkit_core::features::Mode::Deny => (Some(msg), Some("HG-RATCHET-FILE-LINES".to_string())),
+        hkit_core::features::Mode::Deny => Some(crate::hints::HintDelivery {
+            id: "HG-RATCHET-FILE-LINES".to_string(),
+            text: msg,
+            kind: "file_budget",
+            paths: vec![rel_path],
+        }),
         hkit_core::features::Mode::Shadow => {
             let decision = hkit_core::HookDecision::deny(
                 "HG-RATCHET-FILE-LINES",
-                msg.clone(),
+                msg,
                 "Split or trim the file.".to_string(),
             );
-            // shadow_basis is never the path (per shadow_state.rs:132-140).
-            shadows.push((decision, Some("file_budget".to_string())));
-            (None, None)
+            // shadow_basis must be None per SPEC-H45 AC-3.
+            shadows.push((decision, None));
+            None
         }
-        hkit_core::features::Mode::Off => (None, None),
+        hkit_core::features::Mode::Off => None,
     }
 }
 
