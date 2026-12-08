@@ -16,6 +16,12 @@ pub const LOOP_GUARD_RULE_ID: &str = "HG-LOOP-READ-3X";
 /// Rule id emitted when an identical write is attempted a third time.
 pub const LOOP_WRITE_RULE_ID: &str = "HG-LOOP-WRITE-3X";
 
+/// Rule id emitted when an edit's old text is not found in the file.
+pub const EDIT_OLD_MISS_RULE_ID: &str = "HG-EDIT-OLD-MISS";
+
+/// Rule id emitted when an edit changes nothing (old and new text identical).
+pub const EDIT_NOOP_RULE_ID: &str = "HG-EDIT-NOOP";
+
 /// File-reading tools tracked for cumulative per-file warnings.
 const FILE_READ_TOOLS: &[&str] = &[
     "read",
@@ -48,6 +54,42 @@ pub fn is_read_only_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     FILE_READ_TOOLS.iter().any(|known| lower == *known)
         || SEARCH_TOOLS.iter().any(|known| lower == *known)
+}
+
+/// Return a hint rule id and text for a failed edit, or `None` if the tool
+/// is not mutating or the failure does not match a known pattern.
+///
+/// Matching is case-insensitive on the failure text. Recognized patterns:
+/// - `HG-EDIT-OLD-MISS`: old text not found (Claude, Pi, generic)
+/// - `HG-EDIT-NOOP`: old and new text identical (opencode, Claude, Pi)
+pub fn edit_failure_hint(
+    tool_name: &str,
+    failure_text: &str,
+) -> Option<(&'static str, &'static str)> {
+    if !crate::hook_payload::is_mutating_tool(tool_name) {
+        return None;
+    }
+    let lower = failure_text.to_ascii_lowercase();
+    if lower.contains("could not find oldstring")
+        || lower.contains("oldstring not found")
+        || lower.contains("string to replace not found")
+        || lower.contains("could not find the exact text")
+    {
+        return Some((
+            EDIT_OLD_MISS_RULE_ID,
+            "[hkit] The edit's old text is not in the file. Re-read the exact lines with the Read tool (offset/limit around the target) and copy them verbatim, including indentation; do not retype from memory.",
+        ));
+    }
+    if lower.contains("oldstring and newstring are identical")
+        || lower.contains("old_string and new_string are exactly the same")
+        || lower.contains("replacement produced identical content")
+    {
+        return Some((
+            EDIT_NOOP_RULE_ID,
+            "[hkit] That edit changes nothing (old and new text are identical). The change is probably applied already; re-read the file instead of retrying.",
+        ));
+    }
+    None
 }
 
 /// Maximum number of coarse read keys retained for cycle detection.
@@ -573,5 +615,58 @@ mod tests {
         record_read(&mut state, &g2);
         let r2 = ReadSignature::new("read", "tests/ui/test_ui_js.py", Some(1), Some(120), None);
         assert!(!should_deny(&state, &r2));
+    }
+
+    // SPEC-H49:AC-1
+    #[test]
+    fn spec_h49_ac1_edit_failure_hint() {
+        // Six phrases map to their rules
+        let old_miss_phrases = [
+            "Could not find oldString in src/a.py",
+            "oldString not found in the file",
+            "string to replace not found",
+            "could not find the exact text",
+            "OldString Not Found",
+            "COULD NOT FIND OLDSTRING",
+        ];
+        for phrase in old_miss_phrases {
+            let result = edit_failure_hint("edit", phrase);
+            assert_eq!(
+                result.map(|(id, _)| id),
+                Some(EDIT_OLD_MISS_RULE_ID),
+                "phrase: {phrase}"
+            );
+            assert!(result.is_some(), "expected hint for phrase: {phrase}");
+            if let Some((_, text)) = result {
+                assert!(text.contains("Re-read the exact lines"));
+            }
+        }
+        let noop_phrases = [
+            "oldString and newString are identical",
+            "old_string and new_string are exactly the same",
+            "replacement produced identical content",
+            "OldString And NewString Are Identical",
+            "OLD_STRING AND NEW_STRING ARE EXACTLY THE SAME",
+            "REPLACEMENT PRODUCED IDENTICAL CONTENT",
+        ];
+        for phrase in noop_phrases {
+            let result = edit_failure_hint("edit", phrase);
+            assert_eq!(
+                result.map(|(id, _)| id),
+                Some(EDIT_NOOP_RULE_ID),
+                "phrase: {phrase}"
+            );
+            assert!(result.is_some(), "expected hint for phrase: {phrase}");
+            if let Some((_, text)) = result {
+                assert!(text.contains("changes nothing"));
+            }
+        }
+        // Read/Bash give None
+        assert_eq!(edit_failure_hint("Read", "could not find oldstring"), None);
+        assert_eq!(edit_failure_hint("Bash", "could not find oldstring"), None);
+        assert_eq!(edit_failure_hint("read", "oldstring not found"), None);
+        // Unrelated error gives None
+        assert_eq!(edit_failure_hint("edit", "permission denied"), None);
+        assert_eq!(edit_failure_hint("edit", "timeout"), None);
     }
 }

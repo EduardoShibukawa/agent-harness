@@ -258,6 +258,15 @@ pub(crate) fn run_hook_post_for_session(
     } else {
         None
     };
+    // SPEC-H49: edit failure hint (before merge_post_hints so context budget advisory stays last)
+    crate::hints::edit_failure_hint_delivery(
+        payload,
+        resolved_sig.as_deref(),
+        al,
+        &decision,
+        &mut hint,
+        &mut shadows,
+    );
     crate::loop_guard_state::merge_post_hints(
         &mut hint,
         loop_warnings.into_iter().chain(post_check),

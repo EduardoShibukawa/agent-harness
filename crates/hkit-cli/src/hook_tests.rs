@@ -645,6 +645,10 @@ fn claude_stop_owner_context() -> Result<(), String> {
 }
 
 fn compact_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
+    compact_stdout_with_ok(repo, host, payload, true)
+}
+
+fn compact_stdout_with_ok(repo: &Path, host: HookHost, payload: &Value, ok: bool) -> String {
     let exe = std::env::current_exe().unwrap_or_default();
     let host_id = match host {
         HookHost::Claude => "claude",
@@ -659,6 +663,7 @@ fn compact_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
         .env("HKIT_CAPSULE_REPO", repo.as_os_str())
         .env("HKIT_CAPSULE_HOST", host_id)
         .env("HKIT_CAPSULE_PAYLOAD", payload.to_string())
+        .env("HKIT_CAPSULE_OK", if ok { "1" } else { "0" })
         .output()
         .ok();
     done.map(|out| String::from_utf8_lossy(&out.stdout).to_string())
@@ -690,7 +695,12 @@ fn capsule_stdout_child() {
         Ok("antigravity") => HookHost::Antigravity,
         _ => HookHost::Standard,
     };
-    let _ = dispatch_post(None, true, &repo, host, false, Some(&payload));
+    let ok = std::env::var("HKIT_CAPSULE_OK").as_deref() != Ok("0");
+    let _ = dispatch_post(None, ok, &repo, host, false, Some(&payload));
+}
+
+fn post_failure_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
+    compact_stdout_with_ok(repo, host, payload, false)
 }
 
 // SPEC-H34:AC-3
@@ -1637,5 +1647,149 @@ fn spec_h47_ac6_context_budget_hint_with_loop_guard_warning() -> Result<(), Stri
     // Clean up
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}
+
+// SPEC-H49:AC-2
+#[test]
+fn spec_h49_ac2_edit_failure_hint_delivery() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = ac3_repo("h49-ac2", "features:\n  anti_loop: deny\n", "");
+    let session = "h49-ac2-deny";
+    // Payload with edit tool and OLD_MISS error
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    let out = post_failure_stdout(&dir, HookHost::Claude, &payload);
+    // deny mode: hint text on stdout with kind=edit_failure
+    assert!(
+        out.contains("HG-EDIT-OLD-MISS") || out.contains("Re-read the exact lines"),
+        "deny: {out}"
+    );
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        events.contains(r#""kind":"edit_failure""#),
+        "deny event: {events}"
+    );
+
+    // shadow mode
+    let dir_shadow = ac3_repo("h49-ac2-shadow", "features:\n  anti_loop: shadow\n", "");
+    let session_shadow = "h49-ac2-shadow";
+    let payload_shadow = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session_shadow,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    let out_shadow = post_failure_stdout(&dir_shadow, HookHost::Claude, &payload_shadow);
+    // shadow: no hint text on stdout
+    assert!(
+        !out_shadow.contains("Re-read the exact lines"),
+        "shadow stdout: {out_shadow}"
+    );
+    let events_shadow = fs::read_to_string(dir_shadow.join(".storage/harness/hook_events.jsonl"))
+        .unwrap_or_default();
+    assert!(
+        events_shadow.contains(r#""shadow_of":"allow""#),
+        "shadow event: {events_shadow}"
+    );
+
+    // off mode
+    let dir_off = ac3_repo("h49-ac2-off", "features:\n  anti_loop: off\n", "");
+    let session_off = "h49-ac2-off";
+    let payload_off = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session_off,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    let out_off = post_failure_stdout(&dir_off, HookHost::Claude, &payload_off);
+    assert!(
+        !out_off.contains("Re-read the exact lines"),
+        "off stdout: {out_off}"
+    );
+    let events_off =
+        fs::read_to_string(dir_off.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        !events_off.contains(r#"edit_failure"#),
+        "off event: {events_off}"
+    );
+    assert!(
+        !events_off.contains(r#""shadow_of":"allow""#),
+        "off event no shadow: {events_off}"
+    );
+
+    // Three identical misses in a row: third exits 2 with HG-CIRCUIT-BREAKER-3X
+    let dir_3x = ac3_repo("h49-ac2-3x", "features:\n  anti_loop: deny\n", "");
+    let session_3x = "h49-ac2-3x";
+    let payload_3x = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session_3x,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    for i in 0..3 {
+        let code = dispatch_post(
+            None,
+            false,
+            &dir_3x,
+            HookHost::Claude,
+            true,
+            Some(&payload_3x),
+        );
+        if i == 2 {
+            assert_eq!(code, 2, "third miss should exit 2");
+        } else {
+            assert_eq!(code, 0, "miss {i} should exit 0");
+        }
+    }
+    let events_3x = fs::read_to_string(dir_3x.join(".storage/harness/hook_events.jsonl"));
+    let events_3x = events_3x.unwrap_or_default();
+    assert!(
+        events_3x.contains("HG-CIRCUIT-BREAKER-3X"),
+        "3x event: {events_3x}"
+    );
+    // The third should carry no edit hint
+    let third_event = events_3x
+        .lines()
+        .rev()
+        .find(|l| l.contains("HG-CIRCUIT-BREAKER-3X"))
+        .ok_or("HG-CIRCUIT-BREAKER-3X event not found")?;
+
+    assert!(
+        !third_event.contains(r#"edit_failure"#),
+        "3x event should not have edit_failure hint"
+    );
+
+    // Claude PostToolUseFailure payload makes stdout's hookEventName read PostToolUseFailure
+    let dir_claude = ac3_repo("h49-ac2-claude", "features:\n  anti_loop: deny\n", "");
+    let session_claude = "h49-ac2-claude";
+    let payload_failure = json!({
+        "hook_event_name": "PostToolUseFailure",
+        "session_id": session_claude,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py."
+    });
+    let out_failure = post_failure_stdout(&dir_claude, HookHost::Claude, &payload_failure);
+    assert!(
+        out_failure.contains(r#""hookEventName":"PostToolUseFailure""#),
+        "claude failure: {out_failure}"
+    );
     Ok(())
 }

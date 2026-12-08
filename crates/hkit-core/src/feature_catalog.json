@@ -211,6 +211,17 @@
       "toggleable": true
     },
     {
+      "id": "edit_failure_hint",
+      "group": "anti_loop",
+      "job": "Teaches agents to re-read the file after a failed edit instead of retrying blindly.",
+      "rule_ids": ["HG-EDIT-OLD-MISS", "HG-EDIT-NOOP"],
+      "surface": "post",
+      "code": ["crates/hkit-core/src/loop_guard.rs:32", "crates/hkit-core/src/loop_guard.rs:35", "crates/hkit-cli/src/hints.rs:430", "crates/hkit-cli/src/hook_state.rs:265"],
+      "current_toggle": "none",
+      "metric": "HG-EDIT-OLD-MISS and HG-EDIT-NOOP hint delivery counts in hook_events.jsonl (kind=edit_failure).",
+      "toggleable": true
+    },
+    {
       "id": "design_gate",
       "group": "sdlc_discipline",
       "job": "Prevents specs, contracts and docs from drifting so requirements stop matching the code.",
