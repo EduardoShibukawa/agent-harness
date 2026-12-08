@@ -610,7 +610,9 @@ pub(crate) fn evaluate_stop_with_cap(
     }
     let raw = match &zero_edit_deny {
         Some(d) => d.clone(),
-        None => run_hook_stop(repo, max_age_secs),
+        None => {
+            crate::stop_quality::with_code_quality(repo, modes, run_hook_stop(repo, max_age_secs))
+        }
     };
     if let Some(skipped) = stop_rule_mode(modes, &raw) {
         return skipped;
