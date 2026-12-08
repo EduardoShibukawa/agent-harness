@@ -200,12 +200,15 @@ fn window_for(
 }
 
 /// Advisory for a newly crossed threshold, or `None` when already warned.
+/// When `continue_with` is `Some((agent, model))`, the final sentence names the
+/// exact Orca command to continue with the same agent and model.
 pub fn advise(
     budget: &ContextBudget,
     used: u64,
     model: Option<&str>,
     reported_window: Option<u64>,
     warned: u8,
+    continue_with: Option<(&str, &str)>,
 ) -> Option<(u8, String)> {
     let (window, label) = window_for(budget, model, reported_window);
     let level = budget
@@ -217,13 +220,30 @@ pub fn advise(
         return None;
     }
     let pct = used.saturating_mul(100) / window.max(1);
-    let text = match label {
-        Some(label) => format!(
-            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window} for {label}). Write .storage/handoff/HANDOFF.md and continue in a new session."
+    // Head builder: show_label=true includes " for {label}", false omits it.
+    let head = |show_label: bool| match (&label, show_label) {
+        (Some(l), true) => format!(
+            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window} for {l}). "
         ),
-        None => format!(
-            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window}). Write .storage/handoff/HANDOFF.md and continue in a new session."
-        ),
+        _ => format!("[hkit] context-budget: ~{used} tokens in context ({pct}% of {window}). "),
+    };
+    let legacy = format!(
+        "{}Write .storage/handoff/HANDOFF.md and continue in a new session.",
+        head(true)
+    );
+    let text = match continue_with {
+        Some((agent, model_name)) => {
+            let c = format!(
+                "{}Write .storage/handoff/HANDOFF.md, then continue with the SAME agent and model: orca agent launch --agent {agent} --model {model_name} --prompt \"Read .storage/handoff/HANDOFF.md and continue.\" Do not switch agent or model.",
+                head(label.as_deref() != Some(model_name))
+            );
+            if c.len() <= 400 {
+                c
+            } else {
+                legacy
+            }
+        }
+        None => legacy,
     };
     Some((level, text))
 }

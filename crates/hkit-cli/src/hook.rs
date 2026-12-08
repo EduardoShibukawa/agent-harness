@@ -370,7 +370,9 @@ pub(crate) fn dispatch_post(
         let text = norm
             .as_ref()
             .filter(|_| context_economy_on(&modes))
-            .and_then(|n| loop_guard_state::context_line(&root, &session, n, ContextSlot::Agent));
+            .and_then(|n| {
+                loop_guard_state::context_line(&root, &session, n, ContextSlot::Agent, None)
+            });
         println!("{}", agy_invocation_output(text.as_deref()));
         return 0;
     }

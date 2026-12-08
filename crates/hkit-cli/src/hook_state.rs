@@ -252,6 +252,7 @@ pub(crate) fn run_hook_post_for_session(
                 &session,
                 n,
                 crate::loop_guard_state::ContextSlot::Agent,
+                (hk == hkit_core::HostKind::Claude).then_some("claude"),
             )
         })
     } else {

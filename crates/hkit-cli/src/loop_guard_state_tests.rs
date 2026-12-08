@@ -634,3 +634,145 @@ fn content_change_clears_prior_write_hash_for_same_path_only() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+// SPEC-H47:AC-2
+#[test]
+fn spec_h47_ac2_context_line_names_agent_and_model() -> Result<(), String> {
+    use std::env;
+
+    let _env_lock = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let saved_agent = env::var("ORCA_AGENT").ok();
+    let saved_workspace = env::var("ORCA_WORKSPACE_ID").ok();
+    let saved_terminal = env::var("ORCA_TERMINAL_HANDLE").ok();
+    let saved_session = env::var("ORCA_AGENT_SESSION_ID").ok();
+
+    let restore = || {
+        match saved_agent {
+            Some(v) => env::set_var("ORCA_AGENT", v),
+            None => env::remove_var("ORCA_AGENT"),
+        }
+        match saved_workspace {
+            Some(v) => env::set_var("ORCA_WORKSPACE_ID", v),
+            None => env::remove_var("ORCA_WORKSPACE_ID"),
+        }
+        match saved_terminal {
+            Some(v) => env::set_var("ORCA_TERMINAL_HANDLE", v),
+            None => env::remove_var("ORCA_TERMINAL_HANDLE"),
+        }
+        match saved_session {
+            Some(v) => env::set_var("ORCA_AGENT_SESSION_ID", v),
+            None => env::remove_var("ORCA_AGENT_SESSION_ID"),
+        }
+    };
+
+    env::remove_var("ORCA_AGENT");
+    env::remove_var("ORCA_WORKSPACE_ID");
+    env::remove_var("ORCA_TERMINAL_HANDLE");
+    env::remove_var("ORCA_AGENT_SESSION_ID");
+
+    let cfg =
+        "version: 1\nproject_name: ctx\ncontext_budget:\n  tokens: 1000000\n  warn_at: [0.5]\n";
+    let dir = context_repo("ctx-agent", cfg);
+
+    let transcript = dir.join("claude.jsonl");
+    let claude_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":600000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&transcript, claude_line).map_err(|e| e.to_string())?;
+
+    let norm_payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "test-session",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": transcript.to_string_lossy()
+    });
+
+    let call_context_line = |session: &str, host_agent: Option<&str>| -> Option<String> {
+        let norm = hkit_core::normalize_hook_payload(&norm_payload);
+        crate::loop_guard_state::context_line(
+            &dir,
+            session,
+            &norm,
+            crate::loop_guard_state::ContextSlot::Agent,
+            host_agent,
+        )
+    };
+
+    // 1. ORCA_AGENT=claude with ORCA_WORKSPACE_ID set gives --agent claude --model <fixture model>
+    env::set_var("ORCA_AGENT", "claude");
+    env::set_var("ORCA_WORKSPACE_ID", "test-workspace");
+    let text = call_context_line("test-1", None).ok_or("expected advisory")?;
+    assert!(
+        text.contains("--agent claude --model claude-opus-5-5"),
+        "test 1: {text}"
+    );
+    assert!(
+        text.contains("Do not switch agent or model"),
+        "test 1: {text}"
+    );
+
+    // 2. unset with host_agent None gives today's text
+    env::remove_var("ORCA_AGENT");
+    env::remove_var("ORCA_WORKSPACE_ID");
+    let text = call_context_line("test-2", None).ok_or("expected advisory")?;
+    let expected = "[hkit] context-budget: ~600000 tokens in context (60% of 1000000 for claude-opus-5-5). Write .storage/handoff/HANDOFF.md and continue in a new session.";
+    assert_eq!(text, expected, "test 2: got {text}");
+
+    // 3. ORCA_AGENT='claude; rm -rf ~' gives today's text (invalid agent)
+    env::set_var("ORCA_AGENT", "claude; rm -rf ~");
+    env::set_var("ORCA_WORKSPACE_ID", "test-workspace");
+    let text = call_context_line("test-3", None).ok_or("expected advisory")?;
+    assert_eq!(text, expected, "test 3: got {text}");
+
+    // 4. ORCA_AGENT=--focus gives today's text (invalid agent, starts with -)
+    env::set_var("ORCA_AGENT", "--focus");
+    env::set_var("ORCA_WORKSPACE_ID", "test-workspace");
+    let text = call_context_line("test-4", None).ok_or("expected advisory")?;
+    assert_eq!(text, expected, "test 4: got {text}");
+
+    // 5. ORCA_AGENT unset, host_agent Some("claude") and ORCA_WORKSPACE_ID=w gives --agent claude
+    env::remove_var("ORCA_AGENT");
+    env::set_var("ORCA_WORKSPACE_ID", "w");
+    let text = call_context_line("test-5", Some("claude")).ok_or("expected advisory")?;
+    assert!(
+        text.contains("--agent claude --model claude-opus-5-5"),
+        "test 5: {text}"
+    );
+    assert!(
+        text.contains("Do not switch agent or model"),
+        "test 5: {text}"
+    );
+
+    // 6. a model of unknown gives today's text
+    env::remove_var("ORCA_AGENT");
+    env::remove_var("ORCA_WORKSPACE_ID");
+    let unknown_transcript = dir.join("claude_unknown.jsonl");
+    let unknown_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"unknown\",\"usage\":{\"input_tokens\":600000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&unknown_transcript, unknown_line).map_err(|e| e.to_string())?;
+    let norm_unknown = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "test-session-2",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": unknown_transcript.to_string_lossy()
+    });
+    let norm_u = hkit_core::normalize_hook_payload(&norm_unknown);
+    let text = crate::loop_guard_state::context_line(
+        &dir,
+        "test-6",
+        &norm_u,
+        crate::loop_guard_state::ContextSlot::Agent,
+        Some("claude"),
+    );
+    let text = text.ok_or("expected advisory")?;
+    let expected_unknown = "[hkit] context-budget: ~600000 tokens in context (60% of 1000000). Write .storage/handoff/HANDOFF.md and continue in a new session.";
+    assert_eq!(text, expected_unknown, "test 6: got {text}");
+
+    restore();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

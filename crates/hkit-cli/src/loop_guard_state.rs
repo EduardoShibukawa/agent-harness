@@ -192,13 +192,51 @@ pub(crate) enum ContextSlot {
     Owner,
 }
 
+/// Validate an agent name: 1..=32 chars, first char ASCII alphanumeric,
+/// all chars in [A-Za-z0-9._-].
+fn validate_agent(agent: &str) -> bool {
+    let len = agent.chars().count();
+    if !(1..=32).contains(&len) {
+        return false;
+    }
+    let first = agent.chars().next();
+    if first.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    agent
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Validate a model name: 1..=128 chars, != "unknown", first char ASCII alphanumeric,
+/// all chars in [A-Za-z0-9._:/@-].
+fn validate_model(model: &str) -> bool {
+    if model == "unknown" {
+        return false;
+    }
+    let len = model.chars().count();
+    if !(1..=128).contains(&len) {
+        return false;
+    }
+    let first = model.chars().next();
+    if first.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    model
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '-'))
+}
+
 /// Advisory for a newly crossed context threshold, counted from the normalized
 /// payload's transcript or its direct token count, and delivered to `slot`.
+/// When `host_agent` is provided and we're inside Orca, the advisory names the
+/// same agent and model to continue with.
 pub(crate) fn context_line(
     repo: &Path,
     session: &str,
     norm: &NormalizedHookPayload,
     slot: ContextSlot,
+    host_agent: Option<&str>,
 ) -> Option<String> {
     let budget = crate::config::load_harness_config(repo)
         .ok()
@@ -213,6 +251,34 @@ pub(crate) fn context_line(
             norm.context_tokens
                 .map(|tokens| (tokens, norm.context_model.clone(), norm.context_window))
         })?;
+
+    // Determine the agent to continue with.
+    let mut agent: Option<String> = None;
+    let in_orca = std::env::var("ORCA_WORKSPACE_ID").is_ok()
+        || std::env::var("ORCA_TERMINAL_HANDLE").is_ok()
+        || std::env::var("ORCA_AGENT_SESSION_ID").is_ok();
+
+    if let Ok(orca_agent) = std::env::var("ORCA_AGENT") {
+        let trimmed = orca_agent.trim();
+        if validate_agent(trimmed) {
+            agent = Some(trimmed.to_string());
+        }
+    } else if in_orca {
+        if let Some(ha) = host_agent {
+            if validate_agent(ha) {
+                agent = Some(ha.to_string());
+            }
+        }
+    }
+
+    // Validate model and prepare continue_with.
+    let continue_with = agent.as_ref().and_then(|a| {
+        model
+            .as_ref()
+            .filter(|m| validate_model(m))
+            .map(|m| (a.as_str(), m.as_str()))
+    });
+
     with_session_store(repo, session, false, |store| {
         let state = store.session_mut(session);
         match slot {
@@ -223,6 +289,7 @@ pub(crate) fn context_line(
                     model.as_deref(),
                     window,
                     state.context_warned,
+                    continue_with,
                 )?;
                 state.context_warned = level;
                 Some(text)
@@ -234,6 +301,7 @@ pub(crate) fn context_line(
                     model.as_deref(),
                     window,
                     state.context_shown,
+                    continue_with,
                 )?;
                 state.context_shown = level;
                 Some(text)
