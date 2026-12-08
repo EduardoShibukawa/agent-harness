@@ -50,7 +50,7 @@ acs: [AC-1, AC-2, AC-3]
 | Task | ACs | Touch | Model |
 |---|---|---|---|
 | T01 | AC-1 | `crates/hkit-cli/src/verify.rs` (`:613-629` only), `crates/hkit-cli/src/verify_rules.rs`, `crates/hkit-cli/src/verify_rules_tests.rs` | `nvidia/nvidia/nemotron-3-ultra-550b-a55b` |
-| T02 | AC-2 | `crates/hkit-cli/src/verify_rules.rs`, `crates/hkit-cli/src/hook_state.rs` (`:231-242` only), `crates/hkit-cli/src/hook_tests.rs` | `nvidia/nvidia/nemotron-3-ultra-550b-a55b` |
+| T02 | AC-2 | `crates/hkit-cli/src/verify_rules.rs`, `crates/hkit-cli/src/hook_state.rs` (the `dispatch_file_budget_hint` call only), `crates/hkit-cli/src/hook_tests.rs` | `nvidia/nvidia/nemotron-3-ultra-550b-a55b` |
 | R01 | AC-3 | read-only | Antigravity |
 
 T01 and T02 both edit `verify_rules.rs` (disjoint additions). T01 merges first. T02 rebases onto it and goes after H47 T01 in the `hook_state.rs` queue.
