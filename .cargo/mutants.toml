@@ -1,0 +1,4 @@
+# cargo-mutants config (SPEC-H55). Equivalent mutants only, each with a reason.
+# stop_quality.rs is_executable: the `!` lives in the #[cfg(not(unix))] branch,
+# which is compiled out on the supported Unix hosts, so no test can kill it.
+exclude_re = ["crates/hkit-cli/src/stop_quality\\.rs:[0-9]+:[0-9]+: delete ! in is_executable"]

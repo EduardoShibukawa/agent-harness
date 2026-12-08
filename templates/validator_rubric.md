@@ -22,7 +22,7 @@
 ## Gate 2 — Real Behavioral Test Value (Blocking)
 - [ ] **Zero Internal Mocks / Change-Detectors:** Tests verify public contracts against real state.
 - [ ] **Branch Coverage Discipline:** No redundant cases or getter/serde bloat.
-- [ ] **Mutation Sanity Check:** Flipping the primary production branch breaks at least one test.
+- [ ] **Mutation Sanity Check:** `hkit verify --diff --tier3` in the worker worktree (coordinator, one run at a time) reports no survivor, or each survivor is listed as equivalent in `.cargo/mutants.toml` with a reason. Hand-made mutants cover statement deletion and method swaps.
 
 ## Anti-Gaming Scorecard Rules
 - `P0_fail > 0` -> `FAIL`, `effective_score = min(S_min, 49.0)`, `F`

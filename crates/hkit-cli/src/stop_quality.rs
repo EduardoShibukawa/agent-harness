@@ -46,7 +46,7 @@ fn parse_porcelain_z(out: &str) -> Vec<String> {
         if entry.is_empty() {
             continue;
         }
-        if entry.len() < 3 {
+        if entry.len() < 4 {
             continue;
         }
         let status = &entry[..2];

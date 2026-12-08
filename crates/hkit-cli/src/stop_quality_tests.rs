@@ -6,6 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hkit-sq-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -365,4 +368,164 @@ fn spec_h53_ac1_parse_porcelain_z_empty_and_short_entries() {
     let input = "\0\0 M a\0?? b.py\0";
     let result = parse_porcelain_z(input);
     assert_eq!(result, vec!["a", "b.py"]);
+}
+
+// SPEC-H55:AC-4
+#[cfg(unix)]
+#[test]
+fn spec_h55_ac4_non_executable_ruff_ignored() {
+    let dir = temp_dir("ac4-non-exec-ruff");
+    init_git_repo(&dir);
+    write_harness_yaml(
+        &dir,
+        "features:\n  code_quality: deny\n  completion_proof: off\n",
+    );
+
+    // Create a temp bin dir with a NON-EXECUTABLE ruff script (mode 0o644)
+    let bin_dir = dir.join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let ruff_script = bin_dir.join("ruff");
+    fs::write(
+        &ruff_script,
+        "#!/bin/sh\necho 'app.py:1:1: F401 unused import'\nexit 1\n",
+    )
+    .unwrap();
+    // Set mode to 0o644 (NOT executable)
+    let mut perms = fs::metadata(&ruff_script).unwrap().permissions();
+    perms.set_mode(0o644);
+    fs::set_permissions(&ruff_script, perms).unwrap();
+
+    // Clean app.py
+    fs::write(dir.join("app.py"), "def f():\n    return 1\n").unwrap();
+    Command::new("git")
+        .args(["add", "app.py"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    // Find real git first (before changing PATH)
+    let git_path = crate::stop_quality::find_on_path("git").unwrap();
+
+    // Create a temp bin dir with ONLY git symlinked
+    let bin_dir2 = dir.join("bin2");
+    fs::create_dir_all(&bin_dir2).unwrap();
+    std::os::unix::fs::symlink(&git_path, bin_dir2.join("git")).unwrap();
+
+    // Hermetic PATH: only our non-executable ruff bin dir + git bin dir
+    let _lock = ENV_LOCK.lock().unwrap();
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{}", bin_dir.display(), bin_dir2.display());
+    std::env::set_var("PATH", &new_path);
+
+    let raw = allow_raw();
+    let modes = modes_with(Mode::Deny, Mode::Off);
+    let result = with_code_quality(&dir, &modes, raw);
+
+    // Restore PATH
+    std::env::set_var("PATH", old_path);
+    drop(_lock);
+
+    // Non-executable ruff should be ignored -> raw unchanged (Allow)
+    assert_eq!(
+        result.decision,
+        Decision::Allow,
+        "non-executable ruff should be ignored, returning raw unchanged"
+    );
+    assert_eq!(result.rule_id, "HG-STOP-OK");
+}
+
+#[test]
+fn spec_h55_ac4_parse_porcelain_z_short_entries_skipped() {
+    // "x\0" (1 byte) and "?? \0" (3 bytes, empty path) should be skipped
+    // "?? a.py\0" should be parsed as "a.py"
+    let input = "x\0?? \0?? a.py\0";
+    let result = parse_porcelain_z(input);
+    assert_eq!(
+        result,
+        vec!["a.py"],
+        "should skip short/empty entries and parse a.py"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn spec_h55_ac4_fake_ruff_real_findings_deny() {
+    let dir = temp_dir("ac4-fake-ruff-findings");
+    init_git_repo(&dir);
+    write_harness_yaml(
+        &dir,
+        "features:\n  code_quality: deny\n  completion_proof: off\n",
+    );
+
+    // Create a temp bin dir with a fake ruff that prints real findings + summary lines
+    let bin_dir = dir.join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let ruff_script = bin_dir.join("ruff");
+    fs::write(
+        &ruff_script,
+        "#!/bin/sh\necho 'app.py:1:1: E999 Syntax error'\necho 'app.py:2:1: RUF100 unfixable noqa'\necho 'Found 2 errors.'\necho '[*] 1 fixable with the --fix option.'\nexit 1\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&ruff_script).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&ruff_script, perms).unwrap();
+
+    // app.py with some content (doesn't matter, fake ruff ignores it)
+    fs::write(dir.join("app.py"), "def f():\n    return 1\n").unwrap();
+    Command::new("git")
+        .args(["add", "app.py"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    // Find real git first
+    let git_path = crate::stop_quality::find_on_path("git").unwrap();
+
+    // Create a temp bin dir with ONLY git symlinked
+    let bin_dir2 = dir.join("bin2");
+    fs::create_dir_all(&bin_dir2).unwrap();
+    std::os::unix::fs::symlink(&git_path, bin_dir2.join("git")).unwrap();
+
+    // Hermetic PATH: fake ruff bin dir + git bin dir
+    let _lock = ENV_LOCK.lock().unwrap();
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{}", bin_dir.display(), bin_dir2.display());
+    std::env::set_var("PATH", &new_path);
+
+    let raw = allow_raw();
+    let modes = modes_with(Mode::Deny, Mode::Off);
+    let result = with_code_quality(&dir, &modes, raw);
+
+    // Restore PATH
+    std::env::set_var("PATH", old_path);
+    drop(_lock);
+
+    // Should deny with specific reason
+    assert_eq!(
+        result.decision,
+        Decision::Deny,
+        "fake ruff with real findings should deny"
+    );
+    assert_eq!(result.rule_id, "HG-STOP-CODE-QUALITY");
+    let reason = &result.reason;
+    assert!(
+        reason.starts_with("2 code-quality findings"),
+        "reason should start with '2 code-quality findings': {}",
+        reason
+    );
+    assert!(
+        reason.contains("E999 Syntax error"),
+        "reason should contain 'E999 Syntax error': {}",
+        reason
+    );
+    assert!(
+        reason.contains("RUF100 unfixable noqa"),
+        "reason should contain 'RUF100 unfixable noqa': {}",
+        reason
+    );
+    assert!(
+        !reason.contains("Found 2 errors"),
+        "reason should NOT contain summary line 'Found 2 errors': {}",
+        reason
+    );
 }
