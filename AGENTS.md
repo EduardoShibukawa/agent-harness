@@ -9,7 +9,7 @@
 - `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `hook_payload`, `shell_policy`, `allowlist`, `bronze`, `bronze_names`, `loop_guard`, `context_budget`, `intel`, `quota`, `route`, `verify`, `contract`, `atr`, `comment`, `complexity`, `correlate`, `metrics`, `mise`, `otel`, `output`, `providers`, `<= 750L` formatted)
 - `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `contract`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `user_adapters`, `state_store`, `tool_spans`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
-- `adapters/` — Thin host shims (`<= 50 LOC`: `antigravity_hooks.json`, `claude_settings.json`, `opencode_plugin.ts`, `pi_extension.ts`)
+- `adapters/` — Host shims: JSON hook configs (`antigravity_hooks.json`, `claude_settings.json`, `codex_hooks.json`, `<= 50` lines) and TS lifecycle glue (`opencode_plugin.ts`, `pi_extension.ts`, `agent_shim.ts`, `<= 750L`); gate policy stays in Rust
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`, `judge_config`, `pr_scorecard`, `harness2_config`)
 - `docs/INDEX.md` — Consolidated documentation entry point; `docs/adr/ADR-H01..H04` & `docs/reports/` — decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
