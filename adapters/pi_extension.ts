@@ -446,6 +446,7 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
   pi.on("message_end", (ev, ctx) => {
     try { captureAssistantMessage(ev); } catch { /* Best-effort guard state */ }
     try {
+      tracer?.resume();
       const msg = asRecord(ev.message);
       if (msg?.role !== "assistant") return;
       const stopReason = typeof msg.stopReason === "string" ? msg.stopReason : undefined;
@@ -469,7 +470,6 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
         }
       }
       if (!tracer) return;
-      tracer.resume();
       if (!usage || typeof usage.input !== "number" || typeof usage.output !== "number") return;
       const responseId = String(msg.responseId ?? msg.id ?? "");
       if (!responseId) return;
