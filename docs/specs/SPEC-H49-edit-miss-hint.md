@@ -38,7 +38,7 @@ acs: [AC-1, AC-2, AC-3, AC-4]
    - `shadow`: `(HookDecision::allow(rule, text), None)` is pushed to `shadows`. It is a hint, so it is logged as `shadow_of:"allow"` like `HG-POST-COMPACT`;
    - `off`: nothing.
 
-   Skip it entirely when the circuit breaker tripped on the same call. Merge through `merge_post_hints` (`loop_guard_state.rs`, added by SPEC-H47 T03); `hook_state.rs` gains `<= 4` lines. **Never** remove blank lines to fit.
+   Skip it entirely when the circuit breaker tripped on the same call. The helper lives in `hints.rs` (amended 2026-12-08: `loop_guard_state.rs` is at 750 lines after SPEC-H47 T03) and runs before `merge_post_hints`, so a context advisory stays last; `hook_state.rs` gains `<= 4` lines. **Never** remove blank lines to fit.
    - **Claude failures:** `hook.rs:415-423` hardcodes `hookEventName: "PostToolUse"`, but Claude fires `PostToolUseFailure` for failed edits (`adapters/claude_settings.json:19-24`). Emit the fired event's name.
    - **opencode v2 delivery:** `appendRawResultContext` (`adapters/opencode_plugin.ts:513-522`) never writes into `raw.error`, so on a failed v2 call the hint is dropped (T02).
 3. **Catalog** (`crates/hkit-core/src/feature_catalog.json`): a new `anti_loop` feature `edit_failure_hint` (surface `post`) with both rule ids, so H37/H39 telemetry maps them.
@@ -70,7 +70,7 @@ acs: [AC-1, AC-2, AC-3, AC-4]
 
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
-| T01 | AC-1, AC-2, AC-3 | `loop_guard.rs`, `loop_guard_state.rs`, `hook_state.rs`, `hook.rs`, `hook_tests.rs`, `feature_catalog.json`, `feature_catalog_tests.rs` | SPEC-H47 T03 merged (`merge_post_hints`) |
+| T01 | AC-1, AC-2, AC-3 | `loop_guard.rs`, `hints.rs`, `hook_state.rs`, `hook.rs`, `hook_tests.rs`, `feature_catalog.json`, `feature_catalog_tests.rs` | SPEC-H47 T03 merged (`merge_post_hints`) |
 | T02 | AC-4 | `adapters/opencode_plugin.ts`, `adapters/opencode_plugin_v2.test.ts` | — |
 
 T01 has 3 ACs, but AC-3 is a one-entry JSON change. T02 is TypeScript only and runs in parallel.
