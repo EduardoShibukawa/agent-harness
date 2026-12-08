@@ -329,7 +329,13 @@ pub(crate) fn rule_outcome_counts(
 ) -> (u64, u64) {
     if !ok && passed == 0 && failed == 0 {
         (0, 1)
-    } else if ok && stackless && counted_so_far == (0, 0) && n_cmds > 0 {
+    } else if ok
+        && stackless
+        && passed == 0
+        && failed == 0
+        && counted_so_far == (0, 0)
+        && n_cmds > 0
+    {
         (n_cmds as u64, 0)
     } else {
         (passed, failed)

@@ -714,9 +714,11 @@ fn rule_outcome_counts_helper_branches() {
     assert_eq!(rule_outcome_counts(false, (0, 0), false, 0, 0, 2), (0, 1));
     assert_eq!(rule_outcome_counts(true, (5, 0), false, 0, 0, 3), (0, 1));
 
-    // Branch 2: ok && stackless && counted_so_far == (0, 0) && n_cmds > 0 -> add n_cmds passes
+    // Branch 2: ok && stackless && passed == 0 && failed == 0 && counted_so_far == (0, 0) && n_cmds > 0 -> add n_cmds passes
     assert_eq!(rule_outcome_counts(true, (0, 0), true, 0, 0, 2), (2, 0));
-    assert_eq!(rule_outcome_counts(true, (0, 0), true, 5, 0, 3), (3, 0));
+    // Real counters from execute_rules should be preserved (not replaced by n_cmds)
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 5, 0, 3), (5, 0));
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 5, 0, 1), (5, 0));
     // Not stackless -> use passed/failed unchanged
     assert_eq!(rule_outcome_counts(false, (0, 0), true, 0, 0, 2), (0, 0));
     // Already counted something -> use passed/failed unchanged
