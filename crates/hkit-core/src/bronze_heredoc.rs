@@ -173,7 +173,10 @@ pub(crate) fn extract_heredocs(cmd: &str, protected: &[String]) -> (String, Opti
                 let body = lines[i + 1..end].join("\n");
                 match script_names_protected(lang, &body, protected) {
                     Verdict::Protected => {
-                        return (String::new(), protected_trigger(lang, &body, protected))
+                        return (
+                            String::new(),
+                            protected_trigger(lang, &body, protected).or(Some(Trigger::Literal)),
+                        )
                     }
                     Verdict::Clean => true,
                     Verdict::Unsure => false,

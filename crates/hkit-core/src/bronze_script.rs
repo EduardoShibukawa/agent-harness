@@ -354,9 +354,7 @@ pub(crate) fn extract_inline_script(
             for i in 0..args.len() {
                 if args[i] == "run" && i + 1 < args.len() {
                     // Recursively call with the subcommand tokens
-                    let sub_tokens: Vec<crate::bronze_lex::LexToken> =
-                        tokens.iter().skip(i + 2).cloned().collect();
-                    return extract_inline_script(&args[i + 1], &sub_tokens);
+                    return extract_inline_script(&args[i + 1], &tokens[i + 2..]);
                 }
             }
             None
