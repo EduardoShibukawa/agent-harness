@@ -42,6 +42,7 @@ mod verify;
 mod verify_cache;
 mod verify_rules;
 mod verify_span;
+mod verify_stacks;
 
 use clap::Parser;
 use std::path::{Path, PathBuf};
