@@ -192,8 +192,7 @@ pub(crate) enum ContextSlot {
     Owner,
 }
 
-/// Validate an agent name: 1..=32 chars, first char ASCII alphanumeric,
-/// all chars in [A-Za-z0-9._-].
+/// Validate agent name: 1..=32 chars, first ASCII alnum, rest [A-Za-z0-9._-].
 fn validate_agent(agent: &str) -> bool {
     let len = agent.chars().count();
     if !(1..=32).contains(&len) {
@@ -227,8 +226,7 @@ fn validate_model(model: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '-'))
 }
 
-/// Core advisory logic extracted from `context_line` so it can be reused by
-/// `merge_post_hints` for logged hints. Returns `(level, text)` or `None`.
+/// Core advisory logic; returns `(level, text)` or `None`.
 pub(crate) fn context_advisory(
     repo: &Path,
     session: &str,
@@ -322,57 +320,44 @@ pub(crate) fn context_line(
     context_advisory(repo, session, norm, slot, host_agent).map(|(_, text)| text)
 }
 
-/// Merges post-hook hints: loop_warnings, post_check, and context advisory
-/// into a single HintDelivery. The context advisory comes from context_advisory.
-/// If no hint exists, creates one with the context budget id/kind.
-/// If a hint exists, keeps existing.text first and appends the new text.
+/// Merges post-hook hints; context advisory appended last.
 pub(crate) fn merge_post_hints(
-    mut hint: Option<crate::hints::HintDelivery>,
-    loop_warnings: Vec<String>,
-    post_check: Option<String>,
+    hint: &mut Option<crate::hints::HintDelivery>,
+    extras: impl IntoIterator<Item = String>,
     context: Option<(u8, String)>,
-) -> Option<crate::hints::HintDelivery> {
-    let extras: Vec<String> = loop_warnings
-        .into_iter()
-        .chain(post_check)
-        .chain(context.map(|(level, text)| {
-            let id = hkit_core::context_budget::rule_id_for_level(level);
-            // Store the level's rule_id in the text for the merge logic below
-            format!("{}|{}", id, text)
-        }))
-        .collect();
-
+) {
     for extra in extras {
-        if let Some(existing) = hint.as_mut() {
-            // Check if this is a context advisory (contains rule_id prefix)
-            if let Some((id, text)) = extra.split_once('|') {
-                existing.text = format!("{}\n{}", existing.text, text);
-                existing.id = id.to_string();
-                existing.kind = "context_budget";
-                existing.paths.clear();
-            } else {
-                existing.text = format!("{}\n{}", existing.text, extra);
-            }
-        } else {
-            // First hint - check if it's a context advisory
-            if let Some((id, text)) = extra.split_once('|') {
-                hint = Some(crate::hints::HintDelivery {
-                    id: id.to_string(),
-                    kind: "context_budget",
-                    text: text.to_string(),
-                    paths: Vec::new(),
-                });
-            } else {
-                hint = Some(crate::hints::HintDelivery {
+        match hint.as_mut() {
+            Some(h) => h.text = format!("{}\n{}", h.text, extra),
+            None => {
+                *hint = Some(crate::hints::HintDelivery {
                     id: "loop_guard".to_string(),
-                    kind: "loop_guard",
                     text: extra,
+                    kind: "loop_guard",
                     paths: Vec::new(),
                 });
             }
         }
     }
-    hint
+    if let Some((level, text)) = context {
+        let id = hkit_core::context_budget::rule_id_for_level(level).to_string();
+        match hint.as_mut() {
+            Some(h) => {
+                h.text = format!("{}\n{}", h.text, text);
+                h.id = id;
+                h.kind = "context_budget";
+                h.paths.clear();
+            }
+            None => {
+                *hint = Some(crate::hints::HintDelivery {
+                    id,
+                    text,
+                    kind: "context_budget",
+                    paths: Vec::new(),
+                });
+            }
+        }
+    }
 }
 
 /// The host transcript is only opened read-only after `metadata` rules out a

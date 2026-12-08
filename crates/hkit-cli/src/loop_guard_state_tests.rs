@@ -797,3 +797,34 @@ fn spec_h47_ac2_context_line_names_agent_and_model() -> Result<(), String> {
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+// SPEC-H47:AC-6 - merge_post_hints must not misinterpret '|' in loop warnings as context advisory tag
+#[test]
+fn spec_h47_ac6_merge_post_hints_pipe_in_loop_warning() -> Result<(), String> {
+    use crate::hints::HintDelivery;
+    use crate::loop_guard_state::merge_post_hints;
+
+    // A loop warning containing '|' (e.g., from a shell pipe in a failing command)
+    let mut hint: Option<HintDelivery> = None;
+    let loop_warnings = vec!["x | y".to_string()];
+    let post_check: Option<String> = None;
+    let context: Option<(u8, String)> = None;
+
+    merge_post_hints(
+        &mut hint,
+        loop_warnings.into_iter().chain(post_check),
+        context,
+    );
+
+    let hint = hint.ok_or("expected hint")?;
+    assert_eq!(
+        hint.kind, "loop_guard",
+        "kind must be loop_guard: {}",
+        hint.kind
+    );
+    assert_eq!(hint.id, "loop_guard", "id must be loop_guard: {}", hint.id);
+    assert_eq!(hint.text, "x | y", "text must be preserved: {}", hint.text);
+    assert!(hint.paths.is_empty(), "paths must be empty");
+
+    Ok(())
+}

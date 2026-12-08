@@ -258,7 +258,11 @@ pub(crate) fn run_hook_post_for_session(
     } else {
         None
     };
-    let hint = crate::loop_guard_state::merge_post_hints(hint, loop_warnings, post_check, context);
+    crate::loop_guard_state::merge_post_hints(
+        &mut hint,
+        loop_warnings.into_iter().chain(post_check),
+        context,
+    );
     // Transparent receipt reuse (default mode included): a successful bash run of a
     // configured verify command on the unchanged working tree is recorded as a scoped
     // receipt, so `hook stop` accepts it without a duplicate `verify --diff` run.

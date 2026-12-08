@@ -241,14 +241,19 @@ pub fn advise(
         _ => format!("[hkit] context-budget: ~{used} tokens in context ({pct}% of {window}). "),
     }
     };
+    // Overdue prefix: only when warn_at has more than one entry and this is the last level.
+    let overdue = budget.warn_at.len() > 1 && level as usize == budget.warn_at.len();
+    let overdue_prefix = if overdue { "Overdue: " } else { "" };
     let legacy = format!(
-        "{}Write .storage/handoff/HANDOFF.md and continue in a new session.",
+        "{}{}Write .storage/handoff/HANDOFF.md and continue in a new session.",
+        overdue_prefix,
         head(true)
     );
     let text = match continue_with {
         Some((agent, model_name)) => {
             let c = format!(
-                "{}Write .storage/handoff/HANDOFF.md, then continue with the SAME agent and model: orca agent launch --agent {agent} --model {model_name} --prompt \"Read .storage/handoff/HANDOFF.md and continue.\" Do not switch agent or model.",
+                "{}{}Write .storage/handoff/HANDOFF.md, then continue with the SAME agent and model: orca agent launch --agent {agent} --model {model_name} --prompt \"Read .storage/handoff/HANDOFF.md and continue.\" Do not switch agent or model.",
+                overdue_prefix,
                 head(label.as_deref() != Some(model_name))
             );
             if c.len() <= 400 {
@@ -259,13 +264,7 @@ pub fn advise(
         }
         None => legacy,
     };
-    // Overdue prefix: only when warn_at has more than one entry and this is the last level.
-    let final_text = if budget.warn_at.len() > 1 && level as usize == budget.warn_at.len() {
-        format!("Overdue: {text}")
-    } else {
-        text
-    };
-    Some((level, final_text))
+    Some((level, text))
 }
 
 /// Literal rule id for a warn_at level, required by feature_catalog_tests.rs phantom-id scan.

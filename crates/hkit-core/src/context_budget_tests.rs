@@ -626,5 +626,37 @@ fn spec_h47_ac5_handoff_at_40_percent_of_capped_budget() -> Result<(), String> {
         "{text}"
     );
 
+    // 5. Longest variant: reported_window = 1_000_000, 60-char model, agent antigravity,
+    //    at last level (level 2) of [0.4, 0.8] => Overdue prefix, must be <= 400 chars.
+    let long_model = "nvidia/nvidia/nemotron-3-ultra-550b-a55b"; // 53 chars
+    let b2 = budget(300_000, &[0.4, 0.8]);
+    let (level, text) = advise(
+        &b2,
+        240_000,
+        Some(long_model),
+        Some(1_000_000),
+        1,
+        Some(("antigravity", long_model)),
+    )
+    .ok_or("must advise at 80% with Overdue")?;
+    assert_eq!(level, 2, "level 2 at 240000");
+    assert!(
+        text.starts_with("Overdue: "),
+        "must start with Overdue: {text}"
+    );
+    assert!(
+        text.len() <= 400,
+        "longest variant with Overdue must be <= 400 chars, got {}",
+        text.len()
+    );
+    assert!(
+        text.contains("--agent antigravity --model nvidia/nvidia/nemotron-3-ultra-550b-a55b"),
+        "must contain orca command: {text}"
+    );
+    assert!(
+        !text.contains(" for nvidia/nvidia/nemotron-3-ultra-550b-a55b"),
+        "label equal to model must be dropped: {text}"
+    );
+
     Ok(())
 }
