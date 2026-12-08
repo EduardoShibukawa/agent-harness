@@ -1,12 +1,13 @@
 //! Hook state persistence, circuit-breaker updates, and working-tree hashing.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use crate::hook::{build_hook_event, HookEventInputs};
 use crate::run_cmd_in;
 use crate::state_store::{self, with_locked_json};
 use hkit_core::features::{self, mode, FeatureModes, Group, Mode};
 use hkit_core::{
-    normalize_hook_payload, update_circuit_breaker, Decision, HookDecision, HookState, HostKind,
-    NormalizedHookPayload,
+    hooks::append_hook_event, normalize_hook_payload, update_circuit_breaker, Decision,
+    HookDecision, HookState, HostKind, NormalizedHookPayload,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -27,7 +28,6 @@ pub(crate) use hook_emit::{emit_decision, emit_stop, stop_render};
 pub(crate) fn hook_state_path(repo: &Path, session_id: &str) -> PathBuf {
     state_store::session_dir(repo, session_id).join("hook_state.json")
 }
-
 pub(crate) fn record_deny(repo: &Path, session_id: &str) {
     let state_path = hook_state_path(repo, session_id);
     let _ = with_locked_json::<HookState, _>(&state_path, |state| {
@@ -35,7 +35,6 @@ pub(crate) fn record_deny(repo: &Path, session_id: &str) {
         state.recent_denies = state.recent_denies.saturating_add(1);
     });
 }
-
 /// PostToolUse hook: update the session's circuit breaker with the latest outcome.
 /// The session is derived from the normalized payload so every host shares one path.
 pub(crate) type PostHookResult = (
@@ -62,7 +61,6 @@ pub(crate) fn run_hook_post(
         run_hook_post_for_session(repo, &session, failure_sig, ok, payload, hk, &modes);
     (decision, hint)
 }
-
 /// Session-explicit variant used by the dispatcher after compaction handling.
 pub(crate) fn run_hook_post_for_session(
     repo: &Path,
@@ -228,6 +226,36 @@ pub(crate) fn run_hook_post_for_session(
     } else {
         None
     };
+    // File-budget hint (SPEC-H45 T02): dispatch handles deny/shadow/off.
+    let (file_budget_hint, file_budget_rule) =
+        crate::verify_rules::dispatch_file_budget_hint(repo, payload, cq, &mut shadows);
+    if let (Some(msg), Some(rule_id)) = (file_budget_hint.clone(), file_budget_rule) {
+        if let Some(h) = hint.as_mut() {
+            h.text = format!("{}\n{}", h.text, msg);
+        } else {
+            hint = Some(crate::hints::HintDelivery {
+                id: rule_id.clone(),
+                text: msg.clone(),
+                kind: "file_budget",
+                paths: Vec::new(),
+            });
+        }
+        let fb_decision = HookDecision::deny(&rule_id, msg, "Split or trim the file.".to_string());
+        let hook_host = match hk {
+            HostKind::Agy => crate::HookHost::Antigravity,
+            HostKind::Codex => crate::HookHost::Codex,
+            HostKind::Claude => crate::HookHost::Claude,
+            _ => crate::HookHost::Standard,
+        };
+        let inputs = HookEventInputs {
+            phase: "post",
+            host: hook_host,
+            payload,
+            tool_name: norm.as_ref().map(|n| n.tool_name.clone()),
+            target_path: norm.as_ref().and_then(|n| n.target_path.clone()),
+        };
+        append_hook_event(repo, &build_hook_event(repo, inputs, &fb_decision, None));
+    }
     let context_line = if resolved_sig.is_none()
         && ce == Mode::Deny
         && !norm.as_ref().is_some_and(|n| n.is_compaction())
@@ -282,7 +310,6 @@ pub(crate) fn run_hook_post_for_session(
     }
     (decision, hint, shadows, shadow_hint)
 }
-
 /// Extract a tool name through the shared normalizer, retaining the legacy
 /// top-level `tool` spelling that the normalizer does not cover.
 pub(crate) fn extract_tool_name(payload: Option<&Value>) -> Option<String> {
@@ -296,18 +323,15 @@ pub(crate) fn extract_tool_name(payload: Option<&Value>) -> Option<String> {
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
 }
-
 /// True when `name` is a recognized mutating/editing tool (core-owned set).
 pub(crate) fn is_mutating_tool(name: &str) -> bool {
     hkit_core::is_mutating_tool(name)
 }
-
 /// Only recognized mutating tools (or legacy payloads with no tool name)
 /// refresh JIT state; read-only and unrecognized tools are skipped.
 fn should_refresh_jit(tool: Option<&str>) -> bool {
     tool.is_none_or(is_mutating_tool)
 }
-
 pub(crate) const TOUCHED_PATH_KEYS: &[&str] = &[
     "Path",
     "TargetFile",
@@ -317,7 +341,6 @@ pub(crate) const TOUCHED_PATH_KEYS: &[&str] = &[
     "target_path",
     "path",
 ];
-
 /// Extract an optional touched file path through the shared normalizer.
 pub(crate) fn extract_touched_path(payload: Option<&Value>) -> Option<String> {
     let val = payload?;
@@ -336,7 +359,6 @@ pub(crate) fn extract_touched_path(payload: Option<&Value>) -> Option<String> {
             .map(str::to_string)
     })
 }
-
 /// Extract an optional failure signature from a PostToolUse payload.
 fn extract_post_failure_sig(val: &Value) -> Option<String> {
     let text = |key: &str| {
@@ -362,7 +384,6 @@ fn extract_post_failure_sig(val: &Value) -> Option<String> {
             .unwrap_or_else(|| "tool execution error".to_string())
     })
 }
-
 /// Hash the content git would commit with `git add -A`; HEAD is not an input.
 pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
     let mut entries: std::collections::BTreeMap<String, (String, String)> =
@@ -380,7 +401,6 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
             entries.insert(path.to_string(), (mode.to_string(), blob.to_string()));
         }
     }
-
     let mut changed: Vec<String> = Vec::new();
     for args in [
         vec!["diff", "--relative", "--name-only", "-z"],
@@ -397,7 +417,6 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
     }
     changed.sort();
     changed.dedup();
-
     let mut to_hash: Vec<(String, String)> = Vec::new();
     for rel in &changed {
         match fs::symlink_metadata(repo.join(rel)) {
@@ -419,7 +438,6 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
             _ => {}
         }
     }
-
     // A failed chunk keeps those paths' index entries; never parse failed output.
     for chunk in to_hash.chunks(256) {
         let owned: Vec<String> = chunk.iter().map(|(path, _)| path.clone()).collect();
@@ -435,7 +453,6 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
             entries.insert(path.clone(), (mode.clone(), blob.to_string()));
         }
     }
-
     let mut hasher = blake3::Hasher::new();
     for (path, (mode, blob)) in entries {
         hasher.update(path.as_bytes());
@@ -447,7 +464,6 @@ pub(crate) fn compute_working_tree_hash(repo: &Path) -> String {
     }
     format!("blake3:{}", hasher.finalize().to_hex())
 }
-
 /// Stop hook: verify receipt integrity before delegating to the stop gate.
 pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
     use hkit_core::{compute_canonical_receipt_hash, evaluate_stop_gate, EvidenceReceipt};
@@ -491,7 +507,6 @@ pub(crate) fn run_hook_stop(repo: &Path, max_age_secs: u64) -> HookDecision {
         crate::now_epoch_secs(),
     )
 }
-
 /// Opt-in zero-action guard for autonomous issue-solving runs: `HKIT_REQUIRE_EDIT=1`
 /// lets `hook stop` deny a clean tree when the session never edited any file.
 /// Unset/`0` keeps the interactive default (clean tree always allows).
@@ -505,7 +520,6 @@ pub(crate) fn require_edit_enabled() -> bool {
 fn edit_marker_path(repo: &Path, session_id: &str) -> PathBuf {
     state_store::session_dir(repo, session_id).join("edit_seen.json")
 }
-
 /// Record that the session performed at least one file edit/write.
 pub(crate) fn note_session_edit(repo: &Path, session_id: &str) {
     let path = edit_marker_path(repo, session_id);
@@ -517,7 +531,6 @@ pub(crate) fn note_session_edit(repo: &Path, session_id: &str) {
         entry["edits"] = json!(n);
     });
 }
-
 /// True when the session recorded at least one file edit/write.
 pub(crate) fn session_has_edits(repo: &Path, session_id: Option<&str>) -> bool {
     let key = session_id.unwrap_or("__default");
@@ -527,7 +540,6 @@ pub(crate) fn session_has_edits(repo: &Path, session_id: Option<&str>) -> bool {
         .and_then(|v| v.get("edits").and_then(Value::as_u64))
         .is_some_and(|n| n > 0)
 }
-
 /// True when `repo` has uncommitted changes. Non-git fixtures fail closed as dirty.
 pub(crate) fn is_working_tree_dirty(repo: &Path) -> bool {
     let (inside, _) = run_cmd_in(repo, "git", &["rev-parse", "--is-inside-work-tree"]);
@@ -537,7 +549,6 @@ pub(crate) fn is_working_tree_dirty(repo: &Path) -> bool {
     let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
     !status.trim().is_empty()
 }
-
 /// SPEC-H38: a stop deny whose rule group is `off`/`shadow` becomes an allow; only
 /// `shadow` keeps the denial as the counterfactual. `None` means enforce as usual,
 /// which includes safety and unknown rules (they resolve to `Mode::Deny`).
@@ -558,7 +569,6 @@ pub(crate) fn stop_rule_mode(
     );
     Some((allow, shadow.then(|| raw.clone())))
 }
-
 /// Evaluate the stop gate with two independent caps (SPEC-H05 R4):
 /// 2 denials per (session, tree hash) and 5 consecutive `stop_hook_active` stops.
 /// Returns `(applied, shadowed)`; the mode is checked per returned rule.
@@ -666,7 +676,6 @@ pub(crate) fn evaluate_stop_with_cap(
     mapped.remediation = None;
     (mapped, None)
 }
-
 /// Extract a shell command from a PreToolUse `--cmd` flag or payload shape.
 pub(crate) fn extract_pre_command(cmd: Option<&str>, payload: Option<&Value>) -> Option<String> {
     if let Some(c) = cmd.filter(|s| !s.trim().is_empty()) {
@@ -682,7 +691,6 @@ pub(crate) fn extract_pre_command(cmd: Option<&str>, payload: Option<&Value>) ->
             .map(str::to_string)
     })
 }
-
 /// Deny a receipt-bearing command (`git commit` / successful `worker_done`) when
 /// the working tree is dirty and the stop gate fails, remapping the rule id.
 pub(crate) fn pre_receipt_gate(repo: &Path, cmd: &str) -> Option<HookDecision> {

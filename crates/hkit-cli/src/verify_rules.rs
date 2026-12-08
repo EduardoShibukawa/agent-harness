@@ -9,7 +9,7 @@ use hkit_core::{HarnessConfig, PathCommandRule};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -320,8 +320,7 @@ fn format_post_check_failure(cmd: &str, raw: &str) -> String {
     body.chars().take(600).collect()
 }
 
-/// Advisory PostToolUse path-scoped checks with per-file-hash debounce and bounded timeout.
-pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Option<String> {
+fn touched_repo_file(repo: &Path, payload: Option<&Value>) -> Option<(String, PathBuf)> {
     let norm = hkit_core::normalize_hook_payload(payload?);
     if norm.tool_name.is_empty() || !hkit_core::is_mutating_tool(&norm.tool_name) {
         return None;
@@ -338,6 +337,31 @@ pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Opt
     if rel_path.starts_with("..") {
         return None;
     }
+    Some((rel_path, abs))
+}
+
+fn debounce_file_hash(cache_path: &Path, rel_path: &str, bytes: &[u8]) -> bool {
+    let file_hash = format!("blake3:{}", blake3::hash(bytes).to_hex());
+    let mut cache: HashMap<String, String> = fs::read_to_string(cache_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if cache.get(rel_path).is_some_and(|h| h == &file_hash) {
+        return false;
+    }
+    cache.insert(rel_path.to_string(), file_hash);
+    if let Some(parent) = cache_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(&cache) {
+        let _ = fs::write(cache_path, json);
+    }
+    true
+}
+
+/// Advisory PostToolUse path-scoped checks with per-file-hash debounce and bounded timeout.
+pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Option<String> {
+    let (rel_path, abs) = touched_repo_file(repo, payload)?;
     let cfg = crate::config::load_harness_config(repo).ok()??;
     if cfg.post_checks.is_empty() {
         return None;
@@ -347,21 +371,12 @@ pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Opt
         return None;
     }
     let bytes = fs::read(&abs).ok()?;
-    let file_hash = format!("blake3:{}", blake3::hash(&bytes).to_hex());
-    let cache_path = repo.join(".storage/post_check_cache.json");
-    let mut cache: HashMap<String, String> = fs::read_to_string(&cache_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    if cache.get(&rel_path).is_some_and(|h| h == &file_hash) {
+    if !debounce_file_hash(
+        &repo.join(".storage/post_check_cache.json"),
+        &rel_path,
+        &bytes,
+    ) {
         return None;
-    }
-    cache.insert(rel_path, file_hash);
-    if let Some(parent) = cache_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string(&cache) {
-        let _ = fs::write(&cache_path, json);
     }
     for cmd in commands {
         let (ok, out) = run_cmd_timeout(repo, cmd, Duration::from_secs(5));
@@ -370,6 +385,77 @@ pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Opt
         }
     }
     None
+}
+
+/// Edit-time hard-cap hint: check if a mutated source file exceeds the per-file line budget.
+/// Returns (rel_path, hint_message) when the file is in scan roots, not a test, content changed,
+/// and lines > budget.max_file_lines. The message is capped at 600 chars.
+pub(crate) fn maybe_check_file_budget(
+    repo: &Path,
+    payload: Option<&Value>,
+) -> Option<(String, String)> {
+    let (rel_path, abs) = touched_repo_file(repo, payload)?;
+    // Only scan roots (per harness.yaml slop_budget.scan_roots or builtins).
+    let cfg = crate::config::load_harness_config(repo).ok()??;
+    let budget = &cfg.slop_budget;
+    if !crate::verify::is_slop_scan_path(repo, &abs, &budget.scan_roots) {
+        return None;
+    }
+    // Skip test files.
+    if hkit_core::is_test_path(&rel_path) {
+        return None;
+    }
+    let bytes = fs::read(&abs).ok()?;
+    // Debounce on content hash (separate cache from post_checks).
+    if !debounce_file_hash(
+        &repo.join(".storage/cq_check_cache.json"),
+        &rel_path,
+        &bytes,
+    ) {
+        return None;
+    }
+    let src = String::from_utf8_lossy(&bytes);
+    let lines = src.lines().count() as u32;
+    if lines <= budget.max_file_lines {
+        return None;
+    }
+    let msg: String = format!(
+        "[hkit] (HG-RATCHET-FILE-LINES) {}: {} lines (budget <= {}); split or trim before verify.",
+        rel_path, lines, budget.max_file_lines
+    )
+    .chars()
+    .take(600)
+    .collect();
+    Some((rel_path.to_string(), msg))
+}
+
+/// Dispatch the file-budget hint according to the `code_quality` feature mode.
+/// - deny: returns (Some(hint_text), Some(rule_id)) so the hint is delivered and logged.
+/// - shadow: pushes a shadow deny to `shadows`; returns (None, None).
+/// - off: returns (None, None).
+pub(crate) fn dispatch_file_budget_hint(
+    repo: &Path,
+    payload: Option<&Value>,
+    cq_mode: hkit_core::features::Mode,
+    shadows: &mut Vec<(hkit_core::HookDecision, Option<String>)>,
+) -> (Option<String>, Option<String>) {
+    let Some((_rel_path, msg)) = maybe_check_file_budget(repo, payload) else {
+        return (None, None);
+    };
+    match cq_mode {
+        hkit_core::features::Mode::Deny => (Some(msg), Some("HG-RATCHET-FILE-LINES".to_string())),
+        hkit_core::features::Mode::Shadow => {
+            let decision = hkit_core::HookDecision::deny(
+                "HG-RATCHET-FILE-LINES",
+                msg.clone(),
+                "Split or trim the file.".to_string(),
+            );
+            // shadow_basis is never the path (per shadow_state.rs:132-140).
+            shadows.push((decision, Some("file_budget".to_string())));
+            (None, None)
+        }
+        hkit_core::features::Mode::Off => (None, None),
+    }
 }
 
 #[cfg(test)]

@@ -1252,6 +1252,149 @@ fn ac3_post_checks_honour_code_quality() {
 }
 
 #[test]
+fn spec_h45_t02_file_budget_hint_honours_code_quality() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // Helper to create a repo with a 751-line file in src/
+    let make_repo = |tag: &str, feat: &str| -> PathBuf {
+        let f = if feat.is_empty() {
+            String::new()
+        } else {
+            format!("features:\n  code_quality: {feat}\n")
+        };
+        let cfg = format!("version: 1\nproject_name: t\n{f}");
+        let dir = config_repo(tag, &cfg).canonicalize().unwrap_or_default();
+        let _ = fs::create_dir_all(dir.join("src"));
+        // Create a 751-line file (default max_file_lines is 750)
+        let mut body = String::from("def foo():\n    pass\n");
+        (0..749).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+        let _ = fs::write(dir.join("src/mod.py"), body);
+        dir
+    };
+
+    for (tag, feat, expect_hint, expect_shadow, expect_event) in [
+        ("deny", "", true, false, true),
+        ("shadow", "shadow", false, true, true),
+        ("off", "off", false, false, false),
+    ] {
+        let dir = make_repo(&format!("h45-fb-{tag}"), feat);
+        let _abs = dir.join("src/mod.py").display().to_string();
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": format!("h45-{tag}"), "tool_name": "Write",
+            "tool_input": {"file_path": "src/mod.py", "content": "x"}});
+        let out = compact_stdout(&dir, HookHost::Claude, &p);
+        let has_hint = out.contains("HG-RATCHET-FILE-LINES");
+        assert_eq!(has_hint, expect_hint, "{tag}: stdout hint mismatch: {out}");
+
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        let has_event = ev.lines().any(|l| l.contains("HG-RATCHET-FILE-LINES"));
+        let has_shadow = ev
+            .lines()
+            .any(|l| l.contains("HG-RATCHET-FILE-LINES") && l.contains("\"shadow_of\":\"deny\""));
+        assert_eq!(has_event, expect_event, "{tag}: event log mismatch: {ev}");
+        assert_eq!(has_shadow, expect_shadow, "{tag}: shadow mismatch: {ev}");
+    }
+}
+
+// (b) Files outside scan roots, small files with long functions, and files with # noqa should not trigger.
+#[test]
+fn spec_h45_t02_file_budget_exclusions() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // 751-line file in docs/ (outside scan roots)
+    let dir1 = config_repo("h45-fb-docs", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir1.join("docs"));
+    let mut body = String::from("def foo():\n    pass\n");
+    (0..749).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir1.join("docs/big.py"), body);
+    let p1 = json!({"hook_event_name": "PostToolUse", "session_id": "h45-docs", "tool_name": "Write",
+        "tool_input": {"file_path": "docs/big.py", "content": "x"}});
+    let out1 = compact_stdout(&dir1, HookHost::Claude, &p1);
+    assert!(
+        !out1.contains("HG-RATCHET-FILE-LINES"),
+        "docs/ outside scan roots: {out1}"
+    );
+
+    // 100-line file with one 60-line function (function length not checked by file budget)
+    let dir2 = config_repo("h45-fb-fn", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir2.join("src"));
+    let mut body2 = String::from("def long_fn():\n");
+    (0..60).for_each(|i| body2.push_str(&format!("    pass  # line {i}\n")));
+    (0..38).for_each(|i| body2.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir2.join("src/small.py"), body2);
+    let p2 = json!({"hook_event_name": "PostToolUse", "session_id": "h45-fn", "tool_name": "Write",
+        "tool_input": {"file_path": "src/small.py", "content": "x"}});
+    let out2 = compact_stdout(&dir2, HookHost::Claude, &p2);
+    assert!(
+        !out2.contains("HG-RATCHET-FILE-LINES"),
+        "100-line file with 60-line fn: {out2}"
+    );
+
+    // 100-line file with # noqa (suppression not checked by file budget)
+    let dir3 = config_repo("h45-fb-noqa", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir3.join("src"));
+    let mut body3 = String::from("def foo():\n    pass\n");
+    (0..98).for_each(|i| body3.push_str(&format!("# noqa filler {i}\n")));
+    let _ = fs::write(dir3.join("src/noqa.py"), body3);
+    let p3 = json!({"hook_event_name": "PostToolUse", "session_id": "h45-noqa", "tool_name": "Write",
+        "tool_input": {"file_path": "src/noqa.py", "content": "x"}});
+    let out3 = compact_stdout(&dir3, HookHost::Claude, &p3);
+    assert!(
+        !out3.contains("HG-RATCHET-FILE-LINES"),
+        "100-line file with # noqa: {out3}"
+    );
+}
+
+// (c) Debounce: same bytes written twice emit once.
+#[test]
+fn spec_h45_t02_file_budget_debounce() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let dir = config_repo("h45-fb-debounce", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir.join("src"));
+    let mut body = String::from("def foo():\n    pass\n");
+    (0..749).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir.join("src/mod.py"), body.clone());
+
+    let p = json!({"hook_event_name": "PostToolUse", "session_id": "h45-debounce", "tool_name": "Write",
+        "tool_input": {"file_path": "src/mod.py", "content": "x"}});
+
+    // First write
+    let out1 = compact_stdout(&dir, HookHost::Claude, &p);
+    assert!(
+        out1.contains("HG-RATCHET-FILE-LINES"),
+        "first write: {out1}"
+    );
+
+    // Second write with same content (should be debounced)
+    let out2 = compact_stdout(&dir, HookHost::Claude, &p);
+    assert!(
+        !out2.contains("HG-RATCHET-FILE-LINES"),
+        "second write should be debounced: {out2}"
+    );
+
+    // Verify hint delivered only once (first write)
+    let first_has_hint = out1.contains("HG-RATCHET-FILE-LINES");
+    let second_has_hint = out2.contains("HG-RATCHET-FILE-LINES");
+    assert!(first_has_hint, "first write should have hint");
+    assert!(!second_has_hint, "second write should not have hint");
+}
+
+#[test]
 fn spec_h38_t03c_stop_completion_proof_modes() {
     let _guard = crate::tests::ENV_LOCK
         .lock()
