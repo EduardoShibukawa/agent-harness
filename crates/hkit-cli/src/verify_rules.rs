@@ -50,10 +50,85 @@ pub(crate) fn nested_verify_changed(changed: &[String], nested: Option<bool>) ->
         })
 }
 
-/// Resolve the base ref for diff: worktree's configured base, then `main`, then `origin/main`.
-/// Returns the first ref that `git rev-parse --verify --quiet` resolves.
+/// Validate a candidate base ref string. Returns the validated ref if it passes
+/// all safety checks, otherwise None.
+fn validate_base_ref(cur_branch: &str, candidate: &str) -> Option<String> {
+    let c = candidate.trim();
+    if c.is_empty() {
+        return None;
+    }
+    // Reject flag-like values
+    if c.starts_with('-') {
+        return None;
+    }
+    // Reject path traversal, whitespace, control chars, and git revision syntax
+    if c.contains("..")
+        || c.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || c.chars()
+            .any(|ch| matches!(ch, ':' | '^' | '~' | '@' | '?' | '*' | '[' | '\\'))
+    {
+        return None;
+    }
+    // Must be a fully qualified ref under refs/heads/ or refs/remotes/
+    if !(c.starts_with("refs/heads/") || c.starts_with("refs/remotes/")) {
+        return None;
+    }
+    // Reject self-reference
+    if c == format!("refs/heads/{cur_branch}") || c == "HEAD" {
+        return None;
+    }
+    Some(c.to_string())
+}
+
+/// Resolve a candidate ref to the merge-base commit OID with HEAD.
+/// Returns the 40-char (SHA-1) or 64-char (SHA-256) hex OID of the merge base.
+fn resolve_base_commit(repo: &Path, candidate: &str) -> Option<String> {
+    // First validate the candidate ref exists and is a commit-ish.
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &format!("{candidate}^{{commit}}"),
+        ],
+    );
+    if !ok {
+        return None;
+    }
+    let candidate_oid = out.lines().next()?.trim();
+    // Validate OID: 40 hex chars (SHA-1) or 64 hex chars (SHA-256)
+    if !(candidate_oid.len() == 40 || candidate_oid.len() == 64)
+        || !candidate_oid.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    // Find the merge base between the candidate and HEAD.
+    // This gives the commit at which the worktree diverged from the base branch.
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &["merge-base", "--end-of-options", candidate_oid, "HEAD"],
+    );
+    if !ok {
+        return None;
+    }
+    let merge_base_oid = out.lines().next()?.trim();
+    // Validate OID: 40 hex chars (SHA-1) or 64 hex chars (SHA-256)
+    if !(merge_base_oid.len() == 40 || merge_base_oid.len() == 64)
+        || !merge_base_oid.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(merge_base_oid.to_string())
+}
+
+/// Resolve the base commit OID for diff: worktree's configured base, then `main`, then `origin/main`.
+/// Returns the first commit OID that validates and is an ancestor of HEAD.
 pub(crate) fn diff_base(repo: &Path) -> Option<String> {
-    // 1. Try worktree's configured base: branch.<current>.base
+    // 1. Try worktree's configured base: branch.<current>.base (local config only)
     let (ok, cur) = run_cmd_in(repo, "git", &["symbolic-ref", "--quiet", "--short", "HEAD"]);
     if ok {
         let cur = cur.trim();
@@ -61,33 +136,26 @@ pub(crate) fn diff_base(repo: &Path) -> Option<String> {
             let (ok, base) = run_cmd_in(
                 repo,
                 "git",
-                &["config", "--get", &format!("branch.{cur}.base")],
+                &["config", "--local", "--get", &format!("branch.{cur}.base")],
             );
             if ok {
-                let base = base.trim();
-                if !base.is_empty() {
-                    let (ok, _) =
-                        run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", base]);
-                    if ok {
-                        return Some(base.to_string());
+                // Take only the first stdout line (run_cmd_in merges stderr)
+                let base = base.lines().next().unwrap_or("").trim();
+                if let Some(validated) = validate_base_ref(cur, base) {
+                    if let Some(oid) = resolve_base_commit(repo, &validated) {
+                        return Some(oid);
                     }
                 }
             }
         }
     }
     // 2. Fallback: main
-    let (ok, _) = run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", "main"]);
-    if ok {
-        return Some("main".to_string());
+    if let Some(oid) = resolve_base_commit(repo, "main") {
+        return Some(oid);
     }
     // 3. Fallback: origin/main
-    let (ok, _) = run_cmd_in(
-        repo,
-        "git",
-        &["rev-parse", "--verify", "--quiet", "origin/main"],
-    );
-    if ok {
-        return Some("origin/main".to_string());
+    if let Some(oid) = resolve_base_commit(repo, "origin/main") {
+        return Some(oid);
     }
     None
 }
@@ -97,9 +165,13 @@ pub(crate) fn diff_base(repo: &Path) -> Option<String> {
 /// resolvable base the uncommitted set alone is returned (SPEC-H42 T02f).
 pub(crate) fn changed_paths_with_branch_commits(repo: &Path) -> Vec<String> {
     let mut out = collect_changed_paths(repo);
-    if let Some(base) = diff_base(repo) {
-        let range = format!("{base}...HEAD");
-        let (ok, diff) = run_cmd_in(repo, "git", &["diff", "--name-only", &range]);
+    if let Some(base_oid) = diff_base(repo) {
+        let range = format!("{base_oid}...HEAD");
+        let (ok, diff) = run_cmd_in(
+            repo,
+            "git",
+            &["diff", "--name-only", "--end-of-options", &range, "--"],
+        );
         if ok {
             for line in diff.lines() {
                 let p = line.trim();

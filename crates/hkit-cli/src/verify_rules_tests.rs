@@ -380,13 +380,16 @@ fn changed_paths_include_branch_committed_seatbelt_files() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// SPEC-H50:AC-1 - diff_base resolves worktree base, then main, then origin/main.
 #[test]
 fn h50_diff_base_resolves_worktree_base_then_main_then_origin_main() {
     let dir = std::env::temp_dir().join(format!("hkit-h50-diff-base-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::create_dir_all(&dir);
-    let git = |args: &[&str]| run_cmd_in(&dir, "git", args);
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
     let commit = |msg: &str| {
         git(&[
             "-c",
@@ -404,66 +407,77 @@ fn h50_diff_base_resolves_worktree_base_then_main_then_origin_main() {
         let _ = fs::create_dir_all(parent);
     }
     // Init repo with main branch
-    let _ = git(&["init", "-q"]);
-    let _ = git(&["checkout", "-q", "-b", "main"]);
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "main"]);
     let _ = fs::write(&watched_abs, "base\n");
-    let _ = git(&["add", "-A"]);
-    assert!(commit("base on main").0);
+    git(&["add", "-A"]);
+    commit("base on main");
     // Create parent branch p that commits the watched file
-    let _ = git(&["checkout", "-q", "-b", "p"]);
+    git(&["checkout", "-q", "-b", "p"]);
     let _ = fs::write(&watched_abs, "changed on p\n");
-    let _ = git(&["add", "-A"]);
-    assert!(commit("commit on p").0);
+    git(&["add", "-A"]);
+    commit("commit on p");
+    let p_tip = git(&["rev-parse", "HEAD"]).trim().to_string();
     // Create worker branch w from p, set branch.w.base = refs/heads/p
-    let _ = git(&["checkout", "-q", "-b", "w"]);
-    let _ = git(&["config", "branch.w.base", "refs/heads/p"]);
+    git(&["checkout", "-q", "-b", "w"]);
+    git(&["config", "branch.w.base", "refs/heads/p"]);
+    // diff_base should return p's tip OID
+    let base = diff_base(&dir).unwrap_or_default();
+    assert!(!base.is_empty(), "diff_base should resolve to p's tip");
+    assert_eq!(base, p_tip, "diff_base should equal p's tip OID");
     // On clean w, the set should NOT contain the watched file (base is p)
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         !changed.iter().any(|p| p == watched),
         "clean w should exclude watched: {changed:?}"
     );
+    assert!(
+        !changed.iter().any(|p| p == "docs/worker.md"),
+        "clean w should exclude docs/worker.md: {changed:?}"
+    );
+    // Commit docs/worker.md on w and assert the set contains it
+    let worker_doc = dir.join("docs/worker.md");
+    let _ = fs::create_dir_all(
+        worker_doc
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("")),
+    );
+    let _ = fs::write(&worker_doc, "worker doc\n");
+    git(&["add", "-A"]);
+    commit("add worker doc");
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == "docs/worker.md"),
+        "committed docs/worker.md should be included: {changed:?}"
+    );
+    assert!(
+        !changed.iter().any(|p| p == watched),
+        "adapters/agent_shim.ts should still be excluded: {changed:?}"
+    );
     // Unset base -> falls back to main, so watched file IS included
-    let _ = git(&["config", "--unset", "branch.w.base"]);
+    git(&["config", "--unset", "branch.w.base"]);
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         changed.iter().any(|p| p == watched),
         "without base config, falls back to main: {changed:?}"
     );
     // Set base to missing ref -> falls back to main
-    let _ = git(&["config", "branch.w.base", "refs/heads/missing"]);
+    git(&["config", "branch.w.base", "refs/heads/missing"]);
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         changed.iter().any(|p| p == watched),
         "missing base ref falls back to main: {changed:?}"
     );
-    // Restore correct base
-    let _ = git(&["config", "branch.w.base", "refs/heads/p"]);
-    // Detached HEAD at w's tip -> falls back to main
-    let (ok, head) = run_cmd_in(&dir, "git", &["rev-parse", "HEAD"]);
-    assert!(ok);
-    let _ = git(&["checkout", "--detach", head.trim()]);
+    // Create origin/main and delete main -> falls back to origin/main
+    let main_oid = git(&["rev-parse", "main"]).trim().to_string();
+    git(&["branch", "-m", "main", "old-main"]);
+    git(&["branch", "-m", "old-main", "main"]);
+    git(&["update-ref", "refs/remotes/origin/main", &main_oid]);
+    git(&["branch", "-D", "main"]);
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         changed.iter().any(|p| p == watched),
-        "detached HEAD falls back to main: {changed:?}"
-    );
-    // Back on w with base restored
-    let _ = git(&["checkout", "-q", "w"]);
-    // Edit watched file (uncommitted) -> included
-    let _ = fs::write(&watched_abs, "edited on w\n");
-    let changed = changed_paths_with_branch_commits(&dir);
-    assert!(
-        changed.iter().any(|p| p == watched),
-        "uncommitted edit on w includes watched: {changed:?}"
-    );
-    // Commit the edit on w -> included
-    let _ = git(&["add", "-A"]);
-    assert!(commit("edit on w").0);
-    let changed = changed_paths_with_branch_commits(&dir);
-    assert!(
-        changed.iter().any(|p| p == watched),
-        "committed edit on w includes watched: {changed:?}"
+        "falls back to origin/main: {changed:?}"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -474,7 +488,11 @@ fn h50_nested_verify_gate_respects_worktree_base() {
     let dir = std::env::temp_dir().join(format!("hkit-h50-nested-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::create_dir_all(&dir);
-    let git = |args: &[&str]| run_cmd_in(&dir, "git", args);
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
     let commit = |msg: &str| {
         git(&[
             "-c",
@@ -492,31 +510,159 @@ fn h50_nested_verify_gate_respects_worktree_base() {
         let _ = fs::create_dir_all(parent);
     }
     // Init repo with main branch
-    let _ = git(&["init", "-q"]);
-    let _ = git(&["checkout", "-q", "-b", "main"]);
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "main"]);
     let _ = fs::write(&watched_abs, "base\n");
-    let _ = git(&["add", "-A"]);
-    assert!(commit("base on main").0);
+    git(&["add", "-A"]);
+    commit("base on main");
     // Create parent branch p that commits the watched file
-    let _ = git(&["checkout", "-q", "-b", "p"]);
+    git(&["checkout", "-q", "-b", "p"]);
     let _ = fs::write(&watched_abs, "changed on p\n");
-    let _ = git(&["add", "-A"]);
-    assert!(commit("commit on p").0);
+    git(&["add", "-A"]);
+    commit("commit on p");
     // Create worker branch w from p, set branch.w.base = refs/heads/p
-    let _ = git(&["checkout", "-q", "-b", "w"]);
-    let _ = git(&["config", "branch.w.base", "refs/heads/p"]);
-    // Clean w: nested_verify_changed should be false
+    git(&["checkout", "-q", "-b", "w"]);
+    git(&["config", "branch.w.base", "refs/heads/p"]);
+    // Clean w with base set: nested_verify_changed should be false
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         !nested_verify_changed(&changed, Some(true)),
-        "clean w should not trigger nested verify: {changed:?}"
+        "clean w with base set should not trigger nested verify: {changed:?}"
     );
-    // Edit watched file on w -> nested_verify_changed should be true
+    // Unset base -> falls back to main, nested_verify_changed should be true
+    git(&["config", "--unset", "branch.w.base"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        nested_verify_changed(&changed, Some(true)),
+        "clean w with base unset should trigger nested verify: {changed:?}"
+    );
+    // Restore base
+    git(&["config", "branch.w.base", "refs/heads/p"]);
+    // Edit watched file (uncommitted) -> nested_verify_changed should be true
     let _ = fs::write(&watched_abs, "edited on w\n");
     let changed = changed_paths_with_branch_commits(&dir);
     assert!(
         nested_verify_changed(&changed, Some(true)),
-        "edit on w should trigger nested verify: {changed:?}"
+        "uncommitted edit on w should trigger nested verify: {changed:?}"
+    );
+    // Commit the edit on w, clean tree -> nested_verify_changed should be true
+    git(&["add", "-A"]);
+    commit("edit on w");
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        nested_verify_changed(&changed, Some(true)),
+        "committed edit on w with clean tree should trigger nested verify: {changed:?}"
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+// Regression tests for flag injection and invalid base refs
+#[test]
+fn h50_regress_invalid_base_refs_fall_back_to_main() {
+    let dir = std::env::temp_dir().join(format!("hkit-h50-regress-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    let commit = |msg: &str| {
+        git(&[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            msg,
+        ])
+    };
+    let watched = "adapters/agent_shim.ts";
+    let watched_abs = dir.join(watched);
+    if let Some(parent) = watched_abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // Init repo with main branch
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "main"]);
+    let _ = fs::write(&watched_abs, "base\n");
+    git(&["add", "-A"]);
+    commit("base on main");
+    // Create parent branch p that commits the watched file
+    git(&["checkout", "-q", "-b", "p"]);
+    let _ = fs::write(&watched_abs, "changed on p\n");
+    git(&["add", "-A"]);
+    commit("commit on p");
+    // Create worker branch w from p
+    git(&["checkout", "-q", "-b", "w"]);
+    // Test 1: branch.w.base starts with - (flag-like), should be rejected by validation
+    let tmp_path = dir.join("output-injected");
+    git(&["config", "branch.w.base", "-output-injected"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "flag-like base should fall back to main: {changed:?}"
+    );
+    assert!(!tmp_path.exists(), "flag-like base must not create file");
+    // Test 2: branch.w.base = HEAD
+    git(&["config", "branch.w.base", "HEAD"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "HEAD should fall back to main: {changed:?}"
+    );
+    // Test 3: branch.w.base = refs/heads/w (self-reference)
+    git(&["config", "branch.w.base", "refs/heads/w"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "self-ref should fall back to main: {changed:?}"
+    );
+    // Test 4: branch.w.base = HEAD^{tree} (non-commit object)
+    git(&["config", "branch.w.base", "HEAD^{tree}"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "HEAD^{{tree}} should fall back to main: {changed:?}"
+    );
+    // Test 5: orphan commit as base
+    let orphan_dir = dir.join("orphan");
+    let _ = fs::create_dir_all(&orphan_dir);
+    let (ok, _) = run_cmd_in(&orphan_dir, "git", &["init", "-q"]);
+    assert!(ok);
+    let orphan_file = orphan_dir.join("orphan.txt");
+    let _ = fs::write(&orphan_file, "orphan\n");
+    let (ok, _) = run_cmd_in(&orphan_dir, "git", &["add", "-A"]);
+    assert!(ok);
+    let (ok, _) = run_cmd_in(
+        &orphan_dir,
+        "git",
+        &[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "orphan",
+        ],
+    );
+    assert!(ok);
+    let (ok, orphan_oid) = run_cmd_in(&orphan_dir, "git", &["rev-parse", "HEAD"]);
+    assert!(ok);
+    let orphan_oid = orphan_oid.trim();
+    git(&[
+        "fetch",
+        orphan_dir.to_str().unwrap_or(""),
+        &format!("{orphan_oid}:refs/heads/orphan-base"),
+    ]);
+    git(&["config", "branch.w.base", "refs/heads/orphan-base"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "orphan commit should fall back to main: {changed:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&orphan_dir);
 }
