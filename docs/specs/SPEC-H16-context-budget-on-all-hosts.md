@@ -89,6 +89,8 @@ With the reinstalled `hkit` and in a temp repo with `context_budget: {tokens: 10
 | 2 | T02 | `opencode/hy4-flash-free` |
 | 3 | T04 (coordinator) | — |
 
+- 2026-12-08: Pi reports context_tokens/context_model/context_window (SPEC-H47 T02).
+
 Issues found during execution:
 
 - T01 (`ctx_cc339319fbaa`, `09aeb33`): review found that a `PLANNER_RESPONSE` line without an integer `input_tokens` still counted its `cache_read_tokens` (AC-1 requires an integer `input_tokens`); fix `ctx_b12e89e06c99` (`f6d6007`) skips such lines and adds that row to the AC-1 table (RED first); 382 passed after merge.

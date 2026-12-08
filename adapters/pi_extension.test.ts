@@ -305,4 +305,141 @@ describe("hkit Pi extension", () => {
       },
     }, ctx(SESSION))).toBeUndefined();
   });
+
+  // SPEC-H47:AC-3 — Pi reports context usage
+  it("message_end records context and tool_result post includes context_tokens, context_model, context_window", async () => {
+    const handlers = await loadPi();
+    const msgEnd = handlers.get("message_end")!;
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    // message_end with nvidia provider and model containing provider prefix
+    msgEnd({
+      message: {
+        role: "assistant",
+        provider: "nvidia",
+        model: "nvidia/nemotron-3-ultra-550b-a55b",
+        usage: { input: 100, output: 10, cacheRead: 200, cacheWrite: 50 },
+      },
+    }, ctx(SESSION));
+
+    const res = toolResult({
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: "output",
+    }, ctx(SESSION));
+
+    const calls = hookCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].context_tokens).toBe(350); // 100 + 200 + 50
+    expect(calls[0].context_model).toBe("nvidia/nvidia/nemotron-3-ultra-550b-a55b");
+    expect(calls[0].context_window).toBeUndefined();
+  });
+
+  it("ctx.getContextUsage() and ctx.model supply all three fields", async () => {
+    const handlers = await loadPi();
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    const ctxWithUsage = {
+      sessionManager: { getSessionId: () => SESSION },
+      model: { provider: "anthropic", id: "claude-3-5-sonnet", contextWindow: 200000 },
+      getContextUsage: () => ({ tokens: 150000, contextWindow: 200000 }),
+    };
+
+    const res = toolResult({
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: "output",
+    }, ctxWithUsage);
+
+    const calls = hookCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].context_tokens).toBe(150000);
+    expect(calls[0].context_model).toBe("anthropic/claude-3-5-sonnet");
+    expect(calls[0].context_window).toBe(200000);
+  });
+
+  it("session_compact clears cached tokens", async () => {
+    const handlers = await loadPi();
+    const msgEnd = handlers.get("message_end")!;
+    const toolResult = handlers.get("tool_result")!;
+    const sessionCompact = handlers.get("session_compact")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    msgEnd({
+      message: {
+        role: "assistant",
+        provider: "openai",
+        model: "gpt-4o",
+        usage: { input: 500, output: 50, cacheRead: 100, cacheWrite: 0 },
+      },
+    }, ctx(SESSION));
+
+    let res = toolResult({ toolName: "read", input: { path: "a.ts" }, content: "out" }, ctx(SESSION));
+    let calls = hookCalls();
+    expect(calls[0].context_tokens).toBe(600);
+    expect(calls[0].context_model).toBe("openai/gpt-4o");
+
+    sessionCompact({}, ctx(SESSION));
+
+    res = toolResult({ toolName: "read", input: { path: "b.ts" }, content: "out" }, ctx(SESSION));
+    calls = hookCalls();
+    expect(calls[1].context_tokens).toBeUndefined();
+    expect(calls[1].context_model).toBeUndefined();
+    expect(calls[1].context_window).toBeUndefined();
+  });
+
+  it("message_end with stopReason error does not update context_tokens", async () => {
+    const handlers = await loadPi();
+    const msgEnd = handlers.get("message_end")!;
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    msgEnd({
+      message: {
+        role: "assistant",
+        provider: "anthropic",
+        model: "claude-3-5-sonnet",
+        usage: { input: 100, output: 10, cacheRead: 200, cacheWrite: 50 },
+      },
+    }, ctx(SESSION));
+
+    let res = toolResult({ toolName: "read", input: { path: "a.ts" }, content: "out" }, ctx(SESSION));
+    let calls = hookCalls();
+    expect(calls[0].context_tokens).toBe(350);
+
+    msgEnd({
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        provider: "anthropic",
+        model: "claude-3-5-sonnet",
+        usage: { input: 999999, output: 1, cacheRead: 0, cacheWrite: 0 },
+      },
+    }, ctx(SESSION));
+
+    res = toolResult({ toolName: "read", input: { path: "b.ts" }, content: "out" }, ctx(SESSION));
+    calls = hookCalls();
+    expect(calls[1].context_tokens).toBe(350);
+    expect(calls[1].context_model).toBe("anthropic/claude-3-5-sonnet");
+  });
+
+  it("with no usage, all three fields are omitted", async () => {
+    const handlers = await loadPi();
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    const res = toolResult({
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: "output",
+    }, ctx(SESSION));
+
+    const calls = hookCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].context_tokens).toBeUndefined();
+    expect(calls[0].context_model).toBeUndefined();
+    expect(calls[0].context_window).toBeUndefined();
+  });
 });
