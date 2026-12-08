@@ -68,4 +68,5 @@ T01 and T02 are disjoint and run in parallel on separate worktrees.
 ## 7. Log
 
 - 2026-12-08: drafted by the coordinator; WIP preserved as `f0a5712`.
+- 2026-12-08: delivered. T01 `925a296`; T02 `9909eaa` (the Pi settle fix, cherry-picked from `01581cc`), `4ef6db3` and `247b478` (review fixes: blank lines restored, plumbing in verify_rules.rs, no manual deny event, shadow_basis None, off returns early). A worker hang was an ENV_LOCK taken twice in one test; the coordinator found it with a stack sample. Gates on the combined branch: fmt, clippy, 684 Rust tests, 63 adapter tests. `hook_state.rs` is at 739 lines.
 - 2026-12-08: Antigravity review (`run_e7896416b8df`): T01 PASS-with-fixes, T02 FAIL, T03 FAIL, with 7 P0. T01/T02 fixes applied without another round, because they are narrow (spec-review-loop cap). T03 removed: its findings were structural (4 bypass classes) and need a separate spec.
