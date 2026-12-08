@@ -85,6 +85,11 @@ Both tasks edit `bronze.rs` in disjoint ranges. Run them in parallel on separate
 ## 7. Log
 
 - 2026-12-08 r1: precision exemptions for `os.path.join` and `sed` s///. Antigravity review FAIL (4 P0, 2 P1, 1 P2; 9 bypass classes).
+- 2026-12-08 AC-4 replay (coordinator, branch `EduardoShibukawa/analisar-estado-agent-harness` after T02 `2102b89` and T01 `169d12e`/`670876a`/`b8c3e1b`). The merged build was compared with the installed `main` build (`d48141656e91`):
+  - all 19 bypass commands from `docs/reports/2026-12-08-spec-h45-review.md`: 19 denied, 0 decision differences;
+  - the 5 SPEC-H43 r8 dynamic-exec bypasses: denied;
+  - the false-positive, must-deny and rewrite probes: identical decisions; the 3 marker false positives now name `os.path.join` and teach `d + '/a.csv'`.
+  Gates: fmt, clippy, 681 Rust tests and the Bronze replay pytest pass. The root-collapse (`sed s/k=//`) hint was not done (T02 escape clause).
 - 2026-12-08 T01 review: the first worker commit `463dff1` deleted the only `check_dynamic_exec` call (the SPEC-H43 r8 fix, `558d040`, which shipped with no test) and reopened 5 pipe-to-shell/eval bypasses. The coordinator replay caught it. Fixed in `8ebfbf8`, plus a new frozen `crates/hkit-core/tests/bronze_dynamic.rs`.
 - 2026-12-08 open gap on `main` (not caused by H46; needs its own Bronze spec): a protected path's **tail** as a literal is not recognized. A python3 -c that writes `home + '/<alti project tail>/x'`, or `Path(home) / '<dir>' / '<project>'`, is allowed when `home` comes from no marker. Agent stores are still denied. The marker hint was reworded so it does not read as a recipe for Bronze paths.
 - 2026-12-08 r2: scope cut to hints only; every decision is frozen. Not re-reviewed: the change is string-only, and AC-1 plus the AC-4 replay mechanically prove decision invariance (spec-review-loop cap).
