@@ -13,7 +13,7 @@ updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
 status: draft
-acs: [AC-1, AC-2, AC-3]
+acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 
 # SPEC-H49 — Teach the Re-Read After a Failed Edit
@@ -31,14 +31,16 @@ acs: [AC-1, AC-2, AC-3]
 ## 2. Design Gate (deepest-module plan)
 
 1. **Core (Sans-IO)** (`crates/hkit-core/src/loop_guard.rs`): add `pub fn edit_failure_hint(tool_name: &str, failure_text: &str) -> Option<(&'static str, &'static str)>`. It returns `(rule_id, text)` only for mutating edit tools (`is_mutating_tool`), and matching is ASCII case-insensitive:
-   - `HG-EDIT-OLD-MISS` matches `could not find oldstring`, `oldstring not found` (opencode/pi) or `string to replace not found` (Claude). Text: `[hkit] The edit's old text is not in the file. Re-read the exact lines with the Read tool (offset/limit around the target) and copy them verbatim, including indentation; do not retype from memory.`
-   - `HG-EDIT-NOOP` matches `oldstring and newstring are identical`. Text: `[hkit] That edit changes nothing (old and new text are identical). The change is probably applied already; re-read the file instead of retrying.`
+   - `HG-EDIT-OLD-MISS` matches `could not find oldstring` or `oldstring not found` (opencode), `string to replace not found` (Claude), or `could not find the exact text` (Pi). Text: `[hkit] The edit's old text is not in the file. Re-read the exact lines with the Read tool (offset/limit around the target) and copy them verbatim, including indentation; do not retype from memory.`
+   - `HG-EDIT-NOOP` matches `oldstring and newstring are identical` (opencode), `old_string and new_string are exactly the same` (Claude), or `replacement produced identical content` (Pi). Text: `[hkit] That edit changes nothing (old and new text are identical). The change is probably applied already; re-read the file instead of retrying.`
 2. **CLI** (`crates/hkit-cli/src/hook_state.rs`, next to where `extract_post_failure_sig` feeds the circuit breaker). This is the `anti_loop` group, so the mode applies:
    - `deny`: a `HintDelivery` with `kind: "edit_failure"`, the rule id and the touched path, logged by `hook.rs:395-399`;
-   - `shadow`: `(HookDecision::deny(rule, text, …), None)` is pushed to `shadows`;
+   - `shadow`: `(HookDecision::allow(rule, text), None)` is pushed to `shadows`. It is a hint, so it is logged as `shadow_of:"allow"` like `HG-POST-COMPACT`;
    - `off`: nothing.
 
-   If a hint is already set, append the text the way the existing merge loop does. Put a helper in `crates/hkit-cli/src/loop_guard_state.rs` if `hook_state.rs` would pass 750 lines. **Never** remove blank lines to fit.
+   Skip it entirely when the circuit breaker tripped on the same call. Merge through `merge_post_hints` (`loop_guard_state.rs`, added by SPEC-H47 T03); `hook_state.rs` gains `<= 4` lines. **Never** remove blank lines to fit.
+   - **Claude failures:** `hook.rs:415-423` hardcodes `hookEventName: "PostToolUse"`, but Claude fires `PostToolUseFailure` for failed edits (`adapters/claude_settings.json:19-24`). Emit the fired event's name.
+   - **opencode v2 delivery:** `appendRawResultContext` (`adapters/opencode_plugin.ts:513-522`) never writes into `raw.error`, so on a failed v2 call the hint is dropped (T02).
 3. **Catalog** (`crates/hkit-core/src/feature_catalog.json`): a new `anti_loop` feature `edit_failure_hint` (surface `post`) with both rule ids, so H37/H39 telemetry maps them.
 4. **Untouched:** the circuit breaker, the loop guards, the hosts' own edit tools.
 
@@ -56,7 +58,8 @@ acs: [AC-1, AC-2, AC-3]
   - `off` does neither.
 
   A successful edit emits nothing.
-- **AC-3 (catalog).** The catalog's own tests pass with the new feature, and `hkit-feature-usage` maps both rule ids (no `unmapped`). With `// SPEC-H49:AC-3` in the catalog test that checks it.
+- **AC-3 (catalog).** `crates/hkit-core/src/feature_catalog_tests.rs` asserts that `edit_failure_hint` is in `anti_loop` with both rule ids (`// SPEC-H49:AC-3`).
+- **AC-4 (opencode v2 delivery).** `adapters/opencode_plugin_v2.test.ts`: on a failed v2 tool call (`status: "error"`, string or object `error`), the post hint's context is appended to the error (`// SPEC-H49:AC-4`).
 
 ## 4. Non-Goals
 
@@ -67,9 +70,10 @@ acs: [AC-1, AC-2, AC-3]
 
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
-| T01 | AC-1, AC-2, AC-3 | `crates/hkit-core/src/loop_guard.rs`, `crates/hkit-cli/src/hook_state.rs`, `crates/hkit-cli/src/loop_guard_state.rs`, `crates/hkit-cli/src/hook_tests.rs`, `crates/hkit-core/src/feature_catalog.json` | SPEC-H45 T02, SPEC-H47 T01 and T03 merged (`hook_state.rs`) |
+| T01 | AC-1, AC-2, AC-3 | `loop_guard.rs`, `loop_guard_state.rs`, `hook_state.rs`, `hook.rs`, `hook_tests.rs`, `feature_catalog.json`, `feature_catalog_tests.rs` | SPEC-H47 T03 merged (`merge_post_hints`) |
+| T02 | AC-4 | `adapters/opencode_plugin.ts`, `adapters/opencode_plugin_v2.test.ts` | — |
 
-T01 has 3 ACs, but AC-3 is a one-entry JSON change. It stays one task to avoid a fourth sequential edit of `hook_state.rs`.
+T01 has 3 ACs, but AC-3 is a one-entry JSON change. T02 is TypeScript only and runs in parallel.
 
 ## 6. Verification (fail-closed)
 
@@ -77,4 +81,5 @@ T01 has 3 ACs, but AC-3 is a one-entry JSON change. It stays one task to avoid a
 
 ## 7. Log
 
+- 2026-12-08: Antigravity review (FAIL, 3 P0): opencode v2 dropped the hint on failed calls (T02); Claude PostToolUseFailure event name; `compact_stdout` forces `ok=true`; skip when the circuit breaker trips; Pi and Claude wordings; shadow as allow; catalog-test citation.
 - 2026-12-08: drafted by the coordinator from the AgentsView breakdown (`msg_31517b75af3e`) and a read-only query of `sessions.db`.

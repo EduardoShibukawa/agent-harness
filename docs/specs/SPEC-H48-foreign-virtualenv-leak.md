@@ -13,7 +13,7 @@ updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
 status: draft
-acs: [AC-1, AC-2, AC-3]
+acs: [AC-1, AC-2]
 ---
 
 # SPEC-H48 — Drop a Foreign VIRTUAL_ENV Before Launching an Agent
@@ -37,13 +37,13 @@ acs: [AC-1, AC-2, AC-3]
 
 ## 2. Design Gate (deepest-module plan)
 
-1. **Shim** (`adapters/agent_shim.ts`, 164L). Add `dropForeignVenv(env, cwd)`, called once at the top of `main()` before any gate, so it also applies to fail-open paths. When `VIRTUAL_ENV` is set and `realpath(VIRTUAL_ENV)` is **not** inside the git top-level of `cwd` (from `git rev-parse --show-toplevel`; if that fails, use `cwd` itself):
+1. **Shim** (`adapters/agent_shim.ts`, 164L). Add `dropForeignVenv(env, cwd, topLevel)`, called in `main()` (`:146`) right after the `UTILITY` gate (`:154`). Utility calls stay silent, and every agent session path after that gets the cleaned env. The opt-out is `HKIT_KEEP_VENV=1`. Both sides are canonicalized: `safeReal` is realpath with a `path.resolve` fallback, so a deleted venv is still caught, and the containment test is boundary-aware. When `VIRTUAL_ENV` is set and `realpath(VIRTUAL_ENV)` is **not** inside the git top-level of `cwd` (from `git rev-parse --show-toplevel`; if that fails, use `cwd` itself):
    - delete `VIRTUAL_ENV`;
    - remove every `PATH` entry equal to `<VIRTUAL_ENV>/bin`;
    - print one line to stderr: `hkit: dropped foreign VIRTUAL_ENV=<path>`.
 
    A `VIRTUAL_ENV` inside the repo is kept untouched. Errors fail open (the env is left as is).
-2. **Runner** (`harness/feature_ab/runner.py` `build_env`, `:82-88`). Drop `VIRTUAL_ENV` and its `bin` entry on `PATH` the same way. Agents in temp clones never need the coordinator's venv.
+2. **Runners** (`harness/feature_ab/runner.py` `build_env`, `:82-88`, and `harness/feature_ab/pi_host.py` `pi_env`, `:22-32`). Drop `VIRTUAL_ENV` and its `bin` entry on `PATH` the same way. Agents in temp clones never need the coordinator's venv.
 3. **Untouched:** the Bronze OS wrap (`osWrap`), the gates' order, `hkit run wrap`, `.venv` creation.
 
 ## 3. Acceptance Criteria
@@ -56,7 +56,7 @@ acs: [AC-1, AC-2, AC-3]
 
   Export the function for the test the way `opencode_plugin.ts` exposes its testables. `agent_shim.ts` stays `<= 750` lines.
 - **AC-2 (runner).** In `harness/tests/`, a test for `build_env` checks that a parent env with `VIRTUAL_ENV=/x/.venv` and `PATH=/x/.venv/bin:/usr/bin` yields an env without `VIRTUAL_ENV` and with `PATH=/usr/bin`, while other keys pass through.
-- **AC-3 (installed check).** After `mise run install`, the coordinator launches one Pi worker from a shell whose `VIRTUAL_ENV` points at another worktree's `.venv`. A `uv run pytest -q harness/tests/test_wilson.py` in that worker prints no `does not match the project environment path` warning. The result goes in §7.
+- **Post-merge check (coordinator, not an AC).** After `mise run install`, the coordinator launches one Pi worker from a shell whose `VIRTUAL_ENV` points at another worktree's `.venv`. A `uv run pytest -q harness/tests/test_wilson.py` in that worker prints no `does not match the project environment path` warning. The result goes in §7.
 
 ## 4. Non-Goals
 
@@ -69,7 +69,7 @@ acs: [AC-1, AC-2, AC-3]
 |---|---|---|---|
 | T01 | AC-1, AC-2 | `adapters/agent_shim.ts`, new `adapters/agent_shim.test.ts`, `harness/feature_ab/runner.py`, a test under `harness/tests/` | — |
 
-AC-3 is the coordinator's post-merge check.
+**Owner-gated verify:** `adapters/agent_shim.ts` is in `SEATBELT_DEPENDENT_FILES` (`verify_rules.rs:29-40`). Every agent, the coordinator included, runs inside Seatbelt, so `hkit verify` fails closed (`HG-BRONZE-OS-NESTED-VERIFY`) and commits are refused. The worker leaves the change uncommitted, and the owner runs `hkit verify` and commits from an unwrapped shell.
 
 ## 6. Verification (fail-closed)
 
@@ -77,4 +77,5 @@ AC-3 is the coordinator's post-merge check.
 
 ## 7. Log
 
+- 2026-12-08: Antigravity review (FAIL, 2 P0): Seatbelt nested verify (owner-gated); deleted-venv fail-open and macOS realpath asymmetry; utility-call noise and `HKIT_KEEP_VENV` opt-out; AC-3 moved out of `acs`; `pi_host.py` covered.
 - 2026-12-08: drafted by the coordinator from the AgentsView breakdown (`msg_31517b75af3e`) and a read-only query of `sessions.db`.

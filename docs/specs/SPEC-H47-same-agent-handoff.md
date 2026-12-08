@@ -101,6 +101,7 @@ acs: [AC-1, AC-2, AC-3, AC-5, AC-6]
 
 ## 7. Log
 
+- 2026-12-08: second review pass on T03 (at `d1a5840`): `window_for` stays unchanged (base computed in `advise`); literal ids through `rule_id_for_level` (the catalog phantom-id test); a dedicated `context_budget` catalog feature; the merge loop moves to `merge_post_hints` so `hook_state.rs` stays under 750 lines across H45 T02, H47 T01/T03 and H49 T01.
 - 2026-12-08: Antigravity review of the T03 amendment (`4fe5402`): FAIL (3 P0, 4 P1, 2 P2). Applied: the SPEC-H19 tests are updated on purpose; `context_advisory` returns the level; Overdue only with more than one threshold and a 400-char fallback; advisory-last merge order; AC citations; a PostToolUse Claude fixture. When context_budget overwrites a co-fired loop_guard hint, the OTel span shows `loop_warned=false`, which is accepted.
 - 2026-12-08: Antigravity review r1 of `2d987ef`: T01 FAIL, T02 FAIL (3 P0, 8 P1, 4 P2). Applied: the ORCA_AGENT premise was false, so `host_agent` is the fallback; label dedup and length bounds; flag and `unknown` rejection; AC-4 folded into AC-3 (contract gate); Pi `ctx.getContextUsage()` and `message_end` early returns; `provider/id` joining; compaction clears the cache. T03 (the 40% amendment) was not part of r1.
 - 2026-12-08: owner asked for the handoff at 40% of the context budget. Added §1.5-1.6, §2.4-2.6, AC-5/AC-6 and T03.
