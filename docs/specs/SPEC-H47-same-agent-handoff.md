@@ -54,9 +54,9 @@ acs: [AC-1, AC-2, AC-3, AC-5, AC-6]
    - else, per-session state captured in `message_end(ev, ctx)` **before** its `!tracer`/`!id` early returns, using `input + cacheRead + cacheWrite` from the assistant message's `usage`.
 
    The model is **always** `${provider}/${id}`, even when `id` already contains `/`: NVIDIA ids are `nvidia/nemotron-…`, so the result is `nvidia/nvidia/nemotron-…`. `unknown` is omitted. `session_compact` clears the cached tokens.
-4. **Effective budget = min(configured `tokens`, model window).** `window_for` keeps its resolution order for the window, then returns `min(window, budget.tokens)` as the advisory base. The label says which one bound, e.g. `40% of 300000 budget (window 1000000 for claude-opus-5-5)`. A small-window model is still warned against its real window.
-5. **Default trigger 40%.** This repo's `harness.yaml` becomes `warn_at: [0.4, 0.8]`. The first level (40%) carries the handoff instruction. The second (80%) repeats it as `overdue`. The `validate` rules (`context_budget.rs:20-45`) are unchanged.
-6. **Logged.** The context advisory gets its own hint kind `context_budget` (id `HG-CONTEXT-BUDGET-<level>`). It is logged in the post event's `hint` field like other hints, and it is not dropped with `loop_guard`.
+4. **Effective budget = min(configured `tokens`, model window).** `window_for` keeps its resolution order for the window, then returns `min(window, budget.tokens)` as the advisory base. The label says which one bound, e.g. `40% of 300000 budget (window 1000000 for claude-opus-5-5)`. A small-window model is still warned against its real window. This **amends SPEC-H19**: `tokens` becomes a ceiling as well as the fallback, and explicit `windows` entries are capped too. The SPEC-H19 tests at `context_budget_tests.rs:403-434` and `loop_guard_state_tests.rs:332-409` are updated on purpose.
+5. **Default trigger 40%.** This repo's `harness.yaml` becomes `warn_at: [0.4, 0.8]`. The first level (40%) carries the handoff instruction. The last level repeats it prefixed `Overdue: `, but only when `warn_at` has more than one entry. The `validate` rules (`context_budget.rs:20-45`) are unchanged.
+6. **Logged.** The context advisory gets its own hint kind `context_budget` (id `HG-CONTEXT-BUDGET-<level>`). It is logged in the PostToolUse event's `hint` field like other hints, and it is not dropped with `loop_guard`. When another hint co-fires, its text stays first. Antigravity PreInvocation and the Claude Stop owner line keep not logging (SPEC-H16 AC-4).
 7. **Untouched:** the post-compaction capsule and every other hint.
 
 ## 3. Acceptance Criteria
@@ -92,7 +92,7 @@ acs: [AC-1, AC-2, AC-3, AC-5, AC-6]
 | Task | ACs | Touch | Depends |
 |---|---|---|---|
 | T01 | AC-1, AC-2 | `crates/hkit-core/src/context_budget.rs`, `crates/hkit-core/src/context_budget_tests.rs`, `crates/hkit-cli/src/loop_guard_state.rs`, `crates/hkit-cli/src/loop_guard_state_tests.rs`, call sites only in `hook.rs:373`, `hook_state.rs:237`, `hook_stop.rs:111` | SPEC-H45 T02 merged (`hook_state.rs`) |
-| T03 | AC-5, AC-6 | `crates/hkit-core/src/context_budget.rs` (`window_for`), `crates/hkit-core/src/context_budget_tests.rs`, `crates/hkit-cli/src/hook_state.rs` (`:248-262` hint kind only), `crates/hkit-cli/src/hook_tests.rs`, `harness.yaml` (`warn_at`) | T01 merged (same files) and SPEC-H45 T02 merged (`hook_state.rs`) |
+| T03 | AC-5, AC-6 | `crates/hkit-core/src/context_budget.rs`, `context_budget_tests.rs`, `crates/hkit-cli/src/loop_guard_state.rs` (`context_advisory`), `loop_guard_state_tests.rs`, `hook_state.rs`, `hook_tests.rs`, `feature_catalog.json`, `harness.yaml` (`warn_at`) | T01 merged (same files) and SPEC-H45 T02 merged (`hook_state.rs`) |
 | T02 | AC-3 | `adapters/pi_extension.ts`, `adapters/pi_extension.test.ts`, `docs/specs/SPEC-H16-context-budget-on-all-hosts.md` | SPEC-H45 T02 merged (it also edits `pi_extension.ts`) |
 
 ## 6. Verification (fail-closed)
@@ -101,6 +101,7 @@ acs: [AC-1, AC-2, AC-3, AC-5, AC-6]
 
 ## 7. Log
 
+- 2026-12-08: Antigravity review of the T03 amendment (`4fe5402`): FAIL (3 P0, 4 P1, 2 P2). Applied: the SPEC-H19 tests are updated on purpose; `context_advisory` returns the level; Overdue only with more than one threshold and a 400-char fallback; advisory-last merge order; AC citations; a PostToolUse Claude fixture. When context_budget overwrites a co-fired loop_guard hint, the OTel span shows `loop_warned=false`, which is accepted.
 - 2026-12-08: Antigravity review r1 of `2d987ef`: T01 FAIL, T02 FAIL (3 P0, 8 P1, 4 P2). Applied: the ORCA_AGENT premise was false, so `host_agent` is the fallback; label dedup and length bounds; flag and `unknown` rejection; AC-4 folded into AC-3 (contract gate); Pi `ctx.getContextUsage()` and `message_end` early returns; `provider/id` joining; compaction clears the cache. T03 (the 40% amendment) was not part of r1.
 - 2026-12-08: owner asked for the handoff at 40% of the context budget. Added §1.5-1.6, §2.4-2.6, AC-5/AC-6 and T03.
 - 2026-12-08: drafted by the coordinator after the owner's report. Queued behind SPEC-H45 T02 and SPEC-H46 T01; cross-model review before dispatch.
