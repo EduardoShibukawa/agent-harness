@@ -24,12 +24,12 @@ acs: [AC-1, AC-2]
 
 1. **Every stacked worker is blocked.** `changed_paths_with_branch_commits` (`crates/hkit-cli/src/verify_rules.rs:53-75`, SPEC-H42 T02f) adds every file committed on `main...HEAD`. The coordinator branch carries SPEC-H48's owner-verified change to `adapters/agent_shim.ts`, which is in `SEATBELT_DEPENDENT_FILES` (`:29-40`). So every worker created from that branch fails `verify --diff` with `HG-BRONZE-OS-NESTED-VERIFY`, and its commit is refused for lack of a receipt. SPEC-H47 T01 and T02 both hit this on 2026-12-08, although neither touches a Seatbelt-dependent file.
 2. **The real base is recorded.** Orca writes the creation base into git config: `branch.EduardoShibukawa/h47-t02.base = refs/heads/EduardoShibukawa/analisar-estado-agent-harness`, and the same for every worker branch (`h45-t01` … `h49-t02`). Top-level branches record `refs/remotes/origin/main`.
-3. **The safety property is kept.** H42 T02f added the committed half so an agent could not commit a Seatbelt change and then verify clean. With the worktree's base, any Seatbelt change the agent makes, committed or not, is still in the set. Only changes that predate the worktree (verified when they were made) drop out. Trust is unchanged: an agent able to rewrite `branch.<name>.base` can already rewrite `refs/heads/main` today.
+3. **The safety property is kept.** H42 T02f added the committed half so an agent could not commit a Seatbelt change and then verify clean. With the worktree's base, any Seatbelt change the agent makes, committed or not, is still in the set. Only changes that predate the worktree (verified when they were made) drop out. `HG-BRONZE-OS-NESTED-VERIFY` is a guardrail against accidental nested verification, not a hard boundary against a malicious agent with `.git` write access; `diff_base` strictly validates the base (refs/heads or refs/remotes only, no leading `-`, peeled to a commit OID with `--end-of-options`, merge-base with HEAD required) and passes only the OID to `git diff`, after `--end-of-options`. Adversarial review `ctx_b507e3fe1dd9` found the flag-injection path this closes.
 
 ## 2. Design Gate (deepest-module plan)
 
-1. **One resolver** in `crates/hkit-cli/src/verify_rules.rs`: `fn diff_base(repo) -> Option<String>`. Candidates, in order, keep the first that `git rev-parse --verify --quiet` resolves:
-   1. `git config --get branch.<current>.base`, where `<current>` comes from `git symbolic-ref --quiet --short HEAD` (skipped on a detached HEAD);
+1. **One resolver** in `crates/hkit-cli/src/verify_rules.rs`: `fn diff_base(repo) -> Option<String>`. Candidates, in order, keep the first that `resolve_base_commit` turns into a commit OID sharing a merge-base with HEAD:
+   1. `git config --local --get branch.<current>.base` (validated, see §1.3), where `<current>` comes from `git symbolic-ref --quiet --short HEAD` (skipped on a detached HEAD);
    2. `main`;
    3. `origin/main`.
 2. `changed_paths_with_branch_commits` uses `diff_base` instead of its inline `["main", "origin/main"]` list. Nothing else changes: the uncommitted set, `nested_verify_changed` and `SEATBELT_DEPENDENT_FILES` are untouched.
