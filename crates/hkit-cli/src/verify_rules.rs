@@ -50,16 +50,54 @@ pub(crate) fn nested_verify_changed(changed: &[String], nested: Option<bool>) ->
         })
 }
 
+/// Resolve the base ref for diff: worktree's configured base, then `main`, then `origin/main`.
+/// Returns the first ref that `git rev-parse --verify --quiet` resolves.
+pub(crate) fn diff_base(repo: &Path) -> Option<String> {
+    // 1. Try worktree's configured base: branch.<current>.base
+    let (ok, cur) = run_cmd_in(repo, "git", &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    if ok {
+        let cur = cur.trim();
+        if !cur.is_empty() {
+            let (ok, base) = run_cmd_in(
+                repo,
+                "git",
+                &["config", "--get", &format!("branch.{cur}.base")],
+            );
+            if ok {
+                let base = base.trim();
+                if !base.is_empty() {
+                    let (ok, _) =
+                        run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", base]);
+                    if ok {
+                        return Some(base.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // 2. Fallback: main
+    let (ok, _) = run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", "main"]);
+    if ok {
+        return Some("main".to_string());
+    }
+    // 3. Fallback: origin/main
+    let (ok, _) = run_cmd_in(
+        repo,
+        "git",
+        &["rev-parse", "--verify", "--quiet", "origin/main"],
+    );
+    if ok {
+        return Some("origin/main".to_string());
+    }
+    None
+}
+
 /// Uncommitted paths plus files committed on this branch relative to the first
-/// resolvable base (`main`, then `origin/main`). With no resolvable base the
-/// uncommitted set alone is returned (SPEC-H42 T02f).
+/// resolvable base (worktree base, then `main`, then `origin/main`). With no
+/// resolvable base the uncommitted set alone is returned (SPEC-H42 T02f).
 pub(crate) fn changed_paths_with_branch_commits(repo: &Path) -> Vec<String> {
     let mut out = collect_changed_paths(repo);
-    let base = ["main", "origin/main"].into_iter().find(|r| {
-        let (ok, _) = run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", r]);
-        ok
-    });
-    if let Some(base) = base {
+    if let Some(base) = diff_base(repo) {
         let range = format!("{base}...HEAD");
         let (ok, diff) = run_cmd_in(repo, "git", &["diff", "--name-only", &range]);
         if ok {
