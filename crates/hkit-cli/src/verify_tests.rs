@@ -67,7 +67,7 @@ fn test_slop_scan_scope_excludes_tests_and_bronze_adjacent_trees() {
         ("data-ml/tests/test_medallion.py", false),
         ("harness/tests/test_orchestrate.py", false),
         ("docs/reports/findings.md", false),
-        ("harness/eval.py", false),
+        ("harness/eval.py", true),
     ];
     for (p, expected) in builtin {
         assert_eq!(
@@ -230,6 +230,78 @@ fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression
         run_verify_with(ratchet_options(), &dir),
         1,
         "deny must persist on rerun"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_ratchet_harness_scope_file_lines_cap() {
+    let dir = temp_dir("ratchet-harness");
+    // Pack for Python with a permissive verify command so the CLI doesn't
+    // require a real test suite in the temp repo.
+    let pack = r##"{"language":"python","extensions":[".py"],"verify_commands":["echo fmt ok","echo 1 passed"],"symbol_prefixes":["def "],"suppression_markers":["# noqa"]}"##;
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let _ = fs::write(dir.join("packs/python.json"), pack);
+    let _ = fs::write(
+        dir.join("pyproject.toml"),
+        "[project]
+name='fixture'
+version='0.1.0'
+",
+    );
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "test@example.com"]);
+    git(&dir, &["config", "user.name", "Test"]);
+
+    // Create a minimal harness file under the 750-line cap to establish baseline.
+    let baseline_harness = "x = 1
+"
+    .repeat(10);
+    write_file(&dir, "harness/x.py", &baseline_harness);
+    write_file(
+        &dir,
+        "harness/tests/test_x.py",
+        "def test_x():
+    assert True
+",
+    );
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "init"]);
+
+    assert_eq!(
+        run_verify_with(ratchet_options(), &dir),
+        0,
+        "first run must establish a passing v2 baseline with harness/ in scope"
+    );
+
+    // Now write a harness file with 751 lines (exceeds the 750 hard cap).
+    let giant_harness = "x = 1
+"
+    .repeat(751);
+    write_file(&dir, "harness/x.py", &giant_harness);
+    assert_eq!(
+        run_verify_with(forced_ratchet_options(), &dir),
+        1,
+        "harness/x.py with 751 lines must fail with HG-RATCHET-FILE-LINES"
+    );
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(receipt["verdict"], "FAIL");
+    assert_eq!(receipt["ratchet_status"], "FAIL");
+
+    // A test file under harness/tests/ with 751 lines must NOT fail (tests excluded).
+    write_file(&dir, "harness/x.py", &baseline_harness);
+    let giant_test = "def test_x():
+    assert True
+"
+    .repeat(300); // well over 750 lines
+    write_file(&dir, "harness/tests/test_x.py", &giant_test);
+    assert_eq!(
+        run_verify_with(forced_ratchet_options(), &dir),
+        0,
+        "harness/tests/test_x.py with 751 lines must pass (tests excluded)"
     );
     let _ = fs::remove_dir_all(&dir);
 }

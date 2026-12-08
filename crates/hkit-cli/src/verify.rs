@@ -50,13 +50,7 @@ pub(crate) struct ActivePack {
 }
 
 /// Slop scan roots used when `harness.yaml` declares none.
-const BUILTIN_SLOP_ROOTS: &[&str] = &[
-    "adapters",
-    "crates",
-    "data-ml/src",
-    "harness/scripts",
-    "src",
-];
+const BUILTIN_SLOP_ROOTS: &[&str] = &["adapters", "crates", "data-ml/src", "harness", "src"];
 
 /// Built-in pack fallback used when the repo has no `packs/` directory.
 const RUST_PACK: &str = include_str!("../../../packs/rust.json");
