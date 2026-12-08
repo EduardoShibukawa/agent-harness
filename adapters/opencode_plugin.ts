@@ -518,6 +518,11 @@ const appendRawResultContext = (raw: Record<string, unknown>, context: string): 
     if (typeof result.output === "string") { result.output = `${result.output}\n\n${context}`; return true; }
   }
   if (typeof raw.output === "string") { raw.output = `${raw.output}\n\n${context}`; return true; }
+  // SPEC-H49 T02: handle failed tool calls with raw.error
+  const err = raw.error;
+  if (typeof err === "string" && err) { raw.error = `${err}\n\n${context}`; return true; }
+  const errRec = asRecord(err);
+  if (errRec && typeof errRec.message === "string" && errRec.message) { errRec.message = `${errRec.message}\n\n${context}`; return true; }
   return false;
 };
 
