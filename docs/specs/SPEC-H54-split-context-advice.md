@@ -49,4 +49,4 @@ No behavior change, no renames, no new tests, no edits to callers, no change to 
 
 ## 7. Outcome
 
-(pending)
+Merged 2026-12-08 (session 5): `14305e2` + `ec59df6` (the move landed as two commits: new file, then wiring). `loop_guard_state.rs` 551 lines, `context_advice.rs` 211; moved bodies identical apart from import-path qualification; no comment lost; 398 tests unchanged. Stays `draft`: a pure move has no AC-citing test.

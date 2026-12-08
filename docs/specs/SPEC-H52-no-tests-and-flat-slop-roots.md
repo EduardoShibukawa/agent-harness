@@ -59,4 +59,4 @@ T02 starts after T01 merges (both touch `verify.rs`).
 
 ## 7. Outcome
 
-(pending)
+Merged 2026-12-08 (session 5): T01 `de83c11` (pure move to `verify_stacks.rs`) + `63ad606` (no-tests case, `HG-STOP-ZERO-TESTS` remediation); T02 `045eff7` (`slop_scope.rs` flat-root fallback, scope hash `<flat-root>`). Coordinator mutation checks on `is_no_tests_output`, the stop-gate branch, `flat_root_fallback` in `is_slop_scan_path` and the scope-hash branch all killed by AC tests. 416 hkit-cli tests green. Stays `draft`: the AC-2 test lives in the inline `mod hook_tests` of `hooks.rs`, which the docs contract does not read as a test file.
