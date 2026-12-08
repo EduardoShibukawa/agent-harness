@@ -124,7 +124,7 @@ pub fn evaluate_pre_tool_use_modes(
         let (reason, remediation) = match trigger {
             crate::bronze_script::Trigger::Marker(m) => (
                 format!("blocked heredoc script body that builds a path with '{m}', which the gate cannot resolve statically"),
-                "Write the path as plain concatenation of a variable and a literal (e.g. d + '/a.csv' or Path(d) / 'a.csv'), or move the code to a script file; Bronze paths stay read-only.",
+                "If this path is outside Bronze, write it as plain concatenation of a variable and a literal (e.g. d + '/a.csv' or Path(d) / 'a.csv'), or move the code to a script file. Bronze paths are read-only: do not rewrite a Bronze path to get past this check.",
             ),
             crate::bronze_script::Trigger::Literal => (
                 "blocked heredoc script body that names a protected Bronze path".to_string(),

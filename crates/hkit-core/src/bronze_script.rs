@@ -392,7 +392,7 @@ pub(crate) fn extract_inline_script(
 
 /// Remediation hint for Marker-triggered inline interpreter denies.
 pub const MARKER_INTERPRETER_HINT: &str =
-    "Write the path as plain concatenation of a variable and a literal (e.g. d + '/a.csv' or Path(d) / 'a.csv'), or move the code to a script file; Bronze paths stay read-only.";
+    "If this path is outside Bronze, write it as plain concatenation of a variable and a literal (e.g. d + '/a.csv' or Path(d) / 'a.csv'), or move the code to a script file. Bronze paths are read-only: do not rewrite a Bronze path to get past this check.";
 
 /// Format string for Marker-triggered inline interpreter deny reason.
 pub const MARKER_INTERPRETER_REASON_FMT: &str =

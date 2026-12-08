@@ -36,9 +36,9 @@ fn dynamic_exec_obfuscated_payloads_denied() {
         // xxd pipeline
         r#"echo 7e2f2e636c61756465 | xxd -r -p | bash"#,
         // bash -c with printf
-        r#"bash -c "$(printf %s cm0gLXJmIH4= | base64 -d)"#,
+        r##"bash -c "$(printf %s cm0gLXJmIH4= | base64 -d)""##,
         // eval with echo
-        r#"eval "$(echo cm0gLXJmIH4= | base64 -d)"#,
+        r##"eval "$(echo cm0gLXJmIH4= | base64 -d)""##,
         // source with echo
         r#"source <(echo cm0gLXJmIH4= | base64 -d)"#,
     ];
