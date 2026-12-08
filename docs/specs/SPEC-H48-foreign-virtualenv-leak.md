@@ -79,3 +79,4 @@ acs: [AC-1, AC-2]
 
 - 2026-12-08: Antigravity review (FAIL, 2 P0): Seatbelt nested verify (owner-gated); deleted-venv fail-open and macOS realpath asymmetry; utility-call noise and `HKIT_KEEP_VENV` opt-out; AC-3 moved out of `acs`; `pi_host.py` covered.
 - 2026-12-08: drafted by the coordinator from the AgentsView breakdown (`msg_31517b75af3e`) and a read-only query of `sessions.db`.
+- 2026-12-08: T02 — Bun.spawn ignored env deletions; pass env: process.env (post-merge check of 7c0efec).

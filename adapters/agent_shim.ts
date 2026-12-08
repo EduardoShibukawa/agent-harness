@@ -171,7 +171,7 @@ function osWrap(cmd: string[]): string[] {
 
 async function run(plain: string[]): Promise<never> {
   const cmd = osWrap(plain)
-  const proc = Bun.spawn(cmd, { stdio: ["inherit", "inherit", "inherit"] })
+  const proc = Bun.spawn(cmd, { stdio: ["inherit", "inherit", "inherit"], env: process.env })
   const relay = (sig: "SIGTERM" | "SIGINT") => {
     try {
       proc.kill(sig)
