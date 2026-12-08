@@ -281,7 +281,7 @@
       "id": "slop_ratchet",
       "group": "code_quality",
       "job": "Prevents line, crate, nesting, duplication, comment and suppression bloat from accumulating.",
-      "rule_ids": ["HG-RATCHET-CLAUDE-MD", "HG-RATCHET-CRATE-BLOAT", "HG-RATCHET-FILE-LINES", "HG-RATCHET-FUNCTION-LINES", "HG-RATCHET-NESTING", "HG-RATCHET-DUPLICATE-BLOCKS", "HG-RATCHET-COMMENT-SLOP", "HG-RATCHET-SUPPRESSIONS"],
+      "rule_ids": ["HG-RATCHET-CLAUDE-MD", "HG-RATCHET-CRATE-BLOAT", "HG-RATCHET-FILE-LINES", "HG-RATCHET-FUNCTION-LINES", "HG-RATCHET-NESTING", "HG-RATCHET-DUPLICATE-BLOCKS", "HG-RATCHET-COMMENT-SLOP", "HG-RATCHET-SUPPRESSIONS", "HG-STOP-CODE-QUALITY"],
       "surface": "verify",
       "code": ["crates/hkit-cli/src/verify.rs:209", "crates/hkit-core/src/verify.rs:218", "crates/hkit-core/src/verify.rs:228", "crates/hkit-core/src/verify.rs:259", "crates/hkit-core/src/verify.rs:268", "crates/hkit-core/src/verify.rs:278", "crates/hkit-core/src/verify.rs:288", "crates/hkit-core/src/verify.rs:246"],
       "current_toggle": "harness.yaml slop_budget",

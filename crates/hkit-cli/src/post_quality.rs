@@ -118,7 +118,11 @@ fn debounce_file_hash(cache_path: &Path, rel_path: &str, bytes: &[u8]) -> bool {
 
 /// Pure: return (rule_id, issue) pairs for function lines, nesting, suppressions, duplicate blocks.
 /// No I/O. Called by maybe_check_code_quality after reading the file.
-fn quality_findings(rel_path: &str, src: &str, budget: &SlopBudget) -> Vec<(&'static str, String)> {
+pub(crate) fn quality_findings(
+    rel_path: &str,
+    src: &str,
+    budget: &SlopBudget,
+) -> Vec<(&'static str, String)> {
     let c = analyze_source_complexity(rel_path, src);
     let suppressions = src
         .lines()

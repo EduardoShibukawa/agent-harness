@@ -23,6 +23,8 @@ mod output;
 mod post_quality;
 mod scoped_receipts;
 mod slop_scope;
+#[allow(dead_code)] // wired by SPEC-H53 T02
+mod stop_quality;
 
 mod agent_shim;
 mod ast;
