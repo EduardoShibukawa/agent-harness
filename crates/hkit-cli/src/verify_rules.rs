@@ -314,6 +314,28 @@ pub(crate) fn execute_rules(
     run
 }
 
+/// Compute the (passed, failed) increment for stackless verify_rules.
+/// - If the rule run failed and produced no counters, count 1 failure.
+/// - If the rule run succeeded, we are in a stackless context, nothing was
+///   counted yet, and at least one command ran, count each command as a pass.
+/// - Otherwise, use the counters returned by `execute_rules` unchanged.
+pub(crate) fn rule_outcome_counts(
+    stackless: bool,
+    counted_so_far: (u64, u64),
+    ok: bool,
+    passed: u64,
+    failed: u64,
+    n_cmds: usize,
+) -> (u64, u64) {
+    if !ok && passed == 0 && failed == 0 {
+        (0, 1)
+    } else if ok && stackless && counted_so_far == (0, 0) && n_cmds > 0 {
+        (n_cmds as u64, 0)
+    } else {
+        (passed, failed)
+    }
+}
+
 /// Declared stacks, or detected ones when absent, failing closed on a name with no pack.
 pub(crate) fn resolve_declared_stacks(
     cfg: Option<&HarnessConfig>,

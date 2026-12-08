@@ -20,7 +20,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::verify_rules::{
-    changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, select_verify_rules,
+    changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, rule_outcome_counts,
+    select_verify_rules,
 };
 use crate::verify_span::emit_verify_span;
 
@@ -622,8 +623,16 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         });
         cmds_ran.extend(rule_run.commands.iter().cloned());
         logs.push_str(&rule_run.logs);
-        total_passed += rule_run.passed;
-        total_failed += rule_run.failed;
+        let (add_passed, add_failed) = rule_outcome_counts(
+            stacks.is_empty(),
+            (total_passed, total_failed),
+            rule_run.ok,
+            rule_run.passed,
+            rule_run.failed,
+            rule_run.commands.len(),
+        );
+        total_passed += add_passed;
+        total_failed += add_failed;
         if !rule_run.ok {
             all_ok = false;
         }

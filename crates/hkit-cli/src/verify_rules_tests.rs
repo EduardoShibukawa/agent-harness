@@ -706,3 +706,140 @@ fn h50_regress_invalid_base_refs_fall_back_to_main() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&orphan_dir);
 }
+
+// SPEC-H51:AC-1 — unit tests for rule_outcome_counts helper
+#[test]
+fn rule_outcome_counts_helper_branches() {
+    // Branch 1: !ok && passed == 0 && failed == 0 -> add 1 failure
+    assert_eq!(rule_outcome_counts(false, (0, 0), false, 0, 0, 2), (0, 1));
+    assert_eq!(rule_outcome_counts(true, (5, 0), false, 0, 0, 3), (0, 1));
+
+    // Branch 2: ok && stackless && counted_so_far == (0, 0) && n_cmds > 0 -> add n_cmds passes
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 0, 0, 2), (2, 0));
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 5, 0, 3), (3, 0));
+    // Not stackless -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(false, (0, 0), true, 0, 0, 2), (0, 0));
+    // Already counted something -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(true, (1, 0), true, 0, 0, 2), (0, 0));
+    // n_cmds == 0 -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 0, 0, 0), (0, 0));
+
+    // Branch 3: otherwise -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(false, (0, 0), true, 3, 1, 2), (3, 1));
+    assert_eq!(rule_outcome_counts(true, (5, 0), true, 2, 0, 3), (2, 0));
+    assert_eq!(rule_outcome_counts(false, (0, 0), false, 2, 1, 3), (2, 1));
+}
+
+// SPEC-H51:AC-1 — stackless verify_rules with passing commands yield PASS receipt
+#[test]
+fn h51_stackless_rules_pass_commands_yield_pass_receipt() -> Result<(), String> {
+    use crate::verify::{run_verify_with, LayerInputs, VerifyOptions};
+    use crate::LayerArg;
+    let dir = std::env::temp_dir().join(format!("hkit-h51-stackless-pass-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    // Only app.js, no language pack for JS -> no stacks detected
+    let _ = fs::write(dir.join("app.js"), "export const x = 1;\n");
+    let harness = "version: 1\nproject_name: ui-stackless\nverify_rules:\n  - paths: [\"*.js\"]\n    run: [\"true\", \"echo ok\"]\n";
+    let _ = fs::write(dir.join("harness.yaml"), harness);
+    let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.email=a@b.c",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let opts = VerifyOptions {
+        diff: false,
+        force: false,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    };
+    assert_eq!(
+        run_verify_with(opts, &dir),
+        0,
+        "stackless passing rules must exit 0"
+    );
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        receipt["verdict"], "PASS",
+        "verdict must be PASS: {receipt}"
+    );
+    assert_eq!(
+        receipt["tests_passed"].as_u64().unwrap_or(0),
+        2,
+        "tests_passed must be 2: {receipt}"
+    );
+    assert_eq!(receipt["tests_failed"], 0);
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+// SPEC-H51:AC-1 — stackless verify_rules with failing command yields FAIL receipt
+#[test]
+fn h51_stackless_rules_fail_command_yields_fail_receipt() -> Result<(), String> {
+    use crate::verify::{run_verify_with, LayerInputs, VerifyOptions};
+    use crate::LayerArg;
+    let dir = std::env::temp_dir().join(format!("hkit-h51-stackless-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::write(dir.join("app.js"), "export const x = 1;\n");
+    let harness = "version: 1\nproject_name: ui-stackless\nverify_rules:\n  - paths: [\"*.js\"]\n    run: [\"false\"]\n";
+    let _ = fs::write(dir.join("harness.yaml"), harness);
+    let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.email=a@b.c",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let opts = VerifyOptions {
+        diff: false,
+        force: false,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    };
+    let exit = run_verify_with(opts, &dir);
+    assert_ne!(exit, 0, "stackless failing rule must exit non-zero");
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        receipt["verdict"], "FAIL",
+        "verdict must be FAIL: {receipt}"
+    );
+    assert!(
+        receipt["tests_failed"].as_u64().unwrap_or(0) >= 1,
+        "tests_failed must be >= 1: {receipt}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
