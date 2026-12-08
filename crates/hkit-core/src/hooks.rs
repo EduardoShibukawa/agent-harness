@@ -119,21 +119,24 @@ pub fn evaluate_pre_tool_use_modes(
             None,
         );
     }
-    let (extracted, body_hit) = crate::bronze_heredoc::extract_heredocs(cmd, &protected);
-    if body_hit {
-        return (
-            HookDecision::deny(
-                "HG-BRONZE-READONLY",
-                "blocked heredoc script body that names a protected Bronze path",
+    let (extracted, trigger) = crate::bronze_heredoc::extract_heredocs(cmd, &protected);
+    if let Some(trigger) = trigger {
+        let (reason, remediation) = match trigger {
+            crate::bronze_script::Trigger::Marker(m) => (
+                format!("blocked heredoc script body that builds a path with '{m}', which the gate cannot resolve statically"),
+                "Write the path as plain concatenation of a variable and a literal (e.g. d + '/a.csv' or Path(d) / 'a.csv'), or move the code to a script file; Bronze paths stay read-only.",
+            ),
+            crate::bronze_script::Trigger::Literal => (
+                "blocked heredoc script body that names a protected Bronze path".to_string(),
                 "Bronze is read-only; keep scripts away from protected paths.",
             ),
+        };
+        return (
+            HookDecision::deny("HG-BRONZE-READONLY", reason, remediation),
             None,
         );
     }
     let body = extracted.as_str();
-    if let Some(decision) = crate::bronze_dynamic::check_dynamic_exec(body) {
-        return (decision, None);
-    }
     for list in split_shell_lists(body) {
         if let Some(decision) = crate::bronze_names::check_pipeline_writers(&list, &protected) {
             return (decision, None);

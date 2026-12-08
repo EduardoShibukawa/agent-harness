@@ -1,6 +1,6 @@
 //! Sans-IO lexing helpers for the closed Bronze shell check.
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct LexToken {
     pub text: String,
     pub quoted: Vec<bool>,
