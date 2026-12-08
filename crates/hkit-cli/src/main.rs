@@ -22,6 +22,7 @@ mod mutation;
 mod output;
 mod post_quality;
 mod scoped_receipts;
+mod slop_scope;
 
 mod agent_shim;
 mod ast;

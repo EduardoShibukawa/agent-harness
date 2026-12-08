@@ -243,3 +243,38 @@ fn dispatch_quality_hints_shadow_file_budget_only() {
     assert_eq!(shadows[0].0.rule_id, "HG-RATCHET-FILE-LINES");
     assert!(shadows[0].1.is_none()); // shadow_basis = None
 }
+
+#[test]
+// SPEC-H52:AC-3
+fn dispatch_quality_hints_flat_root_function_lines() {
+    let dir = temp_dir("flat-root-fn-lines");
+    let repo = &dir;
+    fs::write(
+        repo.join("harness.yaml"),
+        "version: 1\nproject_name: t\nfeatures:\n  code_quality: deny\n",
+    )
+    .unwrap();
+    // Flat repo: etl.py at root, no builtin dirs
+    let mut body = String::from("def giant():");
+    for i in 0..50 {
+        body.push_str(&format!("\n    x = {i}"));
+    }
+    body.push_str("\n    return x\n");
+    fs::write(repo.join("etl.py"), body).unwrap();
+
+    let payload = serde_json::json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": "etl.py", "content": "x"}
+    });
+    let mut shadows = Vec::new();
+    let result = dispatch_quality_hints(repo, Some(&payload), Mode::Deny, &mut shadows);
+    assert!(
+        result.is_some(),
+        "flat root etl.py with 50-line function should trigger HG-RATCHET-FUNCTION-LINES"
+    );
+    let hint = result.unwrap();
+    assert_eq!(hint.id, "HG-RATCHET-FUNCTION-LINES");
+    assert_eq!(hint.kind, "code_quality");
+    assert!(shadows.is_empty());
+}

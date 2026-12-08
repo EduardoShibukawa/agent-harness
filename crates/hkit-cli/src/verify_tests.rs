@@ -54,7 +54,27 @@ fn test_is_test_path_shared_predicate_table() {
 
 #[test]
 fn test_slop_scan_scope_excludes_tests_and_bronze_adjacent_trees() {
-    let repo = Path::new("/repo");
+    let dir = temp_dir("slop-scope-builtin");
+    let repo = &dir;
+    // Create builtin directories so the flat-root fallback does not activate.
+    for d in [
+        "crates/hkit-cli/src",
+        "data-ml/src/hkit_data",
+        "adapters",
+        "src/copilot",
+        "harness/scripts",
+        "tests/unit",
+        "data-ml/tests",
+        "harness/tests",
+        "docs/reports",
+    ] {
+        let _ = fs::create_dir_all(repo.join(d));
+    }
+    let _ = fs::write(
+        repo.join("harness/eval.py"),
+        "print('eval')
+",
+    );
     let builtin_roots: &[String] = &[];
     let builtin = [
         ("crates/hkit-cli/src/main.rs", true),

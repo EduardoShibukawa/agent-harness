@@ -19,6 +19,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::slop_scope::{compute_scope_hash, flat_root_fallback, BUILTIN_SLOP_ROOTS};
 use crate::verify_rules::{
     changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, rule_outcome_counts,
     select_verify_rules,
@@ -50,9 +51,6 @@ pub(crate) struct ActivePack {
     pub work_dir_manifests: Vec<String>,
     pub outcome_counting: OutcomeCounting,
 }
-
-/// Slop scan roots used when `harness.yaml` declares none.
-const BUILTIN_SLOP_ROOTS: &[&str] = &["adapters", "crates", "data-ml/src", "harness", "src"];
 
 /// Built-in pack fallback used when the repo has no `packs/` directory.
 const RUST_PACK: &str = include_str!("../../../packs/rust.json");
@@ -234,12 +232,17 @@ fn check_slop_ratchet(
 }
 
 /// Slop ratchet scope: built-in product/harness sources or configured roots; tests are excluded.
+/// When no roots are configured and no builtin root exists, a non-test file directly
+/// at the repo root (one path component) is in scope (flat Python project fallback).
 pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> bool {
     let Ok(rel) = path.strip_prefix(repo) else {
         return false;
     };
     if is_test_path(&rel.to_string_lossy()) {
         return false;
+    }
+    if flat_root_fallback(repo, roots) {
+        return rel.components().count() == 1;
     }
     let effective: Vec<&str> = if roots.is_empty() {
         BUILTIN_SLOP_ROOTS.to_vec()
@@ -249,30 +252,6 @@ pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> b
     effective
         .iter()
         .any(|r| !r.is_empty() && rel.starts_with(*r))
-}
-
-/// Deterministic hash of the effective roots plus the active packs' extensions,
-/// so a scope change can be told apart from a real metric regression.
-fn compute_scope_hash(roots: &[String], packs: &[ActivePack]) -> String {
-    let mut items: Vec<String> = if roots.is_empty() {
-        BUILTIN_SLOP_ROOTS
-            .iter()
-            .map(|r| (*r).to_string())
-            .collect()
-    } else {
-        roots.to_vec()
-    };
-    for pack in packs {
-        items.extend(pack.extensions.iter().cloned());
-    }
-    items.sort();
-    items.dedup();
-    let mut hasher = blake3::Hasher::new();
-    for item in items {
-        hasher.update(item.as_bytes());
-        hasher.update(b"\0");
-    }
-    hasher.finalize().to_hex().to_string()
 }
 
 /// Collect slop metrics, counting suppression markers defined by active packs.
@@ -356,7 +335,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         metrics_version: SLOP_METRICS_VERSION,
         comment_slop,
         tree_hash,
-        scope_hash: compute_scope_hash(&roots, packs),
+        scope_hash: compute_scope_hash(repo, &roots, packs),
     }
 }
 
