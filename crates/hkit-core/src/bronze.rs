@@ -22,6 +22,7 @@ const REDIRECT_HINT: &str =
 const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
 const READ_LIST_HINT: &str = "Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.";
 const NAV_HINT: &str = "Use absolute paths with read-list commands (`ls <path>`, `cat <path>`, `grep -r <pat> <path>`, `find <path> …`); `cd` and loops into Bronze are not allowed.";
+const ASSIGN_HINT: &str = "Do not store a Bronze path in a shell variable; put the absolute path inline in a read-list command (cat /abs/path, ls /abs/dir).";
 
 fn deny(reason: impl Into<String>, hint: &str) -> HookDecision {
     HookDecision::deny("HG-BRONZE-READONLY", reason, hint)
@@ -604,7 +605,7 @@ pub(crate) fn check_headless_mention(
     names_protected("", raw_segment, tokens, protected).then(|| {
         deny(
             "blocked shell segment naming a protected Bronze path with no command head",
-            NAV_HINT,
+            ASSIGN_HINT,
         )
     })
 }

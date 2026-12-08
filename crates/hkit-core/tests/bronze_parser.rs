@@ -95,10 +95,11 @@ fn bare_assignment_bypass_denied() -> Result<(), String> {
         format!("f={ALTI}/x; cat /dev/null > \"$f\""),
         format!("{{ f={ALTI}; }}; cat /dev/null > \"$f/x\""),
     ];
+    const ASSIGN_HINT: &str = "Do not store a Bronze path in a shell variable; put the absolute path inline in a read-list command (cat /abs/path, ls /abs/dir).";
     for cmd in &hinted {
         let d = shell(cmd)?;
         assert_eq!(d.decision, Decision::Deny, "cmd={cmd}");
-        assert_eq!(d.remediation.as_deref(), Some(HINT), "cmd={cmd}");
+        assert_eq!(d.remediation.as_deref(), Some(ASSIGN_HINT), "cmd={cmd}");
     }
     let denied = [
         format!("export f={ALTI}/x; cat /dev/null > \"$f\""),
