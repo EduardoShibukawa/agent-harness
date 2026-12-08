@@ -313,61 +313,56 @@ fn spec_h53_ac2_no_ruff_clean_file_unchanged() {
     assert_eq!(result.rule_id, "HG-STOP-OK");
 }
 
-// SPEC-H53:AC-1 — rename handling in -z mode
+// SPEC-H53:AC-1 — pure parser for porcelain -z output
 #[test]
-fn spec_h53_ac1_rename_handled_correctly() {
-    let dir = temp_dir("ac1-rename");
-    init_git_repo(&dir);
-    write_harness_yaml(
-        &dir,
-        "features:\n  code_quality: deny\n  completion_proof: off\n",
-    );
+fn spec_h53_ac1_parse_porcelain_z_rename_and_copy() {
+    // Input: R app.py\0old_name.py\0C new_copy.py\0orig.py\0?? new.py\0 D gone.py\0
+    // In -z mode, renames/copies are TWO entries: status+new\0old\0
+    // Deleted (D in either column) are skipped.
+    // "??" is untracked -> included.
+    let input = "R  app.py\0old_name.py\0C  new_copy.py\0orig.py\0?? new.py\0 D gone.py\0";
+    let result = parse_porcelain_z(input);
+    // Should get: app.py (from rename), new_copy.py (from copy), new.py (untracked)
+    // gone.py is deleted (D in first col) -> skipped
+    // old_name.py and orig.py are the old paths from rename/copy -> skipped
+    assert_eq!(result, vec!["app.py", "new_copy.py", "new.py"]);
+}
 
-    // Commit old_name.py (clean)
-    fs::write(dir.join("old_name.py"), "def f():\n    return 1\n").unwrap();
-    Command::new("git")
-        .args(["add", "old_name.py"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "add old_name"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
+#[test]
+fn spec_h53_ac1_parse_porcelain_z_rename_second_column() {
+    // Rename can also be " R" (R in second column)
+    let input = " R app.py\0old_name.py\0";
+    let result = parse_porcelain_z(input);
+    assert_eq!(result, vec!["app.py"]);
+}
 
-    // Rename old_name.py -> app.py and append a 50-line function
-    Command::new("git")
-        .args(["mv", "old_name.py", "app.py"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    let mut body = String::from("def giant():\n");
-    for i in 0..49 {
-        body.push_str(&format!("    x = {i}\n"));
+#[test]
+fn spec_h53_ac1_parse_porcelain_z_cap_20() {
+    // More than 20 entries -> exactly 20 returned
+    let mut input = String::new();
+    for i in 0..25 {
+        input.push_str(&format!("?? file{}.py\0", i));
     }
-    body.push_str("    return x\n");
-    fs::write(dir.join("app.py"), body).unwrap();
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
+    let result = parse_porcelain_z(&input);
+    assert_eq!(result.len(), 20, "cap at 20 entries");
+    assert_eq!(result[0], "file0.py");
+    assert_eq!(result[19], "file19.py");
+}
 
-    let raw = allow_raw();
-    let modes = modes_with(Mode::Deny, Mode::Off);
-    let result = with_code_quality(&dir, &modes, raw);
+#[test]
+fn spec_h53_ac1_parse_porcelain_z_skips_deleted_and_dotdot() {
+    let input = " D deleted.py\0?? kept.py\0?? ../outside.py\0";
+    let result = parse_porcelain_z(input);
+    // deleted.py has D in first column -> skipped
+    // ../outside.py starts with .. -> skipped
+    assert_eq!(result, vec!["kept.py"]);
+}
 
-    assert_eq!(result.decision, Decision::Deny, "should deny with findings");
-    assert_eq!(result.rule_id, "HG-STOP-CODE-QUALITY");
-    assert!(
-        result.reason.contains("app.py"),
-        "reason should name app.py (the new path), not old_name.py: {}",
-        result.reason
-    );
-    assert!(
-        !result.reason.contains("old_name.py"),
-        "reason must not mention old_name.py (the old path): {}",
-        result.reason
-    );
+#[test]
+fn spec_h53_ac1_parse_porcelain_z_empty_and_short_entries() {
+    // Empty entries and entries < 3 chars should be skipped
+    // " M a" has status " M" (space+M) and path "a" -> valid
+    let input = "\0\0 M a\0?? b.py\0";
+    let result = parse_porcelain_z(input);
+    assert_eq!(result, vec!["a", "b.py"]);
 }

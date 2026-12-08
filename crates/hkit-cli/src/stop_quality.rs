@@ -35,18 +35,11 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Parse `git status --porcelain -z --untracked-files=all` output.
+/// Pure parser for `git status --porcelain -z --untracked-files=all` output.
 /// Returns up to 20 relative paths of changed/added/untracked files (skips deleted).
 /// In -z mode, renames/copies are TWO entries: `R  <new>\0<old>\0` (no " -> ").
-fn collect_changed_files_z(repo: &Path) -> Vec<String> {
-    let (ok, out) = run_cmd_in(
-        repo,
-        "git",
-        &["status", "--porcelain", "-z", "--untracked-files=all"],
-    );
-    if !ok {
-        return Vec::new();
-    }
+/// A rename/copy is detected when EITHER status column is R or C.
+fn parse_porcelain_z(out: &str) -> Vec<String> {
     let mut files = Vec::new();
     let mut iter = out.split('\0').peekable();
     while let Some(entry) = iter.next() {
@@ -64,7 +57,8 @@ fn collect_changed_files_z(repo: &Path) -> Vec<String> {
         }
         // In -z mode, rename/copy (R/C) emits the NEW path here, and the OLD path
         // as the NEXT entry (with no XY status). Consume and skip the old path.
-        if status.starts_with('R') || status.starts_with('C') {
+        // Check EITHER column for R or C (e.g., "R " or " R" or "C " or " C").
+        if status.contains('R') || status.contains('C') {
             let _ = iter.next(); // skip the old path entry
         }
         let rel_path = path_part.to_string();
@@ -77,6 +71,19 @@ fn collect_changed_files_z(repo: &Path) -> Vec<String> {
         }
     }
     files
+}
+
+/// Collect changed files from git status --porcelain -z.
+fn collect_changed_files_z(repo: &Path) -> Vec<String> {
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &["status", "--porcelain", "-z", "--untracked-files=all"],
+    );
+    if !ok {
+        return Vec::new();
+    }
+    parse_porcelain_z(&out)
 }
 
 /// Stop-time code quality gate. Returns a deny if any findings, otherwise returns `raw` unchanged.
