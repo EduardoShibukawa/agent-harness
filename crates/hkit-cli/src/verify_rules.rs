@@ -497,6 +497,98 @@ fn debounce_file_hash(cache_path: &Path, rel_path: &str, bytes: &[u8]) -> bool {
     true
 }
 
+fn has_intra_file_dup_block(src: &str, window: usize) -> bool {
+    let norm: Vec<String> = src
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty() && !s.starts_with(['#', '/']))
+        .collect();
+    if norm.len() < window * 2 {
+        return false;
+    }
+    let mut first_seen: HashMap<Vec<String>, usize> = HashMap::new();
+    for i in 0..=norm.len() - window {
+        let slice = &norm[i..i + window];
+        if slice.iter().map(String::len).sum::<usize>() < 40 {
+            continue;
+        }
+        if let Some(&prev) = first_seen.get(slice) {
+            if i >= prev + window {
+                return true;
+            }
+        } else {
+            first_seen.insert(slice.to_vec(), i);
+        }
+    }
+    false
+}
+
+pub(crate) fn maybe_check_code_quality(
+    repo: &Path,
+    payload: Option<&Value>,
+) -> Option<(String, String, String)> {
+    let (rel_path, abs) = touched_repo_file(repo, payload)?;
+    let ext = Path::new(&rel_path).extension().and_then(|e| e.to_str())?;
+    if !matches!(ext, "py" | "rs" | "ts" | "tsx" | "js" | "jsx")
+        || hkit_core::is_test_path(&rel_path)
+    {
+        return None;
+    }
+    let bytes = fs::read(&abs).ok()?;
+    if !debounce_file_hash(
+        &repo.join(".storage/cq_check_cache.json"),
+        &rel_path,
+        &bytes,
+    ) {
+        return None;
+    }
+    let src = String::from_utf8_lossy(&bytes);
+    let budget = crate::config::load_harness_config(repo)
+        .ok()
+        .flatten()
+        .map(|c| c.slop_budget)
+        .unwrap_or_default();
+    let c = hkit_core::analyze_source_complexity(&rel_path, &src);
+    let suppressions = src
+        .lines()
+        .filter(|l| {
+            ["# noqa", "# type: ignore", "@ts-expect-error", "#[allow("]
+                .iter()
+                .any(|m| l.contains(m))
+        })
+        .count() as u32;
+    let mut rule_id: Option<&str> = None;
+    let mut issues: Vec<String> = Vec::new();
+    if c.max_function_lines > 45 {
+        rule_id.get_or_insert("HG-RATCHET-FUNCTION-LINES");
+        issues.push(format!(
+            "function {} lines (target <= 45)",
+            c.max_function_lines
+        ));
+    }
+    if c.max_nesting_depth > 4 {
+        rule_id.get_or_insert("HG-RATCHET-NESTING");
+        issues.push(format!(
+            "nesting depth {} (target <= 4)",
+            c.max_nesting_depth
+        ));
+    }
+    if suppressions > budget.max_suppressions {
+        rule_id.get_or_insert("HG-RATCHET-SUPPRESSIONS");
+        issues.push(format!(
+            "{suppressions} suppressions (budget <= {})",
+            budget.max_suppressions
+        ));
+    }
+    if has_intra_file_dup_block(&src, 5) {
+        rule_id.get_or_insert("HG-RATCHET-DUPLICATE-BLOCKS");
+        issues.push("duplicated 5+ line block".to_string());
+    }
+    let primary = rule_id?;
+    let msg = format!("[hkit code-quality] ({primary}) {rel_path}: {}. Refactor into smaller cohesive helpers or flatten nesting.", issues.join("; ")).chars().take(600).collect();
+    Some((primary.to_string(), rel_path, msg))
+}
+
 /// Advisory PostToolUse path-scoped checks with per-file-hash debounce and bounded timeout.
 pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Option<String> {
     let (rel_path, abs) = touched_repo_file(repo, payload)?;
@@ -544,9 +636,9 @@ pub(crate) fn maybe_check_file_budget(
         return None;
     }
     let bytes = fs::read(&abs).ok()?;
-    // Debounce on content hash (separate cache from post_checks).
+    // Debounce on content hash (separate cache from post_checks and code_quality).
     if !debounce_file_hash(
-        &repo.join(".storage/cq_check_cache.json"),
+        &repo.join(".storage/file_budget_cache.json"),
         &rel_path,
         &bytes,
     ) {
@@ -557,7 +649,7 @@ pub(crate) fn maybe_check_file_budget(
     if lines <= budget.max_file_lines {
         return None;
     }
-    let msg: String = format!(
+    let msg = format!(
         "[hkit] (HG-RATCHET-FILE-LINES) {}: {} lines (budget <= {}); split or trim before verify.",
         rel_path, lines, budget.max_file_lines
     )
@@ -567,38 +659,82 @@ pub(crate) fn maybe_check_file_budget(
     Some((rel_path.to_string(), msg))
 }
 
-/// Dispatch the file-budget hint according to the `code_quality` feature mode.
-/// Returns Some(HintDelivery) for deny mode, None for shadow/off.
-/// For shadow mode, pushes a shadow deny to `shadows` with shadow_basis = None.
-pub(crate) fn dispatch_file_budget_hint(
+pub(crate) fn dispatch_quality_hints(
     repo: &Path,
     payload: Option<&Value>,
     cq_mode: hkit_core::features::Mode,
     shadows: &mut Vec<(hkit_core::HookDecision, Option<String>)>,
 ) -> Option<crate::hints::HintDelivery> {
-    // Check mode FIRST - return immediately for Off before any file I/O.
     if cq_mode == hkit_core::features::Mode::Off {
         return None;
     }
-    let (rel_path, msg) = maybe_check_file_budget(repo, payload)?;
-    match cq_mode {
-        hkit_core::features::Mode::Deny => Some(crate::hints::HintDelivery {
-            id: "HG-RATCHET-FILE-LINES".to_string(),
-            text: msg,
-            kind: "file_budget",
-            paths: vec![rel_path],
-        }),
-        hkit_core::features::Mode::Shadow => {
-            let decision = hkit_core::HookDecision::deny(
-                "HG-RATCHET-FILE-LINES",
-                msg,
-                "Split or trim the file.".to_string(),
-            );
-            // shadow_basis must be None per SPEC-H45 AC-3.
-            shadows.push((decision, None));
-            None
+    let fb = maybe_check_file_budget(repo, payload);
+    let cq = maybe_check_code_quality(repo, payload);
+    match (fb, cq) {
+        (Some((fb_path, fb_msg)), Some((cq_id, _cq_path, cq_msg))) => {
+            let merged_text = format!("{}\n{}", fb_msg, cq_msg);
+            match cq_mode {
+                hkit_core::features::Mode::Deny => Some(crate::hints::HintDelivery {
+                    id: "HG-RATCHET-FILE-LINES".to_string(),
+                    text: merged_text,
+                    kind: "file_budget",
+                    paths: vec![fb_path],
+                }),
+                hkit_core::features::Mode::Shadow => {
+                    let fb_decision = hkit_core::HookDecision::deny(
+                        "HG-RATCHET-FILE-LINES",
+                        fb_msg,
+                        "Split or trim the file.".to_string(),
+                    );
+                    shadows.push((fb_decision, None));
+                    let cq_decision = hkit_core::HookDecision::deny(
+                        &cq_id,
+                        cq_msg,
+                        "Refactor to satisfy code_quality thresholds.".to_string(),
+                    );
+                    shadows.push((cq_decision, None));
+                    None
+                }
+                hkit_core::features::Mode::Off => None,
+            }
         }
-        hkit_core::features::Mode::Off => None,
+        (Some((fb_path, fb_msg)), None) => match cq_mode {
+            hkit_core::features::Mode::Deny => Some(crate::hints::HintDelivery {
+                id: "HG-RATCHET-FILE-LINES".to_string(),
+                text: fb_msg,
+                kind: "file_budget",
+                paths: vec![fb_path],
+            }),
+            hkit_core::features::Mode::Shadow => {
+                let decision = hkit_core::HookDecision::deny(
+                    "HG-RATCHET-FILE-LINES",
+                    fb_msg,
+                    "Split or trim the file.".to_string(),
+                );
+                shadows.push((decision, None));
+                None
+            }
+            hkit_core::features::Mode::Off => None,
+        },
+        (None, Some((cq_id, cq_path, cq_msg))) => match cq_mode {
+            hkit_core::features::Mode::Deny => Some(crate::hints::HintDelivery {
+                id: cq_id,
+                text: cq_msg,
+                kind: "code_quality",
+                paths: vec![cq_path],
+            }),
+            hkit_core::features::Mode::Shadow => {
+                let decision = hkit_core::HookDecision::deny(
+                    &cq_id,
+                    cq_msg,
+                    "Refactor to satisfy code_quality thresholds.".to_string(),
+                );
+                shadows.push((decision, None));
+                None
+            }
+            hkit_core::features::Mode::Off => None,
+        },
+        (None, None) => None,
     }
 }
 

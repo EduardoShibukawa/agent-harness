@@ -228,14 +228,14 @@ pub(crate) fn run_hook_post_for_session(
     } else {
         None
     };
-    // File-budget hint (SPEC-H45 T02): dispatch returns HintDelivery for deny, None for shadow/off.
+    // Quality hints (SPEC-H45 T02 + SPEC-H51 T02): dispatch returns merged HintDelivery for deny, None for shadow/off.
     if let Some(fb_hint) =
-        crate::verify_rules::dispatch_file_budget_hint(repo, payload, cq, &mut shadows)
+        crate::verify_rules::dispatch_quality_hints(repo, payload, cq, &mut shadows)
     {
         if let Some(h) = hint.as_mut() {
             h.text = format!("{}\n{}", fb_hint.text, h.text);
             h.id = fb_hint.id;
-            h.kind = "file_budget";
+            h.kind = fb_hint.kind;
             h.paths.push(fb_hint.paths[0].clone());
         } else {
             hint = Some(fb_hint);

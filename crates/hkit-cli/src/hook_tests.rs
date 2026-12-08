@@ -1262,6 +1262,53 @@ fn ac3_post_checks_honour_code_quality() {
 }
 
 #[test]
+fn post_code_quality_emits_complexity_hint_and_shadow_log() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let body = (0..50)
+        .map(|i| format!("    x += {i}"))
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    let src = format!(
+        "def giant(x):
+{body}
+    return x
+"
+    );
+    for (feat, expect_shadow) in [("deny", false), ("shadow", true), ("off", false)] {
+        let f = format!(
+            "features:
+  code_quality: {feat}
+"
+        );
+        let dir = ac3_repo(&format!("ac3-cq-{feat}"), &f, "");
+        let _ = fs::write(dir.join("src/mod.py"), &src);
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-cq", "tool_name": "Write",
+            "tool_input": {"file_path": "src/mod.py"}});
+        assert_eq!(
+            dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+            0
+        );
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert_eq!(
+            ev.contains("HG-RATCHET-FUNCTION-LINES"),
+            feat != "off",
+            "{feat}: {ev}"
+        );
+        assert_eq!(
+            ev.contains("\"shadow_of\":\"deny\""),
+            expect_shadow,
+            "{feat}: {ev}"
+        );
+    }
+}
+
+#[test]
 fn spec_h45_t02_file_budget_hint_honours_code_quality() {
     let _guard = crate::tests::ENV_LOCK
         .lock()
