@@ -73,6 +73,33 @@ fn parse_porcelain_z(out: &str) -> Vec<String> {
     files
 }
 
+/// Run ruff on the given Python files and return findings.
+/// Skips silently if ruff is not on PATH.
+fn ruff_findings(repo: &Path, py_files: &[String]) -> Vec<String> {
+    let mut findings = Vec::new();
+    if let Some(ruff_path) = find_on_path("ruff") {
+        let mut args = vec!["check", "--quiet", "--output-format", "concise"];
+        args.extend(py_files.iter().map(String::as_str));
+        let (_, out) = run_cmd_in(repo, &ruff_path.to_string_lossy(), &args);
+        for line in out.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            // Skip ruff summary lines
+            if trimmed.starts_with("Found ") && trimmed.contains(" error") {
+                continue;
+            }
+            if trimmed.starts_with("[*]") && trimmed.contains("fixable") {
+                continue;
+            }
+            findings.push(trimmed.to_string());
+        }
+    }
+    // No ruff on PATH -> skip silently
+    findings
+}
+
 /// Collect changed files from git status --porcelain -z.
 fn collect_changed_files_z(repo: &Path) -> Vec<String> {
     let (ok, out) = run_cmd_in(
@@ -163,26 +190,7 @@ pub(crate) fn with_code_quality(
 
     // Run ruff on Python files if available
     if !py_files.is_empty() {
-        if let Some(ruff_path) = find_on_path("ruff") {
-            let mut args = vec!["check", "--quiet", "--output-format", "concise"];
-            args.extend(py_files.iter().map(String::as_str));
-            let (_, out) = run_cmd_in(repo, &ruff_path.to_string_lossy(), &args);
-            for line in out.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                // Skip ruff summary lines
-                if trimmed.starts_with("Found ") && trimmed.contains(" error") {
-                    continue;
-                }
-                if trimmed.starts_with("[*]") && trimmed.contains("fixable") {
-                    continue;
-                }
-                findings.push(trimmed.to_string());
-            }
-        }
-        // No ruff on PATH -> skip silently
+        findings.extend(ruff_findings(repo, &py_files));
     }
 
     if findings.is_empty() {
@@ -207,3 +215,8 @@ pub(crate) fn with_code_quality(
 #[allow(clippy::unwrap_used, clippy::field_reassign_with_default)]
 #[path = "stop_quality_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::field_reassign_with_default)]
+#[path = "stop_quality_cap_tests.rs"]
+mod cap_tests;
