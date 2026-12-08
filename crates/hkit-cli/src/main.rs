@@ -300,7 +300,7 @@ fn run_verify(
     mode: hkit_core::OutputMode,
 ) -> u8 {
     let code = verify::run_verify_with_mode(options, repo, mode);
-    if tier3 {
+    if tier3 && code == 0 {
         code.max(mutation::run_tier3(repo))
     } else {
         code

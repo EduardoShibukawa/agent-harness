@@ -1,14 +1,15 @@
 //! `hkit verify --tier3`: diff-scoped mutation testing report (best-effort L3 gate).
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{canonical_repo, collect_changed_paths, enhanced_path, run_cmd_bounded, run_cmd_in};
+use crate::verify_rules::{changed_paths_with_branch_commits, diff_base};
+use crate::{canonical_repo, enhanced_path, run_cmd_bounded, run_cmd_in};
 use serde_json::Value;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const DEFAULT_BUDGET_SECS: u64 = 600;
+const DEFAULT_BUDGET_SECS: u64 = 1800;
 const THRESHOLD_PCT: u64 = 80;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -21,6 +22,7 @@ struct Tier3Result {
     critical_files: Vec<String>,
     elapsed_ms: u64,
     code: u8,
+    survivors: Vec<String>,
 }
 
 /// Count `Caught` and `Missed`/`Timeout` (not `Unviable`) from an array or a status->count map.
@@ -51,6 +53,43 @@ fn parse_outcomes(raw: &str) -> (u64, u64) {
     (caught, missed)
 }
 
+/// Parse survivors from missed.txt and timeout.txt content.
+/// Returns trimmed, non-empty lines in order, capped at 50.
+fn parse_survivors(missed: &str, timeout: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in missed.lines().chain(timeout.lines()) {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+            if out.len() >= 50 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Interpret the result of a cargo-mutants run.
+/// - timed_out: true if run_cmd_bounded returned "timed out"
+/// - ran_ok: true if the command exited with status 0
+/// - outcomes: Some(contents of outcomes.json) if file exists and is readable
+///
+/// Returns Some((caught, missed)) or None (fail closed).
+fn interpret_run(timed_out: bool, ran_ok: bool, outcomes: Option<&str>) -> Option<(u64, u64)> {
+    if timed_out {
+        return None;
+    }
+    if let Some(raw) = outcomes {
+        return Some(parse_outcomes(raw));
+    }
+    if ran_ok {
+        // No outcomes.json but command succeeded -> NO_MUTANTS
+        return Some((0, 0));
+    }
+    // Command failed and no outcomes -> TOOL_ERROR
+    None
+}
+
 /// Score gate: true when critical files pass 80% (0/0 is treated as a pass).
 fn score_gate(critical: bool, caught: u64, missed: u64) -> bool {
     let total = caught + missed;
@@ -75,6 +114,14 @@ fn budget_secs() -> u64 {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|n| *n > 0)
         .unwrap_or(DEFAULT_BUDGET_SECS)
+}
+
+fn jobs() -> u64 {
+    env::var("HKIT_TIER3_JOBS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(4)
 }
 
 fn skipped_tool_missing(tool: &str) -> Tier3Result {
@@ -103,6 +150,37 @@ where
     (lookup("cargo-mutants"), lookup("mutmut"))
 }
 
+/// Build a unified diff patch for the given base commit against the working tree.
+/// Returns None if git diff fails. Uses fixed prefixes for cargo-mutants compatibility.
+fn build_diff_patch(repo: &Path, base: Option<&str>) -> Option<String> {
+    let base_ref = base.unwrap_or("HEAD");
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--end-of-options",
+            base_ref,
+            "--",
+        ],
+    );
+    if !ok {
+        return None;
+    }
+    Some(out)
+}
+
+fn read_survivors(out_dir: &Path) -> Vec<String> {
+    let missed_content =
+        fs::read_to_string(out_dir.join("mutants.out/missed.txt")).unwrap_or_default();
+    let timeout_content =
+        fs::read_to_string(out_dir.join("mutants.out/timeout.txt")).unwrap_or_default();
+    parse_survivors(&missed_content, &timeout_content)
+}
+
 fn finish(repo: &Path, result: Tier3Result) -> u8 {
     println!(
         "tier3: status={} tool={} score={}% caught={} missed={} critical={} elapsed_ms={}",
@@ -114,21 +192,100 @@ fn finish(repo: &Path, result: Tier3Result) -> u8 {
         result.critical_files.len(),
         result.elapsed_ms
     );
+    // Print survivors after the summary line
+    for survivor in &result.survivors {
+        println!("tier3: missed {survivor}");
+    }
     let path = repo.join(".storage/verify/tier3/report.json");
     let _ = fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
     let body = serde_json::json!({ "status": result.status, "tool": result.tool,
         "score_pct": result.score_pct, "caught": result.caught, "missed": result.missed,
         "threshold_pct": THRESHOLD_PCT, "critical_files": result.critical_files,
-        "elapsed_ms": result.elapsed_ms });
+        "elapsed_ms": result.elapsed_ms, "survivors": result.survivors });
     let _ = fs::write(path, format!("{body}\n"));
     result.code
+}
+
+/// Run cargo-mutants and return (caught, missed) counts.
+/// Survivors are read from the output directory by the caller.
+fn run_cargo_mutants(repo: &Path) -> Option<(u64, u64)> {
+    let out_dir = repo.join(".storage/verify/tier3");
+    let _ = fs::create_dir_all(&out_dir);
+    // Remove stale mutants.out directory before the run
+    let mutants_out = out_dir.join("mutants.out");
+    let _ = fs::remove_dir_all(&mutants_out);
+
+    let base = diff_base(repo);
+    let patch = build_diff_patch(repo, base.as_deref())?;
+
+    let patch_file = out_dir.join("diff.patch");
+    if fs::write(&patch_file, patch).is_err() {
+        return None;
+    }
+    let patch_arg = patch_file.to_string_lossy().to_string();
+    let out_arg = out_dir.to_string_lossy().to_string();
+    let j = jobs().to_string();
+
+    let (ran_ok, stdout) = run_cmd_bounded(
+        repo,
+        "cargo",
+        &[
+            "mutants",
+            "--in-diff",
+            &patch_arg,
+            "--no-shuffle",
+            "-j",
+            &j,
+            "--output",
+            &out_arg,
+        ],
+        Duration::from_secs(budget_secs()),
+    );
+    let timed_out = stdout == "timed out";
+
+    // Read outcomes.json if present
+    let outcomes = fs::read_to_string(out_dir.join("mutants.out/outcomes.json")).ok();
+    interpret_run(timed_out, ran_ok, outcomes.as_deref())
+}
+
+fn run_mutmut(repo: &Path, python_files: &[String]) -> Option<(u64, u64)> {
+    let paths = python_files.join(",");
+    let (ran, _) = run_cmd_bounded(
+        repo,
+        "mutmut",
+        &["run", "--paths-to-mutate", &paths],
+        Duration::from_secs(budget_secs()),
+    );
+    let (listed, results) = run_cmd_in(repo, "mutmut", &["results"]);
+    let counts = parse_mutmut_results(&results);
+    (listed && (ran || counts != (0, 0))).then_some(counts)
+}
+
+/// Parse `mutmut results` lines such as `1 killed`, `2 survived`.
+fn parse_mutmut_results(raw: &str) -> (u64, u64) {
+    let mut killed = 0_u64;
+    let mut survived = 0_u64;
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        let n = line
+            .split_whitespace()
+            .next()
+            .and_then(|first| first.parse::<u64>().ok())
+            .unwrap_or(1);
+        if lower.contains("killed") {
+            killed += n;
+        } else if lower.contains("survived") {
+            survived += n;
+        }
+    }
+    (killed, survived)
 }
 
 /// Run the diff-scoped Tier-3 mutation-testing gate. Never panics.
 pub(crate) fn run_tier3(repo: &Path) -> u8 {
     let repo = canonical_repo(repo);
     let started = Instant::now();
-    let changed = collect_changed_paths(&repo);
+    let changed = changed_paths_with_branch_commits(&repo);
     let (mutants, mutmut) = tool_lookup(&mut find_tool);
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
@@ -151,18 +308,35 @@ pub(crate) fn run_tier3(repo: &Path) -> u8 {
         .collect();
     let critical: Vec<String> = changed.iter().filter(|p| is_critical(p)).cloned().collect();
 
-    let (tool, counts) = if has_rs {
+    let out_dir = repo.join(".storage/verify/tier3");
+    let _ = fs::create_dir_all(&out_dir);
+
+    let (tool, counts, survivors) = if has_rs {
         match mutants {
-            Some(_) => ("cargo-mutants".to_string(), run_cargo_mutants(&repo)),
+            Some(_) => {
+                let counts = run_cargo_mutants(&repo);
+                let survivors = counts
+                    .as_ref()
+                    .map(|_| read_survivors(&out_dir))
+                    .unwrap_or_default();
+                ("cargo-mutants".to_string(), counts, survivors)
+            }
             None => return finish(&repo, skipped_tool_missing("cargo-mutants")),
         }
     } else if !py_files.is_empty() {
         match mutmut {
-            Some(_) => ("mutmut".to_string(), run_mutmut(&repo, &py_files)),
+            Some(_) => {
+                let counts = run_mutmut(&repo, &py_files);
+                let survivors = counts
+                    .as_ref()
+                    .map(|_| read_survivors(&out_dir))
+                    .unwrap_or_default();
+                ("mutmut".to_string(), counts, survivors)
+            }
             None => return finish(&repo, skipped_tool_missing("mutmut")),
         }
     } else {
-        ("none".to_string(), Some((0, 0))) // non-code diff: no mutants expected
+        ("none".to_string(), Some((0, 0)), Vec::new()) // non-code diff: no mutants expected
     };
     let Some((caught, missed)) = counts else {
         // Fail closed: the mutation tool ran but produced no parseable outcomes.
@@ -202,74 +376,9 @@ pub(crate) fn run_tier3(repo: &Path) -> u8 {
             critical_files: critical,
             elapsed_ms: elapsed(),
             code,
+            survivors,
         },
     )
-}
-
-fn run_cargo_mutants(repo: &Path) -> Option<(u64, u64)> {
-    let out_dir = repo.join(".storage/verify/tier3");
-    let _ = fs::create_dir_all(&out_dir);
-    let (ok, diff) = run_cmd_in(repo, "git", &["diff", "HEAD"]);
-    if !ok {
-        return None;
-    }
-    let patch = out_dir.join("diff.patch");
-    if fs::write(&patch, diff).is_err() {
-        return None;
-    }
-    let patch_arg = patch.to_string_lossy().to_string();
-    let out_arg = out_dir.to_string_lossy().to_string();
-    let _ = run_cmd_bounded(
-        repo,
-        "cargo",
-        &[
-            "mutants",
-            "--in-diff",
-            &patch_arg,
-            "--no-shuffle",
-            "-j",
-            "2",
-            "--output",
-            &out_arg,
-        ],
-        Duration::from_secs(budget_secs()),
-    );
-    // cargo-mutants exits non-zero when mutants are missed; a missing outcomes.json is the real error.
-    let raw = fs::read_to_string(out_dir.join("mutants.out/outcomes.json")).ok()?;
-    Some(parse_outcomes(&raw))
-}
-
-fn run_mutmut(repo: &Path, python_files: &[String]) -> Option<(u64, u64)> {
-    let paths = python_files.join(",");
-    let (ran, _) = run_cmd_bounded(
-        repo,
-        "mutmut",
-        &["run", "--paths-to-mutate", &paths],
-        Duration::from_secs(budget_secs()),
-    );
-    let (listed, results) = run_cmd_in(repo, "mutmut", &["results"]);
-    let counts = parse_mutmut_results(&results);
-    (listed && (ran || counts != (0, 0))).then_some(counts)
-}
-
-/// Parse `mutmut results` lines such as `1 killed`, `2 survived`.
-fn parse_mutmut_results(raw: &str) -> (u64, u64) {
-    let mut killed = 0_u64;
-    let mut survived = 0_u64;
-    for line in raw.lines() {
-        let lower = line.to_ascii_lowercase();
-        let n = line
-            .split_whitespace()
-            .next()
-            .and_then(|first| first.parse::<u64>().ok())
-            .unwrap_or(1);
-        if lower.contains("killed") {
-            killed += n;
-        } else if lower.contains("survived") {
-            survived += n;
-        }
-    }
-    (killed, survived)
 }
 
 #[cfg(test)]
