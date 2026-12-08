@@ -62,3 +62,4 @@ T01 and T02 both edit `verify_rules.rs` (disjoint additions). T01 merges first. 
 ## 7. Log
 
 - 2026-12-08 r0: drafted from the LiveBench v3 status (`msg_8896f5d081ce`) and the saved patch.
+- 2026-12-08 R01 (Antigravity, `ctx_2e36f73ade7f`): **REJECT all 4 Bronze hunks.** The patched build fails 2 hkit-core tests (`path_assembly_markers_are_protected`, `protected_trigger_matches_verdict`) and opens 60 P0 bypasses (12 os.path.join, 10 targets_protected, 15 JS regex lexer, 23 bronze_names `=`/mid_word). There is no safe subset. HEAD already allows `base + '/items'`, `d + '/wal.log'` and `x + '/y'`; only `os.path.join` stays denied, with H46's teaching hint. SPEC-H51b is not opened. Pre-existing gaps on HEAD (`.format()`/`%`-format assembly, `env -C=/`) go to a separate Bronze hardening spec, together with H46 §7's tail-literal gap. Report: `docs/reports/2026-12-08-spec-h51-bronze-review.md`.
