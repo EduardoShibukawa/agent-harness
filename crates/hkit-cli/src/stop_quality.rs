@@ -37,6 +37,7 @@ fn is_executable(path: &Path) -> bool {
 
 /// Parse `git status --porcelain -z --untracked-files=all` output.
 /// Returns up to 20 relative paths of changed/added/untracked files (skips deleted).
+/// In -z mode, renames/copies are TWO entries: `R  <new>\0<old>\0` (no " -> ").
 fn collect_changed_files_z(repo: &Path) -> Vec<String> {
     let (ok, out) = run_cmd_in(
         repo,
@@ -47,26 +48,26 @@ fn collect_changed_files_z(repo: &Path) -> Vec<String> {
         return Vec::new();
     }
     let mut files = Vec::new();
-    for entry in out.split('\0') {
+    let mut iter = out.split('\0').peekable();
+    while let Some(entry) = iter.next() {
         if entry.is_empty() {
             continue;
         }
         if entry.len() < 3 {
             continue;
         }
-        // First two chars are XY status, third is space, rest is path (or "old -> new" for renames)
         let status = &entry[..2];
         let path_part = &entry[3..];
         // Skip deleted (D in first or second position)
         if status.chars().any(|c| c == 'D') {
             continue;
         }
-        // For renames (R), take the new path after " -> "
-        let rel_path = if let Some(idx) = path_part.find(" -> ") {
-            path_part[idx + 4..].to_string()
-        } else {
-            path_part.to_string()
-        };
+        // In -z mode, rename/copy (R/C) emits the NEW path here, and the OLD path
+        // as the NEXT entry (with no XY status). Consume and skip the old path.
+        if status.starts_with('R') || status.starts_with('C') {
+            let _ = iter.next(); // skip the old path entry
+        }
+        let rel_path = path_part.to_string();
         if rel_path.starts_with("..") {
             continue;
         }

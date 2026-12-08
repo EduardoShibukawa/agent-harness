@@ -312,3 +312,62 @@ fn spec_h53_ac2_no_ruff_clean_file_unchanged() {
     );
     assert_eq!(result.rule_id, "HG-STOP-OK");
 }
+
+// SPEC-H53:AC-1 — rename handling in -z mode
+#[test]
+fn spec_h53_ac1_rename_handled_correctly() {
+    let dir = temp_dir("ac1-rename");
+    init_git_repo(&dir);
+    write_harness_yaml(
+        &dir,
+        "features:\n  code_quality: deny\n  completion_proof: off\n",
+    );
+
+    // Commit old_name.py (clean)
+    fs::write(dir.join("old_name.py"), "def f():\n    return 1\n").unwrap();
+    Command::new("git")
+        .args(["add", "old_name.py"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-m", "add old_name"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    // Rename old_name.py -> app.py and append a 50-line function
+    Command::new("git")
+        .args(["mv", "old_name.py", "app.py"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let mut body = String::from("def giant():\n");
+    for i in 0..49 {
+        body.push_str(&format!("    x = {i}\n"));
+    }
+    body.push_str("    return x\n");
+    fs::write(dir.join("app.py"), body).unwrap();
+    Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    let raw = allow_raw();
+    let modes = modes_with(Mode::Deny, Mode::Off);
+    let result = with_code_quality(&dir, &modes, raw);
+
+    assert_eq!(result.decision, Decision::Deny, "should deny with findings");
+    assert_eq!(result.rule_id, "HG-STOP-CODE-QUALITY");
+    assert!(
+        result.reason.contains("app.py"),
+        "reason should name app.py (the new path), not old_name.py: {}",
+        result.reason
+    );
+    assert!(
+        !result.reason.contains("old_name.py"),
+        "reason must not mention old_name.py (the old path): {}",
+        result.reason
+    );
+}
