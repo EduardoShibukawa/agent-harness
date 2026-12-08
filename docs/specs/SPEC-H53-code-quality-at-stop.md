@@ -12,7 +12,7 @@ created: 2026-12-08T00:00:00Z
 updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3]
 ---
 
@@ -65,4 +65,6 @@ Both start after SPEC-H52 T02 merges. T02 after T01.
 
 ## 7. Outcome
 
-(pending)
+Merged 2026-12-08 (session 6): T01 `0e067f9` (`stop_quality.rs`, `quality_findings` pub(crate), catalog id) + `810c969` (porcelain `-z` renames: the old path is its own NUL entry) + `fbd9421` (pure `parse_porcelain_z`, R/C in either status column); T02 `3992de9` (pure move: `ruff_findings`) + `ac02ec5` (`with_code_quality` wired in `evaluate_stop_with_cap`) + `c815e9b` (§2 item 4: in `completion_proof_auto_verify: receipt` mode, `end_gate::resolve` allowed `HG-STOP-SCOPED-RECEIPT` over a `HG-STOP-CODE-QUALITY` deny; it now passes through, after the tampered-receipt check). Coordinator mutation checks all killed: rename skip removed, R/C first-column only, findings ignored, ruff lines dropped, end_gate pass-through removed, the `hook_state` call removed. The first rename test (`207c48a`) let the skip-removal mutant survive and was replaced by unit tests on the pure parser. 432 hkit-cli tests green.
+
+Known gap (out of scope, for a follow-up spec): with `completion_proof: deny` in the default `always` mode, a `HG-STOP-NO-RECEIPT` deny wins by design (§2 item 1), so `with_code_quality` does not run; `end_gate` then auto-verifies and allows, and code quality is never checked at that stop.
