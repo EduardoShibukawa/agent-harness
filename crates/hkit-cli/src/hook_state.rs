@@ -224,13 +224,13 @@ pub(crate) fn run_hook_post_for_session(
         }
     }
     let post_check = if resolved_sig.is_none() && cq == Mode::Deny {
-        crate::verify_rules::maybe_run_post_checks(repo, payload)
+        crate::post_quality::maybe_run_post_checks(repo, payload)
     } else {
         None
     };
     // Quality hints (SPEC-H45 T02 + SPEC-H51 T02): dispatch returns merged HintDelivery for deny, None for shadow/off.
     if let Some(fb_hint) =
-        crate::verify_rules::dispatch_quality_hints(repo, payload, cq, &mut shadows)
+        crate::post_quality::dispatch_quality_hints(repo, payload, cq, &mut shadows)
     {
         if let Some(h) = hint.as_mut() {
             h.text = format!("{}\n{}", fb_hint.text, h.text);

@@ -1840,3 +1840,66 @@ fn spec_h49_ac2_edit_failure_hint_delivery() -> Result<(), Box<dyn std::error::E
     );
     Ok(())
 }
+
+#[test]
+fn post_code_quality_debounce_second_write() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let body = (0..50)
+        .map(|i| format!("    x += {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src = format!("def giant(x):\n{body}\n    return x\n");
+    let f = "features:\n  code_quality: deny\n".to_string();
+    let dir = ac3_repo("ac3-cq-debounce", &f, "");
+    let _ = fs::write(dir.join("src/mod.py"), &src);
+    let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-cq", "tool_name": "Write",
+        "tool_input": {"file_path": "src/mod.py"}});
+    // First write
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+        0
+    );
+    let ev1 =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let count1 = ev1.matches("HG-RATCHET-FUNCTION-LINES").count();
+    // Second identical write
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+        0
+    );
+    let ev2 =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let count2 = ev2.matches("HG-RATCHET-FUNCTION-LINES").count();
+    // Debounce: second write should not emit again
+    assert_eq!(count1, 1, "first write should emit once: {ev1}");
+    assert_eq!(count2, 1, "second write should not emit again: {ev2}");
+}
+
+#[test]
+fn post_code_quality_test_file_emits_nothing() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let body = (0..50)
+        .map(|i| format!("    x += {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src = format!("def giant(x):\n{body}\n    return x\n");
+    let f = "features:\n  code_quality: deny\n".to_string();
+    let dir = ac3_repo("ac3-cq-test-file", &f, "");
+    let _ = fs::create_dir_all(dir.join("tests"));
+    let _ = fs::write(dir.join("tests/test_mod.py"), &src);
+    let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-cq", "tool_name": "Write",
+        "tool_input": {"file_path": "tests/test_mod.py"}});
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+        0
+    );
+    let ev = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        !ev.contains("HG-RATCHET-FUNCTION-LINES"),
+        "test file should not emit: {ev}"
+    );
+}

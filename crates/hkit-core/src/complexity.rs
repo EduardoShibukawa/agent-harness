@@ -335,6 +335,36 @@ pub fn count_duplicate_blocks(files: &[(String, String)], min_lines: usize) -> u
     total
 }
 
+/// Detect duplicated blocks of `min_lines` or more within a single file.
+/// Lines are trimmed, internal whitespace collapsed, and empty/comment lines dropped.
+/// Returns true if any non-overlapping duplicate block of at least `min_lines` is found.
+pub fn has_intra_file_duplicate_block(src: &str, min_lines: usize) -> bool {
+    let window = min_lines.max(1);
+    let norm: Vec<String> = src
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty() && !s.starts_with(['#', '/']))
+        .collect();
+    if norm.len() < window * 2 {
+        return false;
+    }
+    let mut first_seen: HashMap<Vec<String>, usize> = HashMap::new();
+    for i in 0..=norm.len() - window {
+        let slice = &norm[i..i + window];
+        if slice.iter().map(String::len).sum::<usize>() < 40 {
+            continue;
+        }
+        if let Some(&prev) = first_seen.get(slice) {
+            if i >= prev + window {
+                return true;
+            }
+        } else {
+            first_seen.insert(slice.to_vec(), i);
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,4 +478,49 @@ mod tests {
         assert_eq!(c.max_function_lines, 1);
         assert_eq!(count_duplicate_blocks(&[], 0), 0);
     }
+}
+
+#[test]
+fn test_has_intra_file_duplicate_block_empty() {
+    assert!(!has_intra_file_duplicate_block("   ", 5));
+}
+
+#[test]
+fn test_has_intra_file_duplicate_block_detected() {
+    let mut src = String::new();
+    for _ in 0..2 {
+        src.push_str("def block():\n");
+        src.push_str("    a = 1\n");
+        src.push_str("    b = 2\n");
+        src.push_str("    c = 3\n");
+        src.push_str("    return a + b + c\n");
+    }
+    // Two identical 5-line blocks
+    assert!(has_intra_file_duplicate_block(&src, 5));
+}
+
+#[test]
+fn test_has_intra_file_duplicate_block_not_enough_lines() {
+    let src = "def block():\n    a = 1\n    b = 2\n";
+    assert!(!has_intra_file_duplicate_block(src, 5));
+}
+
+#[test]
+fn test_has_intra_file_duplicate_block_overlapping_not_counted() {
+    // Same block repeated but overlapping (not separated by window size)
+    let src = "def block():\n    a = 1\n    a = 1\n    a = 1\n    a = 1\n    a = 1\n";
+    // Only 1 unique normalized line repeated - should not trigger (less than 40 char sum)
+    assert!(!has_intra_file_duplicate_block(src, 2));
+}
+
+#[test]
+fn test_has_intra_file_duplicate_block_min_lines() {
+    let mut src = String::new();
+    for _ in 0..2 {
+        src.push_str("this is a very long line that exceeds forty characters\n");
+        src.push_str("another very long line that also exceeds forty characters\n");
+        src.push_str("third very long line in the duplicated block of text\n");
+    }
+    assert!(!has_intra_file_duplicate_block(&src, 5)); // need 5 lines
+    assert!(has_intra_file_duplicate_block(&src, 3)); // 3 lines OK
 }
