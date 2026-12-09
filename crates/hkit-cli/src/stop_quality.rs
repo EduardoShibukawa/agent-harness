@@ -135,22 +135,23 @@ fn collect_changed_files_z(repo: &Path) -> Vec<String> {
     parse_porcelain_z(&out)
 }
 
-/// Stop-time code quality gate. Returns a deny if any findings, otherwise returns `raw` unchanged.
-pub(crate) fn with_code_quality(
+/// True when `raw` is a Deny whose rule group mode is Deny.
+/// This is the condition under which `with_code_quality` lets a deny win without running checks.
+fn deny_wins(modes: &features::FeatureModes, raw: &HookDecision) -> bool {
+    raw.decision == hkit_core::Decision::Deny
+        && features::mode(modes, features::group_for_rule(&raw.rule_id)) == Mode::Deny
+}
+
+/// Run the code-quality check on changed files.
+/// Returns a deny with findings, or `base` unchanged if no findings or code_quality is Off.
+fn run_code_quality(
     repo: &Path,
     modes: &features::FeatureModes,
-    raw: HookDecision,
+    base: HookDecision,
 ) -> HookDecision {
     // code_quality off -> no check
     if features::mode(modes, features::Group::CodeQuality) == Mode::Off {
-        return raw;
-    }
-    // A real deny from a group whose mode is Deny wins (e.g., completion_proof deny)
-    if raw.decision == hkit_core::Decision::Deny {
-        let raw_group = features::group_for_rule(&raw.rule_id);
-        if features::mode(modes, raw_group) == Mode::Deny {
-            return raw;
-        }
+        return base;
     }
 
     // Load harness config for slop_budget (scan_roots)
@@ -164,7 +165,7 @@ pub(crate) fn with_code_quality(
     // Collect changed files
     let changed = collect_changed_files_z(repo);
     if changed.is_empty() {
-        return raw;
+        return base;
     }
 
     // Filter: exists, extension in set, not test, in slop scope
@@ -191,7 +192,7 @@ pub(crate) fn with_code_quality(
     }
 
     if kept.is_empty() {
-        return raw;
+        return base;
     }
     // Run quality_regressions on each kept file
     let mut findings = Vec::new();
@@ -216,7 +217,7 @@ pub(crate) fn with_code_quality(
     }
 
     if findings.is_empty() {
-        return raw;
+        return base;
     }
 
     let n = findings.len();
@@ -231,6 +232,35 @@ pub(crate) fn with_code_quality(
         format!("{n} code-quality findings in changed files:\n{first5}"),
         "Fix these findings (split long functions, reduce nesting, fix ruff errors), then finish again.",
     )
+}
+
+/// Stop-time code quality gate. Returns a deny if any findings, otherwise returns `raw` unchanged.
+pub(crate) fn with_code_quality(
+    repo: &Path,
+    modes: &features::FeatureModes,
+    raw: HookDecision,
+) -> HookDecision {
+    if deny_wins(modes, &raw) {
+        return raw;
+    }
+    run_code_quality(repo, modes, raw)
+}
+
+/// Run code-quality check after an end-gate auto-verify allow.
+/// Returns `run_code_quality(repo, modes, resolved)` iff `resolved` is an Allow
+/// AND the original `raw` was a deny that would have won (so the check was skipped).
+/// Otherwise returns `resolved` unchanged.
+pub(crate) fn after_verify(
+    repo: &Path,
+    modes: &features::FeatureModes,
+    raw: &HookDecision,
+    resolved: HookDecision,
+) -> HookDecision {
+    if resolved.decision == hkit_core::Decision::Allow && deny_wins(modes, raw) {
+        run_code_quality(repo, modes, resolved)
+    } else {
+        resolved
+    }
 }
 
 #[cfg(test)]

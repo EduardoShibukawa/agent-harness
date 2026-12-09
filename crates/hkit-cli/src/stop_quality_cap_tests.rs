@@ -122,6 +122,76 @@ fn modes_with(cq: Mode, cp: Mode) -> FeatureModes {
     }
 }
 
+// SPEC-H57:AC-1 — after_verify unit tests
+#[test]
+fn spec_h57_ac1_after_verify_unit() {
+    use crate::stop_quality::after_verify;
+    use hkit_core::{Decision, HookDecision};
+
+    let dir = git_repo_flat("h57-ac1");
+    let _env = EnvOff::new("0", None);
+
+    let modes_deny_deny = modes_with(Mode::Deny, Mode::Deny);
+    let modes_off_deny = modes_with(Mode::Off, Mode::Deny);
+
+    // Case 1: raw deny HG-STOP-NO-RECEIPT, resolved allow HG-STOP-AUTO-VERIFY-PASS -> deny HG-STOP-CODE-QUALITY naming app.py
+    let raw = HookDecision::deny(
+        "HG-STOP-NO-RECEIPT",
+        "no receipt".to_string(),
+        "run verify".to_string(),
+    );
+    let resolved = HookDecision::allow("HG-STOP-AUTO-VERIFY-PASS", "all checks passed".to_string());
+    let result = after_verify(&dir, &modes_deny_deny, &raw, resolved.clone());
+    assert_eq!(result.decision, Decision::Deny);
+    assert_eq!(result.rule_id, "HG-STOP-CODE-QUALITY");
+    assert!(
+        result.reason.contains("app.py"),
+        "reason should name app.py: {}",
+        result.reason
+    );
+
+    // Case 2: same raw, resolved deny HG-STOP-VERIFY-ERROR -> unchanged deny
+    let raw2 = HookDecision::deny(
+        "HG-STOP-NO-RECEIPT",
+        "no receipt".to_string(),
+        "run verify".to_string(),
+    );
+    let resolved2 = HookDecision::deny(
+        "HG-STOP-VERIFY-ERROR",
+        "verify failed".to_string(),
+        "fix and retry".to_string(),
+    );
+    let result2 = after_verify(&dir, &modes_deny_deny, &raw2, resolved2);
+    assert_eq!(result2.decision, Decision::Deny);
+    assert_eq!(result2.rule_id, "HG-STOP-VERIFY-ERROR");
+
+    // Case 3: raw allow HG-STOP-OK, resolved allow HG-STOP-OK -> unchanged (no second check)
+    let raw3 = HookDecision::allow("HG-STOP-OK", "clean".to_string());
+    let resolved3 = HookDecision::allow("HG-STOP-OK", "clean".to_string());
+    let result3 = after_verify(&dir, &modes_deny_deny, &raw3, resolved3);
+    assert_eq!(result3.decision, Decision::Allow);
+    assert_eq!(result3.rule_id, "HG-STOP-OK");
+
+    // Case 4: raw deny HG-STOP-CODE-QUALITY, resolved same -> unchanged
+    let raw4 = HookDecision::deny(
+        "HG-STOP-CODE-QUALITY",
+        "5 code-quality findings in changed files:\napp.py: HG-RATCHET-NESTING nesting depth 7"
+            .to_string(),
+        "fix it".to_string(),
+    );
+    let resolved4 = raw4.clone();
+    let result4 = after_verify(&dir, &modes_deny_deny, &raw4, resolved4);
+    assert_eq!(result4.decision, Decision::Deny);
+    assert_eq!(result4.rule_id, "HG-STOP-CODE-QUALITY");
+
+    // Case 5: modes code_quality: Off with first pair -> unchanged Allow
+    let result5 = after_verify(&dir, &modes_off_deny, &raw, resolved.clone());
+    assert_eq!(result5.decision, Decision::Allow);
+    assert_eq!(result5.rule_id, "HG-STOP-AUTO-VERIFY-PASS");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // SPEC-H53:AC-3
 #[test]
 fn spec_h53_ac3_shadow_mode_returns_shadowed_deny() {
@@ -228,4 +298,133 @@ fn spec_h53_ac3_cap_allows_third_stop_same_tree() {
 fn spec_h53_ac3_group_for_rule_code_quality() {
     let group = features::group_for_rule("HG-STOP-CODE-QUALITY");
     assert_eq!(group, Group::CodeQuality);
+}
+
+// SPEC-H57:AC-2 — wired in the stop (evaluate_stop_with_cap with scoped receipt)
+#[test]
+fn spec_h57_ac2_wired_in_stop() {
+    use crate::hook_state::run_hook_stop;
+    use crate::scoped_receipts::{record_pre_tree_hash, record_scoped_receipt};
+    use hkit_core::Decision;
+
+    // Helper to create a flat git repo with harness.yaml that has verify_commands and python stack
+    fn git_repo_h57(tag: &str) -> PathBuf {
+        let dir = temp_dir(tag);
+        init_git_repo(&dir);
+        fs::write(dir.join(".gitignore"), ".storage/\n").unwrap();
+        // harness.yaml with stacks: [python], verify_commands, and features
+        let yaml = r#"version: 1
+project_name: test
+stacks:
+  - python
+verify_commands:
+  python:
+    - ./pass.sh
+features:
+  code_quality: deny
+  completion_proof: deny
+"#;
+        fs::write(dir.join("harness.yaml"), yaml).unwrap();
+        // Executable pass.sh that prints "1 passed"
+        fs::write(dir.join("pass.sh"), "#!/bin/sh\necho 1 passed\n").unwrap();
+        Command::new("chmod")
+            .args(["+x", "pass.sh"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        // Commit a clean 2-line app.py
+        fs::write(dir.join("app.py"), "def f():\n    return 1\n").unwrap();
+        Command::new("git")
+            .args(["add", "app.py", "pass.sh", "harness.yaml"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        Command::new("git")
+            .args(["commit", "-q", "-m", "init", "--no-verify"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        // Write the 50-line giant() as the uncommitted edit
+        let mut body = String::from("def giant():\n");
+        for i in 0..49 {
+            body.push_str(&format!("    x = {i}\n"));
+        }
+        body.push_str("    return x\n");
+        fs::write(dir.join("app.py"), &body).unwrap();
+        dir
+    }
+
+    let dir = git_repo_h57("h57-ac2");
+    let _env = EnvOff::new("0", None);
+
+    // Precondition: run_hook_stop returns HG-STOP-NO-RECEIPT (proves the gap path)
+    let raw_stop = run_hook_stop(&dir, 3600);
+    assert_eq!(raw_stop.rule_id, "HG-STOP-NO-RECEIPT");
+
+    // Seed scoped receipt for "./pass.sh" on the current tree
+    record_pre_tree_hash(&dir, "./pass.sh");
+    record_scoped_receipt(&dir, "./pass.sh", true, true);
+
+    let payload = json!({"session_id": "s-h57", "require_dirty": true});
+    let modes = modes_with(Mode::Deny, Mode::Deny);
+
+    // Stop 1: deny HG-STOP-CODE-QUALITY
+    let (d1, s1) =
+        evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&payload)), 3600, &modes);
+    assert_eq!(d1.decision, Decision::Deny);
+    assert_eq!(d1.rule_id, "HG-STOP-CODE-QUALITY");
+    assert!(s1.is_none());
+
+    // Stop 2: deny HG-STOP-CODE-QUALITY
+    let (d2, s2) =
+        evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&payload)), 3600, &modes);
+    assert_eq!(d2.decision, Decision::Deny);
+    assert_eq!(d2.rule_id, "HG-STOP-CODE-QUALITY");
+    assert!(s2.is_none());
+
+    // Stop 3: allowed by cap (HG-STOP-UNSATISFIED)
+    let (d3, s3) =
+        evaluate_stop_with_cap(&dir, Some(&normalize_hook_payload(&payload)), 3600, &modes);
+    assert_eq!(d3.decision, Decision::Allow);
+    assert_eq!(d3.rule_id, "HG-STOP-UNSATISFIED");
+    assert!(d3.reason.contains("stop gate retry cap exhausted"));
+    assert!(s3.is_none());
+
+    // Shadow test: fresh session that first got one deny (so its stop_gate.json exists)
+    let payload_shadow = json!({"session_id": "s-h57-shadow", "require_dirty": true});
+    let modes_shadow_first = modes_with(Mode::Deny, Mode::Deny);
+    // First stop in shadow session: deny HG-STOP-CODE-QUALITY, creates stop_gate.json
+    let (d_shadow1, _) = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload_shadow)),
+        3600,
+        &modes_shadow_first,
+    );
+    assert_eq!(d_shadow1.decision, Decision::Deny);
+    assert_eq!(d_shadow1.rule_id, "HG-STOP-CODE-QUALITY");
+
+    // Now same session with code_quality: Shadow -> applied Allow HG-STOP-OK, shadowed Some HG-STOP-CODE-QUALITY
+    let modes_shadow_second = modes_with(Mode::Shadow, Mode::Deny);
+    let (d_shadow2, s_shadow2) = evaluate_stop_with_cap(
+        &dir,
+        Some(&normalize_hook_payload(&payload_shadow)),
+        3600,
+        &modes_shadow_second,
+    );
+    assert_eq!(d_shadow2.decision, Decision::Allow);
+    assert_eq!(d_shadow2.rule_id, "HG-STOP-OK");
+    assert!(s_shadow2.is_some());
+    let shadowed = s_shadow2.unwrap();
+    assert_eq!(shadowed.decision, Decision::Deny);
+    assert_eq!(shadowed.rule_id, "HG-STOP-CODE-QUALITY");
+
+    // The stop_gate.json for s-h57-shadow should be removed (clean tree allow path)
+    let stop_gate_path =
+        crate::state_store::session_dir(&dir, "s-h57-shadow").join("stop_gate.json");
+    assert!(
+        !stop_gate_path.exists(),
+        "stop_gate.json should be removed after Allow"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
 }

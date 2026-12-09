@@ -623,21 +623,23 @@ pub(crate) fn evaluate_stop_with_cap(
     // still applies to any non-safety Deny that survived stop_rule_mode, so a
     // shadow/off completion_proof cannot disable the retry cap for other groups.
     // A clean-tree zero-edit deny skips auto-verify: there is nothing to verify.
-    let decision = if zero_edit_deny.is_some() {
-        raw
+    let (decision, shadowed) = if zero_edit_deny.is_some() {
+        (raw, None)
     } else if features::mode(modes, Group::CompletionProof) == Mode::Deny {
-        end_gate::resolve_default(repo, raw, "HG-STOP")
+        let resolved = end_gate::resolve_default(repo, raw.clone(), "HG-STOP");
+        let checked = crate::stop_quality::after_verify(repo, modes, &raw, resolved);
+        stop_rule_mode(modes, &checked).unwrap_or((checked, None))
     } else {
-        raw
+        (raw, None)
     };
     if !scoped {
-        return (decision, None);
+        return (decision, shadowed);
     }
     let key = session_id.unwrap_or("__default");
     let path = state_store::session_dir(repo, key).join("stop_gate.json");
     if decision.decision == Decision::Allow {
         let _ = fs::remove_file(&path);
-        return (decision, None);
+        return (decision, shadowed);
     }
     let tree_hash = compute_working_tree_hash(repo);
     let (attempts, active_streak) =
