@@ -12,6 +12,8 @@ fn shell(cmd: &str) -> Result<HookDecision, String> {
     eval(json!({"tool_name": "Bash", "command": cmd, "host": null}))
 }
 
+// SPEC-H46:AC-2
+// SPEC-H46:AC-3
 #[test]
 fn assignment_hint_contains_shell_variable() -> Result<(), String> {
     // M=/Users/shibuka/.claude/projects; cat $M/x

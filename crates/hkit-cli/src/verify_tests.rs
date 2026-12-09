@@ -254,6 +254,8 @@ fn test_ratchet_stale_tree_rebases_without_regression_and_denies_with_regression
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H45:AC-1
+// SPEC-H45:AC-2
 #[test]
 fn test_ratchet_harness_scope_file_lines_cap() {
     let dir = temp_dir("ratchet-harness");

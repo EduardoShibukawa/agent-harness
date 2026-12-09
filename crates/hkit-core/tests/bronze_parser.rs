@@ -14,6 +14,7 @@ fn shell(cmd: &str) -> Result<HookDecision, String> {
     eval(json!({"tool_name": "Bash", "command": cmd, "host": null}))
 }
 
+// SPEC-H46:AC-1
 #[test]
 fn read_only_forms_allowed() -> Result<(), String> {
     let cmds = [
@@ -89,6 +90,7 @@ fn other_denies_keep_their_hint() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H46:AC-3
 #[test]
 fn bare_assignment_bypass_denied() -> Result<(), String> {
     let hinted = [

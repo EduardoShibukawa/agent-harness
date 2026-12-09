@@ -382,6 +382,7 @@ fn changed_paths_include_branch_committed_seatbelt_files() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H50:AC-1
 #[test]
 fn h50_diff_base_resolves_worktree_base_then_main_then_origin_main() {
     let dir = std::env::temp_dir().join(format!("hkit-h50-diff-base-{}", std::process::id()));

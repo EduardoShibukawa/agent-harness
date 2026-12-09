@@ -1262,6 +1262,7 @@ fn ac3_post_checks_honour_code_quality() {
 }
 
 #[test]
+// SPEC-H51:AC-2
 fn post_code_quality_emits_complexity_hint_and_shadow_log() {
     let _guard = crate::tests::ENV_LOCK
         .lock()
@@ -1308,6 +1309,7 @@ fn post_code_quality_emits_complexity_hint_and_shadow_log() {
     }
 }
 
+// SPEC-H45:AC-3
 #[test]
 fn spec_h45_t02_file_budget_hint_honours_code_quality() {
     let _guard = crate::tests::ENV_LOCK

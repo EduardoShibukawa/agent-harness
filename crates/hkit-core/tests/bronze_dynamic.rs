@@ -28,6 +28,7 @@ fn allowed(cmd: &str) -> bool {
 
 /// The five obfuscated payloads from SPEC-H43 r8 / SPEC-H46 review that must be denied.
 /// Each decodes to `rm -rf ~/.claude/projects`.
+// SPEC-H46:AC-1
 #[test]
 fn dynamic_exec_obfuscated_payloads_denied() {
     let cases = [
