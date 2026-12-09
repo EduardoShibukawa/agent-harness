@@ -20,7 +20,11 @@ mod loop_guard_state;
 mod mise;
 mod mutation;
 mod output;
+mod post_quality;
 mod scoped_receipts;
+mod slop_scope;
+#[allow(dead_code)] // wired by SPEC-H53 T02
+mod stop_quality;
 
 mod agent_shim;
 mod ast;
@@ -41,6 +45,7 @@ mod verify;
 mod verify_cache;
 mod verify_rules;
 mod verify_span;
+mod verify_stacks;
 
 use clap::Parser;
 use std::path::{Path, PathBuf};
@@ -286,6 +291,11 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
+/// Return true when tier3 should run: only when the flag is set AND verify passed.
+pub(crate) fn should_run_tier3(tier3: bool, verify_code: u8) -> bool {
+    tier3 && verify_code == 0
+}
+
 /// Run verification and, when opted in, the Tier-3 mutation gate. Kept out of
 /// `main()` so the top-level match stays within the slop-ratchet line budget.
 fn run_verify(
@@ -295,7 +305,7 @@ fn run_verify(
     mode: hkit_core::OutputMode,
 ) -> u8 {
     let code = verify::run_verify_with_mode(options, repo, mode);
-    if tier3 {
+    if should_run_tier3(tier3, code) {
         code.max(mutation::run_tier3(repo))
     } else {
         code

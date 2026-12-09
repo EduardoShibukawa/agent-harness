@@ -665,4 +665,53 @@ describe("hkit OpenCode plugin v2", () => {
       expect(calls).toEqual([]); // no sessionID and no root session
     } finally { noSid?.restore(); empty.restore(); }
   });
+
+  // SPEC-H49:AC-4
+  // SPEC-H49:AC-4
+  it("opencode v2 delivers post hints on failed tool calls via raw.error", async () => {
+    const spyHkit = join(tmp, "hkit-v2-error-hint");
+    writeFileSync(
+      spyHkit,
+      `#!/bin/sh\ncat >/dev/null\necho '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"V2 ERR HINT\"}}'\nexit 0\n`,
+    );
+    chmodSync(spyHkit, 0o755);
+    const prevBin = process.env.HKIT_BIN;
+    process.env.HKIT_BIN = spyHkit;
+    try {
+      const mod = await import(`./opencode_plugin.ts?ts=${Date.now()}-${Math.random()}`);
+      const toolHooks = new Map<string, (ev: Record<string, unknown>) => Promise<void> | void>();
+      const dispose = await mod.default.setup({
+        directory: REPO_ROOT,
+        tool: {
+          hook: (name: string, fn: (ev: Record<string, unknown>) => Promise<void> | void) => {
+            toolHooks.set(name, fn);
+            return {};
+          },
+        },
+      });
+      const after = toolHooks.get("execute.after");
+      expect(after).toBeDefined();
+
+      // Test 1: string error
+      const raw1 = { id: "e1", tool: "edit", status: "error", error: "Could not find oldString in a.py" };
+      await after?.(raw1);
+      expect(raw1.error).toBe("Could not find oldString in a.py\n\nV2 ERR HINT");
+
+      // Test 2: object error with message
+      const raw2 = { id: "e2", tool: "edit", status: "error", error: { message: "Could not find oldString in b.py" } };
+      await after?.(raw2);
+      expect((raw2.error as Record<string, unknown>).message).toBe("Could not find oldString in b.py\n\nV2 ERR HINT");
+
+      // Test 3: no error, no output - stays unchanged, no throw
+      const raw3 = { id: "e3", tool: "edit", status: "error" };
+      await after?.(raw3);
+      expect(raw3.error).toBeUndefined();
+      expect(raw3.output).toBeUndefined();
+      expect(raw3.result).toBeUndefined();
+
+      await dispose();
+    } finally {
+      process.env.HKIT_BIN = prevBin;
+    }
+  });
 });

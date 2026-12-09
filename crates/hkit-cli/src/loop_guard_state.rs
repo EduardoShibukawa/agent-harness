@@ -8,16 +8,18 @@ mod shell;
 #[path = "shadow_state.rs"]
 pub(crate) mod shadow_state;
 
+#[path = "context_advice.rs"]
+pub(crate) mod context_advice;
+
 use crate::state_store::{self, with_locked_json_or_default};
 use crate::{canonical_repo, hook_state, rel};
 use chrono::Utc;
 use hkit_core::loop_guard::{LoopGuardStore, ReadSignature, WriteSignature};
-use hkit_core::{HookDecision, NormalizedHookPayload};
+use hkit_core::HookDecision;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -184,90 +186,7 @@ pub(crate) fn session_key(payload: Option<&Value>) -> String {
         .unwrap_or_else(|| "default".to_string())
 }
 
-/// Which persisted level a context advisory consumes: the agent's warning or
-/// the line shown to the owner at Stop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ContextSlot {
-    Agent,
-    Owner,
-}
-
-/// Advisory for a newly crossed context threshold, counted from the normalized
-/// payload's transcript or its direct token count, and delivered to `slot`.
-pub(crate) fn context_line(
-    repo: &Path,
-    session: &str,
-    norm: &NormalizedHookPayload,
-    slot: ContextSlot,
-) -> Option<String> {
-    let budget = crate::config::load_harness_config(repo)
-        .ok()
-        .flatten()?
-        .context_budget?;
-    let (used, model, window) = norm
-        .transcript_path
-        .as_deref()
-        .and_then(|raw| transcript_usage(Path::new(raw)))
-        .map(|usage| (usage.tokens, usage.model, None))
-        .or_else(|| {
-            norm.context_tokens
-                .map(|tokens| (tokens, norm.context_model.clone(), norm.context_window))
-        })?;
-    with_session_store(repo, session, false, |store| {
-        let state = store.session_mut(session);
-        match slot {
-            ContextSlot::Agent => {
-                let (level, text) = hkit_core::context_budget::advise(
-                    &budget,
-                    used,
-                    model.as_deref(),
-                    window,
-                    state.context_warned,
-                )?;
-                state.context_warned = level;
-                Some(text)
-            }
-            ContextSlot::Owner => {
-                let (level, text) = hkit_core::context_budget::advise(
-                    &budget,
-                    used,
-                    model.as_deref(),
-                    window,
-                    state.context_shown,
-                )?;
-                state.context_shown = level;
-                Some(text)
-            }
-        }
-    })
-}
-
-/// The host transcript is only opened read-only after `metadata` rules out a
-/// FIFO, and never written.
-fn transcript_usage(path: &Path) -> Option<hkit_core::context_budget::ContextUsage> {
-    const SMALL_TAIL: u64 = 256 * 1024;
-    const LARGE_TAIL: u64 = 2 * 1024 * 1024;
-    let len = fs::metadata(path).ok().filter(|m| m.is_file())?.len();
-    read_tail(path, len, SMALL_TAIL)
-        .as_deref()
-        .and_then(hkit_core::context_budget::latest_context_usage)
-        .or_else(|| {
-            if len <= SMALL_TAIL {
-                return None;
-            }
-            read_tail(path, len, LARGE_TAIL)
-                .as_deref()
-                .and_then(hkit_core::context_budget::latest_context_usage)
-        })
-}
-
-fn read_tail(path: &Path, len: u64, cap: u64) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    file.seek(SeekFrom::Start(len.saturating_sub(cap))).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
+pub(crate) use context_advice::{context_advisory, context_line, merge_post_hints, ContextSlot};
 
 /// Whether the payload marks a *completed* context compaction.
 pub(crate) fn is_compaction(payload: Option<&Value>) -> bool {

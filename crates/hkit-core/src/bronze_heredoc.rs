@@ -3,7 +3,7 @@
 //! `strip_inert_heredoc` stays as is (frozen); this walks every line with a shell-state stack.
 
 use crate::bronze_names::interpreter;
-use crate::bronze_script::{script_names_protected, Verdict};
+use crate::bronze_script::{protected_trigger, script_names_protected, Trigger, Verdict};
 use crate::shell_policy::{
     find_command_head, scan_operator_line, split_shell_segments, tokenize_shell,
 };
@@ -137,7 +137,7 @@ fn consumer(operator: &str) -> Consumer {
 /// The command text the Bronze checks read, with each qualifying inert body removed; `true`
 /// when a non-shell interpreter body names a protected path. Extraction stops at the first
 /// unbalanced construct or non-qualifying `<<`: the rest stays verbatim.
-pub(crate) fn extract_heredocs(cmd: &str, protected: &[String]) -> (String, bool) {
+pub(crate) fn extract_heredocs(cmd: &str, protected: &[String]) -> (String, Option<Trigger>) {
     let lines: Vec<&str> = cmd.split('\n').collect();
     let mut out: Vec<&str> = Vec::new();
     let mut i = 0;
@@ -172,7 +172,12 @@ pub(crate) fn extract_heredocs(cmd: &str, protected: &[String]) -> (String, bool
             Consumer::Script(lang) => {
                 let body = lines[i + 1..end].join("\n");
                 match script_names_protected(lang, &body, protected) {
-                    Verdict::Protected => return (String::new(), true),
+                    Verdict::Protected => {
+                        return (
+                            String::new(),
+                            protected_trigger(lang, &body, protected).or(Some(Trigger::Literal)),
+                        )
+                    }
                     Verdict::Clean => true,
                     Verdict::Unsure => false,
                 }
@@ -184,7 +189,7 @@ pub(crate) fn extract_heredocs(cmd: &str, protected: &[String]) -> (String, bool
         }
         i = end + 1;
     }
-    (out.join("\n"), false)
+    (out.join("\n"), None)
 }
 
 /// What bash would still execute: single-quoted spans vanish; inside double quotes only

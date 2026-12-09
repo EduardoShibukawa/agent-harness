@@ -59,6 +59,56 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
 const nonNeg = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 
+const MAX_TOOLING_GUARD_CONTINUES = 2;
+const BRACKET_CALL_SHAPE_RE = /\[(?:Calling tool|Tool call):\s*[A-Za-z_][\w.-]*\s*\(/i;
+const BARE_TOOL_TAG_LINE_RE = /(?:^|\n)[ \t]*<\/?(?:tool_call\b|function=|parameter=)/i;
+
+function toolingFailureReason(text: string): string | null {
+  if (!text) return null;
+  if (
+    text.includes("[MTPLX: this reply contained tool-call markup")
+    || text.includes("[MTPLX: your reply included tool-call markup")
+    || text.includes("could not be parsed into an executable call")
+  ) {
+    return (
+      "[hkit tooling guard] Your previous assistant turn failed to emit an executable tool call "
+      + "(suppressed malformed tool markup). Retry using a valid declared tool call with valid JSON arguments, "
+      + "or finish with a clean verified summary without tool markup."
+    );
+  }
+  const lowered = text.toLowerCase();
+  const lastOpenTc = lowered.lastIndexOf("<tool_call");
+  const lastCloseTc = lowered.lastIndexOf("</tool_call>");
+  if (
+    (lastOpenTc >= 0 && lastOpenTc > lastCloseTc)
+    || BRACKET_CALL_SHAPE_RE.test(text)
+    || BARE_TOOL_TAG_LINE_RE.test(text)
+  ) {
+    return (
+      "[hkit tooling guard] Your previous assistant turn ended with raw or unclosed tool-call markup "
+      + "instead of an executed tool call. Re-emit a valid declared tool call cleanly, "
+      + "or provide a clean final response without raw tool markup."
+    );
+  }
+  return null;
+}
+
+function lastAssistantMessageFromBoundary(ev: Record<string, unknown>): { text: string; hasToolCall: boolean } | null {
+  const ctxPreview = asRecord(ev.context);
+  const lists = [ctxPreview?.contextMessages, ctxPreview?.llmMessages];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const msg = asRecord(list[i]);
+      if (msg?.role !== "assistant") continue;
+      const content = msg.content;
+      const hasToolCall = Array.isArray(content) && content.some((c) => asRecord(c)?.type === "toolCall");
+      return { text: contentText(content), hasToolCall };
+    }
+  }
+  return null;
+}
+
 // --- WS3b: OpenTelemetry instrumentation -------------------------------------------------------
 // The Pi runtime does not ship @opentelemetry/api to extensions, so spans are emitted directly as
 // OTLP/HTTP JSON. Export and context extraction are strictly best-effort: a broken collector, a
@@ -292,7 +342,11 @@ function claimLoad(): boolean {
   return true;
 }
 
-type PiContext = { sessionManager?: { getSessionId?: () => string | undefined } };
+type PiContext = {
+  sessionManager?: { getSessionId?: () => string | undefined };
+  model?: { provider?: string; id?: string; contextWindow?: number };
+  getContextUsage?: () => { tokens: number | null; contextWindow?: number } | undefined;
+};
 type PiHandler = (ev: Record<string, unknown>, ctx?: PiContext) => unknown;
 
 export default function hkitExtension(pi: { on: (event: string, handler: PiHandler) => void }) {
@@ -313,6 +367,25 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
   const hook = (phase: string, payload: unknown): HookResult =>
     root ? runHkit(["hook", phase, "--repo", root, "--require-harness-yaml"], payload) : { block: false };
 
+  let lastAssistantText: string | null = null;
+  let lastAssistantHasToolCall = false;
+  let toolingGuardCount = 0;
+  const lastInBySess = new Map<string, number>();
+  const lastModelBySess = new Map<string, string>();
+  const lastWindowBySess = new Map<string, number>();
+
+  const captureAssistantMessage = (ev: Record<string, unknown>) => {
+    const msg = asRecord(ev.message);
+    if (msg?.role !== "assistant") return;
+    const content = msg.content;
+    lastAssistantHasToolCall = Array.isArray(content)
+      && content.some((item) => asRecord(item)?.type === "toolCall");
+    lastAssistantText = contentText(content);
+    if (lastAssistantHasToolCall || (lastAssistantText && !toolingFailureReason(lastAssistantText))) {
+      toolingGuardCount = 0;
+    }
+  };
+
   pi.on("turn_start", () => { try { tracer?.resume(); } catch { /* telemetry only */ } });
 
   pi.on("tool_call", (ev, ctx) => {
@@ -330,6 +403,24 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
   pi.on("tool_result", (ev, ctx) => {
     const sid = sessionId(ev, ctx);
     const cid = callId(ev);
+    const key = sid ?? "__root";
+    let contextTokens: number | undefined;
+    let contextModel: string | undefined;
+    let contextWindow: number | undefined;
+    const ctxUsage = ctx?.getContextUsage?.();
+    if (ctxUsage && typeof ctxUsage.tokens === "number" && ctxUsage.tokens > 0) {
+      contextTokens = ctxUsage.tokens;
+      if (typeof ctxUsage.contextWindow === "number" && Number.isInteger(ctxUsage.contextWindow) && ctxUsage.contextWindow > 0) {
+        contextWindow = ctxUsage.contextWindow;
+      }
+      if (ctx?.model?.provider && ctx?.model?.id) {
+        contextModel = `${ctx.model.provider}/${ctx.model.id}`;
+      }
+    } else {
+      contextTokens = lastInBySess.get(key);
+      contextModel = lastModelBySess.get(key);
+      contextWindow = lastWindowBySess.get(key);
+    }
     const res = hook("post", {
       tool_name: ev.toolName,
       tool_input: ev.input ?? {},
@@ -338,6 +429,9 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
       content: ev.content ?? null,
       ...(sid ? { session_id: sid } : {}),
       ...(cid ? { toolCallId: cid, tool_use_id: cid } : {}),
+      ...(contextTokens !== undefined ? { context_tokens: contextTokens } : {}),
+      ...(contextModel ? { context_model: contextModel } : {}),
+      ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
     });
     if (res.block) return { block: true, reason: res.reason };
     if (res.context) {
@@ -349,24 +443,45 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
     return undefined;
   });
 
-  pi.on("message_end", (ev) => {
+  pi.on("message_end", (ev, ctx) => {
+    try { captureAssistantMessage(ev); } catch { /* Best-effort guard state */ }
     try {
-      if (!tracer) return;
-      tracer.resume();
+      tracer?.resume();
       const msg = asRecord(ev.message);
       if (msg?.role !== "assistant") return;
+      const stopReason = typeof msg.stopReason === "string" ? msg.stopReason : undefined;
+      const key = sessionId(ev, ctx) ?? "__root";
       const usage = asRecord(msg.usage);
+      if (stopReason !== "error" && stopReason !== "aborted") {
+        if (usage && typeof usage.input === "number" && typeof usage.output === "number") {
+          const cacheRead = nonNeg(usage.cacheRead) ?? 0;
+          const cacheWrite = nonNeg(usage.cacheWrite) ?? 0;
+          const tokens = usage.input + cacheRead + cacheWrite;
+          if (tokens > 0) lastInBySess.set(key, tokens);
+        }
+        const provider = (msg.provider ?? ctx?.model?.provider) as string | undefined;
+        const id = (msg.model ?? ctx?.model?.id) as string | undefined;
+        if (provider && id && provider !== "unknown" && id !== "unknown") {
+          lastModelBySess.set(key, `${provider}/${id}`);
+        }
+        const window = ctx?.model?.contextWindow;
+        if (typeof window === "number" && Number.isInteger(window) && window > 0) {
+          lastWindowBySess.set(key, window);
+        }
+      }
+      if (!tracer) return;
       if (!usage || typeof usage.input !== "number" || typeof usage.output !== "number") return;
-      const id = String(msg.responseId ?? msg.id ?? "");
-      if (!id) return;
-      tracer.llmUsage(id, String(msg.model ?? "unknown"), usage.input, usage.output, {
+      const responseId = String(msg.responseId ?? msg.id ?? "");
+      if (!responseId) return;
+      tracer.llmUsage(responseId, String(msg.model ?? "unknown"), usage.input, usage.output, {
         reasoning: nonNeg(usage.reasoning), cacheRead: nonNeg(usage.cacheRead), cacheWrite: nonNeg(usage.cacheWrite),
       });
-      tracer.finishLlmSpan(id);
+      tracer.finishLlmSpan(responseId);
     } catch { /* Never let telemetry change the turn. */ }
   });
 
   pi.on("turn_end", (ev) => {
+    try { captureAssistantMessage(ev); } catch { /* Best-effort guard state */ }
     try {
       const msg = asRecord(ev.message);
       const id = String(msg?.responseId ?? msg?.id ?? "");
@@ -376,6 +491,10 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
 
   pi.on("session_compact", (_ev, ctx) => {
     const sid = ctx?.sessionManager?.getSessionId?.();
+    const key = sid ?? "__root";
+    lastInBySess.delete(key);
+    lastModelBySess.delete(key);
+    lastWindowBySess.delete(key);
     hook("post", { event: "session.compacted", compaction: true, session_id: sid });
   });
 
@@ -390,10 +509,29 @@ export default function hkitExtension(pi: { on: (event: string, handler: PiHandl
         continue: true,
       };
     }
+    if (ev.outcome !== "aborted" && toolingGuardCount < MAX_TOOLING_GUARD_CONTINUES) {
+      const fromBoundary = lastAssistantMessageFromBoundary(ev);
+      const hasToolCall = fromBoundary ? fromBoundary.hasToolCall : lastAssistantHasToolCall;
+      const assistantText = fromBoundary ? fromBoundary.text : (lastAssistantText ?? "");
+      const defectReason = !hasToolCall ? toolingFailureReason(assistantText) : null;
+      if (defectReason) {
+        toolingGuardCount += 1;
+        return {
+          entries: [
+            ...(Array.isArray(ev.entries) ? ev.entries : []),
+            { type: "custom_message", customType: "hkit-tooling-guard", content: defectReason, display: false },
+          ],
+          continue: true,
+        };
+      }
+    }
     return undefined;
   });
 
   pi.on("agent_settled", () => {
+    toolingGuardCount = 0;
+    lastAssistantText = null;
+    lastAssistantHasToolCall = false;
     try { tracer?.finish(); } catch { /* Never let telemetry fail the turn. */ }
   });
 }

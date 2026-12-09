@@ -224,42 +224,54 @@ pub(crate) fn run_hook_post_for_session(
         }
     }
     let post_check = if resolved_sig.is_none() && cq == Mode::Deny {
-        crate::verify_rules::maybe_run_post_checks(repo, payload)
+        crate::post_quality::maybe_run_post_checks(repo, payload)
     } else {
         None
     };
-    let context_line = if resolved_sig.is_none()
+    // Quality hints (SPEC-H45 T02 + SPEC-H51 T02): dispatch returns merged HintDelivery for deny, None for shadow/off.
+    if let Some(fb_hint) =
+        crate::post_quality::dispatch_quality_hints(repo, payload, cq, &mut shadows)
+    {
+        if let Some(h) = hint.as_mut() {
+            h.text = format!("{}\n{}", fb_hint.text, h.text);
+            h.id = fb_hint.id;
+            h.kind = fb_hint.kind;
+            h.paths.push(fb_hint.paths[0].clone());
+        } else {
+            hint = Some(fb_hint);
+        }
+    }
+    let context = if resolved_sig.is_none()
         && ce == Mode::Deny
         && !norm.as_ref().is_some_and(|n| n.is_compaction())
         && matches!(hk, HostKind::Standard | HostKind::Claude)
     {
         norm.as_ref().and_then(|n| {
-            crate::loop_guard_state::context_line(
+            crate::loop_guard_state::context_advisory(
                 repo,
                 &session,
                 n,
                 crate::loop_guard_state::ContextSlot::Agent,
+                (hk == hkit_core::HostKind::Claude).then_some("claude"),
             )
         })
     } else {
         None
     };
-    for extra in loop_warnings
-        .into_iter()
-        .chain(post_check)
-        .chain(context_line)
-    {
-        if let Some(existing) = hint.as_mut() {
-            existing.text = format!("{}\n{}", existing.text, extra);
-        } else {
-            hint = Some(crate::hints::HintDelivery {
-                id: "loop_guard".to_string(),
-                text: extra,
-                kind: "loop_guard",
-                paths: Vec::new(),
-            });
-        }
-    }
+    // SPEC-H49: edit failure hint (before merge_post_hints so context budget advisory stays last)
+    crate::hints::edit_failure_hint_delivery(
+        payload,
+        resolved_sig.as_deref(),
+        al,
+        &decision,
+        &mut hint,
+        &mut shadows,
+    );
+    crate::loop_guard_state::merge_post_hints(
+        &mut hint,
+        loop_warnings.into_iter().chain(post_check),
+        context,
+    );
     // Transparent receipt reuse (default mode included): a successful bash run of a
     // configured verify command on the unchanged working tree is recorded as a scoped
     // receipt, so `hook stop` accepts it without a duplicate `verify --diff` run.
@@ -598,7 +610,9 @@ pub(crate) fn evaluate_stop_with_cap(
     }
     let raw = match &zero_edit_deny {
         Some(d) => d.clone(),
-        None => run_hook_stop(repo, max_age_secs),
+        None => {
+            crate::stop_quality::with_code_quality(repo, modes, run_hook_stop(repo, max_age_secs))
+        }
     };
     if let Some(skipped) = stop_rule_mode(modes, &raw) {
         return skipped;
@@ -609,21 +623,23 @@ pub(crate) fn evaluate_stop_with_cap(
     // still applies to any non-safety Deny that survived stop_rule_mode, so a
     // shadow/off completion_proof cannot disable the retry cap for other groups.
     // A clean-tree zero-edit deny skips auto-verify: there is nothing to verify.
-    let decision = if zero_edit_deny.is_some() {
-        raw
+    let (decision, shadowed) = if zero_edit_deny.is_some() {
+        (raw, None)
     } else if features::mode(modes, Group::CompletionProof) == Mode::Deny {
-        end_gate::resolve_default(repo, raw, "HG-STOP")
+        let resolved = end_gate::resolve_default(repo, raw.clone(), "HG-STOP");
+        let checked = crate::stop_quality::after_verify(repo, modes, &raw, resolved);
+        stop_rule_mode(modes, &checked).unwrap_or((checked, None))
     } else {
-        raw
+        (raw, None)
     };
     if !scoped {
-        return (decision, None);
+        return (decision, shadowed);
     }
     let key = session_id.unwrap_or("__default");
     let path = state_store::session_dir(repo, key).join("stop_gate.json");
     if decision.decision == Decision::Allow {
         let _ = fs::remove_file(&path);
-        return (decision, None);
+        return (decision, shadowed);
     }
     let tree_hash = compute_working_tree_hash(repo);
     let (attempts, active_streak) =

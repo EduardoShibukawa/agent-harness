@@ -4,14 +4,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::verify::ActivePack;
-use crate::{collect_changed_paths, rel, run_cmd_in};
+use crate::{collect_changed_paths, run_cmd_in};
 use hkit_core::{HarnessConfig, PathCommandRule};
-use serde_json::Value;
-use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 /// Outcome of executing one set of selected commands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,18 +45,128 @@ pub(crate) fn nested_verify_changed(changed: &[String], nested: Option<bool>) ->
         })
 }
 
+/// Validate a candidate base ref string. Returns the validated ref if it passes
+/// all safety checks, otherwise None.
+fn validate_base_ref(cur_branch: &str, candidate: &str) -> Option<String> {
+    let c = candidate.trim();
+    if c.is_empty() {
+        return None;
+    }
+    // Reject flag-like values
+    if c.starts_with('-') {
+        return None;
+    }
+    // Reject path traversal, whitespace, control chars, and git revision syntax
+    if c.contains("..")
+        || c.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || c.chars()
+            .any(|ch| matches!(ch, ':' | '^' | '~' | '@' | '?' | '*' | '[' | '\\'))
+    {
+        return None;
+    }
+    // Must be a fully qualified ref under refs/heads/ or refs/remotes/
+    if !(c.starts_with("refs/heads/") || c.starts_with("refs/remotes/")) {
+        return None;
+    }
+    // Reject self-reference
+    if c == format!("refs/heads/{cur_branch}") || c == "HEAD" {
+        return None;
+    }
+    Some(c.to_string())
+}
+
+/// Resolve a candidate ref to the merge-base commit OID with HEAD.
+/// Returns the 40-char (SHA-1) or 64-char (SHA-256) hex OID of the merge base.
+fn resolve_base_commit(repo: &Path, candidate: &str) -> Option<String> {
+    // First validate the candidate ref exists and is a commit-ish.
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &format!("{candidate}^{{commit}}"),
+        ],
+    );
+    if !ok {
+        return None;
+    }
+    let candidate_oid = out.lines().next()?.trim();
+    // Validate OID: 40 hex chars (SHA-1) or 64 hex chars (SHA-256)
+    if !(candidate_oid.len() == 40 || candidate_oid.len() == 64)
+        || !candidate_oid.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    // Find the merge base between the candidate and HEAD.
+    // This gives the commit at which the worktree diverged from the base branch.
+    let (ok, out) = run_cmd_in(
+        repo,
+        "git",
+        &["merge-base", "--end-of-options", candidate_oid, "HEAD"],
+    );
+    if !ok {
+        return None;
+    }
+    let merge_base_oid = out.lines().next()?.trim();
+    // Validate OID: 40 hex chars (SHA-1) or 64 hex chars (SHA-256)
+    if !(merge_base_oid.len() == 40 || merge_base_oid.len() == 64)
+        || !merge_base_oid.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(merge_base_oid.to_string())
+}
+
+/// Resolve the base commit OID for diff: worktree's configured base, then `main`, then `origin/main`.
+/// Returns the first commit OID that validates and is an ancestor of HEAD.
+pub(crate) fn diff_base(repo: &Path) -> Option<String> {
+    // 1. Try worktree's configured base: branch.<current>.base (local config only)
+    let (ok, cur) = run_cmd_in(repo, "git", &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    if ok {
+        let cur = cur.trim();
+        if !cur.is_empty() {
+            let (ok, base) = run_cmd_in(
+                repo,
+                "git",
+                &["config", "--local", "--get", &format!("branch.{cur}.base")],
+            );
+            if ok {
+                // Take only the first stdout line (run_cmd_in merges stderr)
+                let base = base.lines().next().unwrap_or("").trim();
+                if let Some(validated) = validate_base_ref(cur, base) {
+                    if let Some(oid) = resolve_base_commit(repo, &validated) {
+                        return Some(oid);
+                    }
+                }
+            }
+        }
+    }
+    // 2. Fallback: main
+    if let Some(oid) = resolve_base_commit(repo, "main") {
+        return Some(oid);
+    }
+    // 3. Fallback: origin/main
+    if let Some(oid) = resolve_base_commit(repo, "origin/main") {
+        return Some(oid);
+    }
+    None
+}
+
 /// Uncommitted paths plus files committed on this branch relative to the first
-/// resolvable base (`main`, then `origin/main`). With no resolvable base the
-/// uncommitted set alone is returned (SPEC-H42 T02f).
+/// resolvable base (worktree base, then `main`, then `origin/main`). With no
+/// resolvable base the uncommitted set alone is returned (SPEC-H42 T02f).
 pub(crate) fn changed_paths_with_branch_commits(repo: &Path) -> Vec<String> {
     let mut out = collect_changed_paths(repo);
-    let base = ["main", "origin/main"].into_iter().find(|r| {
-        let (ok, _) = run_cmd_in(repo, "git", &["rev-parse", "--verify", "--quiet", r]);
-        ok
-    });
-    if let Some(base) = base {
-        let range = format!("{base}...HEAD");
-        let (ok, diff) = run_cmd_in(repo, "git", &["diff", "--name-only", &range]);
+    if let Some(base_oid) = diff_base(repo) {
+        let range = format!("{base_oid}...HEAD");
+        let (ok, diff) = run_cmd_in(
+            repo,
+            "git",
+            &["diff", "--name-only", "--end-of-options", &range, "--"],
+        );
         if ok {
             for line in diff.lines() {
                 let p = line.trim();
@@ -204,6 +309,34 @@ pub(crate) fn execute_rules(
     run
 }
 
+/// Compute the (passed, failed) increment for stackless verify_rules.
+/// - If the rule run failed and produced no counters, count 1 failure.
+/// - If the rule run succeeded, we are in a stackless context, nothing was
+///   counted yet, and at least one command ran, count each command as a pass.
+/// - Otherwise, use the counters returned by `execute_rules` unchanged.
+pub(crate) fn rule_outcome_counts(
+    stackless: bool,
+    counted_so_far: (u64, u64),
+    ok: bool,
+    passed: u64,
+    failed: u64,
+    n_cmds: usize,
+) -> (u64, u64) {
+    if !ok && passed == 0 && failed == 0 {
+        (0, 1)
+    } else if ok
+        && stackless
+        && passed == 0
+        && failed == 0
+        && counted_so_far == (0, 0)
+        && n_cmds > 0
+    {
+        (n_cmds as u64, 0)
+    } else {
+        (passed, failed)
+    }
+}
+
 /// Declared stacks, or detected ones when absent, failing closed on a name with no pack.
 pub(crate) fn resolve_declared_stacks(
     cfg: Option<&HarnessConfig>,
@@ -261,115 +394,6 @@ pub(crate) fn filter_stacks_for_diff(
     } else {
         filtered
     }
-}
-
-fn run_cmd_timeout(dir: &Path, cmd: &str, timeout: Duration) -> (bool, String) {
-    let tmp = std::env::temp_dir().join(format!("hkit-pc-{}.log", std::process::id()));
-    let Ok(out_file) = fs::File::create(&tmp) else {
-        return (true, String::new());
-    };
-    let Ok(err_file) = out_file.try_clone() else {
-        let _ = fs::remove_file(&tmp);
-        return (true, String::new());
-    };
-    let Ok(mut child) = Command::new("sh")
-        .args(["-c", cmd])
-        .current_dir(dir)
-        .stdout(Stdio::from(out_file))
-        .stderr(Stdio::from(err_file))
-        .spawn()
-    else {
-        let _ = fs::remove_file(&tmp);
-        return (false, format!("failed to spawn post-check: {cmd}"));
-    };
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => break None,
-        }
-    };
-    let raw = fs::read_to_string(&tmp).unwrap_or_default();
-    let _ = fs::remove_file(&tmp);
-    match status {
-        Some(st) if st.success() => (true, raw),
-        Some(_) => (false, raw),
-        None => (
-            false,
-            format!("timed out after {}s\n{raw}", timeout.as_secs()),
-        ),
-    }
-}
-
-fn format_post_check_failure(cmd: &str, raw: &str) -> String {
-    let mut lines: Vec<&str> = raw
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .take(8)
-        .collect();
-    if lines.is_empty() {
-        lines.push("exited non-zero");
-    }
-    let body = format!("[hkit post-check] '{cmd}' failed:\n{}", lines.join("\n"));
-    body.chars().take(600).collect()
-}
-
-/// Advisory PostToolUse path-scoped checks with per-file-hash debounce and bounded timeout.
-pub(crate) fn maybe_run_post_checks(repo: &Path, payload: Option<&Value>) -> Option<String> {
-    let norm = hkit_core::normalize_hook_payload(payload?);
-    if norm.tool_name.is_empty() || !hkit_core::is_mutating_tool(&norm.tool_name) {
-        return None;
-    }
-    let raw_path = norm
-        .target_path
-        .or_else(|| crate::hook_state::extract_touched_path(payload))?;
-    let abs = if Path::new(&raw_path).is_absolute() {
-        Path::new(&raw_path).to_path_buf()
-    } else {
-        repo.join(&raw_path)
-    };
-    let rel_path = rel(repo, &abs);
-    if rel_path.starts_with("..") {
-        return None;
-    }
-    let cfg = crate::config::load_harness_config(repo).ok()??;
-    if cfg.post_checks.is_empty() {
-        return None;
-    }
-    let commands = select_verify_rules(&cfg.post_checks, std::slice::from_ref(&rel_path), true);
-    if commands.is_empty() {
-        return None;
-    }
-    let bytes = fs::read(&abs).ok()?;
-    let file_hash = format!("blake3:{}", blake3::hash(&bytes).to_hex());
-    let cache_path = repo.join(".storage/post_check_cache.json");
-    let mut cache: HashMap<String, String> = fs::read_to_string(&cache_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    if cache.get(&rel_path).is_some_and(|h| h == &file_hash) {
-        return None;
-    }
-    cache.insert(rel_path, file_hash);
-    if let Some(parent) = cache_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string(&cache) {
-        let _ = fs::write(&cache_path, json);
-    }
-    for cmd in commands {
-        let (ok, out) = run_cmd_timeout(repo, cmd, Duration::from_secs(5));
-        if !ok {
-            return Some(format_post_check_failure(cmd, &out));
-        }
-    }
-    None
 }
 
 #[cfg(test)]

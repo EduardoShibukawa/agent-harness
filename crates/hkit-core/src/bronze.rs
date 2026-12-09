@@ -8,6 +8,8 @@ use crate::bronze_lex::{
 use crate::shell_policy::find_command_head;
 use crate::{HookDecision, DEFAULT_PROTECTED_PATHS};
 
+use crate::bronze_script::{extract_inline_script, inline_interpreter_deny, protected_trigger};
+
 /// Interpreter/runner command heads that can execute arbitrary inline code and
 /// must never be allowed to touch a protected Bronze path via an inline script.
 pub const INLINE_INTERPRETERS: &[&str] = &[
@@ -19,9 +21,9 @@ const READ_ONLY_HINT: &str =
     "External Bronze sources are strictly READ-ONLY; operate only on isolated worktrees or .storage/.";
 const REDIRECT_HINT: &str =
     "External Bronze paths are strictly read-only; redirect outputs to .storage/ or /tmp/.";
-const INTERPRETER_HINT: &str = "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
 const READ_LIST_HINT: &str = "Read it with a read-list command and pipe the output: `cat <path> | <cmd>`; search directories with `grep -r`.";
 const NAV_HINT: &str = "Use absolute paths with read-list commands (`ls <path>`, `cat <path>`, `grep -r <pat> <path>`, `find <path> …`); `cd` and loops into Bronze are not allowed.";
+const ASSIGN_HINT: &str = "Do not store a Bronze path in a shell variable; put the absolute path inline in a read-list command (cat /abs/path, ls /abs/dir).";
 
 fn deny(reason: impl Into<String>, hint: &str) -> HookDecision {
     HookDecision::deny("HG-BRONZE-READONLY", reason, hint)
@@ -604,7 +606,7 @@ pub(crate) fn check_headless_mention(
     names_protected("", raw_segment, tokens, protected).then(|| {
         deny(
             "blocked shell segment naming a protected Bronze path with no command head",
-            NAV_HINT,
+            ASSIGN_HINT,
         )
     })
 }
@@ -712,10 +714,18 @@ pub(crate) fn check_protected_shell_mutation(
         return bronze_git::check_read_only_git(cmd_name, &lexed.tokens, cmd_idx, protected);
     }
     if INLINE_INTERPRETERS.contains(&cmd_name) {
+        let trigger = if let Some((script, lang)) =
+            extract_inline_script(cmd_name, &lexed.tokens[cmd_idx..])
+        {
+            protected_trigger(lang, &script, protected)
+        } else {
+            None
+        };
+        let (reason, remediation) = inline_interpreter_deny(cmd_name, trigger);
         return Some(HookDecision::deny(
             "HG-BRONZE-READONLY",
-            format!("blocked inline interpreter '{cmd_name}' referencing a protected Bronze path"),
-            INTERPRETER_HINT,
+            reason,
+            remediation,
         ));
     }
     let args: &[String] = tokens.split_first().map_or(&[], |(_, rest)| rest);

@@ -327,7 +327,7 @@ fn context_advisory(dir: &Path, session: &str, body: Value) -> String {
     hint.map(|h| h.text).unwrap_or_default()
 }
 
-// SPEC-H19:AC-4
+// SPEC-H19:AC-4 (updated for SPEC-H47 T03 ceiling: tokens caps the base)
 #[test]
 fn context_budget_model_window() -> Result<(), String> {
     let cfg =
@@ -335,7 +335,8 @@ fn context_budget_model_window() -> Result<(), String> {
     let dir = context_repo("ctx-model", cfg);
     let model = "cent-ai/deepseek-v4.1-flash-free";
 
-    // A reported window is used and named once, together with the model.
+    // A reported window 100000 < tokens 300000 => base = 100000 (window binds).
+    // 60000 is 60% of 100000, crosses 0.5.
     let text = context_advisory(
         &dir,
         "s-window",
@@ -343,6 +344,10 @@ fn context_budget_model_window() -> Result<(), String> {
     );
     assert!(text.contains("100000"), "reported window: {text}");
     assert!(text.contains(model), "model in advisory: {text}");
+    assert!(
+        !text.contains("budget;"),
+        "window binds, no budget wording: {text}"
+    );
     assert_eq!(text.matches("context-budget").count(), 1, "{text}");
     assert_eq!(context_warned(&dir, "s-window"), 1);
     let repeat = context_advisory(
@@ -355,7 +360,7 @@ fn context_budget_model_window() -> Result<(), String> {
         "advisory once: {repeat}"
     );
 
-    // Without a window the 300000 fallback applies and 60000 does not cross it.
+    // Without a window: base = tokens = 300000. 60000 is 20% of 300000, below 0.5.
     let text = context_advisory(
         &dir,
         "s-fallback",
@@ -364,7 +369,8 @@ fn context_budget_model_window() -> Result<(), String> {
     assert!(!text.contains("context-budget"), "below fallback: {text}");
     assert_eq!(context_warned(&dir, "s-fallback"), 0);
 
-    // harness.yaml `windows` supplies the per-model window instead.
+    // harness.yaml `windows` supplies the per-model window (100000 < tokens 300000).
+    // base = 100000 (window binds). 60000 is 60% of 100000, crosses 0.5.
     let windows_cfg = "version: 1\nproject_name: cb-windows\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.5]\n  windows:\n    deepseek-v4.1-flash: 100000\n";
     let windows_dir = context_repo("ctx-model-windows", windows_cfg);
     let text = context_advisory(
@@ -374,32 +380,47 @@ fn context_budget_model_window() -> Result<(), String> {
     );
     assert!(text.contains("100000"), "configured window: {text}");
     assert!(text.contains("deepseek-v4.1-flash"), "matched key: {text}");
+    assert!(
+        !text.contains("budget;"),
+        "window binds, no budget wording: {text}"
+    );
 
     // A Claude transcript's model and count beat any payload fields.
+    // Built-in window 1_000_000 > tokens 300000 => base = 300000 (tokens binds).
+    // 50% of 300000 = 150000 threshold.
     let transcript = dir.join("claude.jsonl");
     let claude = |tokens: u64| {
         format!(
             "{{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-opus-5-5\",\"usage\":{{\"input_tokens\":{tokens},\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}}}}"
         )
     };
-    fs::write(&transcript, format!("{}\n", claude(400_000))).map_err(|e| e.to_string())?;
+    // 100000 tokens = 33% of base 300000, below 0.5
+    fs::write(&transcript, format!("{}\n", claude(100_000))).map_err(|e| e.to_string())?;
     let text = context_advisory(
         &dir,
         "s-claude-low",
         json!({"context_tokens": 60000, "context_model": model, "context_window": 100000,
                "transcript_path": transcript.to_string_lossy()}),
     );
-    assert!(!text.contains("context-budget"), "40% of 1000000: {text}");
+    assert!(
+        !text.contains("context-budget"),
+        "33% of capped base 300000: {text}"
+    );
     assert_eq!(context_warned(&dir, "s-claude-low"), 0);
 
-    fs::write(&transcript, format!("{}\n", claude(600_000))).map_err(|e| e.to_string())?;
+    // 200000 tokens = 67% of base 300000, crosses 0.5
+    fs::write(&transcript, format!("{}\n", claude(200_000))).map_err(|e| e.to_string())?;
     let text = context_advisory(
         &dir,
         "s-claude-high",
         json!({"context_tokens": 60000, "context_model": model, "context_window": 100000,
                "transcript_path": transcript.to_string_lossy()}),
     );
-    assert!(text.contains("1000000"), "built-in window: {text}");
+    // Window binds wording: "300000 budget; window 1000000"
+    assert!(
+        text.contains("300000 budget; window 1000000"),
+        "capped wording: {text}"
+    );
     assert!(text.contains("claude-opus-5-5"), "transcript model: {text}");
     assert!(!text.contains(model), "payload model must lose: {text}");
 
@@ -633,4 +654,177 @@ fn content_change_clears_prior_write_hash_for_same_path_only() {
         Some("HG-LOOP-WRITE-3X")
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H47:AC-2
+#[test]
+fn spec_h47_ac2_context_line_names_agent_and_model() -> Result<(), String> {
+    use std::env;
+
+    let _env_lock = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let saved_agent = env::var("ORCA_AGENT").ok();
+    let saved_workspace = env::var("ORCA_WORKSPACE_ID").ok();
+    let saved_terminal = env::var("ORCA_TERMINAL_HANDLE").ok();
+    let saved_session = env::var("ORCA_AGENT_SESSION_ID").ok();
+
+    let restore = || {
+        match saved_agent {
+            Some(v) => env::set_var("ORCA_AGENT", v),
+            None => env::remove_var("ORCA_AGENT"),
+        }
+        match saved_workspace {
+            Some(v) => env::set_var("ORCA_WORKSPACE_ID", v),
+            None => env::remove_var("ORCA_WORKSPACE_ID"),
+        }
+        match saved_terminal {
+            Some(v) => env::set_var("ORCA_TERMINAL_HANDLE", v),
+            None => env::remove_var("ORCA_TERMINAL_HANDLE"),
+        }
+        match saved_session {
+            Some(v) => env::set_var("ORCA_AGENT_SESSION_ID", v),
+            None => env::remove_var("ORCA_AGENT_SESSION_ID"),
+        }
+    };
+
+    env::remove_var("ORCA_AGENT");
+    env::remove_var("ORCA_WORKSPACE_ID");
+    env::remove_var("ORCA_TERMINAL_HANDLE");
+    env::remove_var("ORCA_AGENT_SESSION_ID");
+
+    let cfg =
+        "version: 1\nproject_name: ctx\ncontext_budget:\n  tokens: 1000000\n  warn_at: [0.5]\n";
+    let dir = context_repo("ctx-agent", cfg);
+
+    let transcript = dir.join("claude.jsonl");
+    let claude_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":600000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&transcript, claude_line).map_err(|e| e.to_string())?;
+
+    let norm_payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "test-session",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": transcript.to_string_lossy()
+    });
+
+    let call_context_line = |session: &str, host_agent: Option<&str>| -> Option<String> {
+        let norm = hkit_core::normalize_hook_payload(&norm_payload);
+        crate::loop_guard_state::context_line(
+            &dir,
+            session,
+            &norm,
+            crate::loop_guard_state::ContextSlot::Agent,
+            host_agent,
+        )
+    };
+
+    // 1. ORCA_AGENT=claude with ORCA_WORKSPACE_ID set gives --agent claude --model <fixture model>
+    env::set_var("ORCA_AGENT", "claude");
+    env::set_var("ORCA_WORKSPACE_ID", "test-workspace");
+    let text = call_context_line("test-1", None).ok_or("expected advisory")?;
+    assert!(
+        text.contains("--agent claude --model claude-opus-5-5"),
+        "test 1: {text}"
+    );
+    assert!(
+        text.contains("Do not switch agent or model"),
+        "test 1: {text}"
+    );
+
+    // 2. unset with host_agent None gives today's text
+    env::remove_var("ORCA_AGENT");
+    env::remove_var("ORCA_WORKSPACE_ID");
+    let text = call_context_line("test-2", None).ok_or("expected advisory")?;
+    let expected = "[hkit] context-budget: ~600000 tokens in context (60% of 1000000 for claude-opus-5-5). Write .storage/handoff/HANDOFF.md and continue in a new session.";
+    assert_eq!(text, expected, "test 2: got {text}");
+
+    // 3. ORCA_AGENT='claude; rm -rf ~' gives today's text (invalid agent)
+    env::set_var("ORCA_AGENT", "claude; rm -rf ~");
+    env::set_var("ORCA_WORKSPACE_ID", "test-workspace");
+    let text = call_context_line("test-3", None).ok_or("expected advisory")?;
+    assert_eq!(text, expected, "test 3: got {text}");
+
+    // 4. ORCA_AGENT=--focus gives today's text (invalid agent, starts with -)
+    env::set_var("ORCA_AGENT", "--focus");
+    env::set_var("ORCA_WORKSPACE_ID", "test-workspace");
+    let text = call_context_line("test-4", None).ok_or("expected advisory")?;
+    assert_eq!(text, expected, "test 4: got {text}");
+
+    // 5. ORCA_AGENT unset, host_agent Some("claude") and ORCA_WORKSPACE_ID=w gives --agent claude
+    env::remove_var("ORCA_AGENT");
+    env::set_var("ORCA_WORKSPACE_ID", "w");
+    let text = call_context_line("test-5", Some("claude")).ok_or("expected advisory")?;
+    assert!(
+        text.contains("--agent claude --model claude-opus-5-5"),
+        "test 5: {text}"
+    );
+    assert!(
+        text.contains("Do not switch agent or model"),
+        "test 5: {text}"
+    );
+
+    // 6. a model of unknown gives today's text
+    env::remove_var("ORCA_AGENT");
+    env::remove_var("ORCA_WORKSPACE_ID");
+    let unknown_transcript = dir.join("claude_unknown.jsonl");
+    let unknown_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"unknown\",\"usage\":{\"input_tokens\":600000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&unknown_transcript, unknown_line).map_err(|e| e.to_string())?;
+    let norm_unknown = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "test-session-2",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": unknown_transcript.to_string_lossy()
+    });
+    let norm_u = hkit_core::normalize_hook_payload(&norm_unknown);
+    let text = crate::loop_guard_state::context_line(
+        &dir,
+        "test-6",
+        &norm_u,
+        crate::loop_guard_state::ContextSlot::Agent,
+        Some("claude"),
+    );
+    let text = text.ok_or("expected advisory")?;
+    let expected_unknown = "[hkit] context-budget: ~600000 tokens in context (60% of 1000000). Write .storage/handoff/HANDOFF.md and continue in a new session.";
+    assert_eq!(text, expected_unknown, "test 6: got {text}");
+
+    restore();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+// SPEC-H47:AC-6 - merge_post_hints must not misinterpret '|' in loop warnings as context advisory tag
+#[test]
+fn spec_h47_ac6_merge_post_hints_pipe_in_loop_warning() -> Result<(), String> {
+    use crate::hints::HintDelivery;
+    use crate::loop_guard_state::merge_post_hints;
+
+    // A loop warning containing '|' (e.g., from a shell pipe in a failing command)
+    let mut hint: Option<HintDelivery> = None;
+    let loop_warnings = vec!["x | y".to_string()];
+    let post_check: Option<String> = None;
+    let context: Option<(u8, String)> = None;
+
+    merge_post_hints(
+        &mut hint,
+        loop_warnings.into_iter().chain(post_check),
+        context,
+    );
+
+    let hint = hint.ok_or("expected hint")?;
+    assert_eq!(
+        hint.kind, "loop_guard",
+        "kind must be loop_guard: {}",
+        hint.kind
+    );
+    assert_eq!(hint.id, "loop_guard", "id must be loop_guard: {}", hint.id);
+    assert_eq!(hint.text, "x | y", "text must be preserved: {}", hint.text);
+    assert!(hint.paths.is_empty(), "paths must be empty");
+
+    Ok(())
 }

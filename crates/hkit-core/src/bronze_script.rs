@@ -213,6 +213,49 @@ fn assembles_path(items: &[Item], protected: &[String]) -> bool {
     })
 }
 
+/// What caused a script to be `Protected`: a literal path hit, or a `MARKERS` entry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trigger {
+    /// A literal string names or assembles into a protected path.
+    Literal,
+    /// A `MARKERS` entry (e.g. `os.path.join`, `HOME`, `Path.home`) caused the hit.
+    Marker(&'static str),
+}
+
+/// Returns the trigger that made the script `Protected`, or `None` if the script is
+/// `Clean` or `Unsure`. Uses the same checks as `script_names_protected` in the same order.
+pub fn protected_trigger(lang: Lang, script: &str, protected: &[String]) -> Option<Trigger> {
+    if protected
+        .iter()
+        .any(|p| segment_mentions_protected(script, p))
+    {
+        return Some(Trigger::Literal);
+    }
+    // A temp-dir base makes only the generic env-access markers inert; the rest
+    // (`HOME`, `os.path.join`, `Path.home`, ...) still flag path assembly.
+    let temp = temp_env_referenced(script);
+    for m in MARKERS {
+        if script.contains(m) && !(temp && matches!(*m, "environ" | "getenv")) {
+            return Some(Trigger::Marker(m));
+        }
+    }
+    if script.contains("$(") {
+        return None; // Unsure
+    }
+    let Some(items) = lex(lang, script) else {
+        return None; // Unsure
+    };
+    let literal_hit = items.iter().filter_map(|i| lit_body(Some(i))).any(|body| {
+        analyze_script(body, protected, 1)
+            || names_protected("", body, &tokenize_shell(body), protected)
+    });
+    if literal_hit || assembles_path(&items, protected) {
+        Some(Trigger::Literal)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn script_names_protected(lang: Lang, script: &str, protected: &[String]) -> Verdict {
     if protected
         .iter()
@@ -243,6 +286,150 @@ pub(crate) fn script_names_protected(lang: Lang, script: &str, protected: &[Stri
         Verdict::Protected
     } else {
         Verdict::Clean
+    }
+}
+
+/// Extract the inline script content and language from interpreter command tokens.
+/// Returns (script_content, language) if the command is an inline interpreter with a script argument.
+pub(crate) fn extract_inline_script(
+    cmd_name: &str,
+    tokens: &[crate::bronze_lex::LexToken],
+) -> Option<(String, Lang)> {
+    // Skip the command name, extract text from LexTokens
+    let args: Vec<String> = tokens.iter().skip(1).map(|t| t.text.clone()).collect();
+    if args.is_empty() {
+        return None;
+    }
+
+    match cmd_name {
+        "python" | "python3" => {
+            // python -c "script" or python3 -c 'script'
+            for i in 0..args.len() {
+                if args[i] == "-c" && i + 1 < args.len() {
+                    return Some((args[i + 1].clone(), Lang::Python));
+                }
+            }
+            None
+        }
+        "node" => {
+            // node -e "script" or node --eval "script"
+            for i in 0..args.len() {
+                if (args[i] == "-e" || args[i] == "--eval") && i + 1 < args.len() {
+                    return Some((args[i + 1].clone(), Lang::Js));
+                }
+            }
+            None
+        }
+        "bash" | "sh" | "zsh" | "dash" | "ksh" | "ash" | "mksh" => {
+            // bash -c "script"
+            for i in 0..args.len() {
+                if args[i] == "-c" && i + 1 < args.len() {
+                    return Some((args[i + 1].clone(), Lang::Python)); // bash scripts treated as Python-like for path detection
+                }
+            }
+            None
+        }
+        "eval" => {
+            // eval "script" - the first argument is the script
+            Some((args[0].clone(), Lang::Python))
+        }
+        "exec" => {
+            // exec "script" - similar to eval but replaces the shell
+            // The first non-option argument is the command, rest are args
+            // For simplicity, treat as Python-like
+            if !args[0].starts_with('-') {
+                Some((args[0].clone(), Lang::Python))
+            } else {
+                None
+            }
+        }
+        "source" | "." => {
+            // source script.sh - this is a file, not inline script
+            // We can't read the file, so return None to use default handling
+            None
+        }
+        "uv" => {
+            // uv run python -c "script" or uv run node -e "script"
+            // This is complex; for now, look for python/node in args
+            for i in 0..args.len() {
+                if args[i] == "run" && i + 1 < args.len() {
+                    // Recursively call with the subcommand tokens
+                    return extract_inline_script(&args[i + 1], &tokens[i + 2..]);
+                }
+            }
+            None
+        }
+        "deno" => {
+            // deno eval "script" or deno run -c "script"
+            for i in 0..args.len() {
+                if args[i] == "eval" && i + 1 < args.len() {
+                    return Some((args[i + 1].clone(), Lang::Js));
+                }
+            }
+            None
+        }
+        "bun" => {
+            // bun -e "script" or bun run "script"
+            for i in 0..args.len() {
+                if args[i] == "-e" && i + 1 < args.len() {
+                    return Some((args[i + 1].clone(), Lang::Js));
+                }
+            }
+            None
+        }
+        "pwsh" => {
+            // pwsh -c "script"
+            for i in 0..args.len() {
+                if args[i] == "-c" && i + 1 < args.len() {
+                    return Some((args[i + 1].clone(), Lang::Python));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Remediation hint for Marker-triggered inline interpreter denies.
+pub const MARKER_INTERPRETER_HINT: &str =
+    "If this path is outside Bronze, write it as plain concatenation of a variable and a literal (e.g. d + '/a.csv' or Path(d) / 'a.csv'), or move the code to a script file. Bronze paths are read-only: do not rewrite a Bronze path to get past this check.";
+
+/// Format string for Marker-triggered inline interpreter deny reason.
+pub const MARKER_INTERPRETER_REASON_FMT: &str =
+    "blocked inline interpreter '{cmd}' that builds a path with '{marker}', which the gate cannot resolve statically";
+
+/// Reason format for Literal-triggered inline interpreter denies.
+pub const LITERAL_INTERPRETER_REASON_FMT: &str =
+    "blocked inline interpreter '{cmd}' naming a protected Bronze path";
+
+/// Reason format for fallback inline interpreter denies (Unsure/None trigger).
+pub const FALLBACK_INTERPRETER_REASON_FMT: &str =
+    "blocked inline interpreter '{cmd}' referencing a protected Bronze path";
+
+/// Standard hint for inline interpreter denies.
+pub const INTERPRETER_HINT: &str =
+    "Read the file with the Read tool, or pipe a read-only command into the interpreter (`cat <path> | python3 -c ...`), or put the code in a script outside the protected path.";
+
+/// Returns the (reason, remediation) for an inline interpreter deny based on the trigger.
+pub(crate) fn inline_interpreter_deny(
+    cmd_name: &str,
+    trigger: Option<Trigger>,
+) -> (String, &'static str) {
+    match trigger {
+        Some(Trigger::Marker(m)) => (
+            MARKER_INTERPRETER_REASON_FMT
+                .replace("{cmd}", cmd_name)
+                .replace("{marker}", m),
+            MARKER_INTERPRETER_HINT,
+        ),
+        Some(Trigger::Literal) => (
+            LITERAL_INTERPRETER_REASON_FMT.replace("{cmd}", cmd_name),
+            INTERPRETER_HINT,
+        ),
+        None => (
+            FALLBACK_INTERPRETER_REASON_FMT.replace("{cmd}", cmd_name),
+            INTERPRETER_HINT,
+        ),
     }
 }
 
@@ -410,6 +597,96 @@ mod tests {
             r#"echo "$(python3 -c 'x = (6) / (3)')""#,
         ] {
             assert!(!denied(cmd), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn protected_trigger_matches_verdict() {
+        use Lang::{Js, Python};
+        let prot = prot();
+        // Existing hit rows from path_assembly_markers_are_protected
+        let hits = [
+            (Python, "open('open' + 'code.db')"),
+            (Python, "p = '/Us' + 'ers'"),
+            (Python, "p = f'/tmp/{x}'"),
+            (Python, "p = '/' + x"),
+            (Python, "os.path.join(a, b)"),
+            (Python, "bytes.fromhex('2f')"),
+            (Js, "const p = `${a}/b`"),
+            (Js, "process.env.HOME"),
+            (Python, "rm('X=~; rm -rf $X/Projetos/alti')"),
+        ];
+        // Existing clean rows from lexer_ignores_comments_and_division_and_models_prefixes
+        let cleans = [
+            (Python, "x = 6 / 3  # '/'"),
+            (Python, "x = r'a\\'b' + rb\"c\""),
+            (Python, "x = '''it's / fine'''"),
+            (Js, "let x = 6 / 3; // '/'"),
+            (Js, "/* ' */ let y = (1) / 2"),
+            (Python, "n = 'ses_' + name"),
+            (Python, "n = 's' + name"),
+            (Python, "p = x + '/y'"),
+        ];
+        // Verify existing rows
+        for (lang, s) in hits {
+            assert_eq!(
+                script_names_protected(lang, s, &prot),
+                Verdict::Protected,
+                "hit row should be Protected: {s}"
+            );
+            assert!(
+                protected_trigger(lang, s, &prot).is_some(),
+                "hit row should have trigger: {s}"
+            );
+        }
+        for (lang, s) in cleans {
+            assert_eq!(
+                script_names_protected(lang, s, &prot),
+                Verdict::Clean,
+                "clean row should be Clean: {s}"
+            );
+            assert!(
+                protected_trigger(lang, s, &prot).is_none(),
+                "clean row should have no trigger: {s}"
+            );
+        }
+        // Seeded LCG mutations (seed 42) of the hit/clean rows
+        // Simple LCG: x_{n+1} = (a * x_n + c) % m
+        const A: u64 = 1664525;
+        const C: u64 = 1013904223;
+        const M: u64 = 1u64 << 32;
+        let mut seed = 42u64;
+        let all_rows: Vec<(Lang, &str)> =
+            hits.iter().copied().chain(cleans.iter().copied()).collect();
+        for _ in 0..200 {
+            seed = (A.wrapping_mul(seed).wrapping_add(C)) % M;
+            let row_idx = (seed as usize) % all_rows.len();
+            let (lang, base) = all_rows[row_idx];
+            seed = (A.wrapping_mul(seed).wrapping_add(C)) % M;
+            let mut mutated = String::with_capacity(base.len() + 4);
+            for ch in base.chars() {
+                mutated.push(ch);
+                seed = (A.wrapping_mul(seed).wrapping_add(C)) % M;
+                if seed % 100 < 5 {
+                    // 5% chance to insert a random char
+                    seed = (A.wrapping_mul(seed).wrapping_add(C)) % M;
+                    let c = match seed % 64 {
+                        0..=25 => (b'a' + (seed % 26) as u8) as char,
+                        26..=51 => (b'A' + (seed % 26) as u8) as char,
+                        52..=61 => (b'0' + (seed % 10) as u8) as char,
+                        62 => '_',
+                        _ => '-',
+                    };
+                    mutated.push(c);
+                }
+            }
+            let v = script_names_protected(lang, &mutated, &prot);
+            let t = protected_trigger(lang, &mutated, &prot);
+            assert_eq!(
+                v == Verdict::Protected,
+                t.is_some(),
+                "verdict==Protected iff trigger.is_some() for mutated: {mutated}"
+            );
         }
     }
 }

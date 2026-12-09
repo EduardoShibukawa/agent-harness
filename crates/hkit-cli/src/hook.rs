@@ -370,7 +370,9 @@ pub(crate) fn dispatch_post(
         let text = norm
             .as_ref()
             .filter(|_| context_economy_on(&modes))
-            .and_then(|n| loop_guard_state::context_line(&root, &session, n, ContextSlot::Agent));
+            .and_then(|n| {
+                loop_guard_state::context_line(&root, &session, n, ContextSlot::Agent, None)
+            });
         println!("{}", agy_invocation_output(text.as_deref()));
         return 0;
     }
@@ -415,9 +417,15 @@ pub(crate) fn dispatch_post(
     let code = crate::hook_state::emit_decision(&decision, hk);
     if code == 0 && matches!(hk, HostKind::Standard | HostKind::Claude) {
         if let Some(hint) = hint {
+            let event_name = norm
+                .as_ref()
+                .map(|n| n.event)
+                .filter(|e| matches!(e, HookPhaseEvent::PostToolUseFailure))
+                .map(|_| "PostToolUseFailure")
+                .unwrap_or("PostToolUse");
             println!(
                 "{}",
-                json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": hint.text}})
+                json!({"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": hint.text}})
             );
         }
     }

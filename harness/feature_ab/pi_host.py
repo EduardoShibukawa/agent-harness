@@ -12,7 +12,7 @@ import os
 import shutil
 from pathlib import Path
 import subprocess
-from pathlib import Path
+from harness.feature_ab.runner import drop_foreign_venv
 
 
 def pi_bin() -> str:
@@ -29,6 +29,7 @@ def pi_env(run_tmp: Path, base: dict[str, str] | None = None) -> dict[str, str]:
     src_auth = Path.home() / ".pi" / "agent" / "auth.json"
     if src_auth.is_file():
         (run_tmp / "pi" / "auth.json").write_text(src_auth.read_text())
+    drop_foreign_venv(out, run_tmp)
     return out
 
 

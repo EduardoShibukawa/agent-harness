@@ -242,4 +242,204 @@ describe("hkit Pi extension", () => {
     const second = await loadPi();
     expect(second.size).toBe(0);
   });
+
+  it("blocks settle when assistant ends with MTPLX suppressed markup notice or broken tool markup, up to bounded cap", async () => {
+    const handlers = await loadPi();
+    const beforeSettle = handlers.get("agent_before_settle")!;
+    const msgEnd = handlers.get("message_end")!;
+    const settled = handlers.get("agent_settled")!;
+
+    // 1. MTPLX notice (tb1 pattern) forces continuation even when hook("stop") allows.
+    msgEnd({
+      message: {
+        role: "assistant",
+        content: [{
+          type: "text",
+          text: '[MTPLX: this reply contained tool-call markup ("write") that could not be parsed into an executable call, so it was suppressed and nothing was executed — there was no output and no error.]',
+        }],
+      },
+    });
+    const firstBlock = beforeSettle({ entries: [], outcome: "completed" }, ctx(SESSION)) as {
+      entries: Record<string, unknown>[]; continue?: boolean;
+    };
+    expect(firstBlock.continue).toBe(true);
+    expect(firstBlock.entries[0]?.customType).toBe("hkit-tooling-guard");
+
+    // 2. Broken [Calling tool: edit(...)] via boundary context (e1 pattern) also forces continuation.
+    const secondBlock = beforeSettle({
+      entries: [],
+      outcome: "completed",
+      context: {
+        contextMessages: [{
+          role: "assistant",
+          content: [{ type: "text", text: 'Core behavior works.\n[Calling tool: edit({"path": "etl.py"' }],
+        }],
+      },
+    }, ctx(SESSION)) as { entries: Record<string, unknown>[]; continue?: boolean };
+    expect(secondBlock.continue).toBe(true);
+    expect(secondBlock.entries[0]?.customType).toBe("hkit-tooling-guard");
+
+    // 3. Consecutive retry cap (MAX_TOOLING_GUARD_CONTINUES = 2) prevents infinite loop.
+    expect(beforeSettle({
+      entries: [],
+      outcome: "completed",
+      context: {
+        contextMessages: [{ role: "assistant", content: [{ type: "text", text: "<tool_call><function=write>" }] }],
+      },
+    }, ctx(SESSION))).toBeUndefined();
+
+    // Clean settle resets state; prose quoting the marker or aborted outcome does not block.
+    settled();
+    expect(beforeSettle({
+      entries: [],
+      outcome: "aborted",
+      context: {
+        contextMessages: [{ role: "assistant", content: [{ type: "text", text: '[Calling tool: edit({"path": "x"})]' }] }],
+      },
+    }, ctx(SESSION))).toBeUndefined();
+    expect(beforeSettle({
+      entries: [],
+      outcome: "completed",
+      context: {
+        contextMessages: [{ role: "assistant", content: [{ type: "text", text: "MTPLX prints [Calling tool: read_file when it starts a tool. Done." }] }],
+      },
+    }, ctx(SESSION))).toBeUndefined();
+  });
+
+  // SPEC-H47:AC-3 — Pi reports context usage
+  it("message_end records context and tool_result post includes context_tokens, context_model, context_window", async () => {
+    const handlers = await loadPi();
+    const msgEnd = handlers.get("message_end")!;
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    // message_end with nvidia provider and model containing provider prefix
+    msgEnd({
+      message: {
+        role: "assistant",
+        provider: "nvidia",
+        model: "nvidia/nemotron-3-ultra-550b-a55b",
+        usage: { input: 100, output: 10, cacheRead: 200, cacheWrite: 50 },
+      },
+    }, ctx(SESSION));
+
+    const res = toolResult({
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: "output",
+    }, ctx(SESSION));
+
+    const calls = hookCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].context_tokens).toBe(350); // 100 + 200 + 50
+    expect(calls[0].context_model).toBe("nvidia/nvidia/nemotron-3-ultra-550b-a55b");
+    expect(calls[0].context_window).toBeUndefined();
+  });
+
+  it("ctx.getContextUsage() and ctx.model supply all three fields", async () => {
+    const handlers = await loadPi();
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    const ctxWithUsage = {
+      sessionManager: { getSessionId: () => SESSION },
+      model: { provider: "anthropic", id: "claude-3-5-sonnet", contextWindow: 200000 },
+      getContextUsage: () => ({ tokens: 150000, contextWindow: 200000 }),
+    };
+
+    const res = toolResult({
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: "output",
+    }, ctxWithUsage);
+
+    const calls = hookCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].context_tokens).toBe(150000);
+    expect(calls[0].context_model).toBe("anthropic/claude-3-5-sonnet");
+    expect(calls[0].context_window).toBe(200000);
+  });
+
+  it("session_compact clears cached tokens", async () => {
+    const handlers = await loadPi();
+    const msgEnd = handlers.get("message_end")!;
+    const toolResult = handlers.get("tool_result")!;
+    const sessionCompact = handlers.get("session_compact")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    msgEnd({
+      message: {
+        role: "assistant",
+        provider: "openai",
+        model: "gpt-4o",
+        usage: { input: 500, output: 50, cacheRead: 100, cacheWrite: 0 },
+      },
+    }, ctx(SESSION));
+
+    let res = toolResult({ toolName: "read", input: { path: "a.ts" }, content: "out" }, ctx(SESSION));
+    let calls = hookCalls();
+    expect(calls[0].context_tokens).toBe(600);
+    expect(calls[0].context_model).toBe("openai/gpt-4o");
+
+    sessionCompact({}, ctx(SESSION));
+
+    res = toolResult({ toolName: "read", input: { path: "b.ts" }, content: "out" }, ctx(SESSION));
+    calls = hookCalls();
+    expect(calls[1].context_tokens).toBeUndefined();
+    expect(calls[1].context_model).toBeUndefined();
+    expect(calls[1].context_window).toBeUndefined();
+  });
+
+  it("message_end with stopReason error does not update context_tokens", async () => {
+    const handlers = await loadPi();
+    const msgEnd = handlers.get("message_end")!;
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    msgEnd({
+      message: {
+        role: "assistant",
+        provider: "anthropic",
+        model: "claude-3-5-sonnet",
+        usage: { input: 100, output: 10, cacheRead: 200, cacheWrite: 50 },
+      },
+    }, ctx(SESSION));
+
+    let res = toolResult({ toolName: "read", input: { path: "a.ts" }, content: "out" }, ctx(SESSION));
+    let calls = hookCalls();
+    expect(calls[0].context_tokens).toBe(350);
+
+    msgEnd({
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        provider: "anthropic",
+        model: "claude-3-5-sonnet",
+        usage: { input: 999999, output: 1, cacheRead: 0, cacheWrite: 0 },
+      },
+    }, ctx(SESSION));
+
+    res = toolResult({ toolName: "read", input: { path: "b.ts" }, content: "out" }, ctx(SESSION));
+    calls = hookCalls();
+    expect(calls[1].context_tokens).toBe(350);
+    expect(calls[1].context_model).toBe("anthropic/claude-3-5-sonnet");
+  });
+
+  it("with no usage, all three fields are omitted", async () => {
+    const handlers = await loadPi();
+    const toolResult = handlers.get("tool_result")!;
+    const hookCalls = () => posted().filter((p) => p.tool_name === "read");
+
+    const res = toolResult({
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: "output",
+    }, ctx(SESSION));
+
+    const calls = hookCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].context_tokens).toBeUndefined();
+    expect(calls[0].context_model).toBeUndefined();
+    expect(calls[0].context_window).toBeUndefined();
+  });
 });

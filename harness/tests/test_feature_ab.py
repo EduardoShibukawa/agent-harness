@@ -69,6 +69,19 @@ def test_build_env_scrubs_and_sets(monkeypatch, tmp_path):
     assert env["XDG_CONFIG_HOME"] == str(tmp_path / "xdg")
 
 
+# SPEC-H48:AC-2 — foreign VIRTUAL_ENV and its bin are dropped from env/PATH
+def test_build_env_drops_foreign_venv(monkeypatch, tmp_path):
+    monkeypatch.setenv("VIRTUAL_ENV", "/x/.venv")
+    monkeypatch.setenv("PATH", "/x/.venv/bin/:/usr/bin")
+    monkeypatch.setenv("KEEP_ME", "3")
+    env = runner.build_env(tmp_path / "w", tmp_path / "xdg")
+    assert "VIRTUAL_ENV" not in env
+    assert "VIRTUAL_ENV_PROMPT" not in env
+    assert env["PATH"] == "/usr/bin"
+    assert env["KEEP_ME"] == "3"
+    assert env["HKIT_NO_WRAP"] == "1"
+
+
 def _fake_home(tmp_path: Path) -> Path:
     home = tmp_path / "home"
     (home / ".config" / "opencode" / "plugins").mkdir(parents=True)

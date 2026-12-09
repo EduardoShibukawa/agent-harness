@@ -108,7 +108,13 @@ pub(crate) fn dispatch_stop(
                     .as_ref()
                     .filter(|_| context_economy_on(&modes))
                     .and_then(|n| {
-                        loop_guard_state::context_line(&root, &session, n, ContextSlot::Owner)
+                        loop_guard_state::context_line(
+                            &root,
+                            &session,
+                            n,
+                            ContextSlot::Owner,
+                            (hk == hkit_core::HostKind::Claude).then_some("claude"),
+                        )
                     });
                 if let Some(text) = text {
                     println!("{}", json!({"systemMessage": text}));

@@ -1,4 +1,6 @@
 use super::*;
+use crate::post_quality::maybe_run_post_checks;
+use std::fs;
 
 #[test]
 fn glob_semantics() {
@@ -378,4 +380,471 @@ fn changed_paths_include_branch_committed_seatbelt_files() {
     assert!(nested_verify_changed(&changed, Some(true)));
     assert!(!nested_verify_changed(&changed, Some(false)));
     let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H50:AC-1
+#[test]
+fn h50_diff_base_resolves_worktree_base_then_main_then_origin_main() {
+    let dir = std::env::temp_dir().join(format!("hkit-h50-diff-base-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    let commit = |msg: &str| {
+        git(&[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            msg,
+        ])
+    };
+    let watched = "adapters/agent_shim.ts";
+    let watched_abs = dir.join(watched);
+    if let Some(parent) = watched_abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // Init repo with main branch
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "main"]);
+    let _ = fs::write(&watched_abs, "base\n");
+    git(&["add", "-A"]);
+    commit("base on main");
+    // Create parent branch p that commits the watched file
+    git(&["checkout", "-q", "-b", "p"]);
+    let _ = fs::write(&watched_abs, "changed on p\n");
+    git(&["add", "-A"]);
+    commit("commit on p");
+    let p_tip = git(&["rev-parse", "HEAD"]).trim().to_string();
+    // Create worker branch w from p, set branch.w.base = refs/heads/p
+    git(&["checkout", "-q", "-b", "w"]);
+    git(&["config", "branch.w.base", "refs/heads/p"]);
+    // diff_base should return p's tip OID
+    let base = diff_base(&dir).unwrap_or_default();
+    assert!(!base.is_empty(), "diff_base should resolve to p's tip");
+    assert_eq!(base, p_tip, "diff_base should equal p's tip OID");
+    // On clean w, the set should NOT contain the watched file (base is p)
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        !changed.iter().any(|p| p == watched),
+        "clean w should exclude watched: {changed:?}"
+    );
+    assert!(
+        !changed.iter().any(|p| p == "docs/worker.md"),
+        "clean w should exclude docs/worker.md: {changed:?}"
+    );
+    // Commit docs/worker.md on w and assert the set contains it
+    let worker_doc = dir.join("docs/worker.md");
+    let _ = fs::create_dir_all(
+        worker_doc
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("")),
+    );
+    let _ = fs::write(&worker_doc, "worker doc\n");
+    git(&["add", "-A"]);
+    commit("add worker doc");
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == "docs/worker.md"),
+        "committed docs/worker.md should be included: {changed:?}"
+    );
+    assert!(
+        !changed.iter().any(|p| p == watched),
+        "adapters/agent_shim.ts should still be excluded: {changed:?}"
+    );
+    // Unset base -> falls back to main, so watched file IS included
+    git(&["config", "--unset", "branch.w.base"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "without base config, falls back to main: {changed:?}"
+    );
+    // Set base to missing ref -> falls back to main
+    git(&["config", "branch.w.base", "refs/heads/missing"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "missing base ref falls back to main: {changed:?}"
+    );
+    // Create origin/main and delete main -> falls back to origin/main
+    let main_oid = git(&["rev-parse", "main"]).trim().to_string();
+    git(&["branch", "-m", "main", "old-main"]);
+    git(&["branch", "-m", "old-main", "main"]);
+    git(&["update-ref", "refs/remotes/origin/main", &main_oid]);
+    git(&["branch", "-D", "main"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "falls back to origin/main: {changed:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H50:AC-2 - nested_verify_changed is false on clean worker branch, true after edit.
+#[test]
+fn h50_nested_verify_gate_respects_worktree_base() {
+    let dir = std::env::temp_dir().join(format!("hkit-h50-nested-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    let commit = |msg: &str| {
+        git(&[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            msg,
+        ])
+    };
+    let watched = "adapters/agent_shim.ts";
+    let watched_abs = dir.join(watched);
+    if let Some(parent) = watched_abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // Init repo with main branch
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "main"]);
+    let _ = fs::write(&watched_abs, "base\n");
+    git(&["add", "-A"]);
+    commit("base on main");
+    // Create parent branch p that commits the watched file
+    git(&["checkout", "-q", "-b", "p"]);
+    let _ = fs::write(&watched_abs, "changed on p\n");
+    git(&["add", "-A"]);
+    commit("commit on p");
+    // Create worker branch w from p, set branch.w.base = refs/heads/p
+    git(&["checkout", "-q", "-b", "w"]);
+    git(&["config", "branch.w.base", "refs/heads/p"]);
+    // Clean w with base set: nested_verify_changed should be false
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        !nested_verify_changed(&changed, Some(true)),
+        "clean w with base set should not trigger nested verify: {changed:?}"
+    );
+    // Unset base -> falls back to main, nested_verify_changed should be true
+    git(&["config", "--unset", "branch.w.base"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        nested_verify_changed(&changed, Some(true)),
+        "clean w with base unset should trigger nested verify: {changed:?}"
+    );
+    // Restore base
+    git(&["config", "branch.w.base", "refs/heads/p"]);
+    // Edit watched file (uncommitted) -> nested_verify_changed should be true
+    let _ = fs::write(&watched_abs, "edited on w\n");
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        nested_verify_changed(&changed, Some(true)),
+        "uncommitted edit on w should trigger nested verify: {changed:?}"
+    );
+    // Commit the edit on w, clean tree -> nested_verify_changed should be true
+    git(&["add", "-A"]);
+    commit("edit on w");
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        nested_verify_changed(&changed, Some(true)),
+        "committed edit on w with clean tree should trigger nested verify: {changed:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Regression tests for flag injection and invalid base refs
+#[test]
+fn h50_regress_invalid_base_refs_fall_back_to_main() {
+    let dir = std::env::temp_dir().join(format!("hkit-h50-regress-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    let commit = |msg: &str| {
+        git(&[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            msg,
+        ])
+    };
+    let watched = "adapters/agent_shim.ts";
+    let watched_abs = dir.join(watched);
+    if let Some(parent) = watched_abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // Init repo with main branch
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "main"]);
+    let _ = fs::write(&watched_abs, "base\n");
+    git(&["add", "-A"]);
+    commit("base on main");
+    // Create parent branch p that commits the watched file
+    git(&["checkout", "-q", "-b", "p"]);
+    let _ = fs::write(&watched_abs, "changed on p\n");
+    git(&["add", "-A"]);
+    commit("commit on p");
+    // Create worker branch w from p
+    git(&["checkout", "-q", "-b", "w"]);
+    // Test 1a: real flag-injection via tag refs/tags/--output=<path>
+    // Create a tag whose name looks like a flag, and set branch.w.base to it.
+    let out = dir.join("injected.txt");
+    let v = format!("--output={}", out.display());
+    let (ok, tag_out) = run_cmd_in(
+        &dir,
+        "git",
+        &["update-ref", &format!("refs/tags/{v}"), "HEAD"],
+    );
+    if !ok {
+        eprintln!("git update-ref refs/tags/{v} HEAD failed: {}", tag_out);
+    }
+    assert!(ok, "git update-ref refs/tags/--output=... must succeed");
+    git(&["config", "branch.w.base", &v]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "tag --output= must fall back to main: {changed:?}"
+    );
+    assert!(!out.exists(), "--output= tag must not create file");
+    // Test 1b: real flag-injection via branch refs/heads/--output=<path>
+    // Create a branch literally named with the flag, pointing to main tip.
+    let out2 = dir.join("injected2.txt");
+    let b = format!("--output={}", out2.display());
+    let (ok, br_out) = run_cmd_in(
+        &dir,
+        "git",
+        &["update-ref", &format!("refs/heads/{b}"), "main"],
+    );
+    if !ok {
+        eprintln!("git update-ref refs/heads/{b} main failed: {}", br_out);
+    }
+    assert!(
+        ok,
+        "git update-ref refs/heads/--output=... main must succeed"
+    );
+    git(&["config", "branch.w.base", &format!("refs/heads/{b}")]);
+    // This branch passes validation (refs/heads/ prefix) and resolves to main tip.
+    // Since p's commit is after main, the merge base is main tip, so the set INCLUDES adapters/agent_shim.ts.
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "refs/heads/--output= must include watched (main tip merge base): {changed:?}"
+    );
+    // diff_base should resolve to main tip OID
+    let main_tip = git(&["rev-parse", "main"]).trim().to_string();
+    let base_oid = diff_base(&dir).unwrap_or_default();
+    assert_eq!(base_oid, main_tip, "diff_base must equal main tip OID");
+    assert!(!out2.exists(), "--output= branch must not create file");
+    // Test 2: branch.w.base = HEAD
+    git(&["config", "branch.w.base", "HEAD"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "HEAD should fall back to main: {changed:?}"
+    );
+    // Test 3: branch.w.base = refs/heads/w (self-reference)
+    git(&["config", "branch.w.base", "refs/heads/w"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "self-ref should fall back to main: {changed:?}"
+    );
+    // Test 4: branch.w.base = HEAD^{tree} (non-commit object)
+    git(&["config", "branch.w.base", "HEAD^{tree}"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "HEAD^{{tree}} should fall back to main: {changed:?}"
+    );
+    // Test 5: orphan commit as base
+    let orphan_dir = dir.join("orphan");
+    let _ = fs::create_dir_all(&orphan_dir);
+    let (ok, _) = run_cmd_in(&orphan_dir, "git", &["init", "-q"]);
+    assert!(ok);
+    let orphan_file = orphan_dir.join("orphan.txt");
+    let _ = fs::write(&orphan_file, "orphan\n");
+    let (ok, _) = run_cmd_in(&orphan_dir, "git", &["add", "-A"]);
+    assert!(ok);
+    let (ok, _) = run_cmd_in(
+        &orphan_dir,
+        "git",
+        &[
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "orphan",
+        ],
+    );
+    assert!(ok);
+    let (ok, orphan_oid) = run_cmd_in(&orphan_dir, "git", &["rev-parse", "HEAD"]);
+    assert!(ok);
+    let orphan_oid = orphan_oid.trim();
+    git(&[
+        "fetch",
+        orphan_dir.to_str().unwrap_or(""),
+        &format!("{orphan_oid}:refs/heads/orphan-base"),
+    ]);
+    git(&["config", "branch.w.base", "refs/heads/orphan-base"]);
+    let changed = changed_paths_with_branch_commits(&dir);
+    assert!(
+        changed.iter().any(|p| p == watched),
+        "orphan commit should fall back to main: {changed:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&orphan_dir);
+}
+
+// SPEC-H51:AC-1 — unit tests for rule_outcome_counts helper
+#[test]
+fn rule_outcome_counts_helper_branches() {
+    // Branch 1: !ok && passed == 0 && failed == 0 -> add 1 failure
+    assert_eq!(rule_outcome_counts(false, (0, 0), false, 0, 0, 2), (0, 1));
+    assert_eq!(rule_outcome_counts(true, (5, 0), false, 0, 0, 3), (0, 1));
+
+    // Branch 2: ok && stackless && passed == 0 && failed == 0 && counted_so_far == (0, 0) && n_cmds > 0 -> add n_cmds passes
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 0, 0, 2), (2, 0));
+    // Real counters from execute_rules should be preserved (not replaced by n_cmds)
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 5, 0, 3), (5, 0));
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 5, 0, 1), (5, 0));
+    // Not stackless -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(false, (0, 0), true, 0, 0, 2), (0, 0));
+    // Already counted something -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(true, (1, 0), true, 0, 0, 2), (0, 0));
+    // n_cmds == 0 -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(true, (0, 0), true, 0, 0, 0), (0, 0));
+
+    // Branch 3: otherwise -> use passed/failed unchanged
+    assert_eq!(rule_outcome_counts(false, (0, 0), true, 3, 1, 2), (3, 1));
+    assert_eq!(rule_outcome_counts(true, (5, 0), true, 2, 0, 3), (2, 0));
+    assert_eq!(rule_outcome_counts(false, (0, 0), false, 2, 1, 3), (2, 1));
+}
+
+// SPEC-H51:AC-1 — stackless verify_rules with passing commands yield PASS receipt
+#[test]
+fn h51_stackless_rules_pass_commands_yield_pass_receipt() -> Result<(), String> {
+    use crate::verify::{run_verify_with, LayerInputs, VerifyOptions};
+    use crate::LayerArg;
+    let dir = std::env::temp_dir().join(format!("hkit-h51-stackless-pass-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    // Only app.js, no language pack for JS -> no stacks detected
+    let _ = fs::write(dir.join("app.js"), "export const x = 1;\n");
+    let harness = "version: 1\nproject_name: ui-stackless\nverify_rules:\n  - paths: [\"*.js\"]\n    run: [\"true\", \"echo ok\"]\n";
+    let _ = fs::write(dir.join("harness.yaml"), harness);
+    let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.email=a@b.c",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let opts = VerifyOptions {
+        diff: false,
+        force: false,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    };
+    assert_eq!(
+        run_verify_with(opts, &dir),
+        0,
+        "stackless passing rules must exit 0"
+    );
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        receipt["verdict"], "PASS",
+        "verdict must be PASS: {receipt}"
+    );
+    assert_eq!(
+        receipt["tests_passed"].as_u64().unwrap_or(0),
+        2,
+        "tests_passed must be 2: {receipt}"
+    );
+    assert_eq!(receipt["tests_failed"], 0);
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+// SPEC-H51:AC-1 — stackless verify_rules with failing command yields FAIL receipt
+#[test]
+fn h51_stackless_rules_fail_command_yields_fail_receipt() -> Result<(), String> {
+    use crate::verify::{run_verify_with, LayerInputs, VerifyOptions};
+    use crate::LayerArg;
+    let dir = std::env::temp_dir().join(format!("hkit-h51-stackless-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::write(dir.join("app.js"), "export const x = 1;\n");
+    let harness = "version: 1\nproject_name: ui-stackless\nverify_rules:\n  - paths: [\"*.js\"]\n    run: [\"false\"]\n";
+    let _ = fs::write(dir.join("harness.yaml"), harness);
+    let _ = fs::write(dir.join(".gitignore"), ".storage/\n");
+    let git = |args: &[&str]| {
+        let (ok, out) = run_cmd_in(&dir, "git", args);
+        assert!(ok, "git {:?} failed: {}", args, out);
+        out
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&[
+        "-c",
+        "user.email=a@b.c",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let opts = VerifyOptions {
+        diff: false,
+        force: false,
+        ratchet: false,
+        update_ratchet: false,
+        layer: LayerArg::All,
+        layers: LayerInputs::default(),
+    };
+    let exit = run_verify_with(opts, &dir);
+    assert_ne!(exit, 0, "stackless failing rule must exit non-zero");
+    let receipt: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        receipt["verdict"], "FAIL",
+        "verdict must be FAIL: {receipt}"
+    );
+    assert!(
+        receipt["tests_failed"].as_u64().unwrap_or(0) >= 1,
+        "tests_failed must be >= 1: {receipt}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
 }

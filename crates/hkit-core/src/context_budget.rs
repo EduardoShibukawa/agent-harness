@@ -200,32 +200,80 @@ fn window_for(
 }
 
 /// Advisory for a newly crossed threshold, or `None` when already warned.
+/// When `continue_with` is `Some((agent, model))`, the final sentence names the
+/// exact Orca command to continue with the same agent and model.
 pub fn advise(
     budget: &ContextBudget,
     used: u64,
     model: Option<&str>,
     reported_window: Option<u64>,
     warned: u8,
+    continue_with: Option<(&str, &str)>,
 ) -> Option<(u8, String)> {
     let (window, label) = window_for(budget, model, reported_window);
+    // Capped base: min(window, budget.tokens). This amends SPEC-H19.
+    let base = window.min(budget.tokens);
     let level = budget
         .warn_at
         .iter()
-        .filter(|&&f| used as f64 >= f * window as f64)
+        .filter(|&&f| used as f64 >= f * base as f64)
         .count() as u8;
     if level <= warned {
         return None;
     }
-    let pct = used.saturating_mul(100) / window.max(1);
-    let text = match label {
-        Some(label) => format!(
-            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window} for {label}). Write .storage/handoff/HANDOFF.md and continue in a new session."
+    let pct = used.saturating_mul(100) / base.max(1);
+    // Head builder: show_label=true includes " for {label}", false omits it.
+    // When tokens binds (budget.tokens < window), show the capped wording.
+    let tokens_binds = budget.tokens < window;
+    let head = |show_label: bool| {
+        match (&label, show_label, tokens_binds) {
+        (Some(l), true, false) => format!(
+            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window} for {l}). "
         ),
-        None => format!(
-            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {window}). Write .storage/handoff/HANDOFF.md and continue in a new session."
+        (Some(l), true, true) => format!(
+            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {} budget; window {window} for {l}). ",
+            budget.tokens
         ),
+        (_, false, true) => format!(
+            "[hkit] context-budget: ~{used} tokens in context ({pct}% of {} budget; window {window}). ",
+            budget.tokens
+        ),
+        _ => format!("[hkit] context-budget: ~{used} tokens in context ({pct}% of {window}). "),
+    }
+    };
+    // Overdue prefix: only when warn_at has more than one entry and this is the last level.
+    let overdue = budget.warn_at.len() > 1 && level as usize == budget.warn_at.len();
+    let overdue_prefix = if overdue { "Overdue: " } else { "" };
+    let legacy = format!(
+        "{}{}Write .storage/handoff/HANDOFF.md and continue in a new session.",
+        overdue_prefix,
+        head(true)
+    );
+    let text = match continue_with {
+        Some((agent, model_name)) => {
+            let c = format!(
+                "{}{}Write .storage/handoff/HANDOFF.md, then continue with the SAME agent and model: orca agent launch --agent {agent} --model {model_name} --prompt \"Read .storage/handoff/HANDOFF.md and continue.\" Do not switch agent or model.",
+                overdue_prefix,
+                head(label.as_deref() != Some(model_name))
+            );
+            if c.len() <= 400 {
+                c
+            } else {
+                legacy
+            }
+        }
+        None => legacy,
     };
     Some((level, text))
+}
+
+/// Literal rule id for a warn_at level, required by feature_catalog_tests.rs phantom-id scan.
+pub fn rule_id_for_level(level: u8) -> &'static str {
+    match level {
+        1 => "HG-CONTEXT-BUDGET-1",
+        2 => "HG-CONTEXT-BUDGET-2",
+        _ => "HG-CONTEXT-BUDGET",
+    }
 }
 
 #[cfg(test)]

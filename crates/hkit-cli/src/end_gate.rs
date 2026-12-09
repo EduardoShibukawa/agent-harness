@@ -142,6 +142,11 @@ pub(crate) fn resolve(
             "Run the required checks again on the current files, then finish again.".to_string(),
         );
     }
+    // HG-STOP-CODE-QUALITY cannot be fixed by re-verifying or receipts; pass through unchanged.
+    if decision.rule_id == "HG-STOP-CODE-QUALITY" {
+        append_end_gate_log(repo, &decision.rule_id, 0, &tree_hash_now);
+        return decision;
+    }
     if is_receipt_mode && crate::scoped_receipts::scoped_receipts_satisfied(repo) {
         append_end_gate_log(repo, "HG-STOP-SCOPED-RECEIPT", 0, &tree_hash_now);
         return HookDecision::allow(

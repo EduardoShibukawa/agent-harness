@@ -20,7 +20,8 @@
     "HG-RATCHET-OK",
     "HG-STOP-NO-HARNESS",
     "HG-STOP-OK",
-    "HG-STOP-STRUCT-OK"
+    "HG-STOP-STRUCT-OK",
+    "HG-VERIFY-NO-TESTS"
   ],
   "features": [
     {
@@ -211,6 +212,17 @@
       "toggleable": true
     },
     {
+      "id": "edit_failure_hint",
+      "group": "anti_loop",
+      "job": "Teaches agents to re-read the file after a failed edit instead of retrying blindly.",
+      "rule_ids": ["HG-EDIT-OLD-MISS", "HG-EDIT-NOOP"],
+      "surface": "post",
+      "code": ["crates/hkit-core/src/loop_guard.rs:32", "crates/hkit-core/src/loop_guard.rs:35", "crates/hkit-cli/src/hints.rs:430", "crates/hkit-cli/src/hook_state.rs:265"],
+      "current_toggle": "none",
+      "metric": "HG-EDIT-OLD-MISS and HG-EDIT-NOOP hint delivery counts in hook_events.jsonl (kind=edit_failure).",
+      "toggleable": true
+    },
+    {
       "id": "design_gate",
       "group": "sdlc_discipline",
       "job": "Prevents specs, contracts and docs from drifting so requirements stop matching the code.",
@@ -269,7 +281,7 @@
       "id": "slop_ratchet",
       "group": "code_quality",
       "job": "Prevents line, crate, nesting, duplication, comment and suppression bloat from accumulating.",
-      "rule_ids": ["HG-RATCHET-CLAUDE-MD", "HG-RATCHET-CRATE-BLOAT", "HG-RATCHET-FILE-LINES", "HG-RATCHET-FUNCTION-LINES", "HG-RATCHET-NESTING", "HG-RATCHET-DUPLICATE-BLOCKS", "HG-RATCHET-COMMENT-SLOP", "HG-RATCHET-SUPPRESSIONS"],
+      "rule_ids": ["HG-RATCHET-CLAUDE-MD", "HG-RATCHET-CRATE-BLOAT", "HG-RATCHET-FILE-LINES", "HG-RATCHET-FUNCTION-LINES", "HG-RATCHET-NESTING", "HG-RATCHET-DUPLICATE-BLOCKS", "HG-RATCHET-COMMENT-SLOP", "HG-RATCHET-SUPPRESSIONS", "HG-STOP-CODE-QUALITY"],
       "surface": "verify",
       "code": ["crates/hkit-cli/src/verify.rs:209", "crates/hkit-core/src/verify.rs:218", "crates/hkit-core/src/verify.rs:228", "crates/hkit-core/src/verify.rs:259", "crates/hkit-core/src/verify.rs:268", "crates/hkit-core/src/verify.rs:278", "crates/hkit-core/src/verify.rs:288", "crates/hkit-core/src/verify.rs:246"],
       "current_toggle": "harness.yaml slop_budget",
@@ -318,6 +330,17 @@
       "code": ["crates/hkit-cli/src/capsule.rs:140"],
       "current_toggle": "none",
       "metric": "HG-POST-COMPACT allow count per compaction boundary with a delivered capsule.",
+      "toggleable": true
+    },
+    {
+      "id": "context_budget",
+      "group": "context_economy",
+      "job": "Prevents context budget overruns by firing advisories at configured fractions of the capped effective budget (min(tokens, model window)).",
+      "rule_ids": ["HG-CONTEXT-BUDGET-1", "HG-CONTEXT-BUDGET-2", "HG-CONTEXT-BUDGET"],
+      "surface": "post",
+      "code": ["crates/hkit-core/src/context_budget.rs:202", "crates/hkit-cli/src/loop_guard_state.rs:315"],
+      "current_toggle": "harness.yaml context_budget",
+      "metric": "Advisory fire counts per level in hook_events.jsonl hint field (kind=context_budget).",
       "toggleable": true
     },
     {

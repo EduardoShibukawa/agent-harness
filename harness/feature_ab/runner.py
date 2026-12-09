@@ -35,6 +35,60 @@ SERVE_RE = re.compile(r"opencode\.real serve --service")
 GIT_ID = ["-c", "user.name=feature-ab", "-c", "user.email=feature-ab@invalid"]
 
 
+def _safe_real(path: str) -> str:
+    """Resolve symlinks; fall back to absolute path if the target is gone."""
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return os.path.abspath(path)
+
+
+def drop_foreign_venv(env: dict[str, str], cwd: Path) -> str | None:
+    """SPEC-H48: Remove a foreign VIRTUAL_ENV and its bin from PATH.
+
+    A venv is foreign when its canonical path is not inside the git top-level
+    of `cwd` (or `cwd` itself if git fails). Returns the raw VIRTUAL_ENV that
+    was dropped, or None if nothing changed.
+    """
+    raw_venv = env.get("VIRTUAL_ENV")
+    if not raw_venv or env.get("HKIT_KEEP_VENV") == "1":
+        return None
+    try:
+        # Best-effort git toplevel; fall back to cwd.
+        try:
+            root = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            if not root:
+                root = str(cwd)
+        except Exception:
+            root = str(cwd)
+        root_real = _safe_real(root)
+        venv_real = _safe_real(raw_venv)
+        if venv_real == root_real or venv_real.startswith(root_real + os.sep):
+            return None
+        # Foreign: drop VIRTUAL_ENV, VIRTUAL_ENV_PROMPT, and the bin entry from PATH.
+        del env["VIRTUAL_ENV"]
+        env.pop("VIRTUAL_ENV_PROMPT", None)
+        venv_bin = os.path.join(raw_venv, "bin")
+        venv_bin_real = _safe_real(venv_bin)
+        if "PATH" in env:
+            sep = ";" if os.name == "nt" else ":"
+            entries = env["PATH"].split(sep)
+            # Normalize trailing slashes on all entries, then filter out venv bin.
+            normalized = [e.rstrip("/\\") for e in entries]
+            kept = [e for e in normalized if _safe_real(e) != venv_bin_real and e != venv_bin]
+            env["PATH"] = sep.join(kept)
+        print(f"hkit: dropped foreign VIRTUAL_ENV={raw_venv}", file=sys.stderr)
+        return raw_venv
+    except Exception:
+        return None
+
+
 class LeakError(RuntimeError):
     """Hidden-test material is reachable from the clone."""
 
@@ -86,6 +140,7 @@ def build_env(workdir: Path, xdg: Path) -> dict[str, str]:
     # The agent's shell tool honours $PWD (inherited from the parent), not getcwd().
     env["PWD"] = str(workdir)
     env["XDG_CONFIG_HOME"] = str(xdg)
+    drop_foreign_venv(env, workdir)
     return env
 
 

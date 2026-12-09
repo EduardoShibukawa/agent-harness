@@ -61,7 +61,7 @@ quota_threshold_pct: 90
 
 context_budget:
   tokens: 300000
-  warn_at: [0.5, 0.8]
+  warn_at: [0.4, 0.8]
 
 routing_overrides:
   prefer_providers:

@@ -6,7 +6,7 @@ use crate::hook::compute_working_tree_hash;
 pub(crate) use crate::layers::{check_layers, find_manifest_dir, LayerInputs};
 use crate::{
     canonical_repo, collect_changed_paths, collect_repo_source_files, format_utc_iso, git_head_sha,
-    now_epoch_secs, run_cmd_in, LayerArg,
+    now_epoch_secs, LayerArg,
 };
 use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
@@ -19,10 +19,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::slop_scope::{compute_scope_hash, flat_root_fallback, BUILTIN_SLOP_ROOTS};
 use crate::verify_rules::{
-    changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, select_verify_rules,
+    changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, rule_outcome_counts,
+    select_verify_rules,
 };
 use crate::verify_span::emit_verify_span;
+use crate::verify_stacks::run_stacks;
 
 /// All `hkit verify` inputs, threaded as one value to keep the signature compact.
 #[derive(Clone)]
@@ -48,15 +51,6 @@ pub(crate) struct ActivePack {
     pub work_dir_manifests: Vec<String>,
     pub outcome_counting: OutcomeCounting,
 }
-
-/// Slop scan roots used when `harness.yaml` declares none.
-const BUILTIN_SLOP_ROOTS: &[&str] = &[
-    "adapters",
-    "crates",
-    "data-ml/src",
-    "harness/scripts",
-    "src",
-];
 
 /// Built-in pack fallback used when the repo has no `packs/` directory.
 const RUST_PACK: &str = include_str!("../../../packs/rust.json");
@@ -238,12 +232,17 @@ fn check_slop_ratchet(
 }
 
 /// Slop ratchet scope: built-in product/harness sources or configured roots; tests are excluded.
+/// When no roots are configured and no builtin root exists, a non-test file directly
+/// at the repo root (one path component) is in scope (flat Python project fallback).
 pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> bool {
     let Ok(rel) = path.strip_prefix(repo) else {
         return false;
     };
     if is_test_path(&rel.to_string_lossy()) {
         return false;
+    }
+    if flat_root_fallback(repo, roots) {
+        return rel.components().count() == 1;
     }
     let effective: Vec<&str> = if roots.is_empty() {
         BUILTIN_SLOP_ROOTS.to_vec()
@@ -253,30 +252,6 @@ pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> b
     effective
         .iter()
         .any(|r| !r.is_empty() && rel.starts_with(*r))
-}
-
-/// Deterministic hash of the effective roots plus the active packs' extensions,
-/// so a scope change can be told apart from a real metric regression.
-fn compute_scope_hash(roots: &[String], packs: &[ActivePack]) -> String {
-    let mut items: Vec<String> = if roots.is_empty() {
-        BUILTIN_SLOP_ROOTS
-            .iter()
-            .map(|r| (*r).to_string())
-            .collect()
-    } else {
-        roots.to_vec()
-    };
-    for pack in packs {
-        items.extend(pack.extensions.iter().cloned());
-    }
-    items.sort();
-    items.dedup();
-    let mut hasher = blake3::Hasher::new();
-    for item in items {
-        hasher.update(item.as_bytes());
-        hasher.update(b"\0");
-    }
-    hasher.finalize().to_hex().to_string()
 }
 
 /// Collect slop metrics, counting suppression markers defined by active packs.
@@ -360,7 +335,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         metrics_version: SLOP_METRICS_VERSION,
         comment_slop,
         tree_hash,
-        scope_hash: compute_scope_hash(&roots, packs),
+        scope_hash: compute_scope_hash(repo, &roots, packs),
     }
 }
 
@@ -381,52 +356,8 @@ fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
     }) || (ext == "rs" && (t.starts_with("#[allow(") || t.starts_with("#![allow(")))
 }
 
-/// Run a whitespace-split shell command string in `dir`, returning per-command outcome.
-fn run_command_string(dir: &Path, command: &str) -> (bool, String) {
-    let parts: Vec<&str> = command.split_whitespace().collect();
-    let Some((bin, args)) = parts.split_first() else {
-        return (false, "empty command\n".to_string());
-    };
-    run_cmd_in(dir, bin, args)
-}
-
-/// Sum `X passed / Y failed` windows in one line.
-fn count_line(line: &str, failed_word: &str) -> (u64, u64) {
-    let cleaned = line.replace([',', ';'], " ");
-    let parts: Vec<&str> = cleaned.split_whitespace().collect();
-    let mut counts = (0u64, 0u64);
-    for win in parts.windows(2) {
-        if let Ok(n) = win[0].parse::<u64>() {
-            if win[1] == "passed" {
-                counts.0 += n;
-            } else if win[1] == failed_word || matches!(win[1], "failed" | "error" | "errors") {
-                counts.1 += n;
-            }
-        }
-    }
-    counts
-}
-
-/// Count `X passed / Y failed` test results; cargo emits one line per crate,
-/// falling back to pytest-style summaries (scanned bottom-up).
-pub(crate) fn count_test_outcomes(output: &str, failed_word: &str) -> (u64, u64) {
-    let mut passed = 0u64;
-    let mut failed = 0u64;
-    for line in output.lines().filter(|l| l.contains("test result:")) {
-        let (p, f) = count_line(line, failed_word);
-        passed += p;
-        failed += f;
-    }
-    if passed == 0 && failed == 0 {
-        for line in output.lines().rev() {
-            let (p, f) = count_line(line, failed_word);
-            if p > 0 || f > 0 {
-                return (p, f);
-            }
-        }
-    }
-    (passed, failed)
-}
+/// Re-export for callers in other modules (tests, verify_rules).
+pub(crate) use crate::verify_stacks::count_test_outcomes;
 
 /// Reset session hook-state fields on a PASS, preserving `total_denies`.
 fn reset_hook_state_on_pass(repo: &Path) {
@@ -564,58 +495,19 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     } else {
         stacks.clone()
     };
-    let mut all_ok = true;
-    let mut total_passed: u64 = 0;
-    let mut total_failed: u64 = 0;
-    let mut logs = String::new();
-    let mut cmds_ran: Vec<String> = Vec::new();
     let pack_by_language: HashMap<&str, &ActivePack> =
         packs.iter().map(|p| (p.language.as_str(), p)).collect();
 
-    for stack in &stacks {
-        let Some(pack) = pack_by_language.get(stack.as_str()) else {
-            return early("HG-PACK-INVALID", &format!("unknown stack '{stack}'"));
-        };
-        let work_dir = pack
-            .work_dir_manifests
-            .iter()
-            .find_map(|m| find_manifest_dir(&repo_abs, m))
-            .unwrap_or_else(|| repo_abs.clone());
-        let override_cmds = harness_cfg
-            .as_ref()
-            .and_then(|c| c.verify_commands.get(stack));
-        let commands = override_cmds
-            .map(Vec::as_slice)
-            .unwrap_or(&pack.verify_commands);
-        let needs_fmt = override_cmds.is_none()
-            && !commands
-                .iter()
-                .any(|c| c.contains("fmt") || c.contains("format"));
-        if needs_fmt {
-            for fc in &pack.format_commands {
-                cmds_ran.push(fc.clone());
-                let (ok, out) = run_command_string(&work_dir, fc);
-                logs.push_str(&out);
-                all_ok &= ok;
-            }
-        }
-        for command in commands {
-            cmds_ran.push(command.clone());
-            let (ok, out) = run_command_string(&work_dir, command);
-            logs.push_str(&out);
-            let (p, f) = count_test_outcomes(&out, "failed");
-            total_passed += p;
-            total_failed += f;
-            if !ok {
-                all_ok = false;
-                if p == 0 && f == 0 {
-                    total_failed += 1;
-                }
-            } else if pack.outcome_counting == OutcomeCounting::ExitCode && p == 0 && f == 0 {
-                total_passed += 1;
-            }
-        }
-    }
+    let stack_run = match run_stacks(&repo_abs, &stacks, &pack_by_language, &harness_cfg) {
+        Ok(r) => r,
+        Err(e) => return early("HG-PACK-INVALID", &e),
+    };
+    let mut all_ok = stack_run.ok;
+    let mut total_passed = stack_run.passed;
+    let mut total_failed = stack_run.failed;
+    let mut logs = stack_run.logs;
+    let mut cmds_ran = stack_run.cmds_ran;
+    let no_tests = stack_run.no_tests;
 
     let remaining: Vec<&str> = rule_cmds
         .iter()
@@ -628,8 +520,16 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         });
         cmds_ran.extend(rule_run.commands.iter().cloned());
         logs.push_str(&rule_run.logs);
-        total_passed += rule_run.passed;
-        total_failed += rule_run.failed;
+        let (add_passed, add_failed) = rule_outcome_counts(
+            stacks.is_empty(),
+            (total_passed, total_failed),
+            rule_run.ok,
+            rule_run.passed,
+            rule_run.failed,
+            rule_run.commands.len(),
+        );
+        total_passed += add_passed;
+        total_failed += add_failed;
         if !rule_run.ok {
             all_ok = false;
         }
@@ -675,11 +575,19 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         layer.as_str(),
         cmds_ran.join("; ")
     );
-    let summary = format!(
+    let mut summary = format!(
         "verdict={verdict}, stacks={}, layer={}, ratchet={ratchet_status}, tests_run={tests_run}, passed={total_passed}, failed={total_failed}",
         stacks.join("+"),
         layer.as_str()
     );
+    if !no_tests.is_empty() {
+        summary.push_str(", no_tests=HG-VERIFY-NO-TESTS");
+        for cmd in &no_tests {
+            logs.push_str(&format!(
+                "[hkit HG-VERIFY-NO-TESTS] '{cmd}' collected no tests — nothing is broken; add a test file (for example tests/test_<module>.py) that exercises your change\n"
+            ));
+        }
+    }
     let mut receipt = EvidenceReceipt {
         receipt_id,
         git_sha,
@@ -744,3 +652,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
 #[cfg(test)]
 #[path = "verify_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "verify_stacks_tests.rs"]
+mod verify_stacks_tests;

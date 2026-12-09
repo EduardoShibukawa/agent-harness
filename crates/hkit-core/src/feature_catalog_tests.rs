@@ -148,3 +148,30 @@ fn scanner_boundary() {
     let want = BTreeSet::from(["HG-REAL-ONE".to_string(), "HG-REAL-TWO".to_string()]);
     assert_eq!(scan(f), want);
 }
+
+// SPEC-H49:AC-3
+#[test]
+fn spec_h49_ac3_edit_failure_hint_in_catalog() -> Result<(), Box<dyn std::error::Error>> {
+    let c: Value = serde_json::from_str(CATALOG)?;
+    let features = arr(&c, "features");
+    let mut found = false;
+    for f in features {
+        if s(f, "id") == "edit_failure_hint" {
+            found = true;
+            assert_eq!(s(f, "group"), "anti_loop");
+            assert_eq!(s(f, "surface"), "post");
+            let rule_ids: BTreeSet<String> = ids(f, "rule_ids");
+            assert!(rule_ids.contains("HG-EDIT-OLD-MISS"));
+            assert!(rule_ids.contains("HG-EDIT-NOOP"));
+            assert_eq!(rule_ids.len(), 2);
+            break;
+        }
+    }
+    assert!(found, "edit_failure_hint feature not found in catalog");
+    // Both rule IDs must appear as literals in loop_guard.rs (checked by catalog completeness test)
+    let loop_guard_src =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/loop_guard.rs"))?;
+    assert!(loop_guard_src.contains("HG-EDIT-OLD-MISS"));
+    assert!(loop_guard_src.contains("HG-EDIT-NOOP"));
+    Ok(())
+}

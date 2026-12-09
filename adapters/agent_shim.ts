@@ -19,8 +19,8 @@
 // to a mise shim that fails outside a mise-pinned cwd, which would break the
 // fail-open contract. Override with HKIT_BUN_BIN at install time.
 
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, readFileSync, statSync, realpathSync } from "node:fs"
+import { delimiter, dirname, join, resolve, sep } from "node:path"
 
 const REAL = process.env.HKIT_AGENT_REAL || "@REAL_PATH@"
 const HKIT = process.env.HKIT_BIN || `${process.env.HOME}/.local/bin/hkit`
@@ -35,6 +35,48 @@ function isExecutable(p: string): boolean {
     return (statSync(p).mode & 0o111) !== 0
   } catch {
     return false
+  }
+}
+
+function safeReal(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return resolve(p)
+  }
+}
+
+function dropForeignVenv(
+  env: Record<string, string | undefined>,
+  cwd: string,
+  topLevel: (cwd: string) => string | null,
+): string | null {
+  try {
+    const rawVenv = env.VIRTUAL_ENV
+    if (!rawVenv || rawVenv === "" || env.HKIT_KEEP_VENV === "1") {
+      return null
+    }
+    const root = safeReal(topLevel(cwd) ?? cwd)
+    const venv = safeReal(rawVenv)
+    const venvBin = join(rawVenv, "bin")
+    const isInside = venv === root || venv.startsWith(root + sep)
+    if (isInside) {
+      return null
+    }
+    delete env.VIRTUAL_ENV
+    delete env.VIRTUAL_ENV_PROMPT
+    if (env.PATH) {
+      const entries = env.PATH.split(delimiter)
+      const realVenvBin = safeReal(venvBin)
+      const kept = entries
+        .map((e) => e.replace(/[/\\]+$/, ""))
+        .filter((e) => safeReal(e) !== realVenvBin && e !== venvBin)
+      env.PATH = kept.join(delimiter)
+    }
+    console.error(`hkit: dropped foreign VIRTUAL_ENV=${rawVenv}`)
+    return rawVenv
+  } catch {
+    return null
   }
 }
 
@@ -129,7 +171,7 @@ function osWrap(cmd: string[]): string[] {
 
 async function run(plain: string[]): Promise<never> {
   const cmd = osWrap(plain)
-  const proc = Bun.spawn(cmd, { stdio: ["inherit", "inherit", "inherit"] })
+  const proc = Bun.spawn(cmd, { stdio: ["inherit", "inherit", "inherit"], env: process.env })
   const relay = (sig: "SIGTERM" | "SIGINT") => {
     try {
       proc.kill(sig)
@@ -143,6 +185,19 @@ async function run(plain: string[]): Promise<never> {
   process.exit(code)
 }
 
+function topLevel(cwd: string): string | null {
+  try {
+    const proc = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"] as const,
+    })
+    if (proc.exitCode !== 0) return null
+    return proc.stdout.toString().trim() || null
+  } catch {
+    return null
+  }
+}
+
 async function main() {
   // Gate 1: opt-out or missing hkit -> fail open.
   if (process.env.HKIT_NO_WRAP || !isExecutable(HKIT)) return run([REAL, ...args])
@@ -152,6 +207,8 @@ async function main() {
   // invocations, not agent sessions. Wrapping them spawns spurious
   // `wrap_<session_id>` runs (e.g. `hkit route` calling `opencode models`).
   if (UTILITY.has(args[0] ?? "")) return run([REAL, ...args])
+  // SPEC-H48: drop foreign VIRTUAL_ENV before any agent session path.
+  dropForeignVenv(process.env, process.cwd(), topLevel)
   // Gate 4: no harness.yaml upward -> fail open.
   if (!harnessUpward()) return run([REAL, ...args])
   // SPEC-H31:AC-5: per-worktree map + instruction merge before exec (no-op when disabled).
@@ -161,4 +218,8 @@ async function main() {
   return run([HKIT, "run", "wrap", "--agent", "@AGENT_NAME@", "--", REAL, ...args])
 }
 
-await main()
+if (import.meta.main) {
+  await main()
+}
+
+export { dropForeignVenv, safeReal, topLevel }

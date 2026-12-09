@@ -49,6 +49,7 @@ Cole os blocos `export` impressos pelo comando acima no spec do worker.
 - This brief inlines your ACs and `file:line` anchors. Read only your spec section, by range; never the whole spec at call 0 (SPEC-H29).
 - Coordinator: slice each task to fit in ≤ ~70 LLM calls (≤ 2 ACs per task); split it otherwise.
 - Read files by line ranges; after compaction, re-read the task spec (`orca orchestration dispatch-show --task <task_id>` or the `--spec-file`) before continuing.
+- **Line cap reached: split, never squeeze.** If a touched file would exceed `750` lines, do NOT delete blank lines, comments, constants or checks, and do NOT inline helpers or compact code. The cap signals mixed responsibilities. Find the cohesive group (the functions that share callers and data) and propose moving it to its own module via `orca orchestration ask` (module name, functions moved, why they belong together). Pure logic goes to `hkit-core` (Sans-IO); I/O stays in `hkit-cli`. Reuse an existing helper before writing a new one. Commit the move as a separate pure `refactor(...)` commit (behavior and tests unchanged), then the feature on top. Prefer small single-purpose functions (pure computation separate from I/O), with unit tests on the pure part. This structural split is in scope; it is not a drive-by refactor (CONVENTIONS rule 5).
 - For coordinator questions use `orca orchestration ask` and end the turn.
 - The LAST action is always `orca orchestration send --type worker_done --outcome succeeded|failed`.
 

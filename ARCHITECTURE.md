@@ -57,9 +57,11 @@
 ├── roles.json                # Role -> pool catalog (`orchestrator`, `implementer`, `reviewer`, `vision_judge`, `curator`)
 ├── skills/                   # 7 skills: 5 universal (`orchestrate`, `reflect`, `review`, `verify`, `release`) + `dream_loop`, `bootstrap_dream_loop`
 ├── packs/                    # Declarative Language Packs (<= 25 lines: `rust.json`, `python.json`, `typescript.json`)
-├── adapters/                 # Thin host shims (<= 50 LOC each; installed via `hkit attach` or `hkit install-user`)
-│   ├── antigravity_hooks.json
+├── adapters/                 # Host shims, installed via `hkit attach` or `hkit install-user`; gate policy stays in Rust
+│   ├── antigravity_hooks.json  # JSON hook configs (<= 50 lines each)
 │   ├── claude_settings.json
+│   ├── codex_hooks.json
+│   ├── agent_shim.ts         # TS lifecycle glue (<= 750L each)
 │   ├── opencode_plugin.ts
 │   └── pi_extension.ts
 ├── docs/
@@ -125,7 +127,7 @@ flowchart TD
     CLIContract --> CLI
     Orca["orca account list --json"] --> CLI
     Bots["~/.orca/bots/*/SOUL.md (READ-ONLY)"] --> CLI
-    Adapters["adapters/ (antigravity, claude, opencode, pi <= 50 LOC)"] --> CLI
+    Adapters["adapters/ (antigravity, claude, codex configs; opencode, pi glue)"] --> CLI
     CLI --> UserShims["Global User Shims (gated by harness.yaml): ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/, ~/.pi/agent/extensions/"]
     CLI --> Storage[".storage/receipts/ (latest+history), jit_context.json, hook_state.json, quota_cache.json, reports"]
     DataML --> Gold["Gold Parquet + manifest.json + laya_weights.json"]

@@ -496,6 +496,52 @@ fn receipt_mode_tampered_receipt_denies_without_spawning() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H53:AC-3 — HG-STOP-CODE-QUALITY passes through unchanged in receipt mode
+#[test]
+fn receipt_mode_passes_code_quality_deny_through_unchanged() {
+    let dir = gate_repo("receipt-code-quality", PASS_SCRIPT, PASS_BODY);
+    enable_receipt(&dir);
+    dirty(&dir);
+    seed_scoped_receipt(&dir, "./pass.sh");
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        HookDecision::deny(
+            "HG-STOP-CODE-QUALITY",
+            "1 code-quality findings in changed files: app.py: HG-RATCHET-FUNCTION-LINES function exceeds 45 lines",
+            "Fix these findings (split long functions, reduce nesting, fix ruff errors), then finish again.",
+        ),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(
+        decision.decision,
+        Decision::Deny,
+        "code quality deny must not become allow"
+    );
+    assert_eq!(
+        decision.rule_id, "HG-STOP-CODE-QUALITY",
+        "rule_id must be unchanged"
+    );
+    assert_eq!(
+        decision.reason,
+        "1 code-quality findings in changed files: app.py: HG-RATCHET-FUNCTION-LINES function exceeds 45 lines",
+        "reason must be unchanged"
+    );
+    assert_eq!(
+        calls.get(),
+        0,
+        "must not spawn auto-verify for code quality"
+    );
+    let log = fs::read_to_string(dir.join(".storage/receipts/end-gate.log")).unwrap_or_default();
+    assert!(
+        log.contains("\"outcome\":\"HG-STOP-CODE-QUALITY\"") && log.contains("\"auto_verify_s\":0"),
+        "code quality deny must be logged: {log}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // Task 1: inline auto-verify defaults ON; only `HKIT_AUTO_VERIFY=0` opts out.
 #[test]
 fn auto_verify_defaults_on_unless_explicitly_disabled() {

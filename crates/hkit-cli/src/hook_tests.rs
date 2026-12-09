@@ -645,6 +645,10 @@ fn claude_stop_owner_context() -> Result<(), String> {
 }
 
 fn compact_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
+    compact_stdout_with_ok(repo, host, payload, true)
+}
+
+fn compact_stdout_with_ok(repo: &Path, host: HookHost, payload: &Value, ok: bool) -> String {
     let exe = std::env::current_exe().unwrap_or_default();
     let host_id = match host {
         HookHost::Claude => "claude",
@@ -659,6 +663,7 @@ fn compact_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
         .env("HKIT_CAPSULE_REPO", repo.as_os_str())
         .env("HKIT_CAPSULE_HOST", host_id)
         .env("HKIT_CAPSULE_PAYLOAD", payload.to_string())
+        .env("HKIT_CAPSULE_OK", if ok { "1" } else { "0" })
         .output()
         .ok();
     done.map(|out| String::from_utf8_lossy(&out.stdout).to_string())
@@ -690,7 +695,12 @@ fn capsule_stdout_child() {
         Ok("antigravity") => HookHost::Antigravity,
         _ => HookHost::Standard,
     };
-    let _ = dispatch_post(None, true, &repo, host, false, Some(&payload));
+    let ok = std::env::var("HKIT_CAPSULE_OK").as_deref() != Ok("0");
+    let _ = dispatch_post(None, ok, &repo, host, false, Some(&payload));
+}
+
+fn post_failure_stdout(repo: &Path, host: HookHost, payload: &Value) -> String {
+    compact_stdout_with_ok(repo, host, payload, false)
 }
 
 // SPEC-H34:AC-3
@@ -1252,6 +1262,209 @@ fn ac3_post_checks_honour_code_quality() {
 }
 
 #[test]
+// SPEC-H51:AC-2
+fn post_code_quality_emits_complexity_hint_and_shadow_log() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let body = (0..50)
+        .map(|i| format!("    x += {i}"))
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    let src = format!(
+        "def giant(x):
+{body}
+    return x
+"
+    );
+    for (feat, expect_shadow) in [("deny", false), ("shadow", true), ("off", false)] {
+        let f = format!(
+            "features:
+  code_quality: {feat}
+"
+        );
+        let dir = ac3_repo(&format!("ac3-cq-{feat}"), &f, "");
+        let _ = fs::write(dir.join("src/mod.py"), &src);
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-cq", "tool_name": "Write",
+            "tool_input": {"file_path": "src/mod.py"}});
+        assert_eq!(
+            dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+            0
+        );
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        assert_eq!(
+            ev.contains("HG-RATCHET-FUNCTION-LINES"),
+            feat != "off",
+            "{feat}: {ev}"
+        );
+        assert_eq!(
+            ev.contains("\"shadow_of\":\"deny\""),
+            expect_shadow,
+            "{feat}: {ev}"
+        );
+    }
+}
+
+// SPEC-H45:AC-3
+#[test]
+fn spec_h45_t02_file_budget_hint_honours_code_quality() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // Helper to create a repo with a 751-line file in src/
+    let make_repo = |tag: &str, feat: &str| -> PathBuf {
+        let f = if feat.is_empty() {
+            String::new()
+        } else {
+            format!("features:\n  code_quality: {feat}\n")
+        };
+        let cfg = format!("version: 1\nproject_name: t\n{f}");
+        let dir = config_repo(tag, &cfg).canonicalize().unwrap_or_default();
+        let _ = fs::create_dir_all(dir.join("src"));
+        // Create a 751-line file (default max_file_lines is 750)
+        let mut body = String::from("def foo():\n    pass\n");
+        (0..749).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+        let _ = fs::write(dir.join("src/mod.py"), body);
+        dir
+    };
+    for (tag, feat, expect_hint, expect_shadow, expect_hint_in_event) in [
+        ("deny", "", true, false, true),
+        ("shadow", "shadow", false, true, false),
+        ("off", "off", false, false, false),
+    ] {
+        let dir = make_repo(&format!("h45-fb-{tag}"), feat);
+        let _abs = dir.join("src/mod.py").display().to_string();
+        let p = json!({"hook_event_name": "PostToolUse", "session_id": format!("h45-{tag}"), "tool_name": "Write",
+            "tool_input": {"file_path": "src/mod.py", "content": "x"}});
+        let out = compact_stdout(&dir, HookHost::Claude, &p);
+        let has_hint = out.contains("HG-RATCHET-FILE-LINES");
+        assert_eq!(has_hint, expect_hint, "{tag}: stdout hint mismatch: {out}");
+
+        let ev =
+            fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+        // deny: hint field in event has id/kind/paths
+        let has_hint_field = ev
+            .lines()
+            .any(|l| l.contains("\"hint\":{\"id\":\"HG-RATCHET-FILE-LINES\""));
+        assert_eq!(
+            has_hint_field, expect_hint_in_event,
+            "{tag}: hint field mismatch: {ev}"
+        );
+        // shadow: shadow event has shadow_of=deny and no shadow_basis field (None is skipped)
+        let has_shadow = ev
+            .lines()
+            .any(|l| l.contains("\"shadow_of\":\"deny\"") && !l.contains("\"shadow_basis\""));
+        assert_eq!(has_shadow, expect_shadow, "{tag}: shadow mismatch: {ev}");
+        // off: cq_check_cache.json not created
+        let cache_exists = dir.join(".storage/cq_check_cache.json").exists();
+        assert!(
+            !cache_exists || feat != "off",
+            "{tag}: cache mismatch: cache_exists={cache_exists}"
+        );
+    }
+}
+
+#[test]
+fn spec_h45_t02_file_budget_exclusions() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // 751-line file in docs/ (outside scan roots)
+    let dir1 = config_repo("h45-fb-docs", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir1.join("docs"));
+    let mut body = String::from("def foo():\n    pass\n");
+    (0..749).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir1.join("docs/big.py"), body);
+    let p1 = json!({"hook_event_name": "PostToolUse", "session_id": "h45-docs", "tool_name": "Write",
+        "tool_input": {"file_path": "docs/big.py", "content": "x"}});
+    let out1 = compact_stdout(&dir1, HookHost::Claude, &p1);
+    assert!(
+        !out1.contains("HG-RATCHET-FILE-LINES"),
+        "docs/ outside scan roots: {out1}"
+    );
+
+    // 100-line file with one 60-line function (function length not checked by file budget)
+    let dir2 = config_repo("h45-fb-fn", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir2.join("src"));
+    let mut body2 = String::from("def long_fn():\n");
+    (0..60).for_each(|i| body2.push_str(&format!("    pass  # line {i}\n")));
+    (0..38).for_each(|i| body2.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir2.join("src/small.py"), body2);
+    let p2 = json!({"hook_event_name": "PostToolUse", "session_id": "h45-fn", "tool_name": "Write",
+        "tool_input": {"file_path": "src/small.py", "content": "x"}});
+    let out2 = compact_stdout(&dir2, HookHost::Claude, &p2);
+    assert!(
+        !out2.contains("HG-RATCHET-FILE-LINES"),
+        "100-line file with 60-line fn: {out2}"
+    );
+
+    // 100-line file with # noqa (suppression not checked by file budget)
+    let dir3 = config_repo("h45-fb-noqa", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir3.join("src"));
+    let mut body3 = String::from("def foo():\n    pass\n");
+    (0..98).for_each(|i| body3.push_str(&format!("# noqa filler {i}\n")));
+    let _ = fs::write(dir3.join("src/noqa.py"), body3);
+    let p3 = json!({"hook_event_name": "PostToolUse", "session_id": "h45-noqa", "tool_name": "Write",
+        "tool_input": {"file_path": "src/noqa.py", "content": "x"}});
+    let out3 = compact_stdout(&dir3, HookHost::Claude, &p3);
+    assert!(
+        !out3.contains("HG-RATCHET-FILE-LINES"),
+        "100-line file with # noqa: {out3}"
+    );
+}
+
+// (c) Debounce: same bytes written twice emit once.
+#[test]
+fn spec_h45_t02_file_budget_debounce() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let dir = config_repo("h45-fb-debounce", "version: 1\nproject_name: t\n")
+        .canonicalize()
+        .unwrap_or_default();
+    let _ = fs::create_dir_all(dir.join("src"));
+    let mut body = String::from("def foo():\n    pass\n");
+    (0..749).for_each(|i| body.push_str(&format!("# filler {i}\n")));
+    let _ = fs::write(dir.join("src/mod.py"), body.clone());
+
+    let p = json!({"hook_event_name": "PostToolUse", "session_id": "h45-debounce", "tool_name": "Write",
+        "tool_input": {"file_path": "src/mod.py", "content": "x"}});
+
+    // First write
+    let out1 = compact_stdout(&dir, HookHost::Claude, &p);
+    assert!(
+        out1.contains("HG-RATCHET-FILE-LINES"),
+        "first write: {out1}"
+    );
+
+    // Second write with same content (should be debounced)
+    let out2 = compact_stdout(&dir, HookHost::Claude, &p);
+    assert!(
+        !out2.contains("HG-RATCHET-FILE-LINES"),
+        "second write should be debounced: {out2}"
+    );
+
+    // Verify hint delivered only once (first write)
+    let first_has_hint = out1.contains("HG-RATCHET-FILE-LINES");
+    let second_has_hint = out2.contains("HG-RATCHET-FILE-LINES");
+    assert!(first_has_hint, "first write should have hint");
+    assert!(!second_has_hint, "second write should not have hint");
+}
+
+#[test]
 fn spec_h38_t03c_stop_completion_proof_modes() {
     let _guard = crate::tests::ENV_LOCK
         .lock()
@@ -1323,4 +1536,372 @@ fn h38_t04_event_profile_opencode_host_and_old_lines() {
     let old = r#"{"timestamp_utc":"2026-11-01T00:00:00Z","phase":"pre","tool_name":null,"target_path":null,"decision":"allow","rule_id":"HG-PRE-OK","reason":"ok","remediation":null,"host":"auto","repo_root":"/r","payload_preview":null,"trace_id":null}"#;
     let old: Option<hkit_core::HookEvent> = serde_json::from_str(old).ok();
     assert!(old.is_some_and(|e| e.features_profile.is_none() && e.shadow_of.is_none()));
+}
+
+// SPEC-H47:AC-6
+#[test]
+fn spec_h47_ac6_context_budget_hint_logged_in_hook_events() -> Result<(), String> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // Create a repo with context_budget configured at 40% threshold
+    let cfg =
+        "version: 1\nproject_name: t\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.4, 0.8]\n";
+    let dir = config_repo("h47-ac6", cfg);
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
+
+    // Create a Claude transcript with > 40% of capped budget (300000 * 0.4 = 120000)
+    // Built-in window for claude-opus-5-5 is 1M, but tokens=300000 caps it to 300000.
+    // 40% of 300000 = 120000. Use 150000 to cross the threshold.
+    let outside = std::env::temp_dir().join(format!("hkit-h47-tx-{}", std::process::id()));
+    fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+    let transcript = outside.join("transcript.jsonl");
+    let claude_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":150000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&transcript, claude_line).map_err(|e| e.to_string())?;
+
+    // Dispatch a PostToolUse with the transcript (Claude host, not Antigravity/PreInvocation)
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "h47-ac6-test",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": transcript.to_string_lossy()
+    });
+    let code = dispatch_post(None, true, &dir, HookHost::Claude, false, Some(&payload));
+    assert_eq!(code, 0, "dispatch_post should succeed");
+
+    // Read the hook_events.jsonl and find the hint
+    let events = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl"))
+        .map_err(|e| e.to_string())?;
+    let mut found_context_budget_hint = false;
+    for line in events.lines() {
+        if let Ok(event) = serde_json::from_str::<hkit_core::HookEvent>(line) {
+            if let Some(hint) = event.hint {
+                if hint.get("kind").and_then(Value::as_str) == Some("context_budget")
+                    && hint.get("id").and_then(Value::as_str) == Some("HG-CONTEXT-BUDGET-1")
+                {
+                    found_context_budget_hint = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(found_context_budget_hint, "hook_events.jsonl must contain a hint with kind=context_budget and id=HG-CONTEXT-BUDGET-1, got: {events}");
+
+    // Clean up
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}
+
+// SPEC-H47:AC-6 - context_budget hint preserves loop_guard text order and overwrites id/kind
+#[test]
+fn spec_h47_ac6_context_budget_hint_with_loop_guard_warning() -> Result<(), String> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    // Create a repo with context_budget AND anti_loop to trigger both hints
+    let cfg = "version: 1\nproject_name: t\ncontext_budget:\n  tokens: 300000\n  warn_at: [0.4, 0.8]\nfeatures:\n  anti_loop: deny\n";
+    let dir = config_repo("h47-ac6-loop", cfg);
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::write(dir.join("src/a.rs"), "pub fn alpha() -> u8 { 1 }\n");
+
+    // Create a transcript that crosses 40% (120000 tokens)
+    let outside = std::env::temp_dir().join(format!("hkit-h47-tx2-{}", std::process::id()));
+    fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+    let transcript = outside.join("transcript.jsonl");
+    let claude_line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":150000,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&transcript, claude_line).map_err(|e| e.to_string())?;
+
+    // First, trigger a loop_guard warning by reading the same file 3 times
+    let read_payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "h47-ac6-loop",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"}
+    });
+    for _ in 0..3 {
+        dispatch_post(
+            None,
+            true,
+            &dir,
+            HookHost::Claude,
+            false,
+            Some(&read_payload),
+        );
+    }
+
+    // Now dispatch a PostToolUse with the transcript that crosses context budget
+    // This should fire both loop_guard (3rd read) and context_budget (40% threshold)
+    let payload_with_transcript = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "h47-ac6-loop",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.rs"},
+        "tool_response": {"file_content": "pub fn alpha() -> u8 { 1 }\n"},
+        "transcript_path": transcript.to_string_lossy()
+    });
+    let code = dispatch_post(
+        None,
+        true,
+        &dir,
+        HookHost::Claude,
+        false,
+        Some(&payload_with_transcript),
+    );
+    assert_eq!(code, 0, "dispatch_post should succeed");
+
+    // Read the hook_events.jsonl and find the hint
+    let events = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl"))
+        .map_err(|e| e.to_string())?;
+    let mut found_combined_hint = false;
+    for line in events.lines() {
+        if let Ok(event) = serde_json::from_str::<hkit_core::HookEvent>(line) {
+            if let Some(hint) = event.hint {
+                // The hint should have kind=context_budget and id=HG-CONTEXT-BUDGET-1
+                // (context_budget overwrites the loop_guard id/kind)
+                // And the loop_guard text should come first (advisory-last order)
+                if hint.get("kind").and_then(Value::as_str) == Some("context_budget")
+                    && hint.get("id").and_then(Value::as_str) == Some("HG-CONTEXT-BUDGET-1")
+                {
+                    // Check that loop_guard text comes before context_budget text
+                    let hint_text = hint.get("text").and_then(Value::as_str).unwrap_or("");
+                    if hint_text.contains("loop_guard") || hint_text.contains("HG-LOOP") {
+                        // The loop_guard text should appear before the context_budget text
+                        let loop_idx = hint_text
+                            .find("loop_guard")
+                            .or_else(|| hint_text.find("HG-LOOP"));
+                        let budget_idx = hint_text.find("context-budget");
+                        if let (Some(li), Some(bi)) = (loop_idx, budget_idx) {
+                            assert!(
+                                li < bi,
+                                "loop_guard text must come before context_budget text: {}",
+                                hint_text
+                            );
+                        }
+                    }
+                    found_combined_hint = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(found_combined_hint, "hook_events.jsonl must contain combined hint with kind=context_budget and id=HG-CONTEXT-BUDGET-1, got: {events}");
+
+    // Clean up
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&outside);
+    Ok(())
+}
+
+// SPEC-H49:AC-2
+#[test]
+fn spec_h49_ac2_edit_failure_hint_delivery() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = ac3_repo("h49-ac2", "features:\n  anti_loop: deny\n", "");
+    let session = "h49-ac2-deny";
+    // Payload with edit tool and OLD_MISS error
+    let payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    let out = post_failure_stdout(&dir, HookHost::Claude, &payload);
+    // deny mode: hint text on stdout with kind=edit_failure
+    assert!(
+        out.contains("HG-EDIT-OLD-MISS") || out.contains("Re-read the exact lines"),
+        "deny: {out}"
+    );
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        events.contains(r#""kind":"edit_failure""#),
+        "deny event: {events}"
+    );
+
+    // shadow mode
+    let dir_shadow = ac3_repo("h49-ac2-shadow", "features:\n  anti_loop: shadow\n", "");
+    let session_shadow = "h49-ac2-shadow";
+    let payload_shadow = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session_shadow,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    let out_shadow = post_failure_stdout(&dir_shadow, HookHost::Claude, &payload_shadow);
+    // shadow: no hint text on stdout
+    assert!(
+        !out_shadow.contains("Re-read the exact lines"),
+        "shadow stdout: {out_shadow}"
+    );
+    let events_shadow = fs::read_to_string(dir_shadow.join(".storage/harness/hook_events.jsonl"))
+        .unwrap_or_default();
+    assert!(
+        events_shadow.contains(r#""shadow_of":"allow""#),
+        "shadow event: {events_shadow}"
+    );
+
+    // off mode
+    let dir_off = ac3_repo("h49-ac2-off", "features:\n  anti_loop: off\n", "");
+    let session_off = "h49-ac2-off";
+    let payload_off = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session_off,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    let out_off = post_failure_stdout(&dir_off, HookHost::Claude, &payload_off);
+    assert!(
+        !out_off.contains("Re-read the exact lines"),
+        "off stdout: {out_off}"
+    );
+    let events_off =
+        fs::read_to_string(dir_off.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        !events_off.contains(r#"edit_failure"#),
+        "off event: {events_off}"
+    );
+    assert!(
+        !events_off.contains(r#""shadow_of":"allow""#),
+        "off event no shadow: {events_off}"
+    );
+
+    // Three identical misses in a row: third exits 2 with HG-CIRCUIT-BREAKER-3X
+    let dir_3x = ac3_repo("h49-ac2-3x", "features:\n  anti_loop: deny\n", "");
+    let session_3x = "h49-ac2-3x";
+    let payload_3x = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": session_3x,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py. It must match exactly, including whitespace and indentation."
+    });
+    for i in 0..3 {
+        let code = dispatch_post(
+            None,
+            false,
+            &dir_3x,
+            HookHost::Claude,
+            true,
+            Some(&payload_3x),
+        );
+        if i == 2 {
+            assert_eq!(code, 2, "third miss should exit 2");
+        } else {
+            assert_eq!(code, 0, "miss {i} should exit 0");
+        }
+    }
+    let events_3x = fs::read_to_string(dir_3x.join(".storage/harness/hook_events.jsonl"));
+    let events_3x = events_3x.unwrap_or_default();
+    assert!(
+        events_3x.contains("HG-CIRCUIT-BREAKER-3X"),
+        "3x event: {events_3x}"
+    );
+    // The third should carry no edit hint
+    let third_event = events_3x
+        .lines()
+        .rev()
+        .find(|l| l.contains("HG-CIRCUIT-BREAKER-3X"))
+        .ok_or("HG-CIRCUIT-BREAKER-3X event not found")?;
+
+    assert!(
+        !third_event.contains(r#"edit_failure"#),
+        "3x event should not have edit_failure hint"
+    );
+
+    // Claude PostToolUseFailure payload makes stdout's hookEventName read PostToolUseFailure
+    let dir_claude = ac3_repo("h49-ac2-claude", "features:\n  anti_loop: deny\n", "");
+    let session_claude = "h49-ac2-claude";
+    let payload_failure = json!({
+        "hook_event_name": "PostToolUseFailure",
+        "session_id": session_claude,
+        "tool_name": "Edit",
+        "tool_input": {"filePath": "src/a.py"},
+        "is_error": true,
+        "error": "Could not find oldString in src/a.py."
+    });
+    let out_failure = post_failure_stdout(&dir_claude, HookHost::Claude, &payload_failure);
+    assert!(
+        out_failure.contains(r#""hookEventName":"PostToolUseFailure""#),
+        "claude failure: {out_failure}"
+    );
+    Ok(())
+}
+
+#[test]
+fn post_code_quality_debounce_second_write() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let body = (0..50)
+        .map(|i| format!("    x += {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src = format!("def giant(x):\n{body}\n    return x\n");
+    let f = "features:\n  code_quality: deny\n".to_string();
+    let dir = ac3_repo("ac3-cq-debounce", &f, "");
+    let _ = fs::write(dir.join("src/mod.py"), &src);
+    let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-cq", "tool_name": "Write",
+        "tool_input": {"file_path": "src/mod.py"}});
+    // First write
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+        0
+    );
+    let ev1 =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let count1 = ev1.matches("HG-RATCHET-FUNCTION-LINES").count();
+    // Second identical write
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+        0
+    );
+    let ev2 =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    let count2 = ev2.matches("HG-RATCHET-FUNCTION-LINES").count();
+    // Debounce: second write should not emit again
+    assert_eq!(count1, 1, "first write should emit once: {ev1}");
+    assert_eq!(count2, 1, "second write should not emit again: {ev2}");
+}
+
+#[test]
+fn post_code_quality_test_file_emits_nothing() {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let body = (0..50)
+        .map(|i| format!("    x += {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src = format!("def giant(x):\n{body}\n    return x\n");
+    let f = "features:\n  code_quality: deny\n".to_string();
+    let dir = ac3_repo("ac3-cq-test-file", &f, "");
+    let _ = fs::create_dir_all(dir.join("tests"));
+    let _ = fs::write(dir.join("tests/test_mod.py"), &src);
+    let p = json!({"hook_event_name": "PostToolUse", "session_id": "s-cq", "tool_name": "Write",
+        "tool_input": {"file_path": "tests/test_mod.py"}});
+    assert_eq!(
+        dispatch_post(None, true, &dir, HookHost::Claude, true, Some(&p)),
+        0
+    );
+    let ev = fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        !ev.contains("HG-RATCHET-FUNCTION-LINES"),
+        "test file should not emit: {ev}"
+    );
 }

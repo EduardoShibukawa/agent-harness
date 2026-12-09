@@ -428,3 +428,55 @@ pub(crate) fn build_post_hint(
         paths,
     })
 }
+
+/// Deliver an edit-failure hint from `resolved_sig`; called from `hook_state.rs` before `merge_post_hints`.
+pub(crate) fn edit_failure_hint_delivery(
+    payload: Option<&Value>,
+    resolved_sig: Option<&str>,
+    mode: hkit_core::features::Mode,
+    decision: &hkit_core::HookDecision,
+    hint: &mut Option<HintDelivery>,
+    shadows: &mut Vec<(hkit_core::HookDecision, Option<String>)>,
+) {
+    // Skip when circuit breaker already tripped on this call
+    if decision.decision == hkit_core::Decision::Deny {
+        return;
+    }
+    if shadows
+        .iter()
+        .any(|(d, _)| d.rule_id == "HG-CIRCUIT-BREAKER-3X")
+    {
+        return;
+    }
+    let Some(sig) = resolved_sig else {
+        return;
+    };
+    let tool_name_opt = crate::hook_state::extract_tool_name(payload);
+    let tool_name = tool_name_opt.as_deref().unwrap_or("");
+    let touched_path = crate::hook_state::extract_touched_path(payload);
+    let Some((rule, text)) = hkit_core::loop_guard::edit_failure_hint(tool_name, sig) else {
+        return;
+    };
+    let paths: Vec<String> = touched_path.into_iter().collect();
+    match mode {
+        hkit_core::features::Mode::Deny => match hint.as_mut() {
+            Some(h) => {
+                h.text = format!("{}\n{}", h.text, text);
+                h.id = rule.to_string();
+                h.kind = "edit_failure";
+            }
+            None => {
+                *hint = Some(HintDelivery {
+                    id: rule.to_string(),
+                    text: text.to_string(),
+                    kind: "edit_failure",
+                    paths,
+                });
+            }
+        },
+        hkit_core::features::Mode::Shadow => {
+            shadows.push((hkit_core::HookDecision::allow(rule, text), None));
+        }
+        hkit_core::features::Mode::Off => {}
+    }
+}
