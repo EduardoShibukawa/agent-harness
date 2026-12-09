@@ -12,7 +12,7 @@ created: 2026-12-08T00:00:00Z
 updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3]
 ---
 
@@ -67,4 +67,4 @@ T02 after T01 (it calls `quality_regressions`).
 
 ## 7. Outcome
 
-(pending)
+Merged 2026-12-08 (session 6): T01 `9e36a0c` (`count_suppressions` per attribute run, `quality_regressions`, `quality_findings` delegation) + `d99840e` (EOF flush simplified; killed the one tier3 survivor `in_run && !..` → `||`); T02 `324741f` (`read_base_file` via `git cat-file blob HEAD:<path>`, stdout only; `with_code_quality` uses `quality_regressions`; `git_repo_flat` commits a clean file and leaves the long function as the edit). Coordinator gate per SPEC-H55: tier3 on T01 slice 36 caught / 1 missed (fixed), on T02 slice 4 caught / 0 missed; the status-check deletion in `read_base_file` is killed by the directory → `None` test. 466 hkit-cli tests green.
