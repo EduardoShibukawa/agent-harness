@@ -116,51 +116,149 @@ fn debounce_file_hash(cache_path: &Path, rel_path: &str, bytes: &[u8]) -> bool {
     true
 }
 
-/// Pure: return (rule_id, issue) pairs for function lines, nesting, suppressions, duplicate blocks.
-/// No I/O. Called by maybe_check_code_quality after reading the file.
-pub(crate) fn quality_findings(
+/// Single literal for the allow marker to avoid self-counting.
+const ALLOW_MARKER: &str = "#[allow(";
+
+/// Count suppressions in source according to SPEC-H56 rules.
+/// - Lines with `# noqa`, `# type: ignore`, `@ts-expect-error` always count.
+/// - `#[allow(` lines count only when NOT in a test-only attribute run.
+/// - An attribute run = consecutive lines whose trimmed text starts with `#[`.
+/// - A run is test-only iff a line (after removing trailing `//` comment and trimming)
+///   equals exactly `#[cfg(test)]`.
+pub(crate) fn count_suppressions(src: &str) -> u32 {
+    let mut count = 0u32;
+    let mut in_run = false;
+    let mut run_has_cfg_test = false;
+    let mut run_allow_count = 0u32;
+
+    for line in src.lines() {
+        let trimmed = line.trim();
+        let is_attr = trimmed.starts_with("#[");
+
+        if is_attr {
+            // Check for test-only marker (exact match after stripping trailing // comment)
+            let without_comment = trimmed
+                .split_once("//")
+                .map(|(a, _)| a)
+                .unwrap_or(trimmed)
+                .trim();
+            if without_comment == "#[cfg(test)]" {
+                run_has_cfg_test = true;
+            }
+            if trimmed.contains(ALLOW_MARKER) {
+                run_allow_count += 1;
+            }
+            in_run = true;
+        } else {
+            // Flush the current run
+            if in_run {
+                if !run_has_cfg_test {
+                    count += run_allow_count;
+                }
+                in_run = false;
+                run_has_cfg_test = false;
+                run_allow_count = 0;
+            }
+            // Always-count markers on non-attribute lines
+            if trimmed.contains("# noqa")
+                || trimmed.contains("# type: ignore")
+                || trimmed.contains("@ts-expect-error")
+            {
+                count += 1;
+            }
+        }
+    }
+
+    // Flush at EOF
+    if in_run && !run_has_cfg_test {
+        count += run_allow_count;
+    }
+
+    count
+}
+
+/// Return (rule_id, issue) pairs for regressions vs a base (or absolute if base is None).
+/// With `None` base: today's absolute checks.
+/// With `Some(base)`: each limit rises to the base's own value:
+///   - function lines: cur.max_function_lines > max(45, base.max_function_lines)
+///   - nesting: cur.max_nesting_depth > max(4, base.max_nesting_depth)
+///   - suppressions: count_suppressions(cur) > max(budget.max_suppressions, count_suppressions(base))
+///   - duplicate blocks: cur has one && base had none
+///
+/// Same rule ids and issue texts as the absolute check.
+pub(crate) fn quality_regressions(
     rel_path: &str,
     src: &str,
+    base_src: Option<&str>,
     budget: &SlopBudget,
 ) -> Vec<(&'static str, String)> {
-    let c = analyze_source_complexity(rel_path, src);
-    let suppressions = src
-        .lines()
-        .filter(|l| {
-            ["# noqa", "# type: ignore", "@ts-expect-error", "#[allow("]
-                .iter()
-                .any(|m| l.contains(m))
-        })
-        .count() as u32;
+    let cur = analyze_source_complexity(rel_path, src);
+    let cur_suppressions = count_suppressions(src);
+    let cur_has_dup = has_intra_file_duplicate_block(src, 5);
+
+    let (base_fn_limit, base_nest_limit, base_supp_limit, base_has_dup) = match base_src {
+        Some(base) => {
+            let base_complexity = analyze_source_complexity(rel_path, base);
+            let base_suppressions = count_suppressions(base);
+            let base_dup = has_intra_file_duplicate_block(base, 5);
+            (
+                base_complexity.max_function_lines.max(45),
+                base_complexity.max_nesting_depth.max(4),
+                base_suppressions.max(budget.max_suppressions),
+                base_dup,
+            )
+        }
+        None => (45, 4, budget.max_suppressions, false),
+    };
+
     let mut out: Vec<(&'static str, String)> = Vec::new();
-    if c.max_function_lines > 45 {
+
+    if cur.max_function_lines > base_fn_limit {
         out.push((
             "HG-RATCHET-FUNCTION-LINES",
-            format!("function {} lines (target <= 45)", c.max_function_lines),
-        ));
-    }
-    if c.max_nesting_depth > 4 {
-        out.push((
-            "HG-RATCHET-NESTING",
-            format!("nesting depth {} (target <= 4)", c.max_nesting_depth),
-        ));
-    }
-    if suppressions > budget.max_suppressions {
-        out.push((
-            "HG-RATCHET-SUPPRESSIONS",
             format!(
-                "{suppressions} suppressions (budget <= {})",
-                budget.max_suppressions
+                "function {} lines (target <= {})",
+                cur.max_function_lines, base_fn_limit
             ),
         ));
     }
-    if has_intra_file_duplicate_block(src, 5) {
+    if cur.max_nesting_depth > base_nest_limit {
+        out.push((
+            "HG-RATCHET-NESTING",
+            format!(
+                "nesting depth {} (target <= {})",
+                cur.max_nesting_depth, base_nest_limit
+            ),
+        ));
+    }
+    if cur_suppressions > base_supp_limit {
+        out.push((
+            "HG-RATCHET-SUPPRESSIONS",
+            format!(
+                "{} suppressions (budget <= {})",
+                cur_suppressions, base_supp_limit
+            ),
+        ));
+    }
+    if cur_has_dup && !base_has_dup {
         out.push((
             "HG-RATCHET-DUPLICATE-BLOCKS",
             "duplicated 5+ line block".to_string(),
         ));
     }
+
     out
+}
+
+/// Pure: return (rule_id, issue) pairs for function lines, nesting, suppressions, duplicate blocks.
+/// No I/O. Called by maybe_check_code_quality after reading the file.
+/// Delegates to quality_regressions with no base (absolute check).
+pub(crate) fn quality_findings(
+    rel_path: &str,
+    src: &str,
+    budget: &SlopBudget,
+) -> Vec<(&'static str, String)> {
+    quality_regressions(rel_path, src, None, budget)
 }
 
 /// Fast debounced PostToolUse quality check on mutated source files (`code_quality` group).
