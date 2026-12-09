@@ -12,7 +12,7 @@ created: 2026-12-08T00:00:00Z
 updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1, AC-2]
 ---
 
@@ -62,3 +62,7 @@ acs: [AC-1, AC-2]
 ## 6. Verification (fail-closed)
 
 `timeout 900 cargo fmt --all -- --check && timeout 900 cargo clippy --workspace --all-targets -- -D warnings && timeout 900 cargo test -q`; `hook_state.rs` ≤ 750 lines formatted. Coordinator merge gate: `hkit verify --diff --tier3` in the worker worktree plus hand-made mutants: remove the `after_verify` call; drop `resolved.decision == Allow`; drop `deny_wins(modes, raw)`.
+
+## 7. Outcome
+
+Merged 2026-12-08 (session 7): T01 `df0fb4e` (cherry-pick of `1bebcb1`, worker `ctx_46d68e1c3bc3`): `deny_wins` + `run_code_quality` extracted, `after_verify` added, `evaluate_stop_with_cap` carries `(decision, shadowed)` (`hook_state.rs` 740 → 742 lines). Tier3 on the slice: 10 mutants, 10 caught, 0 missed. Hand mutants all killed: `after_verify` call removed, `Allow` condition dropped, `deny_wins(raw)` dropped. Gate green (fmt, clippy `-D warnings`, 468 hkit-cli tests).
