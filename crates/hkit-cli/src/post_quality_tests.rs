@@ -337,6 +337,13 @@ fn count_suppressions_test_then_prod_allow() {
     assert_eq!(count_suppressions(src), 1);
 }
 
+#[test]
+// SPEC-H56:AC-1 - test-only run at EOF without newline gives 0
+fn count_suppressions_test_eof_no_newline() {
+    let src = "#[cfg(test)]\n#[allow(clippy::unwrap_used)]";
+    assert_eq!(count_suppressions(src), 0);
+}
+
 // ===== SPEC-H56:AC-2 — quality_regressions test cases =====
 
 fn rust_fn(lines: usize) -> String {

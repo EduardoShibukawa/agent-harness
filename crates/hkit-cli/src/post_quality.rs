@@ -170,7 +170,7 @@ pub(crate) fn count_suppressions(src: &str) -> u32 {
     }
 
     // Flush at EOF
-    if in_run && !run_has_cfg_test {
+    if !run_has_cfg_test {
         count += run_allow_count;
     }
 
