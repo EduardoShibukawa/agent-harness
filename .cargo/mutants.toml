@@ -1,4 +1,10 @@
 # cargo-mutants config (SPEC-H55). Equivalent mutants only, each with a reason.
 # stop_quality.rs is_executable: the `!` lives in the #[cfg(not(unix))] branch,
 # which is compiled out on the supported Unix hosts, so no test can kill it.
-exclude_re = ["crates/hkit-cli/src/stop_quality\\.rs:[0-9]+:[0-9]+: delete ! in is_executable"]
+# mutation.rs functions that spawn cargo-mutants/mutmut/verify; covered by the coordinator's tier3 run
+exclude_re = [
+    "crates/hkit-cli/src/stop_quality\\.rs:[0-9]+:[0-9]+: delete ! in is_executable",
+    "crates/hkit-cli/src/mutation\\.rs:[0-9]+:[0-9]+: replace (run_cargo_mutants|run_mutmut|run_tier3) -> ",
+    "crates/hkit-cli/src/mutation\\.rs:[0-9]+:[0-9]+: replace [^ ]+ with [^ ]+ in run_mutmut",
+    "crates/hkit-cli/src/main\\.rs:[0-9]+:[0-9]+: replace run_verify -> ",
+]

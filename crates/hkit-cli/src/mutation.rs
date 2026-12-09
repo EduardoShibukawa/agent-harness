@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::env;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const DEFAULT_BUDGET_SECS: u64 = 1800;
@@ -70,13 +71,13 @@ fn parse_survivors(missed: &str, timeout: &str) -> Vec<String> {
 }
 
 /// Interpret the result of a cargo-mutants run.
-/// - timed_out: true if run_cmd_bounded returned "timed out"
+/// - stdout: captured stdout from run_cmd_bounded ("timed out" on timeout)
 /// - ran_ok: true if the command exited with status 0
 /// - outcomes: Some(contents of outcomes.json) if file exists and is readable
 ///
 /// Returns Some((caught, missed)) or None (fail closed).
-fn interpret_run(timed_out: bool, ran_ok: bool, outcomes: Option<&str>) -> Option<(u64, u64)> {
-    if timed_out {
+fn interpret_run(stdout: &str, ran_ok: bool, outcomes: Option<&str>) -> Option<(u64, u64)> {
+    if stdout == "timed out" {
         return None;
     }
     if let Some(raw) = outcomes {
@@ -154,10 +155,8 @@ where
 /// Returns None if git diff fails. Uses fixed prefixes for cargo-mutants compatibility.
 fn build_diff_patch(repo: &Path, base: Option<&str>) -> Option<String> {
     let base_ref = base.unwrap_or("HEAD");
-    let (ok, out) = run_cmd_in(
-        repo,
-        "git",
-        &[
+    let output = Command::new("git")
+        .args([
             "diff",
             "--no-ext-diff",
             "--src-prefix=a/",
@@ -165,12 +164,20 @@ fn build_diff_patch(repo: &Path, base: Option<&str>) -> Option<String> {
             "--end-of-options",
             base_ref,
             "--",
-        ],
-    );
-    if !ok {
+        ])
+        .current_dir(repo)
+        .env("PATH", enhanced_path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let output = match output {
+        Ok(o) => o,
+        Err(_) => return None,
+    };
+    if !output.status.success() {
         return None;
     }
-    Some(out)
+    String::from_utf8(output.stdout).ok()
 }
 
 fn read_survivors(out_dir: &Path) -> Vec<String> {
@@ -241,11 +248,10 @@ fn run_cargo_mutants(repo: &Path) -> Option<(u64, u64)> {
         ],
         Duration::from_secs(budget_secs()),
     );
-    let timed_out = stdout == "timed out";
 
     // Read outcomes.json if present
     let outcomes = fs::read_to_string(out_dir.join("mutants.out/outcomes.json")).ok();
-    interpret_run(timed_out, ran_ok, outcomes.as_deref())
+    interpret_run(&stdout, ran_ok, outcomes.as_deref())
 }
 
 fn run_mutmut(repo: &Path, python_files: &[String]) -> Option<(u64, u64)> {
@@ -327,10 +333,8 @@ pub(crate) fn run_tier3(repo: &Path) -> u8 {
         match mutmut {
             Some(_) => {
                 let counts = run_mutmut(&repo, &py_files);
-                let survivors = counts
-                    .as_ref()
-                    .map(|_| read_survivors(&out_dir))
-                    .unwrap_or_default();
+                // mutmut doesn't produce cargo-mutants' missed.txt/timeout.txt
+                let survivors = Vec::new();
                 ("mutmut".to_string(), counts, survivors)
             }
             None => return finish(&repo, skipped_tool_missing("mutmut")),

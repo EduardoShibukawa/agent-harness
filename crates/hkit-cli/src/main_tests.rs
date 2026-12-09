@@ -527,3 +527,15 @@ fn test_count_test_outcomes_parses_rust_and_pytest_summaries() {
         (7, 1)
     );
 }
+
+#[test]
+fn should_run_tier3_only_when_tier3_flag_and_verify_passes() {
+    // tier3=false, verify_code=0 -> false
+    assert!(!crate::should_run_tier3(false, 0));
+    // tier3=true, verify_code=0 -> true
+    assert!(crate::should_run_tier3(true, 0));
+    // tier3=false, verify_code=1 -> false
+    assert!(!crate::should_run_tier3(false, 1));
+    // tier3=true, verify_code=1 -> false
+    assert!(!crate::should_run_tier3(true, 1));
+}

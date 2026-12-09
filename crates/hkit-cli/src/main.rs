@@ -291,6 +291,11 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
+/// Return true when tier3 should run: only when the flag is set AND verify passed.
+pub(crate) fn should_run_tier3(tier3: bool, verify_code: u8) -> bool {
+    tier3 && verify_code == 0
+}
+
 /// Run verification and, when opted in, the Tier-3 mutation gate. Kept out of
 /// `main()` so the top-level match stays within the slop-ratchet line budget.
 fn run_verify(
@@ -300,7 +305,7 @@ fn run_verify(
     mode: hkit_core::OutputMode,
 ) -> u8 {
     let code = verify::run_verify_with_mode(options, repo, mode);
-    if tier3 && code == 0 {
+    if should_run_tier3(tier3, code) {
         code.max(mutation::run_tier3(repo))
     } else {
         code

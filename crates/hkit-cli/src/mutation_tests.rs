@@ -1,8 +1,8 @@
 //! Mutation testing tests (SPEC-H55 T01).
 
 use super::{
-    build_diff_patch, interpret_run, is_critical, jobs, parse_outcomes, parse_survivors,
-    score_gate, skipped_tool_missing, tool_lookup, Tier3Result,
+    build_diff_patch, interpret_run, is_critical, jobs, parse_mutmut_results, parse_outcomes,
+    parse_survivors, read_survivors, score_gate, skipped_tool_missing, tool_lookup, Tier3Result,
 };
 use crate::canonical_repo;
 use crate::verify_rules::{changed_paths_with_branch_commits, diff_base};
@@ -198,21 +198,21 @@ fn spec_h55_ac2_survivors_and_interpret_run() {
         survivors_many.len()
     );
 
-    // interpret_run cases
+    // interpret_run cases (new signature: stdout, ran_ok, outcomes)
     // timed out -> None
     assert_eq!(
-        interpret_run(true, false, Some(r#"{"caught":3,"missed":0}"#)),
+        interpret_run("timed out", false, Some(r#"{"caught":3,"missed":0}"#)),
         None
     );
     // outcomes present -> Some(counts)
     assert_eq!(
-        interpret_run(false, true, Some(r#"{"caught":2,"missed":1}"#)),
+        interpret_run("some output", true, Some(r#"{"caught":2,"missed":1}"#)),
         Some((2, 1))
     );
     // absent and ran_ok -> Some((0,0))
-    assert_eq!(interpret_run(false, true, None), Some((0, 0)));
+    assert_eq!(interpret_run("some output", true, None), Some((0, 0)));
     // absent and not ran_ok -> None
-    assert_eq!(interpret_run(false, false, None), None);
+    assert_eq!(interpret_run("some output", false, None), None);
 
     // finish writes survivors to report.json
     let dir = temp_dir("ac2-finish");
@@ -294,4 +294,61 @@ fn spec_h55_ac3_jobs_and_budget_env() {
     std::env::remove_var("HKIT_TIER3_BUDGET_SECS");
 
     // Restore happens via Drop
+}
+
+// Additional tests for SPEC-H55 review findings
+
+#[test]
+fn read_survivors_reads_missed_and_timeout() {
+    let dir = temp_dir("read_survivors");
+    let out_dir = dir.join(".storage/verify/tier3/mutants.out");
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(out_dir.join("missed.txt"), "a.rs:1:1: x\nb.rs:2:2: y\n").unwrap();
+    fs::write(out_dir.join("timeout.txt"), "c.rs:3:3: z\n").unwrap();
+    let survivors = read_survivors(&dir.join(".storage/verify/tier3"));
+    assert_eq!(survivors, vec!["a.rs:1:1: x", "b.rs:2:2: y", "c.rs:3:3: z"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_survivors_missing_files_returns_empty() {
+    let dir = temp_dir("read_survivors_missing");
+    let out_dir = dir.join(".storage/verify/tier3");
+    fs::create_dir_all(&out_dir).unwrap();
+    // No mutants.out directory
+    let survivors = read_survivors(&out_dir);
+    assert!(survivors.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parse_mutmut_results_parses_killed_and_survived() {
+    assert_eq!(parse_mutmut_results("3 killed\n2 survived\n"), (3, 2));
+    assert_eq!(parse_mutmut_results("killed\nkilled\n"), (2, 0));
+    assert_eq!(parse_mutmut_results("1 killed\n5 survived\n"), (1, 5));
+    assert_eq!(parse_mutmut_results(""), (0, 0));
+}
+
+// SPEC-H55:AC-2 timeout detection via stdout
+#[test]
+fn spec_h55_ac2_timeout_detection() {
+    // timed out -> None
+    assert_eq!(
+        interpret_run("timed out", false, Some(r#"{"caught":3,"missed":0}"#)),
+        None
+    );
+    // outcomes present -> Some(counts)
+    assert_eq!(
+        interpret_run("some output", true, Some(r#"{"caught":2,"missed":1}"#)),
+        Some((2, 1))
+    );
+    // absent and ran_ok -> Some((0,0))
+    assert_eq!(interpret_run("some output", true, None), Some((0, 0)));
+    // absent and not ran_ok -> None
+    assert_eq!(interpret_run("some output", false, None), None);
+    // ran_ok but timed out -> None (timed out takes precedence)
+    assert_eq!(
+        interpret_run("timed out", true, Some(r#"{"caught":3}"#)),
+        None
+    );
 }
