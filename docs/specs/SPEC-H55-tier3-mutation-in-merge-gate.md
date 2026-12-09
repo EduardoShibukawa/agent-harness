@@ -12,7 +12,7 @@ created: 2026-12-08T00:00:00Z
 updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 
@@ -86,4 +86,10 @@ T01 and T02 are disjoint and can run in parallel.
 
 ## 7. Outcome
 
-(pending)
+Merged 2026-12-08 (session 6): T02 `a622184` (stop_quality.rs:49 `< 4`, AC-4 tests, `.cargo/mutants.toml`, rubric Gate 2); T01 `d3024d9` (pure test move) + `fe1bc57` (base diff, jobs/budget, fail-closed run interpretation, survivors) + `1c9c549` (review fixes: mutmut no longer reads cargo survivors, stdout-only diff, `should_run_tier3`, `interpret_run(stdout, ..)`, spawn-only functions excluded in `.cargo/mutants.toml`). 443 hkit-cli tests green.
+
+The coordinator's checks used the new tool instead of hand-made mutants:
+- AC-4: `cargo mutants` on `stop_quality.rs` → 34 mutants, 33 caught, 0 missed (`:33` excluded as host-equivalent).
+- §6: the T01 build's `hkit verify --diff --tier3` on its own committed slice (formerly `NO_DIFF`) → first run 52 mutants, 21 caught, 31 missed, which drove the review-fix commit; rerun → 43 caught, 0 missed.
+
+Note: the status was `PASS` even at 40% because the score threshold applies to critical files only; the merge gate reads the survivor list (rubric Gate 2), not the status.
