@@ -92,29 +92,25 @@ fn git_repo_flat(tag: &str) -> PathBuf {
         &dir,
         "features:\n  code_quality: deny\n  completion_proof: off\n",
     );
-    // Write a 50-line function in root app.py (flat root, no src/)
+    // Commit a clean 2-line app.py
+    fs::write(dir.join("app.py"), "def f():\n    return 1\n").unwrap();
+    Command::new("git")
+        .args(["add", "app.py"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-q", "-m", "init", "--no-verify"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    // Write the 50-line giant() as the uncommitted edit
     let mut body = String::from("def giant():\n");
     for i in 0..49 {
         body.push_str(&format!("    x = {i}\n"));
     }
     body.push_str("    return x\n");
     fs::write(dir.join("app.py"), &body).unwrap();
-    // Stage it so it shows as changed
-    Command::new("git")
-        .args(["add", "app.py"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    // Commit so we have a clean baseline, then make it dirty again
-    Command::new("git")
-        .args(["commit", "-q", "-m", "init", "--no-verify"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    // Modify app.py to make it dirty again (add a comment to change content)
-    let mut body2 = body.clone();
-    body2.push_str("# modified\n");
-    fs::write(dir.join("app.py"), &body2).unwrap();
     dir
 }
 

@@ -529,3 +529,233 @@ fn spec_h55_ac4_fake_ruff_real_findings_deny() {
         reason
     );
 }
+
+// ===== SPEC-H56:AC-3 — stop uses HEAD blob for regression checks =====
+
+/// RAII guard for hermetic PATH with only a symlinked git.
+/// Models `EnvOff` from `stop_quality_cap_tests.rs` but only manages PATH.
+struct HermeticGitPath {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    saved_path: std::ffi::OsString,
+    _temp_bin: PathBuf, // kept alive so the symlink stays valid
+}
+
+impl HermeticGitPath {
+    fn new() -> Self {
+        let guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let saved_path = std::env::var_os("PATH").unwrap_or_default();
+
+        // Create a temp bin dir with only a symlink to the real git
+        let temp_bin = std::env::temp_dir().join(format!(
+            "hkit-hermetic-git-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&temp_bin);
+        fs::create_dir_all(&temp_bin).unwrap();
+
+        let git_path = crate::stop_quality::find_on_path("git").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&git_path, temp_bin.join("git")).unwrap();
+        #[cfg(not(unix))]
+        fs::copy(&git_path, temp_bin.join("git.exe")).unwrap();
+
+        std::env::set_var("PATH", temp_bin.display().to_string());
+
+        HermeticGitPath {
+            _guard: guard,
+            saved_path,
+            _temp_bin: temp_bin,
+        }
+    }
+}
+
+impl Drop for HermeticGitPath {
+    fn drop(&mut self) {
+        std::env::set_var("PATH", &self.saved_path);
+        let _ = fs::remove_dir_all(&self._temp_bin);
+    }
+}
+
+/// Helper to create a temp git repo with a committed 50-line function in app.py.
+fn repo_with_committed_50_line_function(tag: &str) -> PathBuf {
+    let dir = temp_dir(tag);
+    init_git_repo(&dir);
+    write_harness_yaml(
+        &dir,
+        "features:\n  code_quality: deny\n  completion_proof: off\n",
+    );
+
+    // Write a 50-line function (analyzer count) and commit it
+    // Using 0..49 (49 iterations) to match what the rewrite produces
+    let mut body = String::from("def giant():\n");
+    for i in 0..49 {
+        body.push_str(&format!("    x = {i}\n"));
+    }
+    body.push_str("    return x\n");
+    fs::write(dir.join("app.py"), &body).unwrap();
+
+    Command::new("git")
+        .args(["add", "app.py"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-q", "-m", "init", "--no-verify"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    dir
+}
+
+/// SPEC-H56:AC-3 - uncommitted one-line edit elsewhere in committed file gives raw unchanged
+#[test]
+fn spec_h56_ac3_uncommitted_edit_elsewhere_no_regression() {
+    let dir = repo_with_committed_50_line_function("ac3-edit-elsewhere");
+    let _hermetic = HermeticGitPath::new();
+
+    // Add a comment line after the function (one-line edit elsewhere)
+    // Keep giant() at same line count as base (0..49 = 49 iterations)
+    let mut body = String::from("def giant():\n");
+    for i in 0..49 {
+        body.push_str(&format!("    x = {i}\n"));
+    }
+    body.push_str("    return x\n");
+    body.push_str("# a comment line\n");
+    fs::write(dir.join("app.py"), &body).unwrap();
+
+    let raw = allow_raw();
+    let modes = modes_with(Mode::Deny, Mode::Off);
+    let result = with_code_quality(&dir, &modes, raw);
+
+    // Should return raw unchanged (Allow) because the change is not a regression
+    assert_eq!(
+        result.decision,
+        Decision::Allow,
+        "uncommitted edit elsewhere should not deny: {}",
+        result.reason
+    );
+    assert_eq!(result.rule_id, "HG-STOP-OK");
+}
+
+/// SPEC-H56:AC-3 - growing the 50-line function to 52 lines denies HG-STOP-CODE-QUALITY
+#[test]
+fn spec_h56_ac3_growing_function_regression_denies() {
+    let dir = repo_with_committed_50_line_function("ac3-grow-function");
+    let _hermetic = HermeticGitPath::new();
+
+    // Grow the function from 50 to 52 lines (analyzer count)
+    // Base uses 0..49 (49 iterations), grown uses 0..51 (51 iterations) = +2 lines
+    let mut body = String::from("def giant():\n");
+    for i in 0..51 {
+        body.push_str(&format!("    x = {i}\n"));
+    }
+    body.push_str("    return x\n");
+    fs::write(dir.join("app.py"), &body).unwrap();
+
+    let raw = allow_raw();
+    let modes = modes_with(Mode::Deny, Mode::Off);
+    let result = with_code_quality(&dir, &modes, raw);
+
+    assert_eq!(
+        result.decision,
+        Decision::Deny,
+        "growing function should deny: {}",
+        result.reason
+    );
+    assert_eq!(result.rule_id, "HG-STOP-CODE-QUALITY");
+    assert!(
+        result.reason.contains("app.py"),
+        "reason should name app.py: {}",
+        result.reason
+    );
+    assert!(
+        result.reason.contains("FUNCTION-LINES") || result.reason.contains("function"),
+        "reason should mention function lines: {}",
+        result.reason
+    );
+}
+
+/// SPEC-H56:AC-3 - new untracked new.py with 50-line function denies naming new.py
+#[test]
+fn spec_h56_ac3_new_untracked_file_denies_naming_file() {
+    let dir = repo_with_committed_50_line_function("ac3-new-file");
+    let _hermetic = HermeticGitPath::new();
+
+    // Create a new untracked file with a 50-line function (analyzer count = 50)
+    let mut body = String::from("def giant():\n");
+    for i in 0..49 {
+        body.push_str(&format!("    x = {i}\n"));
+    }
+    body.push_str("    return x\n");
+    fs::write(dir.join("new.py"), &body).unwrap();
+
+    let raw = allow_raw();
+    let modes = modes_with(Mode::Deny, Mode::Off);
+    let result = with_code_quality(&dir, &modes, raw);
+
+    assert_eq!(
+        result.decision,
+        Decision::Deny,
+        "new untracked file should deny: {}",
+        result.reason
+    );
+    assert_eq!(result.rule_id, "HG-STOP-CODE-QUALITY");
+    assert!(
+        result.reason.contains("new.py"),
+        "reason should name new.py: {}",
+        result.reason
+    );
+}
+
+/// SPEC-H56:AC-3 - read_base_file on a directory returns None, on committed file returns Some
+#[test]
+fn spec_h56_ac3_read_base_file_directory_and_file() {
+    let dir = repo_with_committed_50_line_function("ac3-read-base-file");
+    let _hermetic = HermeticGitPath::new();
+
+    // Create a committed directory
+    fs::create_dir_all(dir.join("somedir")).unwrap();
+    fs::write(dir.join("somedir").join("file.txt"), "content").unwrap();
+    Command::new("git")
+        .args(["add", "somedir/file.txt"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-q", "-m", "add dir", "--no-verify"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    // read_base_file on a directory path should return None
+    let dir_result = crate::stop_quality::read_base_file(&dir, "somedir");
+    assert_eq!(
+        dir_result, None,
+        "read_base_file on directory should be None"
+    );
+
+    // read_base_file on committed app.py should return Some with the committed text
+    let file_result = crate::stop_quality::read_base_file(&dir, "app.py");
+    assert!(
+        file_result.is_some(),
+        "read_base_file on committed file should be Some"
+    );
+    let content = file_result.unwrap();
+    assert!(
+        content.contains("def giant():"),
+        "content should have the committed function: {}",
+        content
+    );
+    assert!(
+        content.lines().count() >= 50,
+        "content should have ~50 lines: {}",
+        content.lines().count()
+    );
+}

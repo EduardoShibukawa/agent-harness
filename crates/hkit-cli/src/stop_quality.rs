@@ -1,15 +1,37 @@
-//! Stop-time code quality check: runs quality_findings on changed files + ruff on Python files.
+//! Stop-time code quality check: runs quality_regressions on changed files + ruff on Python files.
 //! Called from hook_state.rs (T02 wires it). Pure-ish module with I/O bounded to 20 files.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::config::load_harness_config;
-use crate::post_quality::quality_findings;
-use crate::util::run_cmd_in;
+use crate::post_quality::quality_regressions;
+use crate::util::{enhanced_path, run_cmd_in};
 use crate::verify::is_slop_scan_path;
 use hkit_core::{features, features::Mode, HookDecision};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Read the HEAD blob for a tracked file. Returns the file content if it exists
+/// at HEAD, otherwise None (new/untracked file, tree/submodule, non-UTF-8 blob,
+/// unborn HEAD, or git error).
+fn read_base_file(repo: &Path, rel_path: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args([
+            "cat-file",
+            "blob",
+            "--end-of-options",
+            &format!("HEAD:{rel_path}"),
+        ])
+        .current_dir(repo)
+        .env("PATH", enhanced_path())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
 
 /// Find an executable on PATH. Returns the absolute path if found and executable.
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -171,8 +193,7 @@ pub(crate) fn with_code_quality(
     if kept.is_empty() {
         return raw;
     }
-
-    // Run quality_findings on each kept file
+    // Run quality_regressions on each kept file
     let mut findings = Vec::new();
     let mut py_files = Vec::new();
     for (rel_path, abs) in kept {
@@ -180,7 +201,8 @@ pub(crate) fn with_code_quality(
             Ok(s) => s,
             Err(_) => continue,
         };
-        for (rule_id, issue) in quality_findings(&rel_path, &src, &budget) {
+        let base_src = read_base_file(repo, &rel_path);
+        for (rule_id, issue) in quality_regressions(&rel_path, &src, base_src.as_deref(), &budget) {
             findings.push(format!("{rel_path}: {rule_id} {issue}"));
         }
         if abs.extension().and_then(|e| e.to_str()) == Some("py") {
