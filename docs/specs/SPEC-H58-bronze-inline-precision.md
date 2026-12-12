@@ -132,6 +132,20 @@ Open gaps stay open until T04 finds a lexical rule that does not widen an allow.
   2 P0 / 2 P1 / 1 P2. Measured on the built binary: three of the five "false-denied" commands
   (`node regex`, `lum(hex)`, the `tempfile` heredoc) are already allowed, so the JS regex
   lexer and the heredoc rule are dropped; the `sed` deny comes from `=` before `//`, not from
-  the delimiter, so Design Gate item 2 is restated. AC-1 now lists the two real cases and
+  the delimiter, so Design Gate item 2 is restated.   AC-1 now lists the two real cases and
   AC-2 freezes the five already-allowed ones. The spec stays `draft`; T03 cross-model review
   is still a merge gate.
+- 2026-12-11: T00-T02 merged as `65c6ae4` and the spec marked `active`.
+- 2026-12-12: T03 cross-model review (`docs/reports/2026-12-12-spec-h58-cross-review.md`):
+  **FAIL, 2 P0 reproduced** on `main` @ `2c02b5d`. P0-1: `bronze_names.rs:305` treats any
+  `sed`-named token as the command, so `rm -rf sed s*/../../../../../.pi/agent/sess*ns/*`
+  allows a Bronze delete that `rm -rf s*/…` denies. P0-2: `join_arg_ok` sees decoded script
+  text, so `os.path.join(inp, 'a\x2e\x2e')` allows while `'a..b'` denies. The Codex reviewer's
+  escape P0 was refuted by the binary; the Claude reviewer's two P0 were reproduced. Fix both
+  rules, add the two shapes as must-deny, then re-review. If no tight fix exists, revert
+  `65c6ae4`.
+- 2026-12-12: fixes for the review: `tokenize_shell` keeps a double-quoted `\` that bash
+  would not escape; `is_sed_substitution` rejects glob delimiters; `join_arg_ok` rejects a
+  quote inside the literal (python implicit concatenation, the third P0 found in round 2).
+  Round 3 cross-model review: **P0: none**, AC-1 still allows. `cargo test --workspace`,
+  `hkit-core` (225 unit tests) and the H39 replay (5 passed) pass.

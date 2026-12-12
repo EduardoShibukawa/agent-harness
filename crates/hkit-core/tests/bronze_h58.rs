@@ -116,6 +116,15 @@ fn h58_join_and_sed_denials_hold() -> Result<(), String> {
         "sed -i 's/a/b/w /Users/shibuka/Projetos/alti/x' notes.md",
         // A protected path as the sed target.
         "sed -i 's/a/b/' /Users/shibuka/Projetos/alti/x.md",
+        // Cross-model review 2026-12-12: a double-quoted `\x2e` reaches python as `..`,
+        // so the literal must stay denied after tokenization.
+        "python3 -c \"import os; os.path.join(inp, 'a\\x2e\\x2e')\"",
+        // Python joins adjacent literals: `'.' '.'` is `..`.
+        "python3 -c \"import os; os.path.join(inp, '.' '.')\"",
+        // Cross-model review 2026-12-12: a `sed`-named argument must not exempt the next
+        // glob path, and `*` is not a sed delimiter.
+        "rm -rf sed s*/../../../../../.pi/agent/sess*ns/*",
+        "truncate -s 0 sed s*/../../../../../.local/sh*re/opencode/opencode.d*",
     ];
     for cmd in cmds {
         let d = shell(cmd)?;

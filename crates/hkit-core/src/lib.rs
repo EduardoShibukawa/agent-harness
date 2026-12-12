@@ -32,6 +32,7 @@ pub mod quota;
 pub mod route;
 pub mod shell_policy;
 mod shell_scan;
+mod shell_words;
 pub mod verify;
 
 #[cfg(test)]

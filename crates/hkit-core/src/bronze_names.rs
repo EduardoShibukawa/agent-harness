@@ -396,8 +396,10 @@ fn is_sed_substitution(token: &str) -> bool {
     let Some(&delim) = chars.get(1) else {
         return false;
     };
+    // A glob char is not a sed delimiter: `s*/../../x/*` is a path, not a script.
     if chars.first() != Some(&'s')
         || delim.is_alphanumeric()
+        || matches!(delim, '*' | '?' | '[' | ']')
         || delim == '\\'
         || delim.is_whitespace()
         || token.contains(['$', '{', '}', '`'])
