@@ -220,3 +220,34 @@ def test_probe_ok_requires_a_clean_result():
 def test_arm_helpers_partition_the_four_arms():
     assert [a for a in claude_host.ARMS if claude_host.arm_uses_hkit(a)] == ["hkit", "hkit_atlas"]
     assert [a for a in claude_host.ARMS if claude_host.arm_uses_atlas(a)] == ["atlas", "hkit_atlas"]
+
+
+# SPEC-H41:AC-1 SPEC-H41:AC-2 SPEC-H41:AC-3 SPEC-H41:AC-4 SPEC-H41:AC-5
+# The two Track A/B reports ship with the mechanism map, the isolation facts, the
+# four-arm results and the per-idea decision.
+def test_atlas_reports_carry_every_track():
+    repo = Path(__file__).resolve().parents[2]
+    idea = (repo / "docs/reports/2026-12-01-atlas-idea-map.md").read_text(encoding="utf-8")
+    ab = (repo / "docs/reports/2026-12-02-atlas-ab.md").read_text(encoding="utf-8")
+    assert "SPEC-H41" in idea
+    for section in ("## 1. Summary", "## 2. Output, reads and tool surface", "## 4. Attribution"):
+        assert section in idea, f"idea map missing {section}"
+    for m in range(1, 12):
+        assert f"| M{m} |" in idea, f"idea map missing M{m}"
+    assert "Apache-2.0" in idea and "NOTICE" in idea
+
+    for section in (
+        "## Reproduce",
+        "## Setup facts",
+        "## 1. Outcomes",
+        "## 2. atlas command rewrite",
+        "## 3. hkit gates",
+        "## 7. Isolation and incidents",
+        "## 8. Limits",
+        "## 10. Decision per idea",
+    ):
+        assert section in ab, f"A/B report missing {section}"
+    assert "n=10" in ab and "Wilson" in ab
+    for arm in ("none", "hkit", "atlas", "hkit_atlas"):
+        assert arm in ab, f"A/B report missing arm {arm}"
+    assert "| M4 | Tool-list budget test | port |" in ab

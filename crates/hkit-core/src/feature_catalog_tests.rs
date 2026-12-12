@@ -106,6 +106,7 @@ fn feature_ok(f: &Value) -> bool {
         && SURFACES.split(' ').any(|x| x == s(f, "surface"))
         && f["toggleable"].as_bool() == Some(g != "safety")
 }
+// SPEC-H37:AC-2 — every emitted rule_id is catalogued and no catalogue id is phantom.
 #[test]
 fn checks() -> Result<(), Box<dyn std::error::Error>> {
     let c: Value = serde_json::from_str(CATALOG)?;
@@ -142,6 +143,7 @@ fn checks() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+// SPEC-H37:AC-2 — the scanner skips comments and `#[cfg(test)]` blocks.
 #[test]
 fn scanner_boundary() {
     let f = "let a = \"HG-REAL-ONE\";\n// HG-COMMENT\n#[cfg(test)]\nmod t {\n  fn f() { let _ = \"HG-FAKE-TEST\"; }\n}\n#[cfg(test)]\npub mod u {\n  fn g() { let _ = \"HG-FAKE-PUB\"; }\n}\n#[cfg(test)]\npub(crate) mod v {\n  fn h() { let _ = \"HG-FAKE-CRATE\"; }\n}\nlet b = \"[HG-REAL-TWO] msg\";";

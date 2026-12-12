@@ -15,7 +15,7 @@ created: 2026-12-01T00:00:00Z
 updated: 2026-12-01T00:00:00Z
 horizon: V2
 adrs: [ADR-H04]
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 

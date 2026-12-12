@@ -438,7 +438,7 @@ fn write_payload(session: &str, path: &str, content: &str) -> Value {
     })
 }
 
-// Deny reason and remediation.
+// SPEC-H33:AC-3 — deny at the third identical write with the exact rule, reason and remediation.
 #[test]
 fn third_identical_write_is_denied_with_exact_rule_reason_and_remediation() {
     let dir = repo("write-deny");
@@ -501,7 +501,7 @@ fn assert_write_sig(root: &Path, payload: &Value, expected_path: &str, expected_
     }
 }
 
-// Signature extraction from raw args.
+// SPEC-H33:AC-2 — extraction covers every mutating content source and normalizes the path.
 #[test]
 fn write_signature_extraction_covers_all_mutating_content_sources() {
     let root = Path::new("/repo");
@@ -558,7 +558,7 @@ fn write_signature_extraction_covers_all_mutating_content_sources() {
     .is_none());
 }
 
-// Escape hatch after consecutive denials.
+// SPEC-H33:AC-4 — after two denies the escape grants one write, then the lock re-engages.
 #[test]
 fn two_write_denies_grant_escape_then_lock_reengages() {
     let dir = repo("write-escape");
@@ -572,7 +572,7 @@ fn two_write_denies_grant_escape_then_lock_reengages() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// Write-thrash counters are cleared in every session shard on a PASS.
+// SPEC-H33:AC-5 — write-thrash counters are cleared in every session shard on a PASS.
 #[test]
 fn reset_all_write_thrash_clears_every_session_shard() {
     let dir = repo("write-reset");
@@ -848,4 +848,21 @@ fn context_advisory_is_split_out_of_the_store() {
         !store.contains("fn context_advisory"),
         "the advisory still defines its text in the store"
     );
+}
+
+// SPEC-H33:AC-1 — an old shard without `write_thrash_counts` still parses, and the
+// write key is `tool|path|hash`.
+#[test]
+fn spec_h33_ac1_old_shard_parses_without_write_thrash_counts() -> Result<(), String> {
+    let old = r#"{"sessions":{"s1":{"day":"2026-12-01","recent":[],"exact_counts":{},"file_read_counts":{},"block_counts":{}}}}"#;
+    let store: LoopGuardStore = serde_json::from_str(old).map_err(|e| e.to_string())?;
+    let state = store.sessions.get("s1").ok_or("missing session s1")?;
+    assert!(state.write_thrash_counts.is_empty());
+    assert!(state.write_block_counts.is_empty());
+    let sig = WriteSignature::new("write", "src/a.rs", "abc");
+    assert_eq!(
+        hkit_core::loop_guard::write_signature_key(&sig),
+        "write|src/a.rs|abc"
+    );
+    Ok(())
 }

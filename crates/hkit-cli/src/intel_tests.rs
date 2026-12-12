@@ -120,7 +120,8 @@ fn test_symbol_map_truncates_on_line_boundary() {
     }
 }
 
-// SPEC-H31:AC-2 — recursive selection skips filtered dirs and non-source extensions.
+// SPEC-H31:AC-2 SPEC-H32-filter:AC-1 — recursive selection skips filtered dirs
+// (including .venv and the caches) and non-source extensions.
 #[test]
 // SPEC-H31:AC-2 SPEC-H31:AC-3 — file selection by size and the dedicated CLI surface.
 fn test_symbol_map_cli_selection_skips_filtered_paths_and_extensions() {
@@ -177,7 +178,7 @@ fn test_symbol_map_cli_selection_skips_filtered_paths_and_extensions() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// H32 filter: a virtualenv tree of large .py files is excluded from the map.
+// SPEC-H32-filter:AC-3 — a virtualenv tree of large .py files is excluded, `src/keep.rs` stays.
 #[test]
 fn test_symbol_map_skips_virtualenv_tree() {
     let dir = std::env::temp_dir().join(format!("hkit-sym-venv-{}", std::process::id()));
@@ -197,7 +198,7 @@ fn test_symbol_map_skips_virtualenv_tree() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// SPEC-H31:AC-2 — sort is (size desc, rel path asc), capped by max_files.
+// SPEC-H31:AC-2 SPEC-H32-filter:AC-2 — sort is (size desc, rel path asc), pure and capped.
 #[test]
 fn test_symbol_map_cli_size_desc_path_asc_is_deterministic() {
     let dir = std::env::temp_dir().join(format!("hkit-sym-order-{}", std::process::id()));

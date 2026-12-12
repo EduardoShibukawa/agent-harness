@@ -17,7 +17,7 @@ created: 2026-12-01T00:00:00Z
 updated: 2026-12-01T00:00:00Z
 horizon: V2
 adrs: [ADR-H04]
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4, AC-5]
 ---
 
@@ -130,3 +130,7 @@ Antigravity judges the T01 report and the T03/T04 reports.
   - n≥10 expansion when intervals overlap (P1-4);
   - more Track A mechanisms and the NOTICE third-party notices (P2).
   Track A is read-only and starts now. Track B is gated by its T02 smoke test, the SPEC-H39 baseline and owner approval, so there is no r2 (memory `spec-review-loop-cap`).
+- 2026-12-11: T01..T04 entregues (`docs/reports/2026-12-01-atlas-idea-map.md`,
+  `docs/reports/2026-12-02-atlas-ab.md` §10). O owner aprovou um quarto
+  resultado, `measure more`, além de companion/port/skip; só M4 virou `port`.
+  AC-1..AC-5 citados em `harness/tests/test_feature_ab_claude.py`; status `active`.

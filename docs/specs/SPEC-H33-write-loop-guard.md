@@ -15,7 +15,7 @@ created: 2026-11-28T00:00:00Z
 updated: 2026-11-28T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   - AC-1
   - AC-2
@@ -135,3 +135,8 @@ HKIT_NO_WRAP=1 hkit verify --diff --repo . | grep -q '^PASS'
 Probe de contrato em worktree scratch (não commitar): simular 3 writes idênticos
 e confirmar deny, depois mudar conteúdo e confirmar allow, depois verify PASS e
 confirmar contador zerado.
+
+## 8. Log
+
+- 2026-12-11: AC-1..AC-5 citados por testes (`loop_guard_state_tests.rs`,
+  `HG-LOOP-WRITE-3X`); T01..T03 criadas; status `active`.
