@@ -94,7 +94,8 @@ fn join_arg_ok(arg: &str, protected: &[String]) -> bool {
         return false;
     }
     let body = &arg[1..arg.len() - 1];
-    !body.contains(['/', '\\', '~', '$'])
+    // A quote inside the argument is implicit concatenation (`'.' '.'` is `..` in python).
+    !body.contains(['/', '\\', '~', '$', '\'', '"'])
         && !path_piece(body, protected)
         && !protected.iter().any(|p| {
             p.split(['/', '\\'])

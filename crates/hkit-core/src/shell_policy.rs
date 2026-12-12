@@ -137,6 +137,18 @@ pub fn tokenize_shell(seg: &str) -> Vec<String> {
             continue;
         }
         if ch == '\\' && !in_single {
+            // Inside double quotes bash only escapes `"`, `\`, `$`, `` ` `` and newline.
+            // Any other backslash is literal (`"\x2e"` reaches python as `..`), so keeping
+            // it lets the lexical gate see the escape instead of the decoded text.
+            if in_double
+                && !chars
+                    .peek()
+                    .is_some_and(|&(_, n)| matches!(n, '"' | '\\' | '$' | '`' | '\n'))
+            {
+                cur.push('\\');
+                had_token = true;
+                continue;
+            }
             escaped = true;
             had_token = true;
             continue;
