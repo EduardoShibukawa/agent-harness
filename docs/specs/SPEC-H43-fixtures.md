@@ -11,7 +11,7 @@ created: 2026-12-02T00:00:00Z
 updated: 2026-12-03T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1]
 ---
 
@@ -23,6 +23,13 @@ coordinator session transcript. No secrets were present; nothing is redacted. Ev
 was replayed on 2026-12-02 through the installed `hkit 0.1.0 (49b80b6)` via
 `hkit hook pre --host claude --require-harness-yaml` and denied with the reason shown.
 (`bronze_names.rs`, `bronze_lex.rs` and `shell_policy.rs` are unchanged between `49b80b6` and `43dd35c`.)
+
+## Acceptance
+
+- **AC-1:** the appendix lists every fixture F01–F16. Each fixture that survived in
+  full (F01–F15) is stored verbatim under
+  `crates/hkit-core/tests/fixtures/bronze_h43/`; F16 is labelled as a truncated
+  preview because only its 200-character hook preview survived.
 
 ## F01 — ablation:c-completion_proof-off-3 — opencode (ablation agent)
 
@@ -427,3 +434,9 @@ Only the 200-character hook preview survives (truncated):
 ~~~~sh
 uv run python - <<'EOF' import json from pathlib import Path from collections import Counter root = Path(".") rows = [json.loads(l) for l in (root / ".storage/feature_ab/ablation/results.jsonl").read_
 ~~~~
+
+## Log
+
+- 2026-12-11: AC-1 narrowed to what the evidence allows (F01–F15 verbatim on disk,
+  F16 truncated preview), cited in `crates/hkit-core/tests/bronze_heredoc.rs`;
+  status `active`.
