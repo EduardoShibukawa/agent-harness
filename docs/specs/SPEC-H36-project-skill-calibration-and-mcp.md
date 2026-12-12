@@ -21,7 +21,7 @@ created: 2026-11-28T00:00:00Z
 updated: 2026-11-28T00:00:00Z
 horizon: E5
 adrs: [ADR-H04, ADR-H06]
-status: draft
+status: active
 acs:
   - AC-1
   - AC-2
@@ -65,3 +65,10 @@ acs:
 ## 5. Verification (Fail-Closed)
 
 `cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q`, `uv run pytest harness/tests/ -q`, and `hkit verify --diff --repo .` PASS.
+
+## 6. Log
+
+- 2026-12-11: status `draft` -> `active`. The code had shipped without AC citations or task
+  coverage, so the contract gate reported every AC as uncovered. Added the `SPEC-H36:AC-1..AC-5`
+  citations to `test_calibrate.py`, `test_surface.py` and `test_skills_mcp.py`, and recorded the
+  shipped work as retroactive tasks `docs/tasks/SPEC-H36/T01..T04`.

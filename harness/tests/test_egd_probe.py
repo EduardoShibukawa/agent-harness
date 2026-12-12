@@ -148,6 +148,7 @@ def test_egd_judicious_aligns_with_all_four_sources() -> None:
     assert "itertools" not in text
 
 
+# SPEC-H35:AC-1 — the test_after control separates self-tests from test-first EGD.
 def test_test_after_control_writes_tests_only_after_implementation() -> None:
     """AC-1: the second control isolates test-writing from test-first EGD."""
     assert "test_after" in prompts.CONTROL
@@ -162,6 +163,7 @@ def test_test_after_control_writes_tests_only_after_implementation() -> None:
     assert "test-first" in text.lower()
 
 
+# SPEC-H35:AC-1 — no arm keeps a domain-shaped rule checklist.
 @pytest.mark.parametrize("domain", tuple(prompts.DOMAIN_CFG))
 def test_egd_judicious_has_no_domain_shaped_rule_examples(domain: str) -> None:
     """AC-1: no implicit domain rule checklist (caps/floors, rounding ties,

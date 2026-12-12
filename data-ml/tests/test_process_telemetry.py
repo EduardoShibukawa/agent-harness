@@ -76,6 +76,7 @@ def _by_sid(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {s["session_id"]: s for s in result["sessions"]}
 
 
+# SPEC-H35:AC-3 — passive test_first/red_observed from hook_events only.
 def test_hook_events_test_first_red_and_red_before_green(tmp_path: Path) -> None:
     events = _write_hook_events(
         tmp_path / ".storage/harness/hook_events.jsonl",
@@ -540,6 +541,7 @@ def test_canaries_redacted_and_bronze_unchanged(tmp_path: Path) -> None:
         assert current == before[name], f"{name} Bronze source was modified"
 
 
+# SPEC-H35:AC-3 — pain_score == 0 sessions are preserved (no survivorship bias).
 def test_pain_zero_sessions_survive_collect_and_write(tmp_path: Path) -> None:
     events = _write_hook_events(
         tmp_path / "hook.jsonl",

@@ -17,6 +17,11 @@ pub(crate) enum Verdict {
     Unsure,
 }
 
+#[path = "bronze_join.rs"]
+mod bronze_join;
+
+use self::bronze_join::marker_hit;
+
 enum Item {
     /// `fmt`: f-string or template literal; `dollar`: `${` inside a template.
     Lit {
@@ -235,7 +240,7 @@ pub fn protected_trigger(lang: Lang, script: &str, protected: &[String]) -> Opti
     // (`HOME`, `os.path.join`, `Path.home`, ...) still flag path assembly.
     let temp = temp_env_referenced(script);
     for m in MARKERS {
-        if script.contains(m) && !(temp && matches!(*m, "environ" | "getenv")) {
+        if marker_hit(m, script, temp, protected) {
             return Some(Trigger::Marker(m));
         }
     }
@@ -268,7 +273,7 @@ pub(crate) fn script_names_protected(lang: Lang, script: &str, protected: &[Stri
     let temp = temp_env_referenced(script);
     if MARKERS
         .iter()
-        .any(|m| script.contains(m) && !(temp && matches!(*m, "environ" | "getenv")))
+        .any(|m| marker_hit(m, script, temp, protected))
     {
         return Verdict::Protected;
     }

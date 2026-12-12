@@ -339,12 +339,14 @@ VALID_PROJECT_SKILL_TEXT = (
 )
 
 
+# SPEC-H36:AC-2 — .hkit/skills/<slug>/SKILL.md is a valid surface; .hkit/*.yaml stays blocked.
 def test_valid_project_skill_passes() -> None:
     tree = {PROJECT_SKILL: VALID_PROJECT_SKILL_TEXT}
     assert surface.validate_tree("project_skills", tree) == []
     assert surface.validate_tree(surface.SurfaceSpec.PROJECT_SKILLS, tree) == []
 
 
+# SPEC-H36:AC-2 — slug grammar is the documented pattern.
 @pytest.mark.parametrize("slug", ["my-skill", "a1", "my_skill", "abc-123"])
 def test_valid_project_skill_slugs(slug: str) -> None:
     path = ".hkit/skills/" + slug + "/SKILL.md"

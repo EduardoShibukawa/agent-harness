@@ -581,6 +581,15 @@ fn always_mode_reuses_scoped_receipt_without_spawning() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// The inline verify must enforce the slop hard caps, not only tests and lint.
+#[test]
+fn inline_verify_passes_ratchet() {
+    assert_eq!(
+        verify_diff_args("/r"),
+        ["--compact", "verify", "--diff", "--ratchet", "--repo", "/r"]
+    );
+}
+
 // Task 2: any edit after the recorded run invalidates it (working_tree_hash binding).
 #[test]
 fn always_mode_edit_after_receipt_triggers_fresh_verify() {

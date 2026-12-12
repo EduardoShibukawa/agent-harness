@@ -71,6 +71,7 @@ def _cli(*args: str) -> dict:
 # --- AC-4: O(1) tools/list, absent fallback ------------------------------------
 
 
+# SPEC-H36:AC-4 — tools/list is O(1): two meta-tools inside 400 tokens.
 def test_tools_list_has_exactly_two_meta_tools_within_token_budget() -> None:
     response = m.dispatch({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     names = [tool["name"] for tool in response["result"]["tools"]]
@@ -84,6 +85,7 @@ def test_tools_list_has_exactly_two_meta_tools_within_token_budget() -> None:
     )
 
 
+# SPEC-H36:AC-4 — a missing .hkit/skills/ returns items: [] fast, with no heavy import.
 def test_absent_skills_dir_returns_empty_without_heavy_imports(tmp_path: Path) -> None:
     root = _repo(tmp_path, "empty")
     start = time.perf_counter()
@@ -94,6 +96,7 @@ def test_absent_skills_dir_returns_empty_without_heavy_imports(tmp_path: Path) -
 # --- AC-3/AC-4: bounded discover & load ----------------------------------------
 
 
+# SPEC-H36:AC-3 — discover is bounded to 15 items and 1.5 KB.
 def test_discover_is_bounded_to_15_items_and_1536_bytes(tmp_path: Path) -> None:
     root = _repo(tmp_path, "many")
     for index in range(20):
@@ -117,6 +120,7 @@ def test_discover_filters_by_query_and_changed_paths(tmp_path: Path) -> None:
     assert names(changed_paths=["src/testing/unit.py"]) == ["beta"]
 
 
+# SPEC-H36:AC-3 — load is bounded, redacted and logs provenance to .storage/.
 def test_load_is_bounded_redacted_and_logs_provenance(tmp_path: Path) -> None:
     root = _repo(tmp_path, "load")
     _skill(root, "my-skill")
@@ -139,6 +143,7 @@ def test_load_is_bounded_redacted_and_logs_provenance(tmp_path: Path) -> None:
 # --- AC-5: fail-closed negatives ------------------------------------------------
 
 
+# SPEC-H36:AC-5 — fail-closed read validation.
 def test_symlink_skill_is_rejected(tmp_path: Path) -> None:
     root = _repo(tmp_path, "symlink")
     outside = root / "outside.md"
@@ -213,6 +218,7 @@ def test_protected_paths_rejected_in_skill_and_jit(tmp_path: Path, protected: st
 # --- AC-5: stateless isolation, HTTP, CLI parity --------------------------------
 
 
+# SPEC-H36:AC-5 — stateless isolation: concurrent stdio clients never share repo state.
 def test_concurrent_stdio_repos_are_isolated(tmp_path: Path) -> None:
     roots = [_repo(tmp_path, "stdio-a"), _repo(tmp_path, "stdio-b")]
     for root, slug in zip(roots, ("alpha", "beta"), strict=True):

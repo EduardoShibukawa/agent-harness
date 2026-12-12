@@ -243,6 +243,7 @@ def test_landing_draft_pr_caps_pr_and_ignores_auto_approve(
     assert ".storage/" not in text
 
 
+# SPEC-H36:AC-1 — add_entry is gated by the schema flag and carries provenance.
 def test_weekly_cycle_kwargs_and_add_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo(
         tmp_path,
@@ -342,6 +343,7 @@ PROJECT_SKILL = "---\ndescription: My skill\n---\nbody\n"
 PROJECT_TREE = {".hkit/skills/my-skill/SKILL.md": PROJECT_SKILL}
 
 
+# SPEC-H36:AC-1 — a tampered or missing receipt_hash is rejected and recorded.
 def test_library_rejection_is_recorded(tmp_path: Path) -> None:
     root = str(tmp_path / "lib")
     repo = _repo(
@@ -368,6 +370,7 @@ def test_library_rejection_is_recorded(tmp_path: Path) -> None:
     assert "receipt_hash must be a non-empty string" in missing["library_rejected"]
 
 
+# SPEC-H36:AC-1 — receipt_hash, run_id and surface_tree reach apply_landing.
 def test_weekly_calibrate_forwards_provenance_to_landing(tmp_path: Path) -> None:
     repo = _repo(tmp_path, schedule={"weekly_calibrate": True})
     cfg = calibrate.load_calibration_config(repo)
@@ -409,6 +412,7 @@ def test_weekly_calibrate_forwards_provenance_to_landing(tmp_path: Path) -> None
     assert seen[1]["surface_tree"] == PROJECT_TREE
 
 
+# SPEC-H36:AC-1 — apply_landing commits .hkit/skills/ and opens the draft PR.
 def test_apply_landing_commits_surface_tree_and_gh_pr(tmp_path: Path) -> None:
     repo = _repo(tmp_path, landing={"mode": "draft_pr"}, schedule={"weekly_calibrate": True})
     _init(repo)

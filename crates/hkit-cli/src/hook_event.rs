@@ -4,7 +4,7 @@
 
 use crate::HookHost;
 use chrono::Utc;
-use hkit_core::{append_hook_event, normalize_hook_payload, HookDecision, HookEvent};
+use hkit_core::{append_hook_event, normalize_hook_payload, HookDecision, HookEvent, HostKind};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -75,6 +75,20 @@ pub(crate) struct HookEventInputs<'a> {
     pub(crate) target_path: Option<String>,
 }
 
+/// SPEC-H27 AC-5/AC-6: TRACEPARENT first, else the same `conversationId` hash
+/// the AGY tool spans use, so `hook_events.jsonl` joins the run trace.
+fn agy_trace_id(host: HookHost, payload: Option<&Value>) -> Option<String> {
+    if host != HookHost::Antigravity {
+        return None;
+    }
+    let norm = normalize_hook_payload(payload?);
+    let conv = norm
+        .session_id
+        .filter(|_| norm.host == HostKind::Agy)
+        .filter(|id| !id.is_empty())?;
+    Some(blake3::hash(conv.as_bytes()).to_hex()[..32].to_string())
+}
+
 fn host_str(host: HookHost) -> &'static str {
     match host {
         HookHost::Auto => "auto",
@@ -125,7 +139,8 @@ pub(crate) fn build_hook_event(
         payload_preview: payload_preview(payload),
         trace_id: std::env::var("TRACEPARENT")
             .ok()
-            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp)),
+            .and_then(|tp| hkit_core::otel::trace_id_from_traceparent(&tp))
+            .or_else(|| agy_trace_id(host, payload)),
         hint,
         shadow_of: None,
         shadow_basis: None,
@@ -142,3 +157,7 @@ pub(crate) fn record_hook_event(
     let event = build_hook_event(root, inputs, decision, hint);
     append_hook_event(root, &event);
 }
+
+#[cfg(test)]
+#[path = "hook_event_tests.rs"]
+mod tests;
