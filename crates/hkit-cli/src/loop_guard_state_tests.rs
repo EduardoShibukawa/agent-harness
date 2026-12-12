@@ -828,3 +828,24 @@ fn spec_h47_ac6_merge_post_hints_pipe_in_loop_warning() -> Result<(), String> {
 
     Ok(())
 }
+
+// SPEC-H54:AC-1 — the advisory lives in context_advice.rs and the store stays under the cap.
+#[test]
+fn context_advisory_is_split_out_of_the_store() {
+    let store = include_str!("loop_guard_state.rs");
+    let advice = include_str!("context_advice.rs");
+    let lines = store.lines().count();
+    assert!(lines <= 560, "loop_guard_state.rs has {lines} lines");
+    for item in [
+        "ContextSlot",
+        "context_advisory",
+        "context_line",
+        "merge_post_hints",
+    ] {
+        assert!(advice.contains(item), "context_advice.rs is missing {item}");
+    }
+    assert!(
+        !store.contains("fn context_advisory"),
+        "the advisory still defines its text in the store"
+    );
+}

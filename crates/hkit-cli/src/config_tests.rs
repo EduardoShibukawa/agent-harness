@@ -561,6 +561,8 @@ fn doctor_json_reports_features_and_env() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H42:AC-1 — every host reports its foreign-repo layer and store layer, plus shim
+// integrity, `sandbox_exec`, `nested` and the roots the profile covers.
 #[test]
 fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
     let dir = temp_dir("doc-bos");
@@ -594,6 +596,9 @@ fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
         b["hosts"]["antigravity"]["stores"].as_str(),
         Some("lexical-only")
     );
+    assert!(b["hosts"]["antigravity"]["foreign_repos"]
+        .as_str()
+        .is_some());
     assert_eq!(b["claude_sandbox_conflict"].as_bool(), Some(true));
     assert!(b["sandbox_exec"].as_str().is_some());
     assert!(matches!(
