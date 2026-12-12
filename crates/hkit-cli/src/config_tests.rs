@@ -561,8 +561,9 @@ fn doctor_json_reports_features_and_env() -> Result<(), String> {
     Ok(())
 }
 
-// SPEC-H42:AC-1 — every host reports its foreign-repo layer and store layer, plus shim
-// integrity, `sandbox_exec`, `nested` and the roots the profile covers.
+// SPEC-H42:AC-1 SPEC-H42:AC-3 — every host reports its foreign-repo layer and its store
+// layer (`lexical-only`, since no host ships a native store layer), plus shim integrity,
+// `sandbox_exec`, `nested` and the roots the profile covers.
 #[test]
 fn doctor_reports_bronze_os_with_temp_home_and_path() -> Result<(), String> {
     let dir = temp_dir("doc-bos");
