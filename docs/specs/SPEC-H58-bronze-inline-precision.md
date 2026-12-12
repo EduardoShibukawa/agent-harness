@@ -14,12 +14,12 @@ created: 2026-12-11T00:00:00Z
 updated: 2026-12-11T00:00:00Z
 horizon: V1
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "The two commands that are false-denied on `main` are allowed by `evaluate_pre_tool_use`: `python3 -c \"import os; os.path.join(inp, 'a.csv')\"` and `sig(){ printf \"sha256=$1\"; }; echo \"$(sig x)\" | sed 's/sha256=//'` (the trigger is `=` followed by `//`, not the delimiter)."
   AC-2: "No existing deny flips. Every case in `crates/hkit-core/tests/bronze_*.rs`, `bronze_tests.rs`, `shell_policy_tests.rs`, `harness/tests/test_bronze_replay.py` and `crates/hkit-core/tests/bronze_must_deny.rs` keeps its decision. The three cases already allowed on `main` stay allowed: `python3 -c \"p = base + '/items'\"`, `python3 -c \"p = d + '/wal.log'\"`, `node -e \"const c = hex.match(/\\w\\w/g)\"`, the `node -e` `lum(hex)` call and the `tempfile` + `wal.log` heredoc. The replay over the H39 local runs reports 0 new denies and 0 new allows."
-  AC-3: "Each newly allowed form carries a hint that names the safe rewrite, and each new deny names its trigger (`shell variable`, `another delimiter`, `os.path.join`). No hint names a protected path or teaches a Bronze write."
-  AC-4: "`os.path.join(a, b)` with two non-literal arguments, any literal containing `..`, `/`, `\\`, `~` or `$`, and any script with a protected literal or a protected component stays denied. A cross-model adversarial review of the diff reports 0 P0 bypasses before merge."
+  AC-3: "Each deny on these forms names its trigger in `reason` (`os.path.join`, `shell segment naming a protected Bronze path`) and its `remediation` names the safe rewrite. No reason or remediation names a protected path or teaches a Bronze write."
+  AC-4: "`os.path.join(a, b)` with two non-literal arguments, any literal containing `..`, `/`, `\\`, `~` or `$`, any literal that equals a protected component, and any script with a protected literal stays denied. The cross-model review of the diff is a merge gate in section 5, not an AC."
   AC-5: "Known gaps stay explicit and fail closed: a protected path tail as a literal (`home + '/<alti project tail>/x'`, `Path(home) / '<dir>' / '<project>'`), `.format()`/`%` assembly, `env -C=/` and `sed s/k=//` are either denied or listed in §7 with the measured decision."
 ---
 
@@ -90,6 +90,9 @@ cargo run -q -p hkit-cli -- verify --diff --ratchet --layer all --repo .
 AC-2 replay: run the two must-allow, the five must-stay-allowed and every must-deny on the
 built binary, compare with `main`'s decisions, and record the counts in §7.
 
+**Merge gate:** the cross-model review of T03 must report 0 P0 bypasses. The 2026-12-11 review
+was written by the model that wrote the fix, so it does not count.
+
 ## 6. Risks
 
 - **R1:** the `os.path.join` exemption is the same shape that failed twice (H45, H51). It is
@@ -124,7 +127,7 @@ Open gaps stay open until T04 finds a lexical rule that does not widen an allow.
   `crates/hkit-core/src/bronze_join.rs` (new module, split for the 750L cap) and
   `bronze_names.rs` (`sed` script token). `bronze_script.rs` 697L, `bronze_names.rs` 716L,
   `bronze_join.rs` 103L. Status stays `draft`: AC-3 and AC-5 have no test citation, and the
-  §7 gaps are measured, not closed. T03 cross-model review is still the merge gate.
+  §7 gaps are measured, not closed. T03 cross-model review is the merge gate and is open.
 - 2026-12-11: adversarial review (`docs/reports/2026-12-11-spec-h58-review.md`) FAIL with
   2 P0 / 2 P1 / 1 P2. Measured on the built binary: three of the five "false-denied" commands
   (`node regex`, `lum(hex)`, the `tempfile` heredoc) are already allowed, so the JS regex

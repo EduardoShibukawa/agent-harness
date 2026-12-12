@@ -46,6 +46,62 @@ fn h58_already_allowed_forms_stay_allowed() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H58:AC-3
+#[test]
+fn h58_denies_name_their_trigger() -> Result<(), String> {
+    let cases = [
+        (
+            "python3 -c \"import os; os.path.join('/tmp', 'a.csv')\"",
+            "os.path.join",
+            "concatenation",
+        ),
+        (
+            "M=/Users/shibuka/.claude/projects; cat $M/x",
+            "shell segment",
+            "shell variable",
+        ),
+    ];
+    for (cmd, reason, rewrite) in cases {
+        let d = shell(cmd)?;
+        assert_eq!(d.decision, Decision::Deny, "allowed: {cmd}");
+        assert!(d.reason.contains(reason), "reason misses {reason}: {cmd}");
+        let hint = d.remediation.clone().unwrap_or_default();
+        assert!(
+            hint.contains(rewrite),
+            "remediation misses {rewrite}: {cmd}"
+        );
+        // A hint teaches the rewrite; it never names a protected path.
+        for text in [&d.reason, &hint] {
+            assert!(!text.contains("/Users/"), "hint names a path: {cmd}");
+            assert!(!text.contains("shibuka"), "hint names a path: {cmd}");
+        }
+    }
+    Ok(())
+}
+
+// SPEC-H58:AC-5
+#[test]
+fn h58_known_gaps_keep_the_measured_decision() -> Result<(), String> {
+    // Section 7 lists these as open gaps. Allow is their measured decision today; a change
+    // here is a Bronze relaxation and must update section 7 and the cross-model review.
+    let cmds = [
+        "python3 -c \"p = home + '/alti/x.csv'\"",
+        "python3 -c \"p = home + '/grouper/x'\"",
+        "python3 -c \"p = '{}/x'.format(d)\"",
+        "python3 -c \"p = '%s/x' % d\"",
+        "python3 -c \"from pathlib import Path; p = Path(home) / 'alti' / 'x'\"",
+    ];
+    for cmd in cmds {
+        let d = shell(cmd)?;
+        assert_eq!(
+            d.decision,
+            Decision::Allow,
+            "gap closed without a spec: {cmd}"
+        );
+    }
+    Ok(())
+}
+
 // SPEC-H58:AC-4
 #[test]
 fn h58_join_and_sed_denials_hold() -> Result<(), String> {
