@@ -243,6 +243,7 @@ describe("hkit Pi extension", () => {
     expect(second.size).toBe(0);
   });
 
+  // SPEC-H45:AC-4
   it("blocks settle when assistant ends with MTPLX suppressed markup notice or broken tool markup, up to bounded cap", async () => {
     const handlers = await loadPi();
     const beforeSettle = handlers.get("agent_before_settle")!;

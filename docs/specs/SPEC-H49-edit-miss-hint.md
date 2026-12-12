@@ -12,7 +12,7 @@ created: 2026-12-08T00:00:00Z
 updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 
@@ -83,3 +83,4 @@ T01 has 3 ACs, but AC-3 is a one-entry JSON change. T02 is TypeScript only and r
 
 - 2026-12-08: Antigravity review (FAIL, 3 P0): opencode v2 dropped the hint on failed calls (T02); Claude PostToolUseFailure event name; `compact_stdout` forces `ok=true`; skip when the circuit breaker trips; Pi and Claude wordings; shadow as allow; catalog-test citation.
 - 2026-12-08: drafted by the coordinator from the AgentsView breakdown (`msg_31517b75af3e`) and a read-only query of `sessions.db`.
+- 2026-12-11: AC-1 tests moved to `crates/hkit-core/src/loop_guard_tests.rs`, so the docs contract reads the citation; status `active`.

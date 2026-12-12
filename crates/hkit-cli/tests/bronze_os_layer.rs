@@ -1,6 +1,11 @@
 //! SPEC-H42 T04b (AC-4): deterministic replay of the Bronze corpus under the generated
 //! Seatbelt profile. Every case runs against a fresh stand-in home; no real Bronze path is
 //! ever a target. Fixture: `tests/fixtures/bronze_os_replay.tsv`.
+//!
+//! SPEC-H42:AC-2 — the generated profile denies writes to every protected root (and to the
+//! ancestors that could rename one) while the agent tree keeps working.
+//! SPEC-H42:AC-4 — the same corpus, replayed without a live agent, blocks the foreign-root
+//! cases and leaves the allow list unchanged.
 #![cfg(target_os = "macos")]
 // Replay harness setup: a failed stand-in step must abort the test loudly.
 #![allow(clippy::expect_used)]

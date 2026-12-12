@@ -17,7 +17,7 @@ created: 2026-12-02T00:00:00Z
 updated: 2026-12-07T00:00:00Z
 horizon: V2
 adrs: [ADR-H04]
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 
@@ -54,7 +54,9 @@ So denying writes to the agent process tree as a whole would break the agents. T
 
 ## 2. Acceptance Criteria
 
-- **AC-1 (Spike: what can be enforced, per host).** `docs/reports/2026-12-xx-bronze-os-spike.md` answers, with a reproduced command for each answer, on this Mac:
+- **AC-1 (doctor contract).** `hkit doctor` reports the layer state for every host: per host `foreign_repos` (the OS layer over the foreign repos) and `stores` (`lexical-only` where no host layer ships), plus `layer`, `sandbox_exec`, `nested`, `roots` and `path_shims` integrity (`is_our_shim`, `agent_real_set`), and it warns when the layer is not `on` or when `HKIT_AGENT_REAL` / Claude's `sandbox.enabled` is set. Cited by `crates/hkit-cli/src/config_tests.rs::doctor_reports_bronze_os_with_temp_home_and_path` and `doctor_bronze_os_warns_on_agent_real_and_sandbox_conflict` (`// SPEC-H42:AC-1`).
+
+**Evidence (the T01 spike, recorded as outcome).** `docs/reports/2026-12-02-bronze-os-spike.md` answered, with a reproduced command for each answer, on this Mac:
   1. Does a Seatbelt profile (`sandbox-exec -p`) denying `file-write*` on the two foreign repos, applied by the shim, stop writes from the agent and all its children? What breaks: `git` operations elsewhere, tool startup, or keychain, network or TTY access?
   2. For each host (Claude Code, OpenCode, Antigravity, pi), is there a native, configurable sandbox or permission layer for tool subprocesses that can deny writes to the agent stores? Name the setting and its exact semantics.
   3. Seatbelt is deprecated: what is its status on this macOS, and what is the Linux equivalent (Landlock/bubblewrap) for portability?
@@ -116,4 +118,5 @@ T01 is a spike: its outcome may shrink T02/T03 (e.g. if Seatbelt breaks a host, 
   T01 is read-and-probe only and decides T02–T04, so there is no r2 before T01 (memory `spec-review-loop-cap`).
 - 2026-12-02: T01 judged PASS with 4 P1 / 3 P2 conditions (`.storage/handoff/h42-t01-judge.md`). Owner approved the three decisions in §1 "After T01". T02 goes with reduced scope (AC-2 "Scope after T01"); `bronze_jail.py` itself is unchanged (no `sandbox_check` probe, judge P1-1); T03 and T04 wait for a separate go.
 - 2026-12-02: T03 decided O-Q2-3: Orca's Codex tool calls run with the native sandbox off under `--dangerously-bypass-approvals-and-sandbox`, so no host template ships and the T02 shim wrap stays the only OS layer for Codex on foreign repos; `hkit doctor` reports per-host `foreign_repos` and a WARN when the layer is not `on` (`docs/tasks/SPEC-H42/T03.md`, `docs/reports/2026-12-02-bronze-os-spike.md`).
-- 2026-12-07: T01-T04 merged to `main` (#46): spike report, shim profile, per-host doctor and the deterministic replay (`crates/hkit-cli/tests/bronze_os_layer.rs`). Status **stays `draft`** on purpose: AC-1 is a spike report with no test citation, and the contract gate requires a cited test plus a task for every AC before a spec can be `active`.
+- 2026-12-07: T01-T04 merged to `main` (#46): spike report, shim profile, per-host doctor and the deterministic replay (`crates/hkit-cli/tests/bronze_os_layer.rs`). Status **stayed `draft`**: AC-1 was a spike report with no test citation, and the contract gate requires a cited test plus a task for every AC.
+- 2026-12-11: status `draft` -> `active`. AC-1 is now the doctor contract the spike produced, cited by two `config_tests.rs` tests; the spike's Q1-Q8 text stays in §2 as the recorded outcome. Every AC now has a citation and a task (T01-T04).

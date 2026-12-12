@@ -332,7 +332,20 @@ pub(crate) fn auto_verify_enabled() -> bool {
     std::env::var("HKIT_AUTO_VERIFY").as_deref() != Ok("0")
 }
 
-/// Production runner: spawn the installed binary with `--compact verify --diff`.
+/// Arguments for the inline verify child. `--ratchet` makes the stop gate enforce
+/// the slop hard caps, not only the test and lint results (SPEC-H45 finding 8).
+pub(crate) fn verify_diff_args(repo_arg: &str) -> [&str; 6] {
+    [
+        "--compact",
+        "verify",
+        "--diff",
+        "--ratchet",
+        "--repo",
+        repo_arg,
+    ]
+}
+
+/// Production runner: spawn the installed binary with `--compact verify --diff --ratchet`.
 pub(crate) fn resolve_default(repo: &Path, decision: HookDecision, prefix: &str) -> HookDecision {
     let auto = auto_verify_enabled();
     let run = |target: &Path| -> VerifyRun {
@@ -344,7 +357,7 @@ pub(crate) fn resolve_default(repo: &Path, decision: HookDecision, prefix: &str)
         let log = target.join(END_GATE_LOG_REL);
         spawn_bounded(
             &program,
-            &["--compact", "verify", "--diff", "--repo", &repo_arg],
+            &verify_diff_args(&repo_arg),
             target,
             &log,
             Duration::from_secs(END_GATE_BUDGET_SECS),

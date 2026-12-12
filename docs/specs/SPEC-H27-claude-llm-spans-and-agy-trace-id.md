@@ -27,11 +27,17 @@ acs:
 
 # SPEC-H27 — Claude LLM Spans and Antigravity Hook `trace_id` (draft)
 
-## Status: draft — needs cross-model review
 
-This document specifies evidence and acceptance criteria only. **No implementation task exists yet**: the final object of this spec is a **decision by the owner plus a cross-model review**, not code. Items marked **a confirmar com evidência** stay open until a real runner/session supplies the missing proof; there is no TODO marker elsewhere.
+## Status: draft — AC-5/AC-6 delivered, AC-1..AC-4 open
+
+AC-5 and AC-6 (AGY hook event `trace_id`) are delivered by T01
+(`docs/tasks/SPEC-H27/T01.md`, `hook_event_tests.rs`). AC-1..AC-4 (Claude `llm.call`
+spans) still need a real Claude session for evidence and a cross-model review. Items
+marked **a confirmar com evidência** stay open until that session exists.
 
 ## Objetivo
+
+*Log:* 2026-12-11 — T01 delivered AC-5/AC-6; spec stays `draft` for AC-1..AC-4.
 
 1. Give Claude Code sessions the same `llm.call` telemetry the other hosts already emit: one span per assistant API response, with model, input/output token usage and duration, joined to the run trace.
 2. Give Antigravity (AGY) hook events a `trace_id` that matches the `traceId` their tool spans already use, so `hook_events.jsonl` can be joined to a run trace.

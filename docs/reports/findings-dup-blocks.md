@@ -49,4 +49,6 @@ Restante (95 LOC em runs 2,4,6,7,9,10,11,14,15,17) é boilerplate idiomático/sc
 
 ## Addendum (coordinator, pós-merge) — contador corrigido com trade-off
 
-O bug da seção 2 foi corrigido em `61ae774`: janelas **não-sobrepostas** (`chunks`) em vez de deslizantes. Resultado no repo: `duplicate_blocks 74 → 0`. Trade-off honesto: a contagem alinhada elimina a inflação ~4,3x, mas fica **cega a duplicação desalinhada** (runs 1–8 dos adapters, por exemplo, começam em offsets diferentes nos dois arquivos e não são contadas). O novo 0 é piso conservador fail-closed-friendly. Trabalho futuro (round 4): contar runs maximais por par (~17 runs segundo a seção 1), que mede duplicação genuína independentemente de alinhamento.
+O bug da seção 2 foi corrigido em `61ae774`: janelas **não-sobrepostas** (`chunks`) em vez de deslizantes. Resultado no repo: `duplicate_blocks 74 → 0`. Trade-off honesto: a contagem alinhada elimina a inflação ~4,3x, mas fica **cega a duplicação desalinhada** (runs 1–8 dos adapters, por exemplo, começam em offsets diferentes nos dois arquivos e não são contadas). O novo 0 é piso conservador fail-closed-friendly.
+
+**Round 4 (entregue em `e5529a3`, 2026-11-24):** `count_duplicate_blocks` passou a contar runs maximais por par, independentemente de alinhamento. Testes em `complexity.rs`: região desalinhada conta 1 run, região de 16 linhas conta 1 run, bloco repetido no mesmo arquivo conta 0. O baseline atual é `duplicate_blocks = 20` em `.storage/slop-baseline.json`. O item de trabalho futuro acima está fechado.

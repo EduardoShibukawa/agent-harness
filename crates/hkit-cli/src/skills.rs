@@ -121,6 +121,7 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    // SPEC-H35:AC-2 — the post-implementation verify skill stays <= 60 lines.
     #[test]
     fn embedded_skills_have_matching_frontmatter_names() {
         for (name, body) in SKILLS {

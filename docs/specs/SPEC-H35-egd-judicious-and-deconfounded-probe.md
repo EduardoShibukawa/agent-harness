@@ -58,3 +58,11 @@ acs:
 ## 4. Verification (Fail-Closed)
 
 `cargo test -q` (`skills.rs:132` `<= 60L` check), `uv run pytest harness/tests/ -q`, `cd data-ml && uv run pytest -q`, and `hkit verify --diff --repo .` PASS.
+
+## 5. Log
+
+- 2026-12-11: AC-1, AC-2 and AC-3 already had code and tests but no citations and no task
+  coverage. Added `SPEC-H35:AC-1..AC-3` citations to `harness/tests/test_egd_probe.py`,
+  `data-ml/tests/test_process_telemetry.py` and `crates/hkit-cli/src/skills.rs`, and recorded the
+  shipped work as `docs/tasks/SPEC-H35/T01..T03`. Status stays `draft`: AC-4 is an A/B pilot with
+  real runs, so it has no test to cite (`docs/tasks/SPEC-H35/T04.md`).

@@ -301,11 +301,13 @@ fn names_protected_depth(
             .collect(),
         _ => Vec::new(),
     };
+    // A `sed` substitution script is text: `s/a=//` is not the filesystem root.
+    let sed_programs = sed_script_indices(tokens);
     // A lone `/` is only an ancestor a writer can reach; a read head just prints it
     // (`echo "… (6) / (3) …"`), and the compound fallback still checks real writers.
     let read_head = is_read_head(cmd_name, tokens.get(1..).unwrap_or_default(), &[]);
     for (index, token) in tokens.iter().enumerate() {
-        if exempt == Some(index) || patterns.contains(&index) {
+        if exempt == Some(index) || patterns.contains(&index) || sed_programs.contains(&index) {
             continue;
         }
         let mut candidates = vec![token.as_str()];
@@ -366,6 +368,49 @@ fn names_protected_depth(
         }
     }
     false
+}
+
+/// Indices of the script token of each `sed` head in the list, when it is one
+/// substitution (`s<d>body<d>repl<d>`) with no `w`/`W` command and no expansion.
+/// Those bytes are text: `s/a=//` is not the filesystem root.
+fn sed_script_indices(tokens: &[String]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if token.rsplit('/').next() != Some("sed") {
+            continue;
+        }
+        let next = tokens
+            .iter()
+            .enumerate()
+            .skip(i + 1)
+            .find(|(_, arg)| !arg.starts_with('-'));
+        if let Some((j, _)) = next.filter(|(_, arg)| is_sed_substitution(arg)) {
+            out.push(j);
+        }
+    }
+    out
+}
+
+fn is_sed_substitution(token: &str) -> bool {
+    let chars: Vec<char> = token.chars().collect();
+    let Some(&delim) = chars.get(1) else {
+        return false;
+    };
+    if chars.first() != Some(&'s')
+        || delim.is_alphanumeric()
+        || delim == '\\'
+        || delim.is_whitespace()
+        || token.contains(['$', '{', '}', '`'])
+        || chars.iter().filter(|c| **c == delim).count() != 3
+    {
+        return false;
+    }
+    let Some(last) = chars.iter().rposition(|c| *c == delim) else {
+        return false;
+    };
+    chars[last + 1..]
+        .iter()
+        .all(|c| "gpiImM0123456789".contains(*c))
 }
 
 /// Read-only filters that may consume the output of a stage naming Bronze.
