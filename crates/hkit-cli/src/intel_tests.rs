@@ -11,6 +11,7 @@ use hkit_core::{
 };
 
 #[test]
+// SPEC-H31:AC-1 — pure builder: exact header, name:line symbols, caps, determinism.
 fn test_symbol_map_header_is_exact() {
     let map = build_symbol_map(&[], 10_000);
     let lines: Vec<&str> = map.lines().collect();
@@ -121,6 +122,7 @@ fn test_symbol_map_truncates_on_line_boundary() {
 
 // SPEC-H31:AC-2 — recursive selection skips filtered dirs and non-source extensions.
 #[test]
+// SPEC-H31:AC-2 SPEC-H31:AC-3 — file selection by size and the dedicated CLI surface.
 fn test_symbol_map_cli_selection_skips_filtered_paths_and_extensions() {
     let dir = std::env::temp_dir().join(format!("hkit-sym-sel-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

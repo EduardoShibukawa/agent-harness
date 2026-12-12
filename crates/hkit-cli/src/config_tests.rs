@@ -342,6 +342,7 @@ fn test_run_init_generates_valid_harness_yaml_and_fails_closed_without_force() {
 
 // SPEC-H31:AC-4 — typed defaults, bounds, and fail-closed parsing.
 #[test]
+// SPEC-H31:AC-4 — typed context_map defaults, bounds and fail-closed parsing.
 fn context_map_typed_defaults_bounds_and_unknown_fields() {
     let base = "version: 1\nproject_name: h31\ncontext_map:\n";
     let parsed = parse_harness_config(&format!("{base}  {{}}\n"));
@@ -396,6 +397,7 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
 
 // SPEC-H31:AC-5 — disabled config is a complete no-op.
 #[test]
+// SPEC-H31:AC-5 — the setup hook writes only when enabled and merges fail closed.
 fn symbol_map_setup_disabled_is_a_complete_noop() {
     let dir = temp_dir("symbol-map-off");
     let _ = fs::write(dir.join("a.rs"), "pub fn alpha() {}\n");
