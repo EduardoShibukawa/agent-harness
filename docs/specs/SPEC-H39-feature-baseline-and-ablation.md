@@ -15,7 +15,7 @@ created: 2026-12-01T00:00:00Z
 updated: 2026-12-01T00:00:00Z
 horizon: V2
 adrs: [ADR-H04]
-status: draft
+status: active
 acs: [AC-1, AC-2, AC-3, AC-4]
 ---
 
@@ -69,3 +69,6 @@ T04 and T05 are runs + analysis; Antigravity judges each report before it is acc
 - 2026-12-01: Antigravity review r2 FAIL (1 P0, 1 P1). Applied: keep `harness.yaml` (it is `include_str!`ed by `config.rs:414`) and isolate `XDG_CONFIG_HOME` without the hkit plugin for `noharness`; inline the env builder instead of importing it. Narrow → no r3 (memory `spec-review-loop-cap`).
 - 2026-12-01: phase 2 (T02b/T03/T03b) consolidated into this branch: tasks re-pinned to `da2041c` with re-validation; `runner.py` (isolated `--no-local` clone at the pin + ref leak assert, arm `features:` block, `noharness` via isolated `XDG_CONFIG_HOME`, hidden tests, export metrics, `results.jsonl` resume, serve refusal, flaky stop-verdict re-check) and `summarize.py` (Wilson/IQR, trigger rates). `uv run pytest -q harness/tests/` 170 passed.
 - 2026-12-01: phase 1 (T01/T02) delivered on `EduardoShibukawa/h39-orch` @ `8d6c0e8` (tasks pinned at `d0bd20d`). Findings folded into AC-2/AC-3: isolated clone instead of worktree (hidden-test leakage via shared refs), model chosen by probe at batch start (free pools exhausted), flaky stop-verdict re-check. Noted for the H37 report: `HG-RATCHET-FILE-LINES` never scans `harness/*.py` (`crates/hkit-cli/src/verify.rs:47`, `BUILTIN_SLOP_ROOTS`).
+- 2026-12-11: AC-1..AC-4 citados em `harness/tests/test_feature_ab.py` (suite de
+  quatro tarefas com oráculo oculto, clone isolado do runner, relatórios de
+  baseline e ablação); status `active`.
