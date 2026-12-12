@@ -162,6 +162,7 @@ fn debounce_file_hash_works() {
     assert!(debounce_file_hash(&cache, "test.txt", b"different"));
 }
 
+// SPEC-H38:AC-3 — code_quality `off` writes no post-check cache and no text.
 #[test]
 fn dispatch_quality_hints_off_mode() {
     let dir = temp_dir("off-mode");
@@ -215,6 +216,7 @@ fn dispatch_quality_hints_deny_file_budget_only() {
     assert!(shadows.is_empty());
 }
 
+// SPEC-H38:AC-3 — code_quality `shadow` logs the counterfactual and emits no text.
 #[test]
 fn dispatch_quality_hints_shadow_file_budget_only() {
     let dir = temp_dir("shadow-fb");

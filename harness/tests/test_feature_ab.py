@@ -126,6 +126,7 @@ def _src_repo(tmp_path: Path) -> Path:
     return src
 
 
+# SPEC-H39:AC-2 — the clone at the pin leaks no feature_ab ref and keeps no remote.
 def test_clone_at_pin_has_no_leak_and_no_remote(tmp_path):
     src = _src_repo(tmp_path)
     pin = _git(src, "rev-parse", "main").strip()
@@ -305,3 +306,28 @@ def test_end_gate_records_reads_the_append_log(tmp_path):
     ]
     assert recs[0]["auto_verify_s"] == 61
     assert runner.end_gate_records(tmp_path / "missing") == []
+
+
+# SPEC-H39:AC-1 SPEC-H39:AC-2 SPEC-H39:AC-3 SPEC-H39:AC-4
+# The task suite, the runner tests and the two reports ship together.
+def test_task_suite_and_reports_cover_the_baseline_and_ablation():
+    repo = Path(__file__).resolve().parents[2]
+    for task in ("s", "m", "c", "z"):
+        root = repo / "harness/feature_ab/tasks" / task
+        assert (root / "TASK.md").is_file(), f"{task} has no TASK.md"
+        assert (root / "rubric.md").is_file(), f"{task} has no rubric.md"
+        assert (root / "reference.patch").is_file(), f"{task} has no reference.patch"
+        assert any(p.name.startswith("hidden") for p in root.iterdir()), f"{task} has no hidden test"
+
+    baseline = (repo / "docs/reports/2026-12-02-feature-baseline.md").read_text(encoding="utf-8")
+    assert "SPEC-H39" in baseline
+    for section in ("## 1. Outcomes", "## 2. Cost per arm", "## 3. Trigger rates", "## 4. Caveats"):
+        assert section in baseline, f"baseline missing {section}"
+    for arm in ("deny", "shadow", "noharness"):
+        assert arm in baseline, f"baseline missing arm {arm}"
+    assert "hy4-flash" in baseline and "Wilson" in baseline
+
+    ablation = (repo / "docs/reports/2026-12-02-feature-ablation.md").read_text(encoding="utf-8")
+    for section in ("## 1. Outcomes", "## 2. Cost", "## 6. Verdicts (AC-4)"):
+        assert section in ablation, f"ablation missing {section}"
+    assert "completion_proof" in ablation

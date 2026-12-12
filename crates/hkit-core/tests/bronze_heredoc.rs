@@ -96,3 +96,28 @@ fn must_deny_heredoc_suffix_and_sink_bypasses() {
         .collect();
     assert!(bad.is_empty(), "allowed but must deny: {bad:?}");
 }
+
+// SPEC-H43-FIXTURES:AC-1 — every F01..F16 is in the appendix, and each full fixture
+// is on disk; F16 is labelled as a truncated preview because only 200 chars survived.
+#[test]
+fn spec_h43_fixtures_appendix_and_files_are_complete() -> Result<(), String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let appendix = std::fs::read_to_string(root.join("docs/specs/SPEC-H43-fixtures.md"))
+        .map_err(|e| e.to_string())?;
+    for n in 1..=16 {
+        let heading = format!("## F{n:02} —");
+        assert!(appendix.contains(&heading), "appendix misses {heading}");
+    }
+    for n in 1..=15 {
+        let path = root.join(format!(
+            "crates/hkit-core/tests/fixtures/bronze_h43/F{n:02}.sh"
+        ));
+        let body = std::fs::read_to_string(&path).map_err(|e| format!("{path:?}: {e}"))?;
+        assert!(!body.trim().is_empty(), "{path:?} is empty");
+    }
+    assert!(
+        appendix.contains("Only the 200-character hook preview survives"),
+        "F16 must say it is a preview"
+    );
+    Ok(())
+}

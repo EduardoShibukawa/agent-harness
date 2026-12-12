@@ -52,6 +52,7 @@ def _assert_conservation(t: dict[str, int]) -> None:
     assert t["lines_read"] == sum(t[part] for part in parts)
 
 
+# SPEC-H37:AC-1 — the catalog validates against its Draft 2020-12 schema.
 def test_catalog_validates_and_derived_map(tmp_path: Path) -> None:
     catalog = json.loads(_CATALOG.read_text(encoding="utf-8"))
     schema = json.loads(_SCHEMA.read_text(encoding="utf-8"))
@@ -148,6 +149,7 @@ def test_before_dedup_null_trace_and_missing(tmp_path: Path) -> None:
     assert str(missing) in r["missing"]
 
 
+# SPEC-H37:AC-3 — the miner is read-only on every input and deterministic.
 def test_read_only_and_determinism(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     src = _write(
@@ -213,3 +215,21 @@ def test_conservation_property(tmp_path: Path) -> None:
     t = collect_usage(repo, catalog=_CATALOG)["totals"]
     assert t["lines_read"] == 200
     _assert_conservation(t)
+
+
+# SPEC-H37:AC-4 — the precision report ships with its cleaned, precision, never-fired
+# and candidate tables plus the command that reproduces them.
+def test_precision_report_is_reproducible_and_complete() -> None:
+    report = _REPO / "docs/reports/2026-12-01-feature-usage-signal.md"
+    text = report.read_text(encoding="utf-8")
+    assert "SPEC-H37" in text
+    for section in (
+        "## 1. Cleaned usage",
+        "## 3. Precision (top-5 deny rules)",
+        "## 4. Never fired",
+        "## 5. Candidate list",
+    ):
+        assert section in text, f"missing {section}"
+    assert "hkit-feature-usage" in text
+    assert "| TP | FP | unclear |" in text
+    assert "precision" in text

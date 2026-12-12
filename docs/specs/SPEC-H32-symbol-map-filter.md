@@ -14,7 +14,7 @@ created: 2026-11-28T00:00:00Z
 updated: 2026-11-28T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   - AC-1
   - AC-2
@@ -69,3 +69,10 @@ arquivos elegíveis no alti são todos fontes reais (`tests/...`,
 `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q`
 e `hkit verify --diff --repo .` PASS com receipt fresco. O commit hook exige o
 receipt — nunca `--no-verify` ou `--amend`.
+
+## 5. Log
+
+- 2026-12-11: AC-1..AC-3 citados por testes em `intel_tests.rs`
+  (`test_symbol_map_cli_selection_skips_filtered_paths_and_extensions`,
+  `test_symbol_map_cli_size_desc_path_asc_is_deterministic`,
+  `test_symbol_map_skips_virtualenv_tree`); T01 criada; status `active`.
