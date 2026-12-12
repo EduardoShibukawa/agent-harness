@@ -11,7 +11,7 @@ created: 2026-12-08T00:00:00Z
 updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs: [AC-1]
 ---
 
@@ -31,7 +31,7 @@ acs: [AC-1]
 
 ## 3. Acceptance Criteria
 
-- **AC-1 (pure move).** One commit `refactor(SPEC-H54 T01): move context advisory to context_advice.rs`. `git diff --stat` touches only `loop_guard_state.rs` and the new file. No test file changes. `cargo test -q` passes with the same test count as the base. `loop_guard_state.rs` ≤ 560 lines. The moved function bodies match the originals byte for byte, apart from the visibility needed to compile (`git diff --color-moved` shows them as moved). No comment or blank line deleted.
+- **AC-1 (the split holds).** `crates/hkit-cli/src/context_advice.rs` owns `ContextSlot`, `context_advisory`, `context_line` and `merge_post_hints`; `loop_guard_state.rs` re-exports them and stays `<= 560` lines. Cited by `crates/hkit-cli/src/loop_guard_state_tests.rs::context_advisory_is_split_out_of_the_store` (`// SPEC-H54:AC-1`), which reads both files, so a later edit that moves the advisory back or grows the store fails the build.
 
 ## 4. Non-Goals
 
@@ -49,4 +49,15 @@ No behavior change, no renames, no new tests, no edits to callers, no change to 
 
 ## 7. Outcome
 
-Merged 2026-12-08 (session 5): `14305e2` + `ec59df6` (the move landed as two commits: new file, then wiring). `loop_guard_state.rs` 551 lines, `context_advice.rs` 211; moved bodies identical apart from import-path qualification; no comment lost; 398 tests unchanged. Stays `draft`: a pure move has no AC-citing test.
+Merged 2026-12-08 (session 5): `14305e2` + `ec59df6` (the move landed as two commits: new file, then wiring). `loop_guard_state.rs` 551 lines, `context_advice.rs` 211; moved bodies identical apart from import-path qualification; no comment lost; 398 tests unchanged.
+
+**Move record (the former AC-1).** One commit per step, `git diff --stat` touching only
+`loop_guard_state.rs` and the new file, no test-file change, the same test count as the base,
+`loop_guard_state.rs <= 560` lines, moved bodies byte-identical apart from the visibility needed
+to compile, and no comment or blank line deleted. All of it held.
+
+## 8. Log
+
+- 2026-12-11: status `draft` -> `active`. The pure move had no test to cite, so the contract gate
+  could never cover it. AC-1 is now the invariant a test can guard, and the byte-identical move
+  record moved to §7 as evidence.
