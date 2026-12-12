@@ -826,6 +826,7 @@ fn context_budget_other_hosts() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H38:AC-3 — a `safety` rule and an unknown rule ignore every mode.
 #[test]
 fn spec_h38_t03c_stop_safety_and_unknown_ignore_every_mode() {
     use hkit_core::features::{rule_mode, FeatureModes, Mode};

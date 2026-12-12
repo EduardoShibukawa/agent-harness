@@ -801,6 +801,7 @@ fn test_shell_post_refreshes_jit_from_mutated_path() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// SPEC-H38:AC-2 — anti_loop pre gates honour deny/shadow/off at their source.
 #[test]
 fn ac2_anti_loop_pre_gates_honour_modes() {
     let _guard = match crate::tests::ENV_LOCK.lock() {
@@ -936,6 +937,7 @@ fn ac2_anti_loop_pre_gates_honour_modes() {
     let _ = (dir, off, deny, hl, c1, c2, c3, d1, d2);
 }
 
+// SPEC-H38:AC-2 — `pre_receipt_gate` still runs after a shadowed pre gate.
 #[test]
 fn ac2_receipt_gate_after_shadowed_pre_gate() {
     let _guard = match crate::tests::ENV_LOCK.lock() {
@@ -1044,6 +1046,7 @@ fn ac2_all_toggleable_groups_off_safety_still_denies() {
     let _ = dir;
 }
 
+// SPEC-H38:AC-3 — post anti_loop advisories follow their group mode.
 #[test]
 fn spec_h38_t03a_post_anti_loop_modes() {
     let dir = config_repo(
@@ -1464,6 +1467,7 @@ fn spec_h45_t02_file_budget_debounce() {
     assert!(!second_has_hint, "second write should not have hint");
 }
 
+// SPEC-H38:AC-3 — completion_proof shadow never spawns end_gate nor writes stop_gate.json.
 #[test]
 fn spec_h38_t03c_stop_completion_proof_modes() {
     let _guard = crate::tests::ENV_LOCK
@@ -1904,4 +1908,67 @@ fn post_code_quality_test_file_emits_nothing() {
         !ev.contains("HG-RATCHET-FUNCTION-LINES"),
         "test file should not emit: {ev}"
     );
+}
+
+// SPEC-H38:AC-5 — no `features:` block keeps every group `deny`; the pre fixtures
+// replay with exit 0, no shadow state and no `shadow_of` field.
+#[test]
+fn spec_h38_ac5_no_features_block_replays_fixtures() -> Result<(), String> {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    use hkit_core::features::{mode, FeatureModes, Group, Mode};
+    let default = FeatureModes::default();
+    for group in [
+        Group::CompletionProof,
+        Group::AntiLoop,
+        Group::SdlcDiscipline,
+        Group::CodeQuality,
+        Group::ContextEconomy,
+    ] {
+        assert_eq!(mode(&default, group), Mode::Deny, "{group:?}");
+    }
+
+    let dir = config_repo("ac5-default", "version: 1\nproject_name: t\n");
+    let fixtures: &[(&str, &str)] = &[
+        ("agy", "pre_edit"),
+        ("agy", "pre_shell"),
+        ("claude", "pre_edit"),
+        ("claude", "pre_shell"),
+        ("codex", "pre_edit"),
+        ("codex", "pre_shell"),
+        ("pi", "pre_edit"),
+        ("pi", "pre_shell"),
+    ];
+    for (host, name) in fixtures {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/hooks")
+            .join(host)
+            .join(format!("{name}.json"));
+        let raw = fs::read_to_string(&path).map_err(|e| format!("{host}/{name}: {e}"))?;
+        let mut payload: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        payload["cwd"] = json!(dir.to_string_lossy());
+        payload["workspacePaths"] = json!([dir.to_string_lossy()]);
+        let code = dispatch_pre(
+            (None, None, None),
+            &dir,
+            HookHost::Auto,
+            true,
+            Some(&payload),
+        );
+        assert_eq!(code, 0, "{host}/{name} must replay as allow");
+    }
+    assert!(
+        !dir.join(".storage/harness/shadow").exists(),
+        "default modes must not create shadow state"
+    );
+    let events =
+        fs::read_to_string(dir.join(".storage/harness/hook_events.jsonl")).unwrap_or_default();
+    assert!(
+        !events.contains("shadow_of"),
+        "default modes must not log shadow_of: {events}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
 }

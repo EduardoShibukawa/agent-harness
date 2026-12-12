@@ -499,6 +499,7 @@ fn cargo_test_env_has_no_agent_trace_sink() {
     }
 }
 
+// SPEC-H38:AC-1 — the five groups parse, safety/routing/offline_tools and bad modes fail closed.
 #[test]
 fn spec_h38_ac1_feature_modes_parse_and_fail_closed() -> Result<(), String> {
     let yaml = "version: 1\nproject_name: f\nfeatures:\n  completion_proof: deny\n  anti_loop: shadow\n  sdlc_discipline: deny\n  code_quality: deny\n  context_economy: off\n";
@@ -532,6 +533,7 @@ fn spec_h38_ac1_feature_modes_parse_and_fail_closed() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC-H38:AC-1 — `hkit doctor` prints the effective modes and the env overrides.
 #[test]
 fn doctor_json_reports_features_and_env() -> Result<(), String> {
     let dir = temp_dir("doc-json");
