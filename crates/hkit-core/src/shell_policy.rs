@@ -9,6 +9,7 @@ pub use crate::bronze::INLINE_INTERPRETERS;
 pub(crate) use crate::bronze::{
     check_protected_shell_mutation, collect_protected_paths, path_hits_protected,
 };
+pub use crate::shell_words::tokenize_shell;
 
 pub fn split_shell_segments(cmd: &str) -> Vec<String> {
     split_shell_with(cmd, true)
@@ -123,72 +124,6 @@ fn push_segment(segments: &mut Vec<String>, cur: &mut String) {
         segments.push(trimmed.to_string());
     }
     cur.clear();
-}
-
-pub fn tokenize_shell(seg: &str) -> Vec<String> {
-    let (mut tokens, mut cur) = (Vec::new(), String::new());
-    let (mut in_single, mut in_double, mut escaped, mut had_token) = (false, false, false, false);
-    let mut chars = seg.char_indices().peekable();
-    while let Some((i, ch)) = chars.next() {
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-            had_token = true;
-            continue;
-        }
-        if ch == '\\' && !in_single {
-            // Inside double quotes bash only escapes `"`, `\`, `$`, `` ` `` and newline.
-            // Any other backslash is literal (`"\x2e"` reaches python as `..`), so keeping
-            // it lets the lexical gate see the escape instead of the decoded text.
-            if in_double
-                && !chars
-                    .peek()
-                    .is_some_and(|&(_, n)| matches!(n, '"' | '\\' | '$' | '`' | '\n'))
-            {
-                cur.push('\\');
-                had_token = true;
-                continue;
-            }
-            escaped = true;
-            had_token = true;
-            continue;
-        }
-        // `$'...'` is ANSI-C quoting: one word whose escapes never toggle a quote.
-        if !in_single && !in_double {
-            if let Some((body, end)) = crate::shell_scan::ansi_c_span(seg, i) {
-                cur.push('$');
-                cur.push_str(&crate::shell_scan::ansi_c_word(body));
-                while chars.peek().is_some_and(|(j, _)| *j < end) {
-                    chars.next();
-                }
-                had_token = true;
-                continue;
-            }
-        }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            had_token = true;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            had_token = true;
-            continue;
-        }
-        if !in_single && !in_double && ch.is_whitespace() {
-            if had_token || !cur.is_empty() {
-                tokens.push(std::mem::take(&mut cur));
-                had_token = false;
-            }
-            continue;
-        }
-        cur.push(ch);
-        had_token = true;
-    }
-    if had_token || !cur.is_empty() {
-        tokens.push(cur);
-    }
-    tokens
 }
 
 pub fn find_command_head(tokens: &[String]) -> Option<(usize, &str)> {
