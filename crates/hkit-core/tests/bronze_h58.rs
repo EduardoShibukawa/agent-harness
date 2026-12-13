@@ -125,6 +125,9 @@ fn h58_join_and_sed_denials_hold() -> Result<(), String> {
         // glob path, and `*` is not a sed delimiter.
         "rm -rf sed s*/../../../../../.pi/agent/sess*ns/*",
         "truncate -s 0 sed s*/../../../../../.local/sh*re/opencode/opencode.d*",
+        // T04: an empty join literal is a bare separator (`inp/`), not a safe component,
+        // so `rmtree` would delete the protected directory itself.
+        "python3 -c \"import shutil, os; shutil.rmtree(os.path.join(inp, ''))\"",
     ];
     for cmd in cmds {
         let d = shell(cmd)?;

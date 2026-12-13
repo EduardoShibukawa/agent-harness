@@ -116,8 +116,13 @@ was written by the model that wrote the fix, so it does not count.
 | `Path(home) / 'alti' / 'x'` | **Allow** | open tail-literal gap |
 | `env -C=/ ls` | **Allow** | cwd change only; the writer in the same line is still gated |
 | `sed s/k=// x.txt` | **Allow** | same shape as the fixed case |
+| `shutil.rmtree(os.path.join(inp, ''))` | **Deny** (was Allow) | T04: an empty join literal is a bare separator, cited in `bronze_h58.rs` |
+| `open('{}/alti/x'.format(h), 'w')` | **Allow** | open assembler gap; the T04 rule was reverted (see §8) |
 
-Open gaps stay open until T04 finds a lexical rule that does not widen an allow.
+The tail-literal and assembler gaps stay open. T04 tried a lexical rule for them and two
+cross-model rounds found five P0 classes in it (name passed as a format argument, `%1s`/`%-s`
+holes, `\x61` escapes, `//`/`/./`/`x/../` normalisation, `string.Template`). Per section 4 the
+rule was reverted, not narrowed further: only the empty join literal closed.
 
 ## 8. Log
 
@@ -149,3 +154,15 @@ Open gaps stay open until T04 finds a lexical rule that does not widen an allow.
   quote inside the literal (python implicit concatenation, the third P0 found in round 2).
   Round 3 cross-model review: **P0: none**, AC-1 still allows. `cargo test --workspace`,
   `hkit-core` (225 unit tests) and the H39 replay (5 passed) pass.
+- 2026-12-13: T04. `join_arg_ok` now rejects an empty literal: `os.path.join(inp, '')` was
+  `inp/`, so `shutil.rmtree(os.path.join(inp, ''))` deleted the protected directory itself. That
+  shape is a must-deny in `bronze_h58.rs` (AC-4). The same round tried a lexical rule for the
+  assembler gap (a hole plus a protected component in a literal, plus `\xHH`/`\uHHHH` decoding in
+  the lexer). Cross-model review round 1 found 3 P0 (name passed as a format argument, `%1s`
+  holes, `\x61` escapes) and 13 new false denials (URLs, `src/agent/main.py`); round 2 on the
+  tightened rule found 5 P0 (`//`, `/./`, `x/../` normalisation; name split across holes; octal,
+  `\U`, `\N{}` and JS `\u{}` escapes; `string.Template`) plus new false denials on ordinary
+  formatting. Per section 4 the format rule was reverted, not narrowed again, so the assembler
+  and tail-literal gaps stay open and listed in §7. Measured on the built binary after the
+  revert: `os.path.join(inp, '')` denies, AC-1/AC-2/AC-5 shapes are unchanged, `hkit verify
+  --diff --ratchet --layer all` passes and `cargo test --workspace` is green.
