@@ -94,6 +94,11 @@ fn join_arg_ok(arg: &str, protected: &[String]) -> bool {
         return false;
     }
     let body = &arg[1..arg.len() - 1];
+    // An empty literal joins a bare separator: `os.path.join(inp, '')` is `inp/`, so the
+    // call names the protected directory itself instead of a safe child of it.
+    if body.is_empty() {
+        return false;
+    }
     // A quote inside the argument is implicit concatenation (`'.' '.'` is `..` in python).
     !body.contains(['/', '\\', '~', '$', '\'', '"'])
         && !path_piece(body, protected)
