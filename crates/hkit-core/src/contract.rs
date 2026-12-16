@@ -135,7 +135,7 @@ fn resolve_count(id: &str, prefix: &str, repo_files: &BTreeSet<String>) -> usize
 }
 
 /// Match one path segment containing a single `*` against a repo path.
-fn glob_match(pattern: &str, path: &str) -> bool {
+pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
     let pat: Vec<&str> = pattern.split('/').collect();
     let parts: Vec<&str> = path.split('/').collect();
     if pat.len() != parts.len() {
