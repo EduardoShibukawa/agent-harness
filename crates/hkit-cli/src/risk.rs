@@ -170,22 +170,48 @@ fn collect_diff_changes(repo: &Path, base_oid: &str) -> Result<Vec<FileChange>, 
         return Err(format!("git diff --name-status failed: {namestatus_out}"));
     }
 
+    // Parse numstat -z output: each record is NUL-terminated, tab-separated.
+    // Normal: "added\tremoved\tpath\0"
+    // Rename: "added\tremoved\t\0old\0new\0" (empty path -> next two NUL records are old,new)
+    // Binary: "-\t-\tpath\0"
     let mut numstat_map: std::collections::HashMap<String, (usize, usize)> =
         std::collections::HashMap::new();
-    for chunk in numstat_out
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .chunks(3)
-    {
-        if chunk.len() == 3 {
-            numstat_map.insert(
-                chunk[2].to_string(),
-                (chunk[0].parse().unwrap_or(0), chunk[1].parse().unwrap_or(0)),
-            );
+    let tokens: Vec<&str> = numstat_out.split('\0').filter(|s| !s.is_empty()).collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        let record = tokens[i];
+        let parts: Vec<&str> = record.split('\t').collect();
+        if parts.len() != 3 {
+            i += 1;
+            continue;
+        }
+        let added = if parts[0] == "-" {
+            0
+        } else {
+            parts[0].parse().unwrap_or(0)
+        };
+        let removed = if parts[1] == "-" {
+            0
+        } else {
+            parts[1].parse().unwrap_or(0)
+        };
+        if parts[2].is_empty() {
+            // Rename: next two tokens are old and new path
+            if i + 2 < tokens.len() {
+                let new_path = tokens[i + 2].to_string();
+                numstat_map.insert(new_path, (added, removed));
+                i += 3; // current + old + new
+            } else {
+                i += 1;
+            }
+        } else {
+            numstat_map.insert(parts[2].to_string(), (added, removed));
+            i += 1;
         }
     }
 
+    // Parse name-status -z output: status token, then path(s).
+    // A/D/M/T: one path. R/C: two paths (keep second).
     let ns: Vec<&str> = namestatus_out
         .split('\0')
         .filter(|s| !s.is_empty())
@@ -193,41 +219,27 @@ fn collect_diff_changes(repo: &Path, base_oid: &str) -> Result<Vec<FileChange>, 
     let mut j = 0;
     while j < ns.len() {
         let status_char = ns[j].chars().next().unwrap_or('M');
-        let (status, path, skip) = match status_char {
-            'A' => {
-                j += 1;
-                if j >= ns.len() {
-                    break;
+        j += 1;
+        if j >= ns.len() {
+            break;
+        }
+        let (status, path) = match status_char {
+            'A' => (ChangeStatus::Added, ns[j].to_string()),
+            'D' => (ChangeStatus::Deleted, ns[j].to_string()),
+            'R' | 'C' => {
+                // R/C: ns[j] is old, ns[j+1] is new
+                if j + 1 < ns.len() {
+                    let path = ns[j + 1].to_string();
+                    j += 1;
+                    (ChangeStatus::Renamed, path)
+                } else {
+                    j += 1;
+                    continue;
                 }
-                (ChangeStatus::Added, ns[j].to_string(), 1)
             }
-            'D' => {
-                j += 1;
-                if j >= ns.len() {
-                    break;
-                }
-                (ChangeStatus::Deleted, ns[j].to_string(), 1)
-            }
-            'R' => {
-                j += 1;
-                if j >= ns.len() {
-                    break;
-                }
-                j += 1;
-                if j >= ns.len() {
-                    break;
-                }
-                (ChangeStatus::Renamed, ns[j].to_string(), 1)
-            }
-            _ => {
-                j += 1;
-                if j >= ns.len() {
-                    break;
-                }
-                (ChangeStatus::Modified, ns[j].to_string(), 1)
-            }
+            _ => (ChangeStatus::Modified, ns[j].to_string()),
         };
-        j += skip;
+        j += 1;
         let (added, removed) = numstat_map.get(&path).copied().unwrap_or((0, 0));
         if !path.is_empty() {
             changes.push(FileChange {
@@ -239,6 +251,7 @@ fn collect_diff_changes(repo: &Path, base_oid: &str) -> Result<Vec<FileChange>, 
         }
     }
 
+    // Untracked files as Added with line count
     let (ok_untracked, untracked_out) = run_cmd_in(
         repo,
         "git",

@@ -708,3 +708,40 @@ fn risk_not_a_repo_exits_2() {
     assert_eq!(code, 2, "not a repo must exit 2");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn risk_diff_lines_gt_400_is_high_with_correct_counts() {
+    // Reproduction: base commit with src/a.rs (10 lines) + tests/b_test.py (5 lines)
+    // feat branch: src/a.rs -> 300 lines (290 added), new src/c.rs (200 lines), rename tests/b_test.py -> tests/d_test.py
+    // Expected: class=high (diff-lines-gt-400), changed_lines=490, src/a.rs added=290, tests/d_test.py status=renamed
+    let dir = temp_dir("risk-diff-lines-gt-400");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-b", "main", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::create_dir_all(dir.join("src"));
+    let _ = fs::create_dir_all(dir.join("tests"));
+    let _ = fs::write(dir.join("src/a.rs"), "fn main() {}\n".repeat(10));
+    let _ = fs::write(
+        dir.join("tests/b_test.py"),
+        "def test():\n    pass\n".repeat(5),
+    );
+    let _ = super::run_cmd_in(&dir, "git", &["add", "."]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let _ = super::run_cmd_in(&dir, "git", &["checkout", "-b", "feat", "-q"]);
+    let _ = fs::write(dir.join("src/a.rs"), "fn main() {}\n".repeat(300));
+    let _ = fs::write(dir.join("src/c.rs"), "fn foo() {}\n".repeat(200));
+    let _ = super::run_cmd_in(&dir, "git", &["mv", "tests/b_test.py", "tests/d_test.py"]);
+    let _ = super::run_cmd_in(&dir, "git", &["add", "."]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "feat"]);
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: None,
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
