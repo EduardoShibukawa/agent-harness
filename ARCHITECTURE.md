@@ -105,6 +105,8 @@
 │   └── tests/
 │       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
+├── projects/                 # Vertical-slice projects (ADR-H08, ADR-H09)
+│   └── orchestrator/         # Elixir Mix app `workshop` (ADR-H08): calls `hkit`/`hkit-redact` via CLI/JSON only
 └── .storage/                 # Gitignored derived artifacts (`receipts/`, `verify/runs/`, `verify-etl/`, `verify-ui/`, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `manifest.json`, Parquet, reports)
 ```
 
@@ -144,6 +146,8 @@ flowchart TD
     SurfaceEvidence["surface.py + evidence.py (E2 candidate surface + redacted context/)"] --> Harness2
     Library["library.py + calibrate.py (E4 experience library + periodic calibration)"] --> Harness2
     Harness2 --> Storage
+    Workshop["projects/orchestrator/ (Elixir Mix app `workshop`, ADR-H08)"] --> CLI
+    Workshop --> RedactCLI["hkit-redact (CLI/JSON redaction)"]
 ```
 
 ## 4. Boundary Rules
