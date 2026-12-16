@@ -1,7 +1,7 @@
 //! `hkit risk --diff` advisory CLI (SPEC-H65 T02).
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use crate::{canonical_repo, config::load_harness_config, run_cmd_in};
+use crate::{canonical_repo, config::load_harness_config, run_cmd_in, verify_rules::diff_base};
 use hkit_core::risk::{classify, ChangeStatus, FileChange};
 use hkit_core::OutputMode;
 use serde::Serialize;
@@ -42,25 +42,27 @@ pub(crate) struct RiskArgs {
 pub(crate) fn run_risk(args: RiskArgs, mode: OutputMode) -> u8 {
     let repo = canonical_repo(&args.repo);
     if !repo.join(".git").exists() {
-        emit_early_fail(
+        return emit_fail(
             mode,
             "HG-NOT-A-REPO",
             &format!("not a git repository: {}", repo.display()),
         );
-        return 2;
+    }
+    if !args.diff {
+        return emit_fail(mode, "HG-DIFF-FAILED", "--diff is required");
     }
 
-    let changes = match collect_diff_changes(&repo, args.base.as_deref(), args.diff) {
+    let base_oid = match resolve_base_oid(&repo, args.base.as_deref()) {
+        Ok(oid) => oid,
+        Err(e) => return emit_fail(mode, "HG-DIFF-FAILED", &e),
+    };
+    let changes = match collect_diff_changes(&repo, &base_oid) {
         Ok(c) => c,
-        Err(e) => {
-            emit_early_fail(mode, "HG-DIFF-FAILED", &e);
-            return 2;
-        }
+        Err(e) => return emit_fail(mode, "HG-DIFF-FAILED", &e),
     };
 
     let prot = load_protected_paths(&repo);
     let assessment = classify(&changes, &prot);
-
     let total_changed_lines: usize = changes.iter().map(|c| c.added + c.removed).sum();
 
     let out = RiskOutput {
@@ -88,18 +90,13 @@ pub(crate) fn run_risk(args: RiskArgs, mode: OutputMode) -> u8 {
         changed_lines: total_changed_lines,
     };
 
-    let json = match serde_json::to_string_pretty(&out) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("FAIL [HG-RISK-SERIALIZE] {e}");
-            return 2;
-        }
-    };
-
+    let json = serde_json::to_string_pretty(&out).unwrap_or_else(|e| {
+        eprintln!("FAIL [HG-RISK-SERIALIZE] {e}");
+        std::process::exit(2)
+    });
     if args.json || mode == OutputMode::Json {
         println!("{json}");
     } else {
-        // Compact human-readable summary
         println!(
             "class={} files={} changed_lines={}",
             out.class,
@@ -107,202 +104,170 @@ pub(crate) fn run_risk(args: RiskArgs, mode: OutputMode) -> u8 {
             out.changed_lines
         );
         for r in &out.reasons {
-            let path = r.path.as_deref().unwrap_or("(global)");
-            println!("  [{}] {}: {}", r.class, path, r.rule);
+            println!(
+                "  [{}] {}: {}",
+                r.class,
+                r.path.as_deref().unwrap_or("(global)"),
+                r.rule
+            );
         }
     }
-    0 // Advisory: always exit 0 on success
+    0
 }
 
-fn collect_diff_changes(
-    repo: &Path,
-    base: Option<&str>,
-    diff_only: bool,
-) -> Result<Vec<FileChange>, String> {
+fn emit_fail(mode: OutputMode, code: &str, msg: &str) -> u8 {
+    match mode {
+        OutputMode::Json => {
+            let err = serde_json::json!({"error": code, "message": msg});
+            if let Ok(s) = serde_json::to_string(&err) {
+                println!("{s}");
+            }
+        }
+        _ => eprintln!("FAIL [{code}] {msg}"),
+    }
+    2
+}
+
+fn resolve_base_oid(repo: &Path, base: Option<&str>) -> Result<String, String> {
+    if let Some(b) = base {
+        let (ok, out) = run_cmd_in(
+            repo,
+            "git",
+            &["rev-parse", "--verify", &format!("{b}^{{commit}}")],
+        );
+        if !ok {
+            return Err(format!("invalid --base '{b}': {out}"));
+        }
+        let oid = out.trim().to_string();
+        if oid.is_empty() {
+            return Err(format!("--base '{b}' resolved to empty OID"));
+        }
+        Ok(oid)
+    } else {
+        diff_base(repo).ok_or_else(|| {
+            "no resolvable diff base (worktree base, main, or origin/main)".to_string()
+        })
+    }
+}
+
+fn collect_diff_changes(repo: &Path, base_oid: &str) -> Result<Vec<FileChange>, String> {
     let mut changes = Vec::new();
 
-    if diff_only {
-        let base_ref = base.unwrap_or("HEAD");
-        // git diff --numstat -M --name-status <base>...
-        let (ok_numstat, numstat_out) = run_cmd_in(
-            repo,
-            "git",
-            &["diff", "--numstat", "-M", &format!("{base_ref}...")],
-        );
-        if !ok_numstat {
-            return Err(format!("git diff --numstat failed: {numstat_out}"));
-        }
-        let (ok_namestatus, namestatus_out) = run_cmd_in(
-            repo,
-            "git",
-            &["diff", "--name-status", "-M", &format!("{base_ref}...")],
-        );
-        if !ok_namestatus {
-            return Err(format!("git diff --name-status failed: {namestatus_out}"));
-        }
+    let (ok_numstat, numstat_out) = run_cmd_in(
+        repo,
+        "git",
+        &["diff", "-z", "--numstat", "-M", base_oid, "--"],
+    );
+    if !ok_numstat {
+        return Err(format!("git diff --numstat failed: {numstat_out}"));
+    }
+    let (ok_namestatus, namestatus_out) = run_cmd_in(
+        repo,
+        "git",
+        &["diff", "-z", "--name-status", "-M", base_oid, "--"],
+    );
+    if !ok_namestatus {
+        return Err(format!("git diff --name-status failed: {namestatus_out}"));
+    }
 
-        // Parse numstat: added\removed\tpath (or added\removed\told_path\tnew_path for renames)
-        let mut numstat_map: std::collections::HashMap<String, (usize, usize)> =
-            std::collections::HashMap::new();
-        for line in numstat_out.lines() {
-            let parts: Vec<&str> = line.split('\t').collect();
-            if parts.len() >= 3 {
-                let added = parts[0].parse().unwrap_or(0);
-                let removed = parts[1].parse().unwrap_or(0);
-                // For renames, the path is the new path (last column)
-                let path = parts.last().unwrap_or(&"").to_string();
-                numstat_map.insert(path, (added, removed));
-            } else if parts.len() == 2 {
-                let added = parts[0].parse().unwrap_or(0);
-                let removed = parts[1].parse().unwrap_or(0);
-                let path = parts[1].to_string();
-                numstat_map.insert(path, (added, removed));
-            }
+    let mut numstat_map: std::collections::HashMap<String, (usize, usize)> =
+        std::collections::HashMap::new();
+    for chunk in numstat_out
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .chunks(3)
+    {
+        if chunk.len() == 3 {
+            numstat_map.insert(
+                chunk[2].to_string(),
+                (chunk[0].parse().unwrap_or(0), chunk[1].parse().unwrap_or(0)),
+            );
         }
+    }
 
-        // Parse name-status for status codes
-        for line in namestatus_out.lines() {
-            let parts: Vec<&str> = line.split('\t').collect();
-            if parts.is_empty() {
-                continue;
-            }
-            let status_char = parts[0].chars().next().unwrap_or('M');
-            let (status, path) = match status_char {
-                'A' => (ChangeStatus::Added, parts.get(1).unwrap_or(&"").to_string()),
-                'D' => (
-                    ChangeStatus::Deleted,
-                    parts.get(1).unwrap_or(&"").to_string(),
-                ),
-                'R' => {
-                    // R100\told\tnew
-                    if parts.len() >= 3 {
-                        (ChangeStatus::Renamed, parts[2].to_string())
-                    } else {
-                        (
-                            ChangeStatus::Modified,
-                            parts.get(1).unwrap_or(&"").to_string(),
-                        )
-                    }
+    let ns: Vec<&str> = namestatus_out
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut j = 0;
+    while j < ns.len() {
+        let status_char = ns[j].chars().next().unwrap_or('M');
+        let (status, path, skip) = match status_char {
+            'A' => {
+                j += 1;
+                if j >= ns.len() {
+                    break;
                 }
-                _ => (
-                    ChangeStatus::Modified,
-                    parts.get(1).unwrap_or(&"").to_string(),
-                ),
-            };
-            let (added, removed) = numstat_map.get(&path).copied().unwrap_or((0, 0));
-            if !path.is_empty() {
+                (ChangeStatus::Added, ns[j].to_string(), 1)
+            }
+            'D' => {
+                j += 1;
+                if j >= ns.len() {
+                    break;
+                }
+                (ChangeStatus::Deleted, ns[j].to_string(), 1)
+            }
+            'R' => {
+                j += 1;
+                if j >= ns.len() {
+                    break;
+                }
+                j += 1;
+                if j >= ns.len() {
+                    break;
+                }
+                (ChangeStatus::Renamed, ns[j].to_string(), 1)
+            }
+            _ => {
+                j += 1;
+                if j >= ns.len() {
+                    break;
+                }
+                (ChangeStatus::Modified, ns[j].to_string(), 1)
+            }
+        };
+        j += skip;
+        let (added, removed) = numstat_map.get(&path).copied().unwrap_or((0, 0));
+        if !path.is_empty() {
+            changes.push(FileChange {
+                path,
+                status,
+                added,
+                removed,
+            });
+        }
+    }
+
+    let (ok_untracked, untracked_out) = run_cmd_in(
+        repo,
+        "git",
+        &["ls-files", "-z", "--others", "--exclude-standard"],
+    );
+    if ok_untracked {
+        for path in untracked_out.split('\0').filter(|s| !s.is_empty()) {
+            if !changes.iter().any(|c| c.path == path) {
+                let added = std::fs::read_to_string(repo.join(path))
+                    .map(|c| c.lines().count())
+                    .unwrap_or(0);
                 changes.push(FileChange {
-                    path,
-                    status,
+                    path: path.to_string(),
+                    status: ChangeStatus::Added,
                     added,
-                    removed,
+                    removed: 0,
                 });
             }
         }
-    } else {
-        // Working tree changes (same as verify --diff collects)
-        let (ok_status, status_out) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
-        if ok_status {
-            for line in status_out.lines() {
-                if line.len() > 3 {
-                    let status_char = line.chars().next().unwrap_or('M');
-                    let path = line[3..].trim().to_string();
-                    let status = match status_char {
-                        '?' => ChangeStatus::Added, // untracked
-                        'A' => ChangeStatus::Added,
-                        'D' => ChangeStatus::Deleted,
-                        'R' => ChangeStatus::Renamed,
-                        _ => ChangeStatus::Modified,
-                    };
-                    let (added, removed) = estimate_line_changes(repo, &path, status);
-                    changes.push(FileChange {
-                        path,
-                        status,
-                        added,
-                        removed,
-                    });
-                }
-            }
-        }
-        let (ok_diff, diff_out) = run_cmd_in(repo, "git", &["diff", "--name-only", "HEAD"]);
-        if ok_diff {
-            for line in diff_out.lines() {
-                let path = line.trim().to_string();
-                if !path.is_empty() && !changes.iter().any(|c| c.path == path) {
-                    let (added, removed) =
-                        estimate_line_changes(repo, &path, ChangeStatus::Modified);
-                    changes.push(FileChange {
-                        path,
-                        status: ChangeStatus::Modified,
-                        added,
-                        removed,
-                    });
-                }
-            }
-        }
-        changes.sort_by(|a, b| a.path.cmp(&b.path));
-        changes.dedup_by(|a, b| a.path == b.path);
     }
 
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.dedup_by(|a, b| a.path == b.path);
     Ok(changes)
-}
-
-fn estimate_line_changes(repo: &Path, path: &str, status: ChangeStatus) -> (usize, usize) {
-    let full = repo.join(path);
-    match status {
-        ChangeStatus::Added => {
-            if full.exists() {
-                if let Ok(content) = std::fs::read_to_string(&full) {
-                    return (content.lines().count(), 0);
-                }
-            }
-            (0, 0)
-        }
-        ChangeStatus::Deleted => {
-            // Try to get from git show HEAD:path
-            let (ok, out) = run_cmd_in(repo, "git", &["show", &format!("HEAD:{path}")]);
-            if ok {
-                return (0, out.lines().count());
-            }
-            (0, 0)
-        }
-        ChangeStatus::Renamed => {
-            // Hard to estimate without more git plumbing; fall back to 0
-            (0, 0)
-        }
-        ChangeStatus::Modified => {
-            // git diff --numstat for this file
-            let (ok, out) = run_cmd_in(repo, "git", &["diff", "--numstat", "--", path]);
-            if ok {
-                for line in out.lines() {
-                    let parts: Vec<&str> = line.split('\t').collect();
-                    if parts.len() >= 2 {
-                        let added = parts[0].parse().unwrap_or(0);
-                        let removed = parts[1].parse().unwrap_or(0);
-                        return (added, removed);
-                    }
-                }
-            }
-            (0, 0)
-        }
-    }
 }
 
 fn load_protected_paths(repo: &Path) -> Vec<String> {
     match load_harness_config(repo) {
         Ok(Some(cfg)) => cfg.protected_paths,
         _ => Vec::new(),
-    }
-}
-
-fn emit_early_fail(mode: OutputMode, code: &str, msg: &str) {
-    match mode {
-        OutputMode::Json => {
-            let err = serde_json::json!({"error": code, "message": msg});
-            println!("{}", serde_json::to_string(&err).unwrap_or_default());
-        }
-        _ => {
-            eprintln!("FAIL [{code}] {msg}");
-        }
     }
 }

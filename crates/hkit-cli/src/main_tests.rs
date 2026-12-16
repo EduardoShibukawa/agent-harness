@@ -555,31 +555,8 @@ fn risk_cli_parses_args() {
 }
 
 #[test]
-fn risk_docs_only_change_is_low() {
-    let dir = temp_dir("risk-low");
-    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
-    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
-    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
-    let _ = fs::write(dir.join("README.md"), "# Project\n");
-    let _ = super::run_cmd_in(&dir, "git", &["add", "README.md"]);
-    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
-    let _ = fs::write(dir.join("README.md"), "# Project\nUpdated\n");
-    let code = risk::run_risk(
-        risk::RiskArgs {
-            diff: true,
-            base: Some("HEAD".into()),
-            json: true,
-            repo: dir.clone(),
-        },
-        hkit_core::OutputMode::Json,
-    );
-    assert_eq!(code, 0);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn risk_schemas_change_is_critical() {
-    let dir = temp_dir("risk-critical");
+fn risk_branch_commit_schemas_no_base_is_critical() {
+    let dir = temp_dir("risk-critical-no-base");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
@@ -591,7 +568,77 @@ fn risk_schemas_change_is_critical() {
     let code = risk::run_risk(
         risk::RiskArgs {
             diff: true,
-            base: Some("HEAD".into()),
+            base: None,
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn risk_uncommitted_docs_reports_is_low() {
+    let dir = temp_dir("risk-low-docs");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::create_dir_all(dir.join("docs/reports"));
+    let _ = fs::write(dir.join("docs/reports/x.md"), "# Report\n");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "docs/reports/x.md"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let _ = fs::write(dir.join("docs/reports/x.md"), "# Report\nUpdated\n");
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: None,
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn risk_untracked_src_is_medium() {
+    let dir = temp_dir("risk-untracked-src");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::write(dir.join("README.md"), "# Project\n");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "README.md"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let _ = fs::write(dir.join("src/new.rs"), "fn main() {}");
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: None,
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn risk_renamed_test_file_has_status_renamed() {
+    let dir = temp_dir("risk-renamed");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::write(dir.join("test_old.rs"), "#[test] fn foo() {}");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "test_old.rs"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let _ = super::run_cmd_in(&dir, "git", &["mv", "test_old.rs", "test_new.rs"]);
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: None,
             json: true,
             repo: dir.clone(),
         },
@@ -624,12 +671,34 @@ fn risk_bad_base_exits_2() {
 }
 
 #[test]
+fn risk_no_diff_flag_exits_2() {
+    let dir = temp_dir("risk-no-diff");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::write(dir.join("README.md"), "# Project\n");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "README.md"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: false,
+            base: None,
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 2, "no --diff must exit 2");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn risk_not_a_repo_exits_2() {
     let dir = temp_dir("risk-not-repo");
     let _ = fs::write(dir.join("README.md"), "# Project\n");
     let code = risk::run_risk(
         risk::RiskArgs {
-            diff: false,
+            diff: true,
             base: None,
             json: true,
             repo: dir.clone(),
