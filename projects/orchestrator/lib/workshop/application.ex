@@ -1,6 +1,6 @@
 defmodule Workshop.Application do
   @moduledoc """
-  Workshop application with an empty supervision tree.
+  Workshop application with supervision tree.
   Vertical slices add their own children under `lib/workshop/<slice>/`.
   """
 
@@ -8,7 +8,9 @@ defmodule Workshop.Application do
 
   @impl true
   def start(_type, _args) do
-    children = []
+    children = [
+      Workshop.State.EventLog
+    ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: Workshop.Supervisor)
   end

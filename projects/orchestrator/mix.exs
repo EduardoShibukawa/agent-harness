@@ -20,6 +20,9 @@ defmodule Workshop.MixProject do
   end
 
   defp deps do
-    []
+    [
+      {:exqlite, "~> 0.19.0"},
+      {:jason, "~> 1.4"}
+    ]
   end
 end
