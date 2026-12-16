@@ -19,13 +19,13 @@ related:
   - docs/reports/2026-12-16-web-research-addendum.md
 created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
-status: Proposed
+status: Accepted
 deciders: [owner]
 ---
 
 # ADR-H10 — Observability, Trace and Metric Contract
 
-- **Status:** Proposed (2026-12-16)
+- **Status:** Accepted (2026-12-16, round 4)
 - **Related:** [ADR-H08](ADR-H08-elixir-workshop-runtime.md),
   [ADR-H09](ADR-H09-vertical-slice-architecture.md),
   [ADR-H11](ADR-H11-ci-cd-auto-merge-risk-and-learning.md),

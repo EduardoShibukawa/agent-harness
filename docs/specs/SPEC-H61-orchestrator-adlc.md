@@ -42,7 +42,7 @@ acs:
 
 # SPEC-H61 — Orchestrator and ADLC Boundary
 
-> **Status:** Draft for review. No implementation yet.
+> **Status:** Accepted for MVP scope (2026-12-16, round 4).
 
 ## 1. Context and terminology
 
@@ -187,6 +187,8 @@ critical/high never auto-merge.
 - **AC-6:** Repeated failures feed back through SPEC-H60; no silent threshold changes.
 
 ## 7. Open questions
+
+> **Resolved 2026-12-16 (round 4):** Q8/Q13/Q14/Q15 and the SPEC-H64/H65 items above — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 Resolved on 2026-12-16: the orchestrator language is Elixir directly (ADR-H08, no
 TypeScript/Python prototype); code-mode tooling replaces a free REPL (SPEC-H62); all

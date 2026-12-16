@@ -41,7 +41,7 @@ acs:
 
 # SPEC-H65 — Risk-Tiered Review, Specialized Elixir Agents and Documentation Role
 
-> **Status:** Draft for review. Companion to
+> **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
 > [ADR-H11](../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md),
 > [SPEC-H64](SPEC-H64-ci-cd-auto-merge-and-setup.md) and
 > [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
@@ -287,6 +287,8 @@ Tucupi integration, each with hypothesis/baseline/target/guardrail.
   (SPEC-H66) and answers to open questions; JUDGE PASS before tasks are materialized.
 
 ## 8. Open questions
+
+> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. Which JEV endpoint/model is available in opencode today (local/remote), and what is
    its latency/cost/label calibration? Should JEV run in advisory mode for ≥ 20 PRs before

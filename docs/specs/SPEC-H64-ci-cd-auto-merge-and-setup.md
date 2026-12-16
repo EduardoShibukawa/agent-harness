@@ -39,7 +39,7 @@ acs:
 
 # SPEC-H64 — CI/CD, Auto-Merge, Post-Merge Learning and Agent Setup
 
-> **Status:** Draft for review. Companion to
+> **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
 > [ADR-H11](../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed),
 > [SPEC-H65](SPEC-H65-risk-review-specialized-agents-and-docs.md) and
 > [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
@@ -292,6 +292,8 @@ Milestones:
   first-slice work specified without enabling auto-merge in MVP.
 
 ## 10. Open questions
+
+> **Resolved 2026-12-16 (round 4):** questions 1-7 below (GitHub Free: no branch protection/merge queue, soft enforcement in MVP) — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. GitHub plan/visibility: is merge queue available for this repo? If not, confirm the
    up-to-date fallback and whether rulesets or classic branch protection is used.

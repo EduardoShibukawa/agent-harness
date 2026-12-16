@@ -24,13 +24,13 @@ related:
   - docs/reports/2026-12-16-observability-and-metrics-research.md
 created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
-status: Proposed
+status: Accepted
 deciders: [owner]
 ---
 
 # ADR-H11 — CI/CD, Auto-Merge, Risk-Tiered Review and Post-Merge Learning
 
-> **Status:** Proposed for owner acceptance. No implementation yet; details are in
+> **Status:** Accepted (2026-12-16, round 4). No implementation yet; details are in
 > [SPEC-H64](../specs/SPEC-H64-ci-cd-auto-merge-and-setup.md) and
 > [SPEC-H65](../specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
 

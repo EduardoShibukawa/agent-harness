@@ -44,7 +44,7 @@ acs:
 
 # SPEC-H62 — Workshop Runtime: Intent to Escalation, Durable State and Code-Mode Tooling
 
-> **Status:** Draft for review. No implementation yet. Working name: **workshop/oficina**
+> **Status:** Accepted for MVP scope (2026-12-16, round 4). Working name: **workshop/oficina**
 > (not "software factory").
 
 ## 1. Context
@@ -282,6 +282,8 @@ works and emits first-signal events; human merge is recorded; no auto-merge.
 - **AC-8:** First vertical slice meets the exit criteria before scale/auto-merge.
 
 ## 10. Open questions
+
+> **Resolved 2026-12-16 (round 4):** Q8, Q13, Q14, Q15 and the design packet/JUDGE rubric — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 Answered (round 2): service shape, app shape, SQLite path/PRAGMAs, sandbox, escalation
 defaults, Elixir baseline/eval, dream ownership, first slice and creation trigger. See

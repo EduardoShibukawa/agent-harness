@@ -132,6 +132,7 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 - Elixir and LLM coding (2026-12-16): [AutoCodeBench critique, Elixir 1.20 types, ElixirLS/Tidewave tooling and Gauntlet findings](reports/2026-12-16-elixir-and-llm-coding.md).
 - Conversation decisions and open questions (2026-12-16): [decided direction, proposals and the owner decisions still needed](reports/2026-12-16-conversation-decisions-and-open-questions.md).
 - Open questions round 2 (2026-12-16): [owner answers, SQLite/sandbox/Mix/eval/version research, escalation defaults, dream ownership and first-slice tasks](reports/2026-12-16-open-questions-round2.md).
+- Open questions round 4 (2026-12-16): [MVP decisions for SPEC-H61..H66 and the prioritized MVP task plan](reports/2026-12-16-open-questions-round4-mvp-decisions.md).
 - Observability and metrics research (2026-12-16): [agent observability talks, OTel GenAI status, signals/evals, metrics, LangChain/LangSmith reference](reports/2026-12-16-observability-and-metrics-research.md).
 - Elixir stages and docs boundary (2026-12-16): [Elixir lifecycle stages, JEV review, docs role vs Tucupi, intent-first design gate](reports/2026-12-16-elixir-agent-stages-and-docs-boundary.md).
 - Web research addendum (2026-12-16): [JEV-as-a-Judge evidence, spec/intent-driven workflows, Elixir tooling, hot reload/watch pitfalls, UX screenshots/video/traces, OKF v0.3](reports/2026-12-16-web-research-addendum.md).

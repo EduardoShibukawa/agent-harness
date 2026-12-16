@@ -38,7 +38,7 @@ acs:
 
 # SPEC-H66 — Acceptance Criteria, Verification Recipes and Definition of Done
 
-> **Status:** Draft for review. Companion to
+> **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
 > [ADR-H12](../adr/ADR-H12-intent-first-design-gate-and-judge.md),
 > [SPEC-H62](SPEC-H62-workshop-runtime-and-tooling.md) and
 > [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
@@ -304,6 +304,8 @@ verified, the task is `failed`/`escalated`, not `done`.
   not acceptance evidence.
 
 ## 9. Open questions
+
+> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. Exact AC contract schema and where it lives (`schemas/` or workshop slice config);
    Markdown-only first or schema-first?

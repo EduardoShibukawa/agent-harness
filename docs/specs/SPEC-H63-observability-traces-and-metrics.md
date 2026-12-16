@@ -39,7 +39,7 @@ acs:
 
 # SPEC-H63 — Observability, Traces and Success Metrics
 
-> **Status:** Draft for review. Companion to
+> **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
 > [ADR-H10](../adr/ADR-H10-observability-traces-and-metrics.md) (Proposed) and the
 > [research report](../reports/2026-12-16-observability-and-metrics-research.md).
 > Source talks: Raindrop, Arize, Microsoft and LangChain at AI Engineer 2026;
@@ -359,6 +359,8 @@ before V1 (W2). No new service or dashboard is built in MVP/W1.
    time and judge agreement; confirm no auto-merge.
 
 ## 9. Open questions
+
+> **Resolved 2026-12-16 (round 4):** questions 1-7 below — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. Default user-facing backend: local JSONL only first, or Jaeger/Phoenix in W1? Where
    do dashboards live if the owner wants one? (Proposal: local JSONL + optional collector

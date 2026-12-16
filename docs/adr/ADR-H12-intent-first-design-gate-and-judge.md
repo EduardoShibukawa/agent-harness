@@ -20,13 +20,13 @@ related:
   - docs/reports/2026-12-16-elixir-agent-stages-and-docs-boundary.md
 created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
-status: Proposed
+status: Accepted
 deciders: [owner]
 ---
 
 # ADR-H12 — Intent-First Design Gate and Judge Before Implementation Tasks
 
-> **Status:** Proposed for owner acceptance. No implementation yet; workflow details are
+> **Status:** Accepted (2026-12-16, round 4). No implementation yet; workflow details are
 > in [SPEC-H61](../specs/SPEC-H61-orchestrator-adlc.md),
 > [SPEC-H62](../specs/SPEC-H62-workshop-runtime-and-tooling.md) and
 > [SPEC-H65](../specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
