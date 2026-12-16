@@ -1,106 +1,140 @@
 defmodule Workshop.Capabilities.Repo do
-  @max_s 100
-  @max_f 1_048_576
+  @moduledoc """
+  Read-only repository capabilities.
+  Symlinks are rejected entirely (MVP scope).
+  """
 
-  def read_file(wt, v, a) do
-    with {:ok, p} <- sp(wt, a), {:ok, c} <- rd(p) do
-      {:ok, c, "rf_v#{v}"}
+  @max_search_hits 100
+  @max_file_bytes 1_048_576
+
+  def read_file(worktree, version, args) do
+    with {:ok, path} <- safe_path(worktree, args),
+         {:ok, content} <- read_regular_file(path) do
+      {:ok, content, "read_file_v#{version}"}
     else
-      {:error, :scope_denied} -> {:error, :SCOPE_DENIED, "esc"}
-      {:error, :not_found} -> {:error, :INVALID_ARGS, "nf"}
-      {:error, :too_large} -> {:error, :INVALID_ARGS, "tl"}
+      {:error, :scope_denied} -> {:error, :SCOPE_DENIED, "path escapes the worktree"}
+      {:error, :not_found} -> {:error, :INVALID_ARGS, "file not found"}
+      {:error, :too_large} -> {:error, :INVALID_ARGS, "file larger than 1 MiB"}
       {:error, e} -> {:error, :INTERNAL, inspect(e)}
     end
   end
 
-  def search(wt, a) do
-    q = Map.get(a, "query", "")
-    n = min(Map.get(a, "max_results", 50), @max_s)
-    if String.trim(q) == "", do: {:error, :INVALID_ARGS, "eq"}, else: grep(wt, q, n)
+  def search(worktree, args) do
+    query = Map.get(args, "query", "")
+    max_results = min(Map.get(args, "max_results", 50), @max_search_hits)
+
+    if String.trim(query) == "" do
+      {:error, :INVALID_ARGS, "query is empty"}
+    else
+      grep(worktree, query, max_results)
+    end
   end
 
-  def task_get(_wt, a, log) do
-    id = Map.get(a, "task_id")
+  def task_get(_worktree, args, log) do
+    task_id = Map.get(args, "task_id")
 
-    if is_nil(id) or id == "" do
-      {:error, :INVALID_ARGS, "ni"}
+    if is_nil(task_id) or task_id == "" do
+      {:error, :INVALID_ARGS, "task_id is required"}
     else
-      case Workshop.State.EventLog.read_stream(id, log) do
-        {:ok, es} ->
-          if es == [] do
-            {:error, :INVALID_ARGS, "ut"}
+      case Workshop.State.EventLog.read_stream(task_id, log) do
+        {:ok, events} ->
+          if events == [] do
+            {:error, :INVALID_ARGS, "unknown task"}
           else
-            {:ok, %{task_id: id, events: length(es), last_type: List.last(es).type}, "tg_v1"}
+            {:ok, %{task_id: task_id, events: length(events), last_type: List.last(events).type},
+             "task_get_v1"}
           end
 
         _ ->
-          {:error, :INVALID_ARGS, "ut"}
+          {:error, :INVALID_ARGS, "unknown task"}
       end
     end
   end
 
-  defp sp(wt, a) do
-    p = Map.get(a, "path")
+  defp safe_path(worktree, args) do
+    requested = Map.get(args, "path")
 
     cond do
-      is_nil(p) or p == "" ->
+      is_nil(requested) or requested == "" ->
         {:error, :not_found}
 
-      String.starts_with?(p, "/") or String.contains?(p, "..") ->
+      String.starts_with?(requested, "/") ->
+        {:error, :scope_denied}
+
+      String.contains?(requested, "..") ->
         {:error, :scope_denied}
 
       true ->
-        fp = Path.expand(Path.join([wt, p]))
-        r_root = rp(wt)
-        r_fp = rp(fp)
+        # Walk every component from worktree root, reject any symlink
+        full_path = Path.join([worktree, requested])
+        components = Path.split(requested)
 
-        if String.starts_with?(r_fp, r_root <> "/") or r_fp == r_root do
-          case File.stat(fp) do
-            {:ok, %File.Stat{type: :regular, size: s}} when s <= @max_f -> {:ok, fp}
-            {:ok, %File.Stat{size: s}} when s > @max_f -> {:error, :too_large}
-            _ -> {:error, :not_found}
-          end
-        else
-          {:error, :scope_denied}
+        # Use reduce_while to accumulate path and check for symlinks
+        case Enum.reduce_while(components, worktree, fn comp, acc ->
+               path_so_far = Path.join([acc, comp])
+
+               case File.lstat(path_so_far) do
+                 {:ok, %File.Stat{type: :symlink}} ->
+                   {:halt, :symlink}
+
+                 _ ->
+                   {:cont, path_so_far}
+               end
+             end) do
+          :symlink ->
+            {:error, :scope_denied}
+
+          _ ->
+            # All components are not symlinks, check the final path
+            case File.stat(full_path) do
+              {:ok, %File.Stat{type: :regular, size: size}} when size <= @max_file_bytes ->
+                {:ok, full_path}
+
+              {:ok, %File.Stat{size: size}} when size > @max_file_bytes ->
+                {:error, :too_large}
+
+              _ ->
+                {:error, :not_found}
+            end
         end
     end
   end
 
-  defp rp(p) do
-    case :file.read_link_all(p) do
-      {:ok, r} when is_list(r) -> to_string(r)
-      {:ok, r} -> r
-      _ -> Path.expand(p)
+  defp read_regular_file(path) do
+    case File.read(path) do
+      {:ok, content} ->
+        {:ok, %{content: content, path: path, size: byte_size(content)}}
+
+      e ->
+        e
     end
   end
 
-  defp rd(p) do
-    case File.read(p) do
-      {:ok, c} -> {:ok, %{content: c, path: p, size: byte_size(c)}}
-      e -> e
-    end
-  end
-
-  defp grep(wt, q, n) do
-    case System.cmd("grep", ["-r", "-n", "-I", "-F", "-e", q, "--", "."],
-           cd: wt,
+  defp grep(worktree, query, max_results) do
+    case System.cmd("grep", ["-r", "-n", "-I", "-F", "-e", query, "--", "."],
+           cd: worktree,
            stderr_to_stdout: true
          ) do
-      {o, 0} ->
+      {output, 0} ->
         {:ok,
-         o
+         output
          |> String.split("\n", trim: true)
-         |> Enum.take(n)
-         |> Enum.map(fn l ->
-           [f, ln | r] = String.split(l, ":", parts: 3)
-           %{file: f, line: String.to_integer(ln), match: String.slice(Enum.join(r, ":"), 0, 200)}
-         end), "sv1"}
+         |> Enum.take(max_results)
+         |> Enum.map(fn line ->
+           [file, line_num_str | rest] = String.split(line, ":", parts: 3)
+
+           %{
+             file: file,
+             line: String.to_integer(line_num_str),
+             match: String.slice(Enum.join(rest, ":"), 0, 200)
+           }
+         end), "search_v1"}
 
       {_, 1} ->
-        {:ok, [], "sv1"}
+        {:ok, [], "search_v1"}
 
-      {o, c} ->
-        {:error, {:grep_failed, c, o}}
+      {output, code} ->
+        {:error, {:grep_failed, code, output}}
     end
   end
 end

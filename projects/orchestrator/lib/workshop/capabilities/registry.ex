@@ -1,8 +1,12 @@
 defmodule Workshop.Capabilities.Registry do
+  @moduledoc """
+  Capability registry with a single public entry point: call/2.
+  """
+
   alias Workshop.Capabilities.{Envelope, Repo, Receipt}
 
   @type scope :: :read | :write | :exec
-  @type cap :: %{
+  @type capability :: %{
           name: String.t(),
           v: non_neg_integer(),
           scope: scope(),
@@ -17,7 +21,7 @@ defmodule Workshop.Capabilities.Registry do
           event_log: atom() | pid()
         }
 
-  @caps %{
+  @capabilities %{
     "repo.read_file" => %{
       name: "repo.read_file",
       v: 1,
@@ -44,83 +48,115 @@ defmodule Workshop.Capabilities.Registry do
     }
   }
 
-  def get(n, v) do
-    case Map.get(@caps, n) do
+  def get(name, version) do
+    case Map.get(@capabilities, name) do
       nil -> {:error, :CAP_UNKNOWN}
-      c when c.v == v -> {:ok, c}
+      cap when cap.v == version -> {:ok, cap}
       _ -> {:error, :CAP_VERSION}
     end
   end
 
-  def validate_args(c, a), do: Envelope.validate_args(a, c.args_schema)
+  def validate_args(capability, args), do: Envelope.validate_args(args, capability.args_schema)
 
   @spec call(map(), ctx()) :: Envelope.response()
-  def call(r, ctx) do
-    case Envelope.decode_request(r) do
-      {:ok, q} ->
-        call_dec(q, ctx)
+  def call(request, ctx) do
+    case Envelope.decode_request(request) do
+      {:ok, decoded} ->
+        call_decoded(decoded, ctx)
 
-      {:error, {:invalid_request, m}} ->
-        err(r["id"], r["cap"] || "", r["v"] || 0, :INVALID_ARGS, m, ctx)
+      {:error, {:invalid_request, msg}} ->
+        err(request["id"], request["cap"] || "", request["v"] || 0, :INVALID_ARGS, msg, ctx)
     end
   end
 
-  defp call_dec(q, ctx) do
-    case get(q.cap, q.v) do
-      {:ok, c} ->
-        case validate_args(c, q.args) do
+  defp call_decoded(request, ctx) do
+    case get(request.cap, request.v) do
+      {:ok, capability} ->
+        case validate_args(capability, request.args) do
           :ok ->
-            case dispatch(c, q.args, ctx) do
-              {:ok, res} ->
-                case Receipt.maybe_store(res, ctx.worktree) do
-                  {:ok, {s, h}} ->
-                    Receipt.log(
+            case dispatch(capability, request.args, ctx) do
+              {:ok, result} ->
+                case Receipt.maybe_store_artifact(result, ctx.worktree) do
+                  {:ok, {stored, artifact_hash}} ->
+                    Receipt.log_call(
                       ctx.event_log,
                       ctx.actor,
                       ctx.task_id,
-                      c.name,
-                      c.v,
-                      q.args,
+                      capability.name,
+                      capability.v,
+                      request.args,
                       :ok,
-                      h || ""
+                      artifact_hash || ""
                     )
 
-                    Envelope.encode_ok(q.id, s, h || "")
+                    Envelope.encode_ok(request.id, stored, artifact_hash || "")
 
                   {:error, e} ->
-                    err(q.id, c.name, c.v, :INTERNAL, "store: #{inspect(e)}", ctx)
+                    err(
+                      request.id,
+                      capability.name,
+                      capability.v,
+                      :INTERNAL,
+                      "artifact storage failed: #{inspect(e)}",
+                      ctx
+                    )
                 end
 
-              {:error, {:dispatch_error, co, m}} ->
-                err(q.id, c.name, c.v, co, m, ctx, co in [:TIMEOUT, :HARNESS_FAILED])
+              {:error, {:dispatch_error, code, msg}} ->
+                err(
+                  request.id,
+                  capability.name,
+                  capability.v,
+                  code,
+                  msg,
+                  ctx,
+                  code in [:TIMEOUT, :HARNESS_FAILED]
+                )
             end
 
-          {:error, {:invalid_args, m}} ->
-            err(q.id, c.name, c.v, :INVALID_ARGS, m, ctx)
+          {:error, {:invalid_args, msg}} ->
+            err(request.id, capability.name, capability.v, :INVALID_ARGS, msg, ctx)
         end
 
       {:error, :CAP_UNKNOWN} ->
-        err(q.id, q.cap, q.v, :CAP_UNKNOWN, "unknown cap", ctx)
+        err(request.id, request.cap, request.v, :CAP_UNKNOWN, "unknown capability", ctx)
 
       {:error, :CAP_VERSION} ->
-        err(q.id, q.cap, q.v, :CAP_VERSION, "bad version", ctx)
+        err(
+          request.id,
+          request.cap,
+          request.v,
+          :CAP_VERSION,
+          "capability version not supported",
+          ctx
+        )
     end
   end
 
-  defp dispatch(c, a, ctx) do
-    case c.name do
-      "repo.read_file" -> wrap(Repo.read_file(ctx.worktree, c.v, a))
-      "repo.search" -> wrap(Repo.search(ctx.worktree, a))
-      "state.task_get" -> wrap(Repo.task_get(ctx.worktree, a, ctx.event_log))
-      _ -> {:error, {:dispatch_error, :CAP_UNKNOWN, "?"}}
+  defp dispatch(capability, args, ctx) do
+    case capability.name do
+      "repo.read_file" -> wrap(Repo.read_file(ctx.worktree, capability.v, args))
+      "repo.search" -> wrap(Repo.search(ctx.worktree, args))
+      "state.task_get" -> wrap(Repo.task_get(ctx.worktree, args, ctx.event_log))
+      _ -> {:error, {:dispatch_error, :CAP_UNKNOWN, "unknown capability"}}
     end
   end
 
-  defp wrap({:ok, r, _}), do: {:ok, r}
-  defp wrap({:error, c, m}), do: {:error, {:dispatch_error, c, m}}
+  defp wrap({:ok, result, _}), do: {:ok, result}
+  defp wrap({:error, code, msg}), do: {:error, {:dispatch_error, code, msg}}
 
-  defp err(id, c, v, co, m, ctx, ret \\ false) do
-    Receipt.log(ctx.event_log, "test", "t", c, v, %{}, {:error, m}, "")
-    Envelope.encode_error(id, co, m, ret, nil)
+  defp err(id, cap_name, cap_version, code, msg, ctx, retryable \\ false) do
+    Receipt.log_call(
+      ctx.event_log,
+      ctx.actor,
+      ctx.task_id,
+      cap_name,
+      cap_version,
+      %{},
+      {:error, msg},
+      ""
+    )
+
+    Envelope.encode_error(id, code, msg, retryable, nil)
   end
 end

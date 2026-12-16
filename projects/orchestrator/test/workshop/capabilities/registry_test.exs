@@ -1,27 +1,28 @@
 defmodule Workshop.Capabilities.RegistryTest do
   use ExUnit.Case
+
   alias Workshop.Capabilities.Registry
   alias Workshop.State.EventLog
 
   setup do
-    t = System.tmp_dir!()
-    d = Path.join([t, "db_#{:rand.uniform()}.db"])
-    l = :"l_#{:rand.uniform()}"
-    {:ok, _} = EventLog.start_link(db_path: d, name: l)
-    w = Path.join([t, "w_#{:rand.uniform()}"])
-    File.mkdir_p!(w)
-    File.write!(Path.join([w, "foo.ex"]), "defmodule Foo do\nend\n")
+    tmp = System.tmp_dir!()
+    db = Path.join([tmp, "db_#{:rand.uniform()}.db"])
+    log = :"l_#{:rand.uniform()}"
+    {:ok, _} = EventLog.start_link(db_path: db, name: log)
+    wt = Path.join([tmp, "wt_#{:rand.uniform()}"])
+    File.mkdir_p!(wt)
+    File.write!(Path.join([wt, "foo.ex"]), "defmodule Foo do\nend\n")
 
     on_exit(fn ->
-      File.rm_rf!(w)
-      File.rm!(d)
+      File.rm_rf!(wt)
+      File.rm!(db)
     end)
 
-    %{ctx: %{worktree: w, actor: "t", task_id: "1", event_log: l}, log: l, wt: w}
+    %{ctx: %{worktree: wt, actor: "test", task_id: "t1", event_log: log}, log: log, wt: wt}
   end
 
-  test "get: unk cap", do: assert({:error, :CAP_UNKNOWN} = Registry.get("x", 1))
-  test "get: bad ver", do: assert({:error, :CAP_VERSION} = Registry.get("repo.read_file", 9))
+  test "get: unknown cap", do: assert({:error, :CAP_UNKNOWN} = Registry.get("x", 1))
+  test "get: bad version", do: assert({:error, :CAP_VERSION} = Registry.get("repo.read_file", 9))
 
   test "get: ok",
     do:
@@ -29,7 +30,7 @@ defmodule Workshop.Capabilities.RegistryTest do
         {:ok, %{name: "repo.read_file", v: 1, scope: :read}} = Registry.get("repo.read_file", 1)
       )
 
-  test "validate: unk key",
+  test "validate: unknown key",
     do:
       assert(
         {:error, {:invalid_args, _}} =
@@ -42,13 +43,13 @@ defmodule Workshop.Capabilities.RegistryTest do
         :ok = Registry.validate_args(elem(Registry.get("repo.read_file", 1), 1), %{"path" => "a"})
       )
 
-  test "validate: opt",
+  test "validate: optional",
     do:
       assert(
         :ok = Registry.validate_args(elem(Registry.get("repo.search", 1), 1), %{"query" => "x"})
       )
 
-  test "validate: type",
+  test "validate: type mismatch",
     do:
       assert(
         {:error, {:invalid_args, _}} =
@@ -58,21 +59,21 @@ defmodule Workshop.Capabilities.RegistryTest do
           })
       )
 
-  test "cap_u", %{ctx: c, log: l} do
+  test "call: unknown cap", %{ctx: c, log: l} do
     r = Registry.call(%{"id" => "1", "cap" => "x", "v" => 1, "args" => %{}}, c)
     assert not r.ok and r.error.code == "CAP_UNKNOWN"
     assert {:ok, e} = EventLog.read_stream("capability.calls", l)
     assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 
-  test "ver", %{ctx: c, log: l} do
+  test "call: bad version", %{ctx: c, log: l} do
     r = Registry.call(%{"id" => "2", "cap" => "repo.read_file", "v" => 9, "args" => %{}}, c)
     assert not r.ok and r.error.code == "CAP_VERSION"
     assert {:ok, e} = EventLog.read_stream("capability.calls", l)
     assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 
-  test "args", %{ctx: c, log: l} do
+  test "call: invalid args", %{ctx: c, log: l} do
     r =
       Registry.call(%{"id" => "3", "cap" => "repo.read_file", "v" => 1, "args" => %{"y" => 1}}, c)
 
@@ -81,7 +82,7 @@ defmodule Workshop.Capabilities.RegistryTest do
     assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 
-  test "read", %{ctx: c, wt: w, log: l} do
+  test "call: read_file", %{ctx: c, wt: w, log: l} do
     r =
       Registry.call(
         %{"id" => "4", "cap" => "repo.read_file", "v" => 1, "args" => %{"path" => "foo.ex"}},
@@ -96,7 +97,7 @@ defmodule Workshop.Capabilities.RegistryTest do
            end)
   end
 
-  test "search", %{ctx: c, wt: w, log: l} do
+  test "call: search", %{ctx: c, wt: w, log: l} do
     r =
       Registry.call(
         %{"id" => "5", "cap" => "repo.search", "v" => 1, "args" => %{"query" => "def"}},
@@ -111,8 +112,8 @@ defmodule Workshop.Capabilities.RegistryTest do
            end)
   end
 
-  test "task ok", %{ctx: c, log: l} do
-    EventLog.append("t-1", 0, "t.c", %{}, %{}, l)
+  test "call: task_get ok", %{ctx: c, log: l} do
+    EventLog.append("t-1", 0, "task.created", %{}, %{}, l)
 
     r =
       Registry.call(
@@ -128,7 +129,7 @@ defmodule Workshop.Capabilities.RegistryTest do
            end)
   end
 
-  test "task_u", %{ctx: c, log: l} do
+  test "call: task_get unknown", %{ctx: c, log: l} do
     r =
       Registry.call(
         %{"id" => "7", "cap" => "state.task_get", "v" => 1, "args" => %{"task_id" => "x"}},

@@ -1,72 +1,130 @@
 defmodule Workshop.Capabilities.Receipt do
+  @moduledoc """
+  Capability call receipts and artifact storage.
+  """
+
   alias Workshop.State.EventLog
 
-  @thresh 4096
-  @dir ".storage/orchestrator/artifacts"
-  @rx ~r/^[0-9a-f]{64}$/
+  @artifact_threshold 4_096
+  @artifact_dir ".storage/orchestrator/artifacts"
+  @hash_regex ~r/^[0-9a-f]{64}$/
 
-  def store_artifact(r, b) do
-    d = Path.join([b, @dir])
-    File.mkdir_p!(d)
-    h = blake3(JSON.encode!(r))
+  @spec store_artifact(term(), String.t()) :: {:ok, String.t()} | {:error, term}
+  def store_artifact(result, base_dir) do
+    artifact_dir = Path.join([base_dir, @artifact_dir])
+    File.mkdir_p!(artifact_dir)
 
-    case File.write(Path.join([d, h]), JSON.encode!(r)) do
-      :ok -> {:ok, h}
-      {:error, e} -> {:error, e}
+    result_json = JSON.encode!(result)
+    hash = blake3_hash(result_json)
+    artifact_path = Path.join([artifact_dir, hash])
+
+    case File.write(artifact_path, result_json) do
+      :ok -> {:ok, hash}
+      {:error, reason} -> {:error, reason}
     end
   end
 
-  def maybe_store(r, b) do
-    if byte_size(JSON.encode!(r)) > @thresh, do: store_artifact(r, b), else: {:ok, {r, nil}}
-  end
+  @spec maybe_store_artifact(term(), String.t()) ::
+          {:ok, {term(), String.t() | nil}} | {:error, term}
+  def maybe_store_artifact(result, base_dir) do
+    result_json = JSON.encode!(result)
+    byte_size = byte_size(result_json)
 
-  def load(h, b) do
-    if Regex.match?(@rx, h) do
-      with {:ok, c} <- File.read(Path.join([b, @dir, h])),
-           {:ok, t} <- JSON.decode(c) do
-        {:ok, t}
-      else
-        _ -> {:error, :not_found}
+    if byte_size > @artifact_threshold do
+      case store_artifact(result, base_dir) do
+        {:ok, hash} -> {:ok, {result, hash}}
+        {:error, reason} -> {:error, reason}
       end
     else
-      {:error, :invalid_hash}
+      {:ok, {result, nil}}
     end
   end
 
-  def log(pid, actor, tid, cap, ver, args, status, rh) do
-    p = %{
+  @spec load_artifact(String.t(), String.t()) :: {:ok, term} | {:error, term}
+  def load_artifact(hash, base_dir) do
+    unless Regex.match?(@hash_regex, hash) do
+      {:error, :invalid_hash}
+    else
+      artifact_path = Path.join([base_dir, @artifact_dir, hash])
+
+      case File.read(artifact_path) do
+        {:ok, content} ->
+          case JSON.decode(content) do
+            {:ok, term} -> {:ok, term}
+            {:error, reason} -> {:error, {:json_decode, reason}}
+          end
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  @spec log_call(
+          atom() | pid(),
+          String.t(),
+          String.t(),
+          String.t(),
+          non_neg_integer(),
+          map(),
+          :ok | {:error, String.t()},
+          String.t()
+        ) :: {:ok, map} | {:error, term}
+  def log_call(event_log_pid, actor, task_id, cap_name, version, args, status, receipt_hash) do
+    args_digest = args_digest(args)
+
+    status_atom =
+      case status do
+        :ok -> :ok
+        {:error, _} -> :error
+      end
+
+    payload = %{
       actor: actor,
-      task_id: tid,
-      capability: cap,
-      version: ver,
-      args_digest: digest(args),
-      status: if(status == :ok, do: :ok, else: :error),
-      receipt_hash: rh
+      task_id: task_id,
+      capability: cap_name,
+      version: version,
+      args_digest: args_digest,
+      status: status_atom,
+      receipt_hash: receipt_hash
     }
 
-    case EventLog.read_stream("capability.calls", pid) do
-      {:ok, ev} ->
+    case EventLog.read_stream("capability.calls", event_log_pid) do
+      {:ok, events} ->
         EventLog.append(
           "capability.calls",
-          length(ev),
+          length(events),
           "capability.called",
-          p,
+          payload,
           %{actor: actor},
-          pid
+          event_log_pid
         )
 
-      _ ->
-        EventLog.append("capability.calls", 0, "capability.called", p, %{actor: actor}, pid)
+      {:error, _} ->
+        EventLog.append(
+          "capability.calls",
+          0,
+          "capability.called",
+          payload,
+          %{actor: actor},
+          event_log_pid
+        )
     end
   end
 
-  defp digest(a) do
-    :crypto.hash(
-      :sha256,
-      JSON.encode!(Enum.into(Enum.sort(Map.to_list(a), fn {k1, _}, {k2, _} -> k1 <= k2 end), %{}))
-    )
+  @spec args_digest(map()) :: String.t()
+  defp args_digest(args) do
+    # Canonical JSON for deterministic hash
+    sorted = Enum.sort(Map.to_list(args), fn {k1, _}, {k2, _} -> k1 <= k2 end)
+    json = JSON.encode!(Enum.into(sorted, %{}))
+
+    :crypto.hash(:sha256, json)
     |> Base.encode16(case: :lower)
   end
 
-  defp blake3(d), do: :crypto.hash(:sha256, d) |> Base.encode16(case: :lower)
+  @spec blake3_hash(String.t()) :: String.t()
+  defp blake3_hash(data) do
+    :crypto.hash(:sha256, data)
+    |> Base.encode16(case: :lower)
+  end
 end
