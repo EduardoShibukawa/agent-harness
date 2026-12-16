@@ -1,10 +1,7 @@
 //! Deterministic PR risk floor classification (SPEC-H65).
-//! Pure, no I/O, no model calls. Final class = max of per-reason classes.
-
 use crate::contract::glob_match;
 use serde::{Deserialize, Serialize};
 
-/// File change from a diff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileChange {
     pub path: String,
@@ -12,7 +9,6 @@ pub struct FileChange {
     pub added: usize,
     pub removed: usize,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeStatus {
@@ -21,8 +17,6 @@ pub enum ChangeStatus {
     Deleted,
     Renamed,
 }
-
-/// Risk class ordered Low < Medium < High < Critical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskClass {
@@ -31,461 +25,287 @@ pub enum RiskClass {
     High,
     Critical,
 }
-
 impl RiskClass {
     pub fn as_str(&self) -> &'static str {
-        match self {
-            RiskClass::Low => "low",
-            RiskClass::Medium => "medium",
-            RiskClass::High => "high",
-            RiskClass::Critical => "critical",
-        }
+        ["low", "medium", "high", "critical"][*self as usize]
     }
 }
-
-/// One reason contributing to the risk assessment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiskReason {
     pub path: Option<String>,
     pub rule: String,
     pub class: RiskClass,
 }
-
-/// Complete risk assessment for a set of changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiskAssessment {
     pub class: RiskClass,
     pub reasons: Vec<RiskReason>,
 }
 
-/// Classify a set of file changes into a risk assessment.
-pub fn classify(changes: &[FileChange], protected: &[String]) -> RiskAssessment {
-    let mut reasons = Vec::new();
-
-    let mut total_changed_lines = 0;
-    let mut file_count = 0;
-    let mut slice_paths = std::collections::BTreeSet::new();
-
-    for change in changes {
-        file_count += 1;
-        total_changed_lines += change.added + change.removed;
-
-        // Track slices for cross-slice detection (projects/<p>/lib/<app>/<slice>/)
-        if let Some(slice) = extract_slice(&change.path) {
-            slice_paths.insert(slice);
-        }
-
-        // Check each change against the floor table
-        let file_reasons = classify_file_change(change, protected);
-        reasons.extend(file_reasons);
-    }
-
-    // Global triggers (diff bounds, file count, cross-slice)
-    if total_changed_lines > 400 {
-        reasons.push(RiskReason {
-            path: None,
-            rule: "diff-lines-gt-400".to_string(),
-            class: RiskClass::High,
-        });
-    }
-    if file_count > 10 {
-        reasons.push(RiskReason {
-            path: None,
-            rule: "file-count-gt-10".to_string(),
-            class: RiskClass::High,
-        });
-    }
-    if slice_paths.len() >= 2 {
-        reasons.push(RiskReason {
-            path: None,
-            rule: "cross-slice".to_string(),
-            class: RiskClass::High,
-        });
-    }
-
-    // Final class = max of all reasons, default Low if no reasons
-    let class = reasons
-        .iter()
-        .map(|r| r.class)
-        .max()
-        .unwrap_or(RiskClass::Low);
-
-    RiskAssessment { class, reasons }
+macro_rules! floor {
+    ( $( $pat:expr => $cl:ident : $rule:expr ),* $(,)? ) => { &[ $( ($pat, RiskClass::$cl, $rule) ),* ] };
 }
 
-fn extract_slice(path: &str) -> Option<String> {
-    // projects/<p>/lib/<app>/<slice>/
-    let parts: Vec<&str> = path.split('/').collect();
-    if parts.len() >= 5 && parts[0] == "projects" && parts[2] == "lib" {
-        Some(format!(
-            "{}/{}/{}/{}/{}",
-            parts[0], parts[1], parts[2], parts[3], parts[4]
-        ))
+const FLOOR: &[(&str, RiskClass, &str)] = floor![
+    ".github/**" => Critical: "critical-path", "harness.yaml" => Critical: "critical-path",
+    "schemas/**" => Critical: "critical-path", "crates/hkit-core/**" => Critical: "critical-path",
+    "docs/specs/**" => Critical: "critical-path", "docs/adr/**" => Critical: "critical-path",
+    "VISION_AND_MVP.md" => Critical: "critical-path", "AGENTS.md" => Critical: "critical-path",
+    "CLAUDE.md" => Critical: "critical-path", "CONVENTIONS.md" => Critical: "critical-path",
+    "mise.toml" => Critical: "critical-path", "packs/**" => Critical: "critical-path",
+    "adapters/*.json" => Critical: "critical-path", "**/migrations/**" => Critical: "critical-path",
+    "Cargo.toml" => High: "high-path", "Cargo.lock" => High: "high-path",
+    "**/mix.exs" => High: "high-path", "**/mix.lock" => High: "high-path",
+    "**/pyproject.toml" => High: "high-path", "uv.lock" => High: "high-path",
+    "**/package.json" => High: "high-path", "bun.lock*" => High: "high-path",
+    "crates/hkit-cli/**" => High: "high-path", "adapters/**" => High: "high-path",
+    "skills/**" => High: "high-path", "templates/**" => High: "high-path",
+    "roles.json" => High: "high-path",
+    "docs/reports/**" => Low: "low-docs", "docs/best-practices/**" => Low: "low-docs",
+    "docs/tasks/**" => Low: "low-docs", "docs/INDEX.md" => Low: "low-docs",
+    "**/README.md" => Low: "low-docs",
+];
+
+pub fn classify(changes: &[FileChange], prot: &[String]) -> RiskAssessment {
+    let mut rs = Vec::new();
+    let mut tcl = 0;
+    let mut fc = 0;
+    let mut sp = std::collections::BTreeSet::new();
+    for c in changes {
+        fc += 1;
+        tcl += c.added + c.removed;
+        if let Some(s) = extract_slice(&c.path) {
+            sp.insert(s);
+        }
+        rs.extend(classify_file_change(c, prot));
+    }
+    if tcl > 400 {
+        rs.push(RiskReason {
+            path: None,
+            rule: "diff-lines-gt-400".into(),
+            class: RiskClass::High,
+        });
+    }
+    if fc > 10 {
+        rs.push(RiskReason {
+            path: None,
+            rule: "file-count-gt-10".into(),
+            class: RiskClass::High,
+        });
+    }
+    if sp.len() >= 2 {
+        rs.push(RiskReason {
+            path: None,
+            rule: "cross-slice".into(),
+            class: RiskClass::High,
+        });
+    }
+    RiskAssessment {
+        class: rs.iter().map(|r| r.class).max().unwrap_or(RiskClass::Low),
+        reasons: rs,
+    }
+}
+
+fn extract_slice(p: &str) -> Option<String> {
+    let v: Vec<_> = p.split('/').collect();
+    if v.len() >= 5 && v[0] == "projects" && v[2] == "lib" {
+        Some(format!("{}/{}/{}/{}/{}", v[0], v[1], v[2], v[3], v[4]))
     } else {
         None
     }
 }
 
-fn classify_file_change(change: &FileChange, protected: &[String]) -> Vec<RiskReason> {
-    let mut reasons = Vec::new();
-    let path = &change.path;
-
-    // 1. Protected paths -> Critical
-    if is_protected_path(path, protected) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "protected-path".to_string(),
-            class: RiskClass::Critical,
-        });
-        return reasons; // Critical is maximum, no need to check further
-    }
-
-    // 2. Critical path patterns -> Critical
-    if is_critical_path(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "critical-path".to_string(),
-            class: RiskClass::Critical,
-        });
-        return reasons;
-    }
-
-    // 3. Deleted test file -> Critical
-    if change.status == ChangeStatus::Deleted && is_test_file(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "deleted-test".to_string(),
-            class: RiskClass::Critical,
-        });
-        return reasons;
-    }
-
-    // 4. Secret/credential path segments -> Critical
-    if has_secret_segment(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "secret-path-segment".to_string(),
-            class: RiskClass::Critical,
-        });
-        return reasons;
-    }
-
-    // 5. High path patterns -> High
-    if is_high_path(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "high-path".to_string(),
-            class: RiskClass::High,
-        });
-        // Don't return - unknown could also apply, but high is already set
-    }
-
-    // 6. Unknown/unmatched path -> High
-    if is_unknown_path(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "unknown-path".to_string(),
-            class: RiskClass::High,
-        });
-        // Don't return - test file logic below could lower it for additive tests? No, raise-only.
-        // But unknown is high, test file additive is low. Max wins = high. So we can return.
-        // Actually, the spec says "unknown → high" and "additive tests → low". Max wins = high.
-        // So if it's both unknown AND an additive test, high wins. We can return here.
-        return reasons;
-    }
-
-    // 7. Test file with removed lines -> Medium
-    if is_test_file(path) && (change.removed > 0 || change.status == ChangeStatus::Modified) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "test-modified".to_string(),
-            class: RiskClass::Medium,
-        });
-        return reasons;
-    }
-
-    // 8. Additive test file (added only, no removed) -> Low
-    if is_test_file(path) && change.removed == 0 && change.status != ChangeStatus::Deleted {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "additive-test".to_string(),
-            class: RiskClass::Low,
-        });
-        return reasons;
-    }
-
-    // 9. Source code files -> Medium
-    if is_source_file(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "source-code".to_string(),
-            class: RiskClass::Medium,
-        });
-        return reasons;
-    }
-
-    // 10. Low docs paths -> Low
-    if is_docs_low_path(path) {
-        reasons.push(RiskReason {
-            path: Some(path.clone()),
-            rule: "low-docs".to_string(),
-            class: RiskClass::Low,
-        });
-        return reasons;
-    }
-
-    // 11. Default for unrecognized but known-extension files -> Medium
-    reasons.push(RiskReason {
-        path: Some(path.clone()),
-        rule: "other".to_string(),
-        class: RiskClass::Medium,
-    });
-    reasons
-}
-
-fn is_protected_path(path: &str, protected: &[String]) -> bool {
-    protected.iter().any(|p| {
-        if p.contains('*') {
-            glob_match(p, path)
+fn classify_file_change(c: &FileChange, prot: &[String]) -> Vec<RiskReason> {
+    let p = &c.path;
+    if prot.iter().any(|x| {
+        if x.contains('*') {
+            glob_match(x, p)
         } else {
-            path == p || path.starts_with(&format!("{}/", p))
+            p == x || p.starts_with(&format!("{}/", x))
         }
-    })
-}
-
-fn is_critical_path(path: &str) -> bool {
-    const CRITICAL_PATTERNS: &[&str] = &[
-        ".github/**",
-        "harness.yaml",
-        "schemas/**",
-        "crates/hkit-core/**",
-        "docs/specs/**",
-        "docs/adr/**",
-        "VISION_AND_MVP.md",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "CONVENTIONS.md",
-        "mise.toml",
-        "packs/**",
-        "adapters/*.json",
-        "**/migrations/**",
-    ];
-
-    CRITICAL_PATTERNS
-        .iter()
-        .any(|pat| glob_match_path(pat, path))
-}
-
-fn is_high_path(path: &str) -> bool {
-    const HIGH_PATTERNS: &[&str] = &[
-        "Cargo.toml",
-        "Cargo.lock",
-        "**/mix.exs",
-        "**/mix.lock",
-        "**/pyproject.toml",
-        "uv.lock",
-        "**/package.json",
-        "bun.lock*",
-        "crates/hkit-cli/**",
-        "adapters/**",
-        "skills/**",
-        "templates/**",
-        "roles.json",
-    ];
-
-    HIGH_PATTERNS.iter().any(|pat| glob_match_path(pat, path))
-}
-
-fn is_unknown_path(path: &str) -> bool {
-    // A path is "unknown" if it doesn't match any known pattern category
-    // Known categories: critical, high, source code (rs, py, ts, js, ex, exs), docs low, test files
-    let known_extensions = [
-        "rs",
-        "py",
-        "ts",
-        "js",
-        "ex",
-        "exs",
-        "md",
-        "yaml",
-        "yml",
-        "toml",
-        "json",
-        "lock",
-        "txt",
-        "csv",
-        "parquet",
-        "db",
-        "sqlite",
-        "sql",
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "dockerfile",
-        "Dockerfile",
-        "makefile",
-        "Makefile",
-        "txt",
-        "rst",
-        "adoc",
-    ];
-
-    // Check if it matches any known pattern
-    if is_critical_path(path) || is_high_path(path) || is_docs_low_path(path) {
-        return false;
+    }) {
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: "protected-path".into(),
+            class: RiskClass::Critical,
+        }];
     }
+    let (mut fcl, mut fru, mut ml) = (RiskClass::Low, String::new(), false);
+    for (pat, cl, ru) in FLOOR {
+        if glob_match_path(pat, p) {
+            if *cl == RiskClass::Low {
+                ml = true;
+            }
+            if *cl > fcl {
+                fcl = *cl;
+                fru = (*ru).into();
+            }
+        }
+    }
+    if fcl > RiskClass::Low {
+        let r = vec![RiskReason {
+            path: Some(p.clone()),
+            rule: fru,
+            class: fcl,
+        }];
+        if fcl == RiskClass::Critical {
+            return r;
+        }
+        return r;
+    } else if ml {
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: "low-docs".into(),
+            class: RiskClass::Low,
+        }];
+    }
+    if c.status == ChangeStatus::Deleted && is_test_file(p) {
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: "deleted-test".into(),
+            class: RiskClass::Critical,
+        }];
+    }
+    if has_secret_word(p) {
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: "secret-word".into(),
+            class: RiskClass::Critical,
+        }];
+    }
+    if is_test_file(p) {
+        let cl = if c.removed == 0 && c.status != ChangeStatus::Deleted {
+            RiskClass::Low
+        } else {
+            RiskClass::Medium
+        };
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: if cl == RiskClass::Low {
+                "additive-test"
+            } else {
+                "test-modified"
+            }
+            .into(),
+            class: cl,
+        }];
+    }
+    if is_source_file(p) {
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: "source-code".into(),
+            class: RiskClass::Medium,
+        }];
+    }
+    if is_doc_config_file(p) {
+        return vec![RiskReason {
+            path: Some(p.clone()),
+            rule: "doc-config".into(),
+            class: RiskClass::Medium,
+        }];
+    }
+    vec![RiskReason {
+        path: Some(p.clone()),
+        rule: "unknown-path".into(),
+        class: RiskClass::High,
+    }]
+}
 
-    // Check if it's a known source file extension
-    if let Some(ext) = path.split('.').next_back() {
-        if known_extensions.contains(&ext.to_lowercase().as_str()) {
+fn glob_match_path(pat: &str, path: &str) -> bool {
+    let ps: Vec<_> = pat.split('/').collect();
+    let ss: Vec<_> = path.split('/').collect();
+    if !pat.contains("**") {
+        return ps.len() == ss.len() && ps.iter().zip(ss).all(|(p, s)| glob_match(p, s));
+    }
+    let (mut pi, mut si) = (0, 0);
+    while pi < ps.len() && si < ss.len() {
+        if ps[pi] == "**" {
+            pi += 1;
+            if pi == ps.len() {
+                return true;
+            }
+            while si < ss.len() {
+                if glob_match(ps[pi], ss[si]) {
+                    break;
+                }
+                si += 1;
+            }
+            if si == ss.len() {
+                return false;
+            }
+        } else if glob_match(ps[pi], ss[si]) {
+            pi += 1;
+            si += 1;
+        } else {
             return false;
         }
     }
-
-    // Check if it's in a known directory structure
-    let known_prefixes = [
-        "crates/",
-        "adapters/",
-        "schemas/",
-        "docs/",
-        "packs/",
-        "skills/",
-        "templates/",
-        "data-ml/",
-        "harness/",
-        "tests/",
-        "examples/",
-        "scripts/",
-        ".github/",
-        "target/",
-        ".storage/",
-        "node_modules/",
-        ".git/",
-        "dist/",
-        "build/",
-        "out/",
-    ];
-    !known_prefixes.iter().any(|p| path.starts_with(p))
+    while pi < ps.len() && ps[pi] == "**" {
+        pi += 1;
+    }
+    pi == ps.len() && si == ss.len()
 }
 
-fn is_source_file(path: &str) -> bool {
-    const SOURCE_EXTS: &[&str] = &["rs", "py", "ts", "js", "ex", "exs"];
-    path.split('.')
-        .next_back()
-        .is_some_and(|ext| SOURCE_EXTS.contains(&ext.to_lowercase().as_str()))
+fn is_source_file(p: &str) -> bool {
+    ["rs", "py", "ts", "js", "ex", "exs"].contains(
+        &p.split('.')
+            .next_back()
+            .unwrap_or("")
+            .to_lowercase()
+            .as_str(),
+    )
 }
-
-fn is_test_file(path: &str) -> bool {
-    // Test files: *_test.rs, test_*.rs, tests/*.rs, *_test.py, test_*.py, tests/*.py,
-    // *.test.ts, *.spec.ts, *.test.js, *.spec.js, test_*.exs, *_test.exs
-    let name = path.split('/').next_back().unwrap_or(path);
-    let lower = name.to_lowercase();
-
-    if lower.ends_with("_test.rs") || (lower.starts_with("test_") && lower.ends_with(".rs")) {
-        return true;
-    }
-    if lower.ends_with("_test.py") || (lower.starts_with("test_") && lower.ends_with(".py")) {
-        return true;
-    }
-    if lower.ends_with(".test.ts")
-        || lower.ends_with(".spec.ts")
-        || lower.ends_with(".test.js")
-        || lower.ends_with(".spec.js")
+fn is_doc_config_file(p: &str) -> bool {
+    ["md", "yaml", "yml", "toml", "json", "txt", "lock"].contains(
+        &p.split('.')
+            .next_back()
+            .unwrap_or("")
+            .to_lowercase()
+            .as_str(),
+    )
+}
+fn is_test_file(p: &str) -> bool {
+    let n = p.split('/').next_back().unwrap_or(p).to_lowercase();
+    if n.ends_with("_test.rs")
+        || n.ends_with("_tests.rs")
+        || (n.starts_with("test_") && n.ends_with(".rs"))
     {
         return true;
     }
-    if lower.ends_with("_test.exs") || (lower.starts_with("test_") && lower.ends_with(".exs")) {
+    if n.ends_with("_test.py") || (n.starts_with("test_") && n.ends_with(".py")) {
         return true;
     }
-    // tests/ directory
-    if path.contains("/tests/")
-        && (lower.ends_with(".rs")
-            || lower.ends_with(".py")
-            || lower.ends_with(".ts")
-            || lower.ends_with(".js")
-            || lower.ends_with(".exs"))
+    if n.ends_with(".test.ts")
+        || n.ends_with(".spec.ts")
+        || n.ends_with(".test.js")
+        || n.ends_with(".spec.js")
     {
         return true;
     }
-
-    false
-}
-
-fn is_docs_low_path(path: &str) -> bool {
-    const LOW_DOCS_PATTERNS: &[&str] = &[
-        "docs/reports/**",
-        "docs/best-practices/**",
-        "docs/tasks/**",
-        "docs/INDEX.md",
-        "**/README.md",
-    ];
-
-    LOW_DOCS_PATTERNS
-        .iter()
-        .any(|pat| glob_match_path(pat, path))
-}
-
-fn has_secret_segment(path: &str) -> bool {
-    const SECRET_SEGMENTS: &[&str] = &["secret", "credential", "auth", "password", "token"];
-    let lower = path.to_lowercase();
-    SECRET_SEGMENTS.iter().any(|seg| lower.contains(seg))
-}
-
-/// Extended glob_match that handles ** (recursive) and * (single segment).
-fn glob_match_path(pattern: &str, path: &str) -> bool {
-    // Handle ** prefix (matches any number of leading segments)
-    if let Some(rest) = pattern.strip_prefix("**/") {
-        return path == rest || path.ends_with(rest) || path.contains(&format!("/{}", rest));
-    }
-
-    // Handle ** suffix or middle
-    if pattern.contains("**") {
-        let parts: Vec<&str> = pattern.split("**").collect();
-        let mut path_remaining = path;
-        for (i, part) in parts.iter().enumerate() {
-            if part.is_empty() {
-                continue;
-            }
-            if i == 0 {
-                if !path_remaining.starts_with(part) {
-                    return false;
-                }
-                path_remaining = &path_remaining[part.len()..];
-            } else if i == parts.len() - 1 {
-                if !path_remaining.ends_with(part) {
-                    return false;
-                }
-            } else {
-                if let Some(idx) = path_remaining.find(part) {
-                    path_remaining = &path_remaining[idx + part.len()..];
-                } else {
-                    return false;
-                }
-            }
-        }
+    if n.ends_with("_test.exs") || (n.starts_with("test_") && n.ends_with(".exs")) {
         return true;
     }
-
-    // Single * in segment
-    let pat_segs: Vec<&str> = pattern.split('/').collect();
-    let path_segs: Vec<&str> = path.split('/').collect();
-
-    if pat_segs.len() != path_segs.len() {
-        return false;
-    }
-
-    pat_segs
-        .iter()
-        .zip(path_segs)
-        .all(|(p, seg)| match p.split_once('*') {
-            Some((prefix, suffix)) => {
-                seg.len() >= prefix.len() + suffix.len()
-                    && seg.starts_with(prefix)
-                    && seg.ends_with(suffix)
-            }
-            None => *p == seg,
-        })
+    p.split('/').any(|s| s == "tests")
+        && (n.ends_with(".rs")
+            || n.ends_with(".py")
+            || n.ends_with(".ts")
+            || n.ends_with(".js")
+            || n.ends_with(".exs"))
+}
+fn has_secret_word(p: &str) -> bool {
+    const SW: &[&str] = &[
+        "secret",
+        "secrets",
+        "credential",
+        "credentials",
+        "auth",
+        "password",
+        "token",
+        "tokens",
+    ];
+    p.to_lowercase()
+        .split(['/', '_', '-', '.'])
+        .any(|s| SW.contains(&s))
 }
 
 #[cfg(test)]
