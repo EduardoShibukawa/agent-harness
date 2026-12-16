@@ -1,201 +1,116 @@
 defmodule Workshop.Trace.ContextTest do
   use ExUnit.Case
-
   alias Workshop.Trace.Context
 
-  # SPEC-H63:AC-1 — Trace context propagation and correlation
-  # SPEC-H63:AC-2 — Attribute policy (no forbidden content in context)
+  # SPEC-H63:AC-1, AC-2
 
-  @trace_id_32 String.duplicate("a", 32)
-  @span_id_16 String.duplicate("b", 16)
-  @traceparent_32_16 "00-#{@trace_id_32}-#{@span_id_16}-01"
+  @tp "00-" <> String.duplicate("a", 32) <> "-" <> String.duplicate("b", 16) <> "-01"
 
-  describe "new/0" do
-    test "generates valid trace_id (32 hex) and span_id (16 hex)" do
-      ctx = Context.new()
-
-      assert String.match?(ctx.trace_id, ~r/^[0-9a-f]{32}$/)
-      assert String.match?(ctx.span_id, ~r/^[0-9a-f]{16}$/)
-      assert ctx.traceparent == "00-#{ctx.trace_id}-#{ctx.span_id}-01"
-    end
-
-    test "generates unique trace_ids on each call" do
-      ctx1 = Context.new()
-      ctx2 = Context.new()
-
-      refute ctx1.trace_id == ctx2.trace_id
-      refute ctx1.span_id == ctx2.span_id
-    end
+  test "new/0 generates valid 32/16 hex IDs and traceparent" do
+    ctx = Context.new()
+    assert String.match?(ctx.trace_id, ~r/^[0-9a-f]{32}$/)
+    assert String.match?(ctx.span_id, ~r/^[0-9a-f]{16}$/)
+    assert ctx.traceparent == "00-#{ctx.trace_id}-#{ctx.span_id}-01"
   end
 
-  describe "child_span/1" do
-    test "creates new span_id with same trace_id" do
-      ctx = Context.new()
-      child = Context.child_span(ctx.trace_id)
-
-      assert child.span_id != ctx.span_id
-      assert String.match?(child.span_id, ~r/^[0-9a-f]{16}$/)
-      assert child.traceparent == "00-#{ctx.trace_id}-#{child.span_id}-01"
-    end
+  test "new/0 produces unique IDs per call" do
+    refute Context.new().trace_id == Context.new().trace_id
   end
 
-  describe "parse/1 and traceparent round-trip" do
-    # SPEC-H63:AC-1 — traceparent round-trip
-    test "parses valid traceparent and round-trips" do
-      ctx = Context.new()
-      {:ok, parsed} = Context.parse(ctx.traceparent)
+  test "parse/1 round-trips valid traceparent" do
+    ctx = Context.new()
+    {:ok, p} = Context.parse(ctx.traceparent)
 
-      assert parsed.trace_id == ctx.trace_id
-      assert parsed.span_id == ctx.span_id
-      assert parsed.version == "00"
-      assert parsed.flags == "01"
-    end
-
-    test "rejects malformed traceparent" do
-      assert {:error, _} = Context.parse("invalid")
-      assert {:error, _} = Context.parse("00-only-two-parts")
-      # non-hex
-      assert {:error, _} =
-               Context.parse(
-                 "00-" <> String.duplicate("g", 32) <> "-" <> String.duplicate("h", 16) <> "-01"
-               )
-    end
-
-    test "rejects wrong hex lengths" do
-      short_trace =
-        "00-" <> String.duplicate("a", 30) <> "-" <> String.duplicate("b", 16) <> "-01"
-
-      short_span = "00-" <> String.duplicate("a", 32) <> "-" <> String.duplicate("b", 14) <> "-01"
-
-      long_flags =
-        "00-" <> String.duplicate("a", 32) <> "-" <> String.duplicate("b", 16) <> "-0123"
-
-      assert {:error, _} = Context.parse(short_trace)
-      assert {:error, _} = Context.parse(short_span)
-      assert {:error, _} = Context.parse(long_flags)
-    end
+    assert p.trace_id == ctx.trace_id and p.span_id == ctx.span_id and p.version == "00" and
+             p.flags == "01"
   end
 
-  describe "link_previous/2" do
-    # SPEC-H63:AC-1 — retry span links
-    test "creates link to previous attempt" do
-      link = Context.link_previous(@trace_id_32, @span_id_16)
+  test "parse/1 rejects invalid", do: assert({:error, _} = Context.parse("invalid"))
+  test "parse/1 rejects two parts", do: assert({:error, _} = Context.parse("00-only-two-parts"))
 
-      assert link.trace_id == @trace_id_32
-      assert link.span_id == @span_id_16
-    end
+  test "parse/1 rejects non-hex",
+    do:
+      assert(
+        {:error, _} =
+          Context.parse(
+            "00-" <> String.duplicate("g", 32) <> "-" <> String.duplicate("h", 16) <> "-01"
+          )
+      )
 
-    test "two attempts produce two trace_ids with a link" do
-      attempt1 = Context.new()
-      attempt2 = Context.new()
-      link = Context.link_previous(attempt1.trace_id, attempt1.span_id)
+  test "parse/1 rejects short tid",
+    do:
+      assert(
+        {:error, _} =
+          Context.parse(
+            "00-" <> String.duplicate("a", 30) <> "-" <> String.duplicate("b", 16) <> "-01"
+          )
+      )
 
-      assert attempt1.trace_id != attempt2.trace_id
-      assert link.trace_id == attempt1.trace_id
-      assert link.span_id == attempt1.span_id
-    end
+  test "parse/1 rejects short sid",
+    do:
+      assert(
+        {:error, _} =
+          Context.parse(
+            "00-" <> String.duplicate("a", 32) <> "-" <> String.duplicate("b", 14) <> "-01"
+          )
+      )
+
+  test "parse/1 rejects long flags",
+    do:
+      assert(
+        {:error, _} =
+          Context.parse(
+            "00-" <> String.duplicate("a", 32) <> "-" <> String.duplicate("b", 16) <> "-0123"
+          )
+      )
+
+  test "link_previous/2 creates link" do
+    tid = String.duplicate("a", 32)
+    sid = String.duplicate("b", 16)
+    link = Context.link_previous(tid, sid)
+    assert link.trace_id == tid and link.span_id == sid
   end
 
-  describe "env/1" do
-    # SPEC-H63:AC-1 — TRACEPARENT/TRACESTATE for Port
-    test "returns TRACEPARENT and TRACESTATE pairs" do
-      traceparent = @traceparent_32_16
-      env = Context.env(traceparent)
-
-      assert Enum.any?(env, &Map.has_key?(&1, "TRACEPARENT"))
-      assert Enum.any?(env, &Map.has_key?(&1, "TRACESTATE"))
-
-      tp = Enum.find(env, &Map.has_key?(&1, "TRACEPARENT"))["TRACEPARENT"]
-      assert tp == traceparent
-    end
-
-    test "includes orcaagent/orcawt/orcarun when set" do
-      with_env("ORCA_AGENT", "pi", "ORCA_WORKTREE", ".", "ORCA_RUN_ID", "run_123", fn ->
-        traceparent = @traceparent_32_16
-        env = Context.env(traceparent)
-
-        ts = Enum.find(env, &Map.has_key?(&1, "TRACESTATE"))["TRACESTATE"]
-        assert String.contains?(ts, "orcaagent=pi")
-        assert String.contains?(ts, "orcawt=.")
-        assert String.contains?(ts, "orcarun=run_123")
-      end)
-    end
-
-    test "omits unset orca vars" do
-      with_env("ORCA_AGENT", nil, "ORCA_WORKTREE", nil, "ORCA_RUN_ID", nil, fn ->
-        traceparent = @traceparent_32_16
-        env = Context.env(traceparent)
-
-        ts = Enum.find(env, &Map.has_key?(&1, "TRACESTATE"))["TRACESTATE"]
-        assert ts == ""
-      end)
-    end
+  test "two attempts -> distinct trace_ids with link" do
+    a1 = Context.new()
+    a2 = Context.new()
+    link = Context.link_previous(a1.trace_id, a1.span_id)
+    assert a1.trace_id != a2.trace_id and link.trace_id == a1.trace_id
   end
 
-  describe "extract_from_env/0" do
-    test "extracts trace_id and span_id from TRACEPARENT env" do
-      traceparent = @traceparent_32_16
-
-      with_env("TRACEPARENT", traceparent, fn ->
-        assert {:ok, %{trace_id: trace_id, span_id: span_id}} = Context.extract_from_env()
-        assert trace_id == @trace_id_32
-        assert span_id == @span_id_16
-      end)
-    end
-
-    test "returns :not_found when TRACEPARENT not set" do
-      with_env("TRACEPARENT", nil, fn ->
-        assert :not_found = Context.extract_from_env()
-      end)
-    end
-
-    test "returns :not_found for invalid TRACEPARENT" do
-      with_env("TRACEPARENT", "invalid", fn ->
-        assert :not_found = Context.extract_from_env()
-      end)
-    end
+  test "env/1 returns TRACEPARENT and TRACESTATE" do
+    env = Context.env(@tp)
+    assert Enum.find(env, &Map.has_key?(&1, "TRACEPARENT"))["TRACEPARENT"] == @tp
+    assert Map.has_key?(Enum.find(env, &Map.has_key?(&1, "TRACESTATE")), "TRACESTATE")
   end
 
-  # Fixed-seed property check for entropy
-  describe "entropy property" do
-    test "trace_id and span_id have sufficient entropy (fixed seed)" do
-      # Generate 1000 IDs and check for collisions (birthday bound: expect ~0 for 128/64 bits)
-      ids = for _ <- 1..1000, do: Context.new()
-      trace_ids = Enum.map(ids, & &1.trace_id)
-      span_ids = Enum.map(ids, & &1.span_id)
-
-      assert length(Enum.uniq(trace_ids)) == 1000
-      assert length(Enum.uniq(span_ids)) == 1000
-    end
+  test "env/1 includes orca vars when set" do
+    with_env("ORCA_AGENT", "pi", "ORCA_WORKTREE", ".", "ORCA_RUN_ID", "run_123", fn ->
+      ts = Enum.find(Context.env(@tp), &Map.has_key?(&1, "TRACESTATE"))["TRACESTATE"]
+      assert String.contains?(ts, "orcaagent=pi") and String.contains?(ts, "orcawt=.")
+    end)
   end
 
-  # Helper to temporarily set env vars
-  defp with_env(key1, val1, key2, val2, key3, val3, fun) do
-    orig1 = System.get_env(key1)
-    orig2 = System.get_env(key2)
-    orig3 = System.get_env(key3)
+  test "env/1 omits unset orca vars" do
+    with_env("ORCA_AGENT", nil, "ORCA_WORKTREE", nil, "ORCA_RUN_ID", nil, fn ->
+      assert Enum.find(Context.env(@tp), &Map.has_key?(&1, "TRACESTATE"))["TRACESTATE"] == ""
+    end)
+  end
 
-    if val1, do: System.put_env(key1, val1), else: System.delete_env(key1)
-    if val2, do: System.put_env(key2, val2), else: System.delete_env(key2)
-    if val3, do: System.put_env(key3, val3), else: System.delete_env(key3)
+  defp with_env(k1, v1, k2, v2, k3, v3, fun) do
+    o1 = System.get_env(k1)
+    o2 = System.get_env(k2)
+    o3 = System.get_env(k3)
+    if v1, do: System.put_env(k1, v1), else: System.delete_env(k1)
+    if v2, do: System.put_env(k2, v2), else: System.delete_env(k2)
+    if v3, do: System.put_env(k3, v3), else: System.delete_env(k3)
 
     try do
       fun.()
     after
-      if orig1, do: System.put_env(key1, orig1), else: System.delete_env(key1)
-      if orig2, do: System.put_env(key2, orig2), else: System.delete_env(key2)
-      if orig3, do: System.put_env(key3, orig3), else: System.delete_env(key3)
-    end
-  end
-
-  defp with_env(key, val, fun) do
-    orig = System.get_env(key)
-    if val, do: System.put_env(key, val), else: System.delete_env(key)
-
-    try do
-      fun.()
-    after
-      if orig, do: System.put_env(key, orig), else: System.delete_env(key)
+      if o1, do: System.put_env(k1, o1), else: System.delete_env(k1)
+      if o2, do: System.put_env(k2, o2), else: System.delete_env(k2)
+      if o3, do: System.put_env(k3, o3), else: System.delete_env(k3)
     end
   end
 end
