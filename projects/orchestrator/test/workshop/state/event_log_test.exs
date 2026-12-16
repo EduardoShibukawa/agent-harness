@@ -2,16 +2,22 @@ defmodule Workshop.State.EventLogTest do
   use ExUnit.Case
 
   alias Workshop.State.EventLog
+  alias Workshop.State.Redactor
   alias Workshop.State.Path, as: StatePath
 
   @test_name :test_event_log
+  @redactor_name :test_event_log_redactor
 
   # SPEC-H62:AC-2 — Event-sourced durable state with append-only event log
 
   setup_all do
     tmp_dir = System.tmp_dir!()
     db_path = Path.join(tmp_dir, "workshop_test_#{:rand.uniform()}.db")
-    {:ok, _} = EventLog.start_link(db_path: db_path, name: @test_name)
+    {:ok, _} = Redactor.start_link(name: @redactor_name, test_mode: true)
+
+    {:ok, _} =
+      EventLog.start_link(db_path: db_path, name: @test_name, redactor_name: @redactor_name)
+
     %{db_path: db_path}
   end
 
