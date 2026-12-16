@@ -3,8 +3,10 @@ defmodule Workshop.State.Path do
   Resolves the absolute path for the SQLite event log database.
 
   The default is the main checkout's `.storage/orchestrator/state.db`,
-  resolved via `git rev-parse --git-common-dir` (never a per-worktree relative path).
-  Tests can override via `WORKSHOP_STATE_DB_PATH` env var.
+  resolved via `git rev-parse --path-format=absolute --git-common-dir`
+  (never a per-worktree relative path).
+  Configurable via `Application.get_env(:workshop, :state_db_path)`
+  or `WORKSHOP_STATE_DB_PATH` env var.
   """
 
   @default_relative_path ".storage/orchestrator/state.db"
@@ -12,24 +14,44 @@ defmodule Workshop.State.Path do
   @type path :: String.t()
 
   @spec default() :: path
-  def default do
-    case System.get_env("WORKSHOP_STATE_DB_PATH") do
-      nil -> resolve_default_path()
+  def default, do: default(File.cwd!())
+
+  @spec default(String.t()) :: path
+  def default(cwd) do
+    case config_path() do
+      nil -> resolve_default_path(cwd)
       path -> Path.expand(path)
     end
   end
 
-  @spec resolve_default_path() :: path
-  defp resolve_default_path do
-    with {:ok, 0, common_dir} <- :os.cmd(~c"git rev-parse --git-common-dir"),
-         common_dir <- String.trim(common_dir),
-         main_checkout <- Path.dirname(common_dir),
-         db_path <- Path.join(main_checkout, @default_relative_path) do
-      Path.expand(db_path)
+  @spec config_path() :: path | nil
+  defp config_path do
+    with nil <- System.get_env("WORKSHOP_STATE_DB_PATH"),
+         {:ok, path} <- Application.fetch_env(:workshop, :state_db_path) do
+      path
     else
-      _ ->
-        # Fallback: assume current working directory is the main checkout
-        Path.expand(@default_relative_path)
+      _ -> System.get_env("WORKSHOP_STATE_DB_PATH")
+    end
+  end
+
+  @spec resolve_default_path(String.t()) :: path
+  defp resolve_default_path(cwd) do
+    cmd = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+
+    case System.cmd("git", cmd, cd: cwd, stderr_to_stdout: true) do
+      {common_dir, 0} ->
+        common_dir = String.trim(common_dir)
+        main_checkout = Path.dirname(common_dir)
+        db_path = Path.join(main_checkout, @default_relative_path)
+        Path.expand(db_path)
+
+      {_output, _code} ->
+        msg =
+          "Not inside a git repository and no state_db_path configured. " <>
+            "Set Application.put_env(:workshop, :state_db_path, '/absolute/path/to/state.db') " <>
+            "or WORKSHOP_STATE_DB_PATH."
+
+        raise msg
     end
   end
 

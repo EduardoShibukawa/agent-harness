@@ -20,14 +20,12 @@ defmodule Workshop.State.EventLog do
 
   PRAGMAs: journal_mode=WAL, synchronous=NORMAL, busy_timeout=5000, foreign_keys=ON
   Writes: BEGIN IMMEDIATE, one short transaction per append.
+  Optimistic concurrency: version checked inside transaction.
   """
 
   use GenServer
 
   alias Workshop.State.Path
-  alias Jason
-
-  # Public API
 
   @spec start_link(keyword) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -52,8 +50,6 @@ defmodule Workshop.State.EventLog do
     GenServer.call(name, {:read_all, after_event_id})
   end
 
-  # GenServer callbacks
-
   @impl true
   def init(state) do
     :ok = Path.ensure_dir(state.db_path)
@@ -74,7 +70,9 @@ defmodule Workshop.State.EventLog do
 
   @impl true
   def handle_call({:append, stream_id, expected_version, type, payload, meta}, _from, state) do
-    case do_append(state.conn, stream_id, expected_version, type, payload, meta) do
+    case in_transaction(state.conn, fn conn ->
+           do_append(conn, stream_id, expected_version, type, payload, meta)
+         end) do
       {:ok, event} ->
         {:reply, {:ok, event}, state}
 
@@ -102,23 +100,22 @@ defmodule Workshop.State.EventLog do
     end
   end
 
-  # Private: schema & pragmas
-
   defp configure_pragmas(conn) do
-    pragmas = [
-      "PRAGMA journal_mode = WAL",
-      "PRAGMA synchronous = NORMAL",
-      "PRAGMA busy_timeout = 5000",
-      "PRAGMA foreign_keys = ON"
-    ]
-
-    Enum.each(pragmas, fn pragma ->
-      case Exqlite.Sqlite3.execute(conn, pragma) do
-        :ok -> :ok
-        {:error, reason} -> raise "PRAGMA failed: #{inspect(reason)}"
-        other -> raise "Unexpected PRAGMA result: #{inspect(other)}"
+    Enum.each(
+      [
+        "PRAGMA journal_mode = WAL",
+        "PRAGMA synchronous = NORMAL",
+        "PRAGMA busy_timeout = 5000",
+        "PRAGMA foreign_keys = ON"
+      ],
+      fn pragma ->
+        case Exqlite.Sqlite3.execute(conn, pragma) do
+          :ok -> :ok
+          {:error, reason} -> raise "PRAGMA failed: #{inspect(reason)}"
+          other -> raise "Unexpected PRAGMA result: #{inspect(other)}"
+        end
       end
-    end)
+    )
 
     :ok
   end
@@ -148,55 +145,64 @@ defmodule Workshop.State.EventLog do
     end
   end
 
-  # Private: append
-
   defp do_append(conn, stream_id, expected_version, type, payload, meta) do
-    payload_json = Jason.encode!(payload)
-    payload_hash = blake3_hash(payload_json)
-    created_at = DateTime.utc_now() |> DateTime.to_iso8601()
-    actor = Map.get(meta, :actor, "system")
-    trace_id = Map.get(meta, :trace_id)
-    span_id = Map.get(meta, :span_id)
-    version = expected_version + 1
+    current_version =
+      case execute_query(
+             conn,
+             "SELECT COALESCE(MAX(version), 0) FROM events WHERE stream_id = ?",
+             [stream_id]
+           ) do
+        {:ok, [[v]]} -> v
+        {:ok, []} -> 0
+        {:error, e} -> {:error, e}
+      end
 
-    # Execute in a single transaction
-    case execute_transaction(conn, [
-           {"INSERT INTO events (stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-              stream_id,
-              version,
-              type,
-              payload_json,
-              trace_id,
-              span_id,
-              actor,
-              payload_hash,
-              created_at
-            ]}
-         ]) do
-      :ok ->
-        event = %{
-          event_id: last_insert_rowid(conn),
-          stream_id: stream_id,
-          version: version,
-          type: type,
-          payload: payload,
-          trace_id: trace_id,
-          span_id: span_id,
-          actor: actor,
-          payload_hash: payload_hash,
-          created_at: created_at
-        }
+    if current_version != expected_version do
+      {:error, :version_conflict}
+    else
+      version = expected_version + 1
+      payload_json = JSON.encode!(payload)
+      payload_hash = payload_hash(payload_json)
+      created_at = DateTime.utc_now() |> DateTime.to_iso8601()
+      actor = Map.get(meta, :actor, "system")
+      trace_id = Map.get(meta, :trace_id)
+      span_id = Map.get(meta, :span_id)
 
-        {:ok, event}
+      case execute_query(
+             conn,
+             "INSERT INTO events (stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             [
+               stream_id,
+               version,
+               type,
+               payload_json,
+               trace_id,
+               span_id,
+               actor,
+               payload_hash,
+               created_at
+             ]
+           ) do
+        {:ok, _} ->
+          event_id = last_insert_rowid(conn)
 
-      {:error, reason} ->
-        if is_binary(reason) and
-             (String.contains?(reason, "constraint") or String.contains?(reason, "UNIQUE")) do
-          {:error, :version_conflict}
-        else
+          %{
+            event_id: event_id,
+            stream_id: stream_id,
+            version: version,
+            type: type,
+            payload: JSON.decode!(payload_json),
+            trace_id: trace_id,
+            span_id: span_id,
+            actor: actor,
+            payload_hash: payload_hash,
+            created_at: created_at
+          }
+          |> then(&{:ok, &1})
+
+        {:error, reason} ->
           {:error, reason}
-        end
+      end
     end
   end
 
@@ -205,18 +211,16 @@ defmodule Workshop.State.EventLog do
     rowid
   end
 
-  defp blake3_hash(data) do
-    :erlang.binary_to_list(:crypto.hash(:sha256, data))
-    |> Enum.map(&(Integer.to_string(&1, 16) |> String.pad_leading(2, "0")))
-    |> Enum.join()
-    |> String.slice(0, 64)
+  defp payload_hash(data) do
+    :crypto.hash(:sha256, data)
+    |> Base.encode16(case: :lower)
   end
 
-  # Private: read
-
   defp do_read_stream(conn, stream_id) do
-    sql =
-      "SELECT event_id, stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at FROM events WHERE stream_id = ? ORDER BY event_id"
+    sql = """
+    SELECT event_id, stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at
+    FROM events WHERE stream_id = ? ORDER BY event_id
+    """
 
     case execute_query(conn, sql, [stream_id]) do
       {:ok, rows} ->
@@ -228,8 +232,10 @@ defmodule Workshop.State.EventLog do
   end
 
   defp do_read_all(conn, after_event_id) do
-    sql =
-      "SELECT event_id, stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at FROM events WHERE event_id > ? ORDER BY event_id"
+    sql = """
+    SELECT event_id, stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at
+    FROM events WHERE event_id > ? ORDER BY event_id
+    """
 
     case execute_query(conn, sql, [after_event_id]) do
       {:ok, rows} ->
@@ -257,7 +263,7 @@ defmodule Workshop.State.EventLog do
       stream_id: stream_id,
       version: version,
       type: type,
-      payload: Jason.decode!(payload),
+      payload: JSON.decode!(payload),
       trace_id: trace_id,
       span_id: span_id,
       actor: actor,
@@ -266,19 +272,24 @@ defmodule Workshop.State.EventLog do
     }
   end
 
-  # Low-level SQLite helpers
-
-  @spec execute_query(Exqlite.Sqlite3.db(), String.t(), list()) ::
-          {:ok, [list()]} | {:error, term}
-  defp execute_query(conn, sql, params) do
-    case Exqlite.Sqlite3.prepare(conn, sql) do
-      {:ok, statement} ->
+  defp in_transaction(conn, fun) do
+    case Exqlite.Sqlite3.execute(conn, "BEGIN IMMEDIATE;") do
+      :ok ->
         try do
-          :ok = Exqlite.Sqlite3.bind(conn, statement, params)
-          rows = collect_rows(conn, statement)
-          {:ok, rows}
-        after
-          Exqlite.Sqlite3.release(conn, statement)
+          result = fun.(conn)
+
+          case Exqlite.Sqlite3.execute(conn, "COMMIT;") do
+            :ok ->
+              result
+
+            {:error, _} ->
+              Exqlite.Sqlite3.execute(conn, "ROLLBACK;")
+              {:error, :commit_failed}
+          end
+        catch
+          kind, reason ->
+            Exqlite.Sqlite3.execute(conn, "ROLLBACK;")
+            {:error, {kind, reason}}
         end
 
       {:error, reason} ->
@@ -286,59 +297,17 @@ defmodule Workshop.State.EventLog do
     end
   end
 
-  @spec execute_transaction(Exqlite.Sqlite3.db(), list()) ::
-          :ok | {:error, :constraint} | {:error, term}
-  defp execute_transaction(conn, statements) do
-    # Start transaction
-    case Exqlite.Sqlite3.execute(conn, "BEGIN IMMEDIATE;") do
-      :ok ->
+  @spec execute_query(Exqlite.Sqlite3.db(), String.t(), list()) ::
+          {:ok, [list()]} | {:error, term}
+  defp execute_query(conn, sql, params) do
+    case Exqlite.Sqlite3.prepare(conn, sql) do
+      {:ok, statement} ->
         try do
-          Enum.reduce_while(statements, :ok, fn stmt, _acc ->
-            case stmt do
-              sql when is_binary(sql) ->
-                case Exqlite.Sqlite3.execute(conn, sql) do
-                  :ok -> {:cont, :ok}
-                  {:error, reason} -> {:halt, {:error, reason}}
-                end
-
-              {sql, params} ->
-                case Exqlite.Sqlite3.prepare(conn, sql) do
-                  {:ok, statement} ->
-                    try do
-                      :ok = Exqlite.Sqlite3.bind(conn, statement, params)
-
-                      case Exqlite.Sqlite3.step(conn, statement) do
-                        :done ->
-                          {:cont, :ok}
-
-                        {:error, :constraint} ->
-                          {:halt, {:error, :constraint}}
-
-                        {:error, reason} ->
-                          {:halt, {:error, reason}}
-
-                        _ ->
-                          {:halt, {:error, :unexpected_step_result}}
-                      end
-                    after
-                      Exqlite.Sqlite3.release(conn, statement)
-                    end
-
-                  {:error, reason} ->
-                    {:halt, {:error, reason}}
-                end
-            end
-          end)
+          :ok = Exqlite.Sqlite3.bind(statement, params)
+          rows = collect_rows(conn, statement)
+          {:ok, rows}
         after
-          # Always attempt to commit or rollback
-          case Exqlite.Sqlite3.execute(conn, "COMMIT;") do
-            :ok ->
-              :ok
-
-            {:error, _} ->
-              # If commit fails, try rollback
-              Exqlite.Sqlite3.execute(conn, "ROLLBACK;")
-          end
+          Exqlite.Sqlite3.release(conn, statement)
         end
 
       {:error, reason} ->

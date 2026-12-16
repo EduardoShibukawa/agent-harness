@@ -2,13 +2,13 @@ defmodule Workshop.State.EventLogTest do
   use ExUnit.Case
 
   alias Workshop.State.EventLog
+  alias Workshop.State.Path, as: StatePath
 
   @test_name :test_event_log
 
   # SPEC-H62:AC-2 — Event-sourced durable state with append-only event log
 
   setup_all do
-    # Use a temporary directory for tests
     tmp_dir = System.tmp_dir!()
     db_path = Path.join(tmp_dir, "workshop_test_#{:rand.uniform()}.db")
     {:ok, _} = EventLog.start_link(db_path: db_path, name: @test_name)
@@ -31,7 +31,7 @@ defmodule Workshop.State.EventLogTest do
     assert event1.stream_id == "stream-1"
     assert event1.version == 1
     assert event1.type == "EventType"
-    assert event1.payload == %{foo: "bar"}
+    assert event1.payload == %{"foo" => "bar"}
     assert event1.actor == "test"
     assert is_binary(event1.payload_hash)
     assert String.length(event1.payload_hash) == 64
@@ -63,6 +63,13 @@ defmodule Workshop.State.EventLogTest do
              EventLog.append("stream-2", 0, "TypeB", %{}, %{}, @test_name)
 
     assert {:ok, _} = EventLog.append("stream-2", 1, "TypeC", %{}, %{}, @test_name)
+  end
+
+  # Append on empty stream with wrong expected_version returns version_conflict
+  test "append with expected_version > 0 on empty stream returns version_conflict", %{db_path: _} do
+    # SPEC-H62:AC-2
+    assert {:error, :version_conflict} =
+             EventLog.append("stream-new", 5, "TypeX", %{}, %{}, @test_name)
   end
 
   # PRAGMA journal_mode = WAL
@@ -110,13 +117,31 @@ defmodule Workshop.State.EventLogTest do
   end
 
   # Path.default/0 from linked worktree resolves to common dir's parent checkout
-  test "Path.default/0 resolves to main checkout .storage/orchestrator/state.db", %{db_path: _} do
+  test "Path.default/0 resolves to main checkout .storage/orchestrator/state.db" do
     # SPEC-H62:AC-2
-    # In test env we override via WORKSHOP_STATE_DB_PATH, so just verify the function works
-    with nil <- System.get_env("WORKSHOP_STATE_DB_PATH"),
-         path <- Workshop.State.Path.default() do
-      assert String.ends_with?(path, ".storage/orchestrator/state.db")
-    end
+    # Create a temp git repo with a worktree
+    tmp_base = System.tmp_dir!()
+    repo_dir = Path.join(tmp_base, "test_repo_#{:rand.uniform()}")
+    worktree_dir = Path.join(tmp_base, "test_worktree_#{:rand.uniform()}")
+
+    File.mkdir_p!(repo_dir)
+    System.cmd("git", ["init"], cd: repo_dir)
+    System.cmd("git", ["config", "user.email", "test@test.com"], cd: repo_dir)
+    System.cmd("git", ["config", "user.name", "Test"], cd: repo_dir)
+    File.write!(Path.join(repo_dir, "README.md"), "# Test")
+    System.cmd("git", ["add", "."], cd: repo_dir)
+    System.cmd("git", ["commit", "-m", "init"], cd: repo_dir)
+
+    System.cmd("git", ["worktree", "add", worktree_dir], cd: repo_dir)
+
+    # Call default from within the worktree
+    expected_path = Path.join(repo_dir, ".storage/orchestrator/state.db")
+    actual_path = StatePath.default(worktree_dir)
+
+    # Compare real paths to handle /private/var symlink on macOS
+    # actual_path already has /private/var, expected_path has /var
+    normalize = fn p -> String.replace(p, "/var/", "/private/var/") end
+    assert actual_path == normalize.(expected_path)
   end
 
   # trace_id and span_id are stored when provided
@@ -135,14 +160,25 @@ defmodule Workshop.State.EventLogTest do
     assert {:ok, event} = EventLog.append("stream-5", 0, "HashTest", payload, %{}, @test_name)
 
     # Verify hash by recomputing
-    payload_json = Jason.encode!(payload)
+    payload_json = JSON.encode!(payload)
 
     expected_hash =
-      :erlang.binary_to_list(:crypto.hash(:sha256, payload_json))
-      |> Enum.map(&(Integer.to_string(&1, 16) |> String.pad_leading(2, "0")))
-      |> Enum.join()
-      |> String.slice(0, 64)
+      :crypto.hash(:sha256, payload_json)
+      |> Base.encode16(case: :lower)
 
     assert event.payload_hash == expected_hash
+  end
+
+  # append returns event exactly as read_stream would (round-trip equality)
+  test "append returns event matching read_stream (round-trip)", %{db_path: _} do
+    # SPEC-H62:AC-2
+    payload = %{foo: "bar", nested: %{a: 1}}
+
+    assert {:ok, appended} =
+             EventLog.append("stream-rt", 0, "RT", payload, %{actor: "tester"}, @test_name)
+
+    assert {:ok, [read]} = EventLog.read_stream("stream-rt", @test_name)
+
+    assert appended == read
   end
 end
