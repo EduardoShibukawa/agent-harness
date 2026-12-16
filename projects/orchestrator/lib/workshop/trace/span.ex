@@ -19,8 +19,74 @@ defmodule Workshop.Trace.Span do
           _dropped_count: non_neg_integer()
         }
 
-  @allowlist_keys ~w[workshop.intent_id workshop.spec_id workshop.autonomy_level workshop.risk_class workshop.repo workshop.profile workshop.task_id workshop.epic_id workshop.run_id workshop.attempt workshop.role workshop.model workshop.remainder_status workshop.capability.name workshop.capability.version workshop.capability.scope workshop.capability.status workshop.capability.result_bytes workshop.capability.artifact_hash workshop.capability.receipt_hash workshop.capability.idempotency_key workshop.code_mode.runner workshop.code_mode.script_hash workshop.code_mode.capability_calls workshop.code_mode.max_rss_mb workshop.code_mode.wall_ms workshop.code_mode.sandbox_profile workshop.sandbox.profile workshop.sandbox.cpu_ms workshop.sandbox.memory_mb workshop.sandbox.network workshop.sandbox.denied_events workshop.escalation.reason workshop.escalation.risk_class workshop.escalation.queue_depth workshop.escalation.packet_hash workshop.escalation.answer workshop.escalation.time_to_answer_ms workshop.dream.mode workshop.dream.events_read workshop.dream.proposals workshop.dream.proposal_status workshop.dream.token_cost orca.run_id orca.worktree orca.agent orca.dispatch_id gen_ai.system gen_ai.request.model gen_ai.operation.name gen_ai.provider.name gen_ai.agent.name gen_ai.agent.version gen_ai.tool.name gen_ai.evaluation.result hkit.version hkit.verdict hkit.tests_run hkit.tests_passed hkit.tests_failed hkit.receipt_hash hkit.phase hkit.tool.raw_name code.function code.namespace resource.profile]
-  @allowlist_prefixes ~w[workshop. orca. gen_ai. hkit. code. resource.]
+  @allowlist_keys MapSet.new([
+                    "workshop.intent_id",
+                    "workshop.spec_id",
+                    "workshop.autonomy_level",
+                    "workshop.risk_class",
+                    "workshop.repo",
+                    "workshop.profile",
+                    "workshop.task_id",
+                    "workshop.epic_id",
+                    "workshop.run_id",
+                    "workshop.attempt",
+                    "workshop.role",
+                    "workshop.model",
+                    "workshop.remainder_status",
+                    "workshop.capability.name",
+                    "workshop.capability.version",
+                    "workshop.capability.scope",
+                    "workshop.capability.status",
+                    "workshop.capability.result_bytes",
+                    "workshop.capability.artifact_hash",
+                    "workshop.capability.receipt_hash",
+                    "workshop.capability.idempotency_key",
+                    "workshop.code_mode.runner",
+                    "workshop.code_mode.script_hash",
+                    "workshop.code_mode.capability_calls",
+                    "workshop.code_mode.max_rss_mb",
+                    "workshop.code_mode.wall_ms",
+                    "workshop.code_mode.sandbox_profile",
+                    "workshop.sandbox.profile",
+                    "workshop.sandbox.cpu_ms",
+                    "workshop.sandbox.memory_mb",
+                    "workshop.sandbox.network",
+                    "workshop.sandbox.denied_events",
+                    "workshop.escalation.reason",
+                    "workshop.escalation.risk_class",
+                    "workshop.escalation.queue_depth",
+                    "workshop.escalation.packet_hash",
+                    "workshop.escalation.answer",
+                    "workshop.escalation.time_to_answer_ms",
+                    "workshop.dream.mode",
+                    "workshop.dream.events_read",
+                    "workshop.dream.proposals",
+                    "workshop.dream.proposal_status",
+                    "workshop.dream.token_cost",
+                    "orca.run_id",
+                    "orca.worktree",
+                    "orca.agent",
+                    "orca.dispatch_id",
+                    "gen_ai.system",
+                    "gen_ai.request.model",
+                    "gen_ai.operation.name",
+                    "gen_ai.provider.name",
+                    "gen_ai.agent.name",
+                    "gen_ai.agent.version",
+                    "gen_ai.tool.name",
+                    "gen_ai.evaluation.result",
+                    "hkit.version",
+                    "hkit.verdict",
+                    "hkit.tests_run",
+                    "hkit.tests_passed",
+                    "hkit.tests_failed",
+                    "hkit.receipt_hash",
+                    "hkit.phase",
+                    "hkit.tool.raw_name",
+                    "code.function",
+                    "code.namespace",
+                    "resource.profile"
+                  ])
 
   @doc "Starts a new span (kind is always :internal)."
   @spec start(keyword()) :: span()
@@ -60,15 +126,11 @@ defmodule Workshop.Trace.Span do
   @doc "Writes spans to OTLP JSON at path."
   @spec write_spans([span()], String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def write_spans(spans, path) do
-    case File.mkdir_p(Path.dirname(path)) do
-      :ok -> :ok
-      {:error, :eexist} -> :ok
-      {:error, r} -> {:error, "mkdir: #{inspect(r)}"}
-    end
-
-    case File.write(path, to_otlp_json(spans)) do
-      :ok -> {:ok, path}
-      {:error, r} -> {:error, "write: #{inspect(r)}"}
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(path, to_otlp_json(spans)) do
+      {:ok, path}
+    else
+      {:error, r} -> {:error, r}
     end
   end
 
@@ -77,23 +139,15 @@ defmodule Workshop.Trace.Span do
   def to_otlp_json(spans) do
     spans
     |> Enum.group_by(& &1.trace_id)
-    |> Enum.map(fn {tid, tspans} ->
+    |> Enum.map(fn {_tid, tspans} ->
       %{
-        resource: %{
-          attributes: [
-            %{key: "workshop.trace_id", value: %{stringValue: tid}},
-            %{key: "service.name", value: %{stringValue: "workshop"}}
-          ]
-        },
-        scopeSpans:
-          tspans
-          |> Enum.group_by(& &1.name)
-          |> Enum.map(fn {_n, ss} ->
-            %{
-              scope: %{name: "workshop.trace", version: "0.1.0"},
-              spans: Enum.map(ss, &to_otlp_span/1)
-            }
-          end)
+        resource: %{attributes: [%{key: "service.name", value: %{stringValue: "workshop"}}]},
+        scopeSpans: [
+          %{
+            scope: %{name: "workshop.trace", version: "0.1.0"},
+            spans: Enum.map(tspans, &to_otlp_span/1)
+          }
+        ]
       }
     end)
     |> (&%{resourceSpans: &1}).()
@@ -106,14 +160,21 @@ defmodule Workshop.Trace.Span do
           dropped: non_neg_integer()
         }
   def validate_attributes(attrs, opts \\ []) do
-    test = Keyword.get(opts, :test_mode, Mix.env() == :test)
+    strict =
+      Keyword.get(opts, :strict, Application.get_env(:workshop, :strict_trace_attributes, false))
 
     Enum.reduce(attrs, {%{}, 0}, fn {k, v}, {a, d} ->
-      if allowed?(k) do
-        {Map.put(a, k, v), d}
-      else
-        if(test, do: raise(ArgumentError, "not in allowlist: #{k}"))
-        {a, d + 1}
+      cond do
+        not allowed?(k) ->
+          if(strict, do: raise(ArgumentError, "not in allowlist: #{k}"))
+          {a, d + 1}
+
+        is_binary(v) and byte_size(v) > 256 ->
+          if(strict, do: raise(ArgumentError, "string value too long: #{k}"))
+          {a, d + 1}
+
+        true ->
+          {Map.put(a, k, v), d}
       end
     end)
     |> (fn {a, d} -> %{allowed: a, dropped: d} end).()
@@ -153,8 +214,5 @@ defmodule Workshop.Trace.Span do
 
   defp int_to_string(n) when is_integer(n), do: Integer.to_string(n)
 
-  defp allowed?(k) do
-    Enum.any?(@allowlist_keys, &(&1 == k)) or
-      Enum.any?(@allowlist_prefixes, &String.starts_with?(k, &1))
-  end
+  defp allowed?(k), do: k in @allowlist_keys
 end
