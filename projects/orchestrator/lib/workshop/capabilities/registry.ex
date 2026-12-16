@@ -1,0 +1,162 @@
+defmodule Workshop.Capabilities.Registry do
+  @moduledoc """
+  Capability registry with a single public entry point: call/2.
+  """
+
+  alias Workshop.Capabilities.{Envelope, Repo, Receipt}
+
+  @type scope :: :read | :write | :exec
+  @type capability :: %{
+          name: String.t(),
+          v: non_neg_integer(),
+          scope: scope(),
+          args_schema: map(),
+          timeout_ms: non_neg_integer(),
+          side_effects: boolean()
+        }
+  @type ctx :: %{
+          worktree: String.t(),
+          actor: String.t(),
+          task_id: String.t(),
+          event_log: atom() | pid()
+        }
+
+  @capabilities %{
+    "repo.read_file" => %{
+      name: "repo.read_file",
+      v: 1,
+      scope: :read,
+      args_schema: %{"path" => :string},
+      timeout_ms: 5_000,
+      side_effects: false
+    },
+    "repo.search" => %{
+      name: "repo.search",
+      v: 1,
+      scope: :read,
+      args_schema: %{"query" => :string, "max_results" => :integer},
+      timeout_ms: 10_000,
+      side_effects: false
+    },
+    "state.task_get" => %{
+      name: "state.task_get",
+      v: 1,
+      scope: :read,
+      args_schema: %{"task_id" => :string},
+      timeout_ms: 5_000,
+      side_effects: false
+    }
+  }
+
+  def get(name, version) do
+    case Map.get(@capabilities, name) do
+      nil -> {:error, :CAP_UNKNOWN}
+      cap when cap.v == version -> {:ok, cap}
+      _ -> {:error, :CAP_VERSION}
+    end
+  end
+
+  def validate_args(capability, args), do: Envelope.validate_args(args, capability.args_schema)
+
+  @spec call(map(), ctx()) :: Envelope.response()
+  def call(request, ctx) do
+    case Envelope.decode_request(request) do
+      {:ok, decoded} ->
+        call_decoded(decoded, ctx)
+
+      {:error, {:invalid_request, msg}} ->
+        err(request["id"], request["cap"] || "", request["v"] || 0, :INVALID_ARGS, msg, ctx)
+    end
+  end
+
+  defp call_decoded(request, ctx) do
+    case get(request.cap, request.v) do
+      {:ok, capability} ->
+        case validate_args(capability, request.args) do
+          :ok ->
+            case dispatch(capability, request.args, ctx) do
+              {:ok, result} ->
+                case Receipt.maybe_store_artifact(result, ctx.worktree) do
+                  {:ok, {stored, artifact_hash}} ->
+                    Receipt.log_call(
+                      ctx.event_log,
+                      ctx.actor,
+                      ctx.task_id,
+                      capability.name,
+                      capability.v,
+                      request.args,
+                      :ok,
+                      artifact_hash || ""
+                    )
+
+                    Envelope.encode_ok(request.id, stored, artifact_hash || "")
+
+                  {:error, e} ->
+                    err(
+                      request.id,
+                      capability.name,
+                      capability.v,
+                      :INTERNAL,
+                      "artifact storage failed: #{inspect(e)}",
+                      ctx
+                    )
+                end
+
+              {:error, {:dispatch_error, code, msg}} ->
+                err(
+                  request.id,
+                  capability.name,
+                  capability.v,
+                  code,
+                  msg,
+                  ctx,
+                  code in [:TIMEOUT, :HARNESS_FAILED]
+                )
+            end
+
+          {:error, {:invalid_args, msg}} ->
+            err(request.id, capability.name, capability.v, :INVALID_ARGS, msg, ctx)
+        end
+
+      {:error, :CAP_UNKNOWN} ->
+        err(request.id, request.cap, request.v, :CAP_UNKNOWN, "unknown capability", ctx)
+
+      {:error, :CAP_VERSION} ->
+        err(
+          request.id,
+          request.cap,
+          request.v,
+          :CAP_VERSION,
+          "capability version not supported",
+          ctx
+        )
+    end
+  end
+
+  defp dispatch(capability, args, ctx) do
+    case capability.name do
+      "repo.read_file" -> wrap(Repo.read_file(ctx.worktree, capability.v, args))
+      "repo.search" -> wrap(Repo.search(ctx.worktree, args))
+      "state.task_get" -> wrap(Repo.task_get(ctx.worktree, args, ctx.event_log))
+      _ -> {:error, {:dispatch_error, :CAP_UNKNOWN, "unknown capability"}}
+    end
+  end
+
+  defp wrap({:ok, result, _}), do: {:ok, result}
+  defp wrap({:error, code, msg}), do: {:error, {:dispatch_error, code, msg}}
+
+  defp err(id, cap_name, cap_version, code, msg, ctx, retryable \\ false) do
+    Receipt.log_call(
+      ctx.event_log,
+      ctx.actor,
+      ctx.task_id,
+      cap_name,
+      cap_version,
+      %{},
+      {:error, msg},
+      ""
+    )
+
+    Envelope.encode_error(id, code, msg, retryable, nil)
+  end
+end
