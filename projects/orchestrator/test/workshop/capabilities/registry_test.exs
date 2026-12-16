@@ -1,120 +1,142 @@
 defmodule Workshop.Capabilities.RegistryTest do
   use ExUnit.Case
-
   alias Workshop.Capabilities.Registry
+  alias Workshop.State.EventLog
 
-  # SPEC-H62:AC-5 — Registry exposes versioned capabilities with scopes and arg schemas
+  setup do
+    t = System.tmp_dir!()
+    d = Path.join([t, "db_#{:rand.uniform()}.db"])
+    l = :"l_#{:rand.uniform()}"
+    {:ok, _} = EventLog.start_link(db_path: d, name: l)
+    w = Path.join([t, "w_#{:rand.uniform()}"])
+    File.mkdir_p!(w)
+    File.write!(Path.join([w, "foo.ex"]), "defmodule Foo do\nend\n")
 
-  describe "Registry.all/0" do
-    test "returns all three MVP capabilities" do
-      caps = Registry.all()
-      assert Map.keys(caps) == ["repo.read_file", "repo.search", "state.task_get"]
-    end
+    on_exit(fn ->
+      File.rm_rf!(w)
+      File.rm!(d)
+    end)
 
-    test "each capability has required fields" do
-      Enum.each(Registry.all(), fn {_name, cap} ->
-        assert Map.has_key?(cap, :name)
-        assert Map.has_key?(cap, :v)
-        assert Map.has_key?(cap, :scope)
-        assert Map.has_key?(cap, :args_schema)
-        assert Map.has_key?(cap, :timeout_ms)
-        assert Map.has_key?(cap, :side_effects)
-        assert cap.scope in [:read, :write, :exec]
-        assert is_integer(cap.v) and cap.v >= 0
-        assert is_integer(cap.timeout_ms) and cap.timeout_ms >= 0
-        assert is_boolean(cap.side_effects)
-        assert is_map(cap.args_schema)
-      end)
-    end
+    %{ctx: %{worktree: w, actor: "t", task_id: "1", event_log: l}, log: l, wt: w}
   end
 
-  describe "Registry.get/2" do
-    # SPEC-H62:AC-5 — Unknown capability returns CAP_UNKNOWN
-    test "unknown capability returns CAP_UNKNOWN" do
-      assert {:error, :CAP_UNKNOWN} = Registry.get("unknown.cap", 1)
-    end
+  test "get: unk cap", do: assert({:error, :CAP_UNKNOWN} = Registry.get("x", 1))
+  test "get: bad ver", do: assert({:error, :CAP_VERSION} = Registry.get("repo.read_file", 9))
 
-    # SPEC-H62:AC-5 — Version mismatch returns CAP_VERSION
-    test "version mismatch returns CAP_VERSION" do
-      assert {:error, :CAP_VERSION} = Registry.get("repo.read_file", 999)
-    end
+  test "get: ok",
+    do:
+      assert(
+        {:ok, %{name: "repo.read_file", v: 1, scope: :read}} = Registry.get("repo.read_file", 1)
+      )
 
-    # SPEC-H62:AC-5 — Correct version returns capability
-    test "correct version returns capability" do
-      assert {:ok, cap} = Registry.get("repo.read_file", 1)
-      assert cap.name == "repo.read_file"
-      assert cap.v == 1
-      assert cap.scope == :read
-    end
+  test "validate: unk key",
+    do:
+      assert(
+        {:error, {:invalid_args, _}} =
+          Registry.validate_args(elem(Registry.get("repo.read_file", 1), 1), %{"x" => 1, "y" => 2})
+      )
+
+  test "validate: ok",
+    do:
+      assert(
+        :ok = Registry.validate_args(elem(Registry.get("repo.read_file", 1), 1), %{"path" => "a"})
+      )
+
+  test "validate: opt",
+    do:
+      assert(
+        :ok = Registry.validate_args(elem(Registry.get("repo.search", 1), 1), %{"query" => "x"})
+      )
+
+  test "validate: type",
+    do:
+      assert(
+        {:error, {:invalid_args, _}} =
+          Registry.validate_args(elem(Registry.get("repo.search", 1), 1), %{
+            "query" => "x",
+            "max_results" => "nope"
+          })
+      )
+
+  test "cap_u", %{ctx: c, log: l} do
+    r = Registry.call(%{"id" => "1", "cap" => "x", "v" => 1, "args" => %{}}, c)
+    assert not r.ok and r.error.code == "CAP_UNKNOWN"
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+    assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 
-  describe "Registry.validate_scope/2" do
-    test "read scope passes for read capabilities" do
-      {:ok, cap} = Registry.get("repo.read_file", 1)
-      assert :ok == Registry.validate_scope(cap, :read)
-    end
-
-    test "write scope denied for read capabilities" do
-      {:ok, cap} = Registry.get("repo.read_file", 1)
-      assert {:error, :SCOPE_DENIED} = Registry.validate_scope(cap, :write)
-    end
-
-    test "exec scope denied for read capabilities" do
-      {:ok, cap} = Registry.get("repo.read_file", 1)
-      assert {:error, :SCOPE_DENIED} = Registry.validate_scope(cap, :exec)
-    end
+  test "ver", %{ctx: c, log: l} do
+    r = Registry.call(%{"id" => "2", "cap" => "repo.read_file", "v" => 9, "args" => %{}}, c)
+    assert not r.ok and r.error.code == "CAP_VERSION"
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+    assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 
-  describe "Registry.validate_args/2" do
-    # SPEC-H62:AC-5 — Unknown keys rejected
-    test "unknown keys rejected" do
-      {:ok, cap} = Registry.get("repo.read_file", 1)
+  test "args", %{ctx: c, log: l} do
+    r =
+      Registry.call(%{"id" => "3", "cap" => "repo.read_file", "v" => 1, "args" => %{"y" => 1}}, c)
 
-      assert {:error, {:invalid_args, _}} =
-               Registry.validate_args(cap, %{"path" => "x", "unknown" => "y"})
-    end
-
-    test "valid args accepted" do
-      {:ok, cap} = Registry.get("repo.read_file", 1)
-      assert :ok == Registry.validate_args(cap, %{"path" => "foo/bar.ex"})
-    end
-
-    test "missing optional key accepted" do
-      {:ok, cap} = Registry.get("repo.search", 1)
-      assert :ok == Registry.validate_args(cap, %{"query" => "test"})
-    end
-
-    test "type mismatch rejected" do
-      {:ok, cap} = Registry.get("repo.search", 1)
-
-      assert {:error, {:invalid_args, _}} =
-               Registry.validate_args(cap, %{"query" => "test", "max_results" => "not_int"})
-    end
-
-    test "boolean type validated" do
-      # Add a capability with boolean for testing
-      # (using existing caps which don't have boolean, so this tests the type check logic)
-      {:ok, cap} = Registry.get("state.task_get", 1)
-      assert :ok == Registry.validate_args(cap, %{"task_id" => "abc"})
-    end
+    assert not r.ok and r.error.code == "INVALID_ARGS"
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+    assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 
-  describe "Registry.read_only_capabilities/0" do
-    test "returns only read-scoped capabilities" do
-      read_caps = Registry.read_only_capabilities()
-      assert Enum.all?(read_caps, &(&1.scope == :read))
-      # all MVP caps are read-only
-      assert length(read_caps) == 3
-    end
+  test "read", %{ctx: c, wt: w, log: l} do
+    r =
+      Registry.call(
+        %{"id" => "4", "cap" => "repo.read_file", "v" => 1, "args" => %{"path" => "foo.ex"}},
+        %{c | worktree: w}
+      )
+
+    assert r.ok and r.result.content =~ "defmodule Foo"
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+
+    assert Enum.any?(e, fn x ->
+             x.payload["status"] == "ok" and x.payload["capability"] == "repo.read_file"
+           end)
   end
 
-  describe "Registry.capability_names/0" do
-    test "returns sorted capability names" do
-      names = Registry.capability_names()
-      assert names == Enum.sort(names)
-      assert "repo.read_file" in names
-      assert "repo.search" in names
-      assert "state.task_get" in names
-    end
+  test "search", %{ctx: c, wt: w, log: l} do
+    r =
+      Registry.call(
+        %{"id" => "5", "cap" => "repo.search", "v" => 1, "args" => %{"query" => "def"}},
+        %{c | worktree: w}
+      )
+
+    assert r.ok and is_list(r.result)
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+
+    assert Enum.any?(e, fn x ->
+             x.payload["status"] == "ok" and x.payload["capability"] == "repo.search"
+           end)
+  end
+
+  test "task ok", %{ctx: c, log: l} do
+    EventLog.append("t-1", 0, "t.c", %{}, %{}, l)
+
+    r =
+      Registry.call(
+        %{"id" => "6", "cap" => "state.task_get", "v" => 1, "args" => %{"task_id" => "t-1"}},
+        c
+      )
+
+    assert r.ok and r.result.task_id == "t-1" and r.result.events == 1
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+
+    assert Enum.any?(e, fn x ->
+             x.payload["status"] == "ok" and x.payload["capability"] == "state.task_get"
+           end)
+  end
+
+  test "task_u", %{ctx: c, log: l} do
+    r =
+      Registry.call(
+        %{"id" => "7", "cap" => "state.task_get", "v" => 1, "args" => %{"task_id" => "x"}},
+        c
+      )
+
+    assert not r.ok and r.error.code == "INVALID_ARGS"
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+    assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
 end

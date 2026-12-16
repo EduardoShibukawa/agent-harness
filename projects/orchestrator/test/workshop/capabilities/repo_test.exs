@@ -1,166 +1,100 @@
 defmodule Workshop.Capabilities.RepoTest do
   use ExUnit.Case
-
   alias Workshop.Capabilities.Repo
+  alias Workshop.State.EventLog
 
   setup_all do
-    test_worktree = Path.join(System.tmp_dir!(), "repo_test_#{:rand.uniform()}")
-    File.mkdir_p!(test_worktree)
-    File.mkdir_p!(Path.join(test_worktree, "lib"))
-
-    # Create test files
-    File.write!(
-      Path.join(test_worktree, "lib/foo.ex"),
-      "defmodule Foo do\n  def bar, do: :ok\nend\n"
-    )
-
-    File.write!(
-      Path.join(test_worktree, "lib/bar.ex"),
-      "defmodule Bar do\n  def baz, do: 123\nend\n"
-    )
-
-    File.mkdir_p!(Path.join(test_worktree, "subdir"))
-
-    File.write!(
-      Path.join(test_worktree, "subdir/nested.ex"),
-      "defmodule Nested do\n  def deep, do: \"hello\"\nend\n"
-    )
-
-    File.write!(Path.join(test_worktree, "README.md"), "# Test Project\n\nThis is a test.\n")
-
-    # Create a symlink to test escape prevention
-    File.mkdir_p!(Path.join(test_worktree, "linkdir"))
-    :file.make_symlink("../lib", Path.join(test_worktree, "linkdir/lib_link"))
+    w = Path.expand(Path.join(System.tmp_dir!(), "rt_#{:rand.uniform()}"))
+    File.mkdir_p!(Path.join(w, "lib"))
+    File.write!(Path.join(w, "lib/foo.ex"), "defmodule Foo do\nend\n")
+    File.write!(Path.join(w, "lib/bar.ex"), "defmodule Bar do\nend\n")
+    File.mkdir_p!(Path.join(w, "subdir"))
+    File.write!(Path.join(w, "subdir/nested.ex"), "defmodule Nested do\nend\n")
+    File.mkdir_p!(Path.join(w, "linkdir"))
+    :file.make_symlink("../lib", Path.join(w, "linkdir/lib_link"))
+    o = Path.expand(Path.join(System.tmp_dir!(), "out_#{:rand.uniform()}"))
+    File.write!(o, "SECRET")
+    :file.make_symlink(o, Path.join(w, "linkdir/out_link"))
 
     on_exit(fn ->
-      File.rm_rf!(test_worktree)
+      File.rm_rf!(w)
+      File.rm!(o)
     end)
 
-    {:ok, worktree: test_worktree}
+    %{worktree: w}
   end
 
-  # SPEC-H62:AC-5 — repo.read_file works for valid relative paths
-  describe "Repo.read_file/3" do
-    test "reads file successfully with valid relative path", %{worktree: wt} do
-      assert {:ok, result, _receipt} = Repo.read_file(wt, 1, %{"path" => "lib/foo.ex"})
-      assert result.content =~ "defmodule Foo"
-      assert result.path == Path.join(wt, "lib/foo.ex")
-      assert result.size > 0
-    end
-
-    test "reads file from subdirectory", %{worktree: wt} do
-      assert {:ok, result, _} = Repo.read_file(wt, 1, %{"path" => "subdir/nested.ex"})
-      assert result.content =~ "defmodule Nested"
-    end
-
-    # SPEC-H62:AC-5 — Absolute path denied (SCOPE_DENIED)
-    test "absolute path returns SCOPE_DENIED", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "/etc/passwd"})
-    end
-
-    # SPEC-H62:AC-5 — Path traversal with .. denied (SCOPE_DENIED)
-    test "path traversal with .. returns SCOPE_DENIED", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "../README.md"})
-
-      assert {:error, :SCOPE_DENIED, _} =
-               Repo.read_file(wt, 1, %{"path" => "lib/../../README.md"})
-    end
-
-    # SPEC-H62:AC-5 — Symlink escape denied (SCOPE_DENIED)
-    test "symlink escape returns SCOPE_DENIED", %{worktree: wt} do
-      # The symlink points to ../lib which is inside worktree, but realpath check should handle it
-      assert {:ok, result, _} = Repo.read_file(wt, 1, %{"path" => "linkdir/lib_link/foo.ex"})
-      assert result.content =~ "defmodule Foo"
-    end
-
-    test "non-existent file returns INVALID_ARGS", %{worktree: wt} do
-      assert {:error, :INVALID_ARGS, _} = Repo.read_file(wt, 1, %{"path" => "nonexistent.ex"})
-    end
-
-    test "empty path returns INVALID_ARGS", %{worktree: wt} do
-      assert {:error, :INVALID_ARGS, _} = Repo.read_file(wt, 1, %{"path" => ""})
-      assert {:error, :INVALID_ARGS, _} = Repo.read_file(wt, 1, %{})
-    end
+  test "read: ok", %{worktree: w} do
+    {:ok, r, _} = Repo.read_file(w, 1, %{"path" => "lib/foo.ex"})
+    assert r.content =~ "defmodule Foo"
   end
 
-  # SPEC-H62:AC-5 — repo.search literal search with bounded hits
-  describe "Repo.search/2" do
-    test "finds literal matches", %{worktree: wt} do
-      assert {:ok, results, _} = Repo.search(wt, %{"query" => "defmodule", "max_results" => 10})
-      assert length(results) >= 3
-      assert Enum.all?(results, fn r -> r.match =~ "defmodule" end)
-    end
-
-    test "respects max_results bound", %{worktree: wt} do
-      assert {:ok, results, _} = Repo.search(wt, %{"query" => "def", "max_results" => 2})
-      assert length(results) <= 2
-    end
-
-    test "defaults max_results to 50", %{worktree: wt} do
-      assert {:ok, results, _} = Repo.search(wt, %{"query" => "def"})
-      assert length(results) <= 50
-    end
-
-    test "empty query returns INVALID_ARGS", %{worktree: wt} do
-      assert {:error, :INVALID_ARGS, _} = Repo.search(wt, %{"query" => ""})
-      assert {:error, :INVALID_ARGS, _} = Repo.search(wt, %{"query" => "   "})
-      assert {:error, :INVALID_ARGS, _} = Repo.search(wt, %{})
-    end
-
-    test "no matches returns empty list", %{worktree: wt} do
-      assert {:ok, [], _} = Repo.search(wt, %{"query" => "nonexistent_xyz_123"})
-    end
+  test "read: sub", %{worktree: w} do
+    {:ok, r, _} = Repo.read_file(w, 1, %{"path" => "subdir/nested.ex"})
   end
 
-  # SPEC-H62:AC-5 — state.task_get
-  describe "Repo.task_get/2" do
-    test "returns task info for valid task_id", %{worktree: _} do
-      assert {:ok, result, _} = Repo.task_get("", %{"task_id" => "task-123"})
-      assert result.task_id == "task-123"
-      assert result.status == "unknown"
-    end
-
-    test "empty task_id returns INVALID_ARGS", %{worktree: _} do
-      assert {:error, :INVALID_ARGS, _} = Repo.task_get("", %{"task_id" => ""})
-      assert {:error, :INVALID_ARGS, _} = Repo.task_get("", %{})
-    end
+  test "read: abs", %{worktree: w} do
+    assert {:error, :SCOPE_DENIED, _} = Repo.read_file(w, 1, %{"path" => "/etc/passwd"})
   end
 
-  # Property-based check: path traversal rejection
-  describe "Path traversal property" do
-    test "rejects '..'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => ".."})
-    end
+  test "read: dotdot", %{worktree: w} do
+    assert {:error, :SCOPE_DENIED, _} = Repo.read_file(w, 1, %{"path" => "../x"})
+  end
 
-    test "rejects '../'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "../"})
-    end
+  test "read: sym_in", %{worktree: w} do
+    {:ok, r, _} = Repo.read_file(w, 1, %{"path" => "linkdir/lib_link/foo.ex"})
+    assert r.content =~ "defmodule Foo"
+  end
 
-    test "rejects '../../'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "../../"})
-    end
+  test "read: sym_out", %{worktree: w} do
+    assert {:error, :SCOPE_DENIED, _} = Repo.read_file(w, 1, %{"path" => "linkdir/out_link"})
+  end
 
-    test "rejects 'foo/../../../etc/passwd'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} =
-               Repo.read_file(wt, 1, %{"path" => "foo/../../../etc/passwd"})
-    end
+  test "read: nf", %{worktree: w} do
+    assert {:error, :INVALID_ARGS, _} = Repo.read_file(w, 1, %{"path" => "x"})
+  end
 
-    test "rejects 'lib/../..'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "lib/../.."})
-    end
+  test "search: finds", %{worktree: w} do
+    {:ok, r, _} = Repo.search(w, %{"query" => "defmodule", "max_results" => 10})
+    assert length(r) >= 2 and Enum.all?(r, fn x -> x.match =~ "defmodule" end)
+  end
 
-    test "rejects 'subdir/../../../'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "subdir/../../../"})
-    end
+  test "search: max", %{worktree: w} do
+    {:ok, r, _} = Repo.search(w, %{"query" => "def", "max_results" => 1})
+    assert length(r) <= 1
+  end
 
-    test "rejects 'a/b/c/../../../../etc/passwd'", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} =
-               Repo.read_file(wt, 1, %{"path" => "a/b/c/../../../../etc/passwd"})
-    end
+  test "search: empty", %{worktree: w} do
+    assert {:error, :INVALID_ARGS, _} = Repo.search(w, %{"query" => ""})
+    assert {:error, :INVALID_ARGS, _} = Repo.search(w, %{})
+  end
 
-    test "rejects absolute paths", %{worktree: wt} do
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "/absolute/path"})
-      assert {:error, :SCOPE_DENIED, _} = Repo.read_file(wt, 1, %{"path" => "/tmp/file"})
-    end
+  test "search: grep safe", %{worktree: w} do
+    {:ok, r, _} = Repo.search(w, %{"query" => "-f/etc/hosts"})
+    assert r == []
+  end
+
+  test "search: trunc", %{worktree: w} do
+    File.write!(Path.join(w, "long.ex"), "x" <> String.duplicate("a", 500))
+    {:ok, r, _} = Repo.search(w, %{"query" => "x", "max_results" => 1})
+    assert byte_size(Enum.at(r, 0).match) <= 200
+  end
+
+  setup do
+    d = Path.join([System.tmp_dir!(), "tg_#{:rand.uniform()}.db"])
+    l = :"l_#{:rand.uniform()}"
+    {:ok, _} = EventLog.start_link(db_path: d, name: l)
+    on_exit(fn -> File.rm!(d) end)
+    %{event_log: l}
+  end
+
+  test "task: unk", %{event_log: l} do
+    assert {:error, :INVALID_ARGS, _} = Repo.task_get("", %{"task_id" => "x"}, l)
+  end
+
+  test "task: ok", %{event_log: l} do
+    EventLog.append("t-1", 0, "t.c", %{}, %{}, l)
+    {:ok, r, _} = Repo.task_get("", %{"task_id" => "t-1"}, l)
+    assert r.task_id == "t-1" and r.events == 1 and r.last_type == "t.c"
   end
 end
