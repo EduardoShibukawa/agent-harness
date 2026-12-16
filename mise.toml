@@ -33,7 +33,7 @@ run = "uv run pytest -q"
 
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
