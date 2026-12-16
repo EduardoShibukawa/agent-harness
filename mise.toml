@@ -8,6 +8,8 @@ python = "3.13"
 uv = "0.13.7"
 node = "26.13.1"
 bun = "1.4.4"
+erlang = "29.2"
+elixir = "1.20.5-otp-29"
 
 [tasks.test]
 description = "Rust workspace tests (hkit-core, hkit-cli)"
@@ -93,6 +95,36 @@ run = "hkit hook stop --repo ."
 [tasks.judge]
 description = "Run PR Scorecard & opt-in JEV/System-2 judge cascade (local advisory mode)"
 run = "uv run --project data-ml hkit-judge pr --repo ."
+
+[tasks."workshop:deps"]
+description = "Fetch Elixir dependencies for workshop app"
+dir = "projects/orchestrator"
+run = "mix deps.get"
+
+[tasks."workshop:format"]
+description = "Check Elixir formatting for workshop app"
+dir = "projects/orchestrator"
+run = "mix format --check-formatted"
+
+[tasks."workshop:compile"]
+description = "Compile workshop app with warnings as errors"
+dir = "projects/orchestrator"
+run = "mix compile --warnings-as-errors"
+
+[tasks."workshop:test"]
+description = "Run workshop app tests"
+dir = "projects/orchestrator"
+run = "mix test"
+
+[tasks."workshop:check"]
+description = "Full workshop app check (deps, format, compile, test)"
+dir = "projects/orchestrator"
+run = [
+  "mix deps.get",
+  "mix format --check-formatted",
+  "mix compile --warnings-as-errors",
+  "mix test",
+]
 
 [tasks."self-improve-once"]
 description = "Run one self-improvement cycle (eval -> diagnose -> propose -> A/B -> promote). Model is loaded from harness.yaml self_improvement.model"

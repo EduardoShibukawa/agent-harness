@@ -40,6 +40,9 @@ verify_rules:
   - paths: ["fixtures/kinetix/**"]
     run:
       - bun test fixtures/kinetix/tests/
+  - paths: ["projects/orchestrator/**"]
+    run:
+      - mise run workshop:check
 
 post_checks:
   - paths: ["adapters/**"]

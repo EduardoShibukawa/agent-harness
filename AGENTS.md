@@ -11,10 +11,11 @@
 - `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Host shims: JSON hook configs (`antigravity_hooks.json`, `claude_settings.json`, `codex_hooks.json`, `<= 50` lines) and TS lifecycle glue (`opencode_plugin.ts`, `pi_extension.ts`, `agent_shim.ts`, `<= 750L`); gate policy stays in Rust
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`, `judge_config`, `pr_scorecard`, `harness2_config`)
-- `docs/INDEX.md` — Consolidated documentation entry point; `docs/adr/ADR-H01..H04` & `docs/reports/` — decisions & verified findings
+- `docs/INDEX.md` — Consolidated documentation entry point; `docs/adr/ADR-H01..H12` & `docs/reports/` — decisions & verified findings
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
 - `roles.json` & `skills/` — Role→pool catalog + 7 skills (`orchestrate`, `reflect`, `review`, `verify`, `release` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
 - `data-ml/` — Medallion ETL, verifiers & `hkit-*` CLIs (`connectors`, `medallion`, `bronze_jail`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `verify_cli`, `vision_judge`, `verify_api`, `dream`; E1–E4: `judge`, `judge_cascade`, `surface`, `evidence`, `worktree_probe`, `recursion`, `library`, `calibrate`; `<= 750L` formatted)
+- `projects/` — Vertical-slice projects (ADR-H08, ADR-H09): `orchestrator/` (Elixir Mix app `workshop`) calls `hkit`/`hkit-redact` via CLI/JSON only
 - Retired: `harness/hooks/`, `harness/diagnose.py`, and the `.storage/harness/improvements/active_candidate.json` pointer; self-improvement is `--once` only (no daemon)
 
 ## Non-Negotiable Invariants
