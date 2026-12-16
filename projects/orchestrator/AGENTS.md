@@ -1,18 +1,18 @@
 # `workshop` — Agent Map & Invariants
 
 ## Slice Map
-- `state` — SQLite event log, derived views, redaction, restart recovery (T2)
-- `tasks` — Task materialization, dispatch, attempt caps, deadlines (T3)
-- `escalation` — Human escalation packets, triggers, bounded queue (T3/T6)
-- `capabilities` — Versioned read-only API, `hkit` CLI via Port/JSON (T4)
-- `harness` — Fast-check capability (compile/type/lint/focused test) (T4)
-- `sandbox` — OS-process Elixir runner, JSON-lines, macOS/Linux sandbox (T5)
-- `intent` — Intent intake, `intent_contract`, questions (T6)
-- `trace` — OpenTelemetry, trace_id/span_id, receipts (T2/T6)
-- `verify` — Deterministic gates, receipts, property/fuzz (T7)
-- `review` — PR contract, risk class, JUDGE integration (T6)
-- `setup` — Mix skeleton, `mise` tasks, warnings-as-errors (T1, this slice)
-- `metrics` — Token/success/attempt/time per model×profile×role (T7)
+- `state` — append-only SQLite event log, redaction before insert, task projection, restart recovery (SPEC-H62 T03/T04)
+- `trace` — W3C trace context per task attempt, allowlisted spans, OTLP JSON writer (SPEC-H63 T01)
+- `tasks` — risk-based attempt/time policy, one supervised runner per task attempt (SPEC-H62 T05)
+- `escalation` — escalation packet, bounded queue (5), human answer resume/close (SPEC-H62 T06)
+- `capabilities` — versioned capability registry, envelope, read-only `repo.*`/`state.*` (SPEC-H62 T07)
+- `harness` — `hkit` via Port (`harness.verify` receipt) and explicit-trigger `harness.fast_check` (SPEC-H62 T08/T09)
+- `sandbox` — separate OS-process code-mode runner, script policy, OS sandbox (SPEC-H62 T10/T11)
+- `intent` — intent contract, design packet, JUDGE gate before task materialization (SPEC-H62 T12)
+- `verify` — independent AC recipe verifier bound to the tree hash (SPEC-H66 T02)
+- `review` — PR contract body (SPEC-H62 T13)
+- `setup` — `workshop.setup` inspect / dry-run plan / read-back verify (SPEC-H64 T02)
+- `metrics` — metric dictionary and deterministic rollup (SPEC-H63 T02)
 
 ## Invariants
 - No `Code.eval_*` of model input in the main BEAM.
