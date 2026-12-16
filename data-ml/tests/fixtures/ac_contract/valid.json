@@ -1,0 +1,14 @@
+{
+  "id": "AC-1",
+  "statement": "POST /tasks rejects a missing intent_id with 422 and error code INTENT_REQUIRED",
+  "kind": "api_contract",
+  "given": "a valid task payload without intent_id",
+  "when": "POST /tasks is called",
+  "then": "status 422, JSON pointer /error/code == INTENT_REQUIRED, no task row created",
+  "recipe": "uv run pytest tests/test_tasks_api.py::test_missing_intent -q",
+  "oracle": "HTTP status + JSON Schema + DB absence query",
+  "evidence": "receipt.json + request/response digests",
+  "risk_class": "medium",
+  "milestone": "MVP",
+  "independent_verifier": "verifier-agent"
+}
