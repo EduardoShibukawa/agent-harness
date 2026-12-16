@@ -73,6 +73,15 @@ Make `hkit` fit each project instead of forcing one preset onto every project.
    auto-merge is earned after measured evidence; post-merge failures become regression
    tests and learnings; specialized Elixir agents and a docs role (separate Tucupi
    engine) complete the ADLC.
+10. **The harness is artisanal per repo; `hkit` is the shared substrate (SPEC-H59).**
+    Installing `hkit` must not impose one frozen preset. Each repo composes its own
+    harness from hkit primitives: conventions/rules, project skills, hooks/guardrails,
+    verify commands/path rules, profiles, custom packs/verifiers and host shims. The
+    owner/agent can add, remove and tune this per repo as the project learns; safety
+    invariants (Bronze read-only, secret/PII redaction, fail-closed verification,
+    receipts, no bypass) remain the hard floor and cannot be weakened by generated hooks
+    or rules. The core stays deterministic and small; adaptivity lives in project
+    config, skills and thin hooks.
 
 ## 2. Layers
 

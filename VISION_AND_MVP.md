@@ -1,6 +1,6 @@
 # Vision & MVP Roadmap (`MVP → V1 → V2/Vn` + earlier horizons)
 
-> **Guiding Principle (*Judgment, not volume*):** No crate, file, abstraction, or test is added "just in case." Every vertical slice is proved on two real repos:
+> **Guiding Principle (*Judgment, not volume*):** No crate, file, abstraction, or test is added "just in case." `hkit` is the portable deterministic substrate, not a frozen harness: each repo composes its own artisanal harness (conventions/rules, skills, hooks/guardrails, checks, profiles) on top (SPEC-H59), while the safety floor stays fixed. Every vertical slice is proved on two real repos:
 > 1. **Use Case #1 (Dogfooding):** `~/orca/workspaces/agent-harness/squid` itself (Python/DuckDB now; Rust + Python + TS from `MVP-1`).
 > 2. **Use Case #2 (Multi-Stack Benchmark):** `alti` (`/Users/shibuka/orca/workspaces/alti/grouper` — FastAPI + DuckDB/Parquet + SQLite + React/Playwright + Jaeger), read-only for Bronze mining and dedicated-worktree smoke testing.
 
@@ -9,7 +9,7 @@
 | Milestone | Meaning | Scope / exit criteria | Guardrails |
 |---|---|---|---|
 | **MVP** | Capable of dogfooding: implement using the harness/ADLC itself on this repo | First vertical slice (SPEC-H62 T0–T7), observability O1–O3, CI required checks (SPEC-H64 C1), deterministic risk floor advisory (SPEC-H65 R1), AC recipes/DoD (SPEC-H66 A1/A5), one real intent→design→JUDGE→task→worker→verify→escalation→PR→human merge on `agent-harness`; receipts, trace, human answer and merge recorded; `verified_change_rate` 100%, `trace_coverage` ≥ 95%, `span_completeness` 100%, no lost acknowledged events | No auto-merge; critical/high work stays L1 in MVP; no bypass of hooks/verify; existing gates/tests pass |
-| **V1** | Complete the vision discussed now | ADR-H07..H12 / SPEC-H59..H66 accepted and implemented: adaptive harness profiles, evolution loop, Elixir workshop, ADLC boundary, code mode, dream `--once`, observability/evals, CI/CD/risk-tiered review, setup, docs role, acceptance recipes/DoD | Critical stays L1; high moves to L2 with human approval and never auto-merge; medium L2; low-risk L3 auto-merge pilot only after W2 + owner approval; L4 disabled |
+| **V1** | Complete the vision discussed now | ADR-H07..H12 / SPEC-H59..H66 accepted and implemented: adaptive artisanal per-repo harness (profiles, skills, rules, hooks/guardrails), evolution loop, Elixir workshop, ADLC boundary, code mode, dream `--once`, observability/evals, CI/CD/risk-tiered review, setup, docs role, acceptance recipes/DoD | Critical stays L1; high moves to L2 with human approval and never auto-merge; medium L2; low-risk L3 auto-merge pilot only after W2 + owner approval; L4 disabled |
 | **V2, V3, ... Vn** | Ideas and improvements learned from using the harness | Each version: written hypothesis, baseline metric, target, guardrail and experiment/A-B result; examples: expanded auto-merge classes, L4 delegated scope, model/profile promotion, new guardrail/skill, code-mode tuning, Elixir role splits, optional Tucupi integration | No threshold/core/CI self-edits; owner records promotion; no high-risk auto-merge; report coverage and cost |
 
 Milestone gates W0–W4, metric dictionary and success targets are in

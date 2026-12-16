@@ -24,6 +24,7 @@ acs:
   AC-4: "Metrics are reported per model x profile x task type from existing receipts/events and A/B runner data: success rate, tokens per solved task, cost, cache hit, turns, verify PASS rate, hook denial precision, retries, bypass/escape and post-merge regressions."
   AC-5: "A profile is promoted for a model/task class only after a measured comparison shows no success regression and a stated token/cost result; otherwise it remains experimental."
   AC-6: "Agents can read the setup output directly: a short intent file, the profile name and the config paths are named in one place linked from the project's AGENTS.md."
+  AC-7: "The generated harness is artisanal per repo: hkit is the shared substrate, and the setup may compose project-specific conventions/rules, skills, hooks/guardrails, verify commands/path rules, profiles, packs/verifiers and host shims; it never freezes one preset, never modifies the core, and never weakens safety invariants (Bronze read-only, secret redaction, fail-closed verification, receipts, no bypass)."
 ---
 
 # SPEC-H59 — Adaptive Project Harness: Setup, Profiles and Metrics
@@ -32,8 +33,16 @@ acs:
 
 ## 1. Context
 
-The harness is currently the same preset for every project and every model. Evidence from
-the 2026-12-16 research (`docs/reports/2026-12-16-harness-and-adlc-research.md`) says:
+Installing `hkit` must not freeze one fixed harness preset. `hkit` is the portable,
+deterministic substrate (checks, receipts, hook engine, path rules, packs, skills,
+feature toggles, verification); each repo composes its **own artisanal harness** on top:
+conventions/rules, project skills, hooks/guardrails, custom verify commands/layers,
+profiles, packs/verifiers and thin host shims. The owner/agent can add, remove and tune
+these as the project learns, while the safety floor stays fixed. Evidence from the
+2026-12-16 research (`docs/reports/2026-12-16-harness-and-adlc-research.md`) says:
+
+- one preset does not fit every repo, model or risk profile; harnesses are shaped by
+  the project's codebase, conventions and feedback loops;
 
 - a minimal harness saves cost with frontier models, while weaker models are more
   sensitive to harness quality and often need more scaffolding;
@@ -70,8 +79,10 @@ Questions to the user, in order:
 6. References: links or docs the project must follow.
 
 Output before writing: a plan with the chosen profile, files to create/change, guardrails,
-skills and tools. The user confirms. Only then the files are written and validated. A
-failed validation exits fail-closed and leaves no partial config.
+skills, rules/conventions, hooks and tools. The user confirms. Only then the files are
+written and validated. A failed validation exits fail-closed and leaves no partial
+config. The plan explicitly says what is **project-specific craft** (added/removed for
+this repo) versus the **fixed safety floor**.
 
 Stack guidance comes from `docs/best-practices/<stack>.md` (Rust, Python, TypeScript, Elixir);
 all stacks follow vertical slices (ADR-H09).
@@ -79,9 +90,27 @@ Those pages are guidance for setup, skills and hints; deterministic checks stay 
 packs and `hkit verify`.
 
 Proposed artifacts (names to be fixed in implementation):
-- project config entries for profile, tier and references;
-- `.hkit/` or project skill files for project-specific skills;
+- project config entries for profile, tier, intent and references;
+- project conventions/rules (short, enforced where possible; guidance that can be
+  checked belongs in a check/pack or `verify` rule, not prose);
+- `.hkit/` or project skill files for project-specific skills (`.hkit/skills/<slug>/`);
+- project hooks/guardrails: thin host shims and hook policy/config that call
+  deterministic hkit checks or project verify commands (no gate policy in the shim);
+- project verify commands/path rules, optional custom layer verifiers/packs and feature
+  toggles (shadow before deny where practical);
 - one short intent document linked from the project's `AGENTS.md`.
+
+The harness is deliberately artisanal: start minimal, add a rule/skill/hook only when it
+answers a real failure or repo need (Subtraction-First), remove stale ones, and version
+all project harness files in git so they are reviewable. The agent can propose/generate
+them via setup or SPEC-H60 evolution, but accepted changes need the normal review/merge
+gates and cannot bypass core safety invariants.
+
+## 3.1 Fixed floor vs project craft
+
+| Always on (core safety floor) | Project-specific craft (composable per repo) |
+|---|---|
+| Bronze/read-only sources, secret/PII redaction, loop/write guards, fail-closed verification, receipts bound to hashes, no bypass of required checks | Conventions/rules, skills, profiles, hook/guardrail selection, verify commands and path rules, custom checks/packs/verifiers, context/hint policy, autonomy thresholds, host shim config |
 
 ## 4. Profiles
 
@@ -128,3 +157,7 @@ result. Otherwise it stays `experimental`.
 - **AC-5:** Promotion requires measured comparison with no success regression.
 - **AC-6:** Agents find intent, profile and config paths from one place linked in the
   project's `AGENTS.md`.
+- **AC-7:** The harness is artisanal per repo: setup composes project-specific
+  conventions/rules, skills, hooks/guardrails, checks, profiles and shims on top of
+  hkit; no frozen preset; no core modification; safety floor and fail-closed invariants
+  stay enforced; unused/stale craft can be removed.

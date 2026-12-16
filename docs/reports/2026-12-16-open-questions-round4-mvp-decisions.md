@@ -130,4 +130,22 @@ worktrees of `EduardoShibukawa/basslet`; the coordinator merges locally, never p
 | SPEC-H62 T13 end-to-end demo + O2 trace | T6/O2 | high | all above |
 | SPEC-H63 T02 metric projection (O3) | O3 | high | T13 |
 | SPEC-H62 T14 Elixir eval kit + code-mode keep/drop | T7 | medium | T13 |
-| Dogfood PR on this repo (MVP exit) | exit | — | owner push/merge (**ESCALATE**) |
+| Dogfood PR on this repo (MVP exit) | exit | — | coordinator/owner push/merge via `gh` (see §8) |
+
+## 8. Artisanal harness and GitHub access (owner follow-up, 2026-12-16)
+
+- **Harness is artisanal per repo, not a frozen preset.** `hkit` is the shared
+  deterministic substrate; each installed repo composes its own harness from project
+  conventions/rules, skills, hooks/guardrails, verify commands/path rules, profiles,
+  packs/verifiers and thin host shims (SPEC-H59 AC-7, ARQ-H03 §1.10, ADR-H07). The
+  safety floor (Bronze read-only, secret/PII redaction, fail-closed verification,
+  receipts, no bypass) stays fixed; project craft can be added, tuned and removed.
+  SPEC-H60 evolution may propose changes to this project craft; it cannot weaken the
+  floor. Full setup flow remains in V1/SPEC-H59, not in the MVP task list.
+- **GitHub access:** owner granted the windows permission to make changes via `gh`.
+  `gh` is authenticated for `EduardoShibukawa/agent-harness`; the branch
+  `EduardoShibukawa/basslet` is pushed. The repo is private on GitHub Free, so branch
+  protection/rulesets/merge queue still return 403; the soft CI + `gh pr checks` rule
+  from §4 stands until the owner upgrades or makes the repo public. Workers still do
+  not push by default; the coordinator/owner window pushes commits and opens/merges PRs
+  through `gh` within the approved gates (no auto-merge in MVP).

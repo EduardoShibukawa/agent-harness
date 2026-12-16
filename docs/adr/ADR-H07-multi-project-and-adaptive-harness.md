@@ -41,9 +41,12 @@
    the harness CLI/config; the harness never knows or imports agents or the process.
 4. **Orchestrator language is Elixir** (ADR-H08); the ADLC project stays open. A new
    Rust crate requires a separate ADR that amends the two-crate invariant.
-5. **Adaptive behavior lives in configuration, not the core.** The core keeps
-   deterministic checks and opens/closes named features; project profiles, generated
-   skills and policy live in project config and skills.
+5. **Adaptive behavior lives in configuration and project craft, not the core.** The
+   core keeps deterministic checks and opens/closes named features. `hkit` is the
+   shared portable substrate, not a frozen harness: each repo composes an artisanal
+   harness from config, project conventions/rules, skills, thin hooks/guardrails,
+   verify rules/packs, profiles and host shims (SPEC-H59). The safety floor stays fixed;
+   project craft can be added, tuned and removed as the project learns.
 6. **No move of existing harness files.** Physical creation of `projects/orchestrator/`
    waits for validation of the design set; existing paths stay unchanged.
 

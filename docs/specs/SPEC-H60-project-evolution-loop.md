@@ -19,8 +19,8 @@ adrs: [ADR-H02, ADR-H07]
 status: draft
 acs:
   AC-1: "The loop collects evidence from existing artifacts (receipts, verify results, hook denials, review findings, run logs, cost/tokens) and stores derived state only in .storage/."
-  AC-2: "Each recurring finding is classified as project config/skill or core defect, with the cited evidence; unclassified findings are reported, not auto-changed."
-  AC-3: "Project changes are proposals: a readable diff to config/skills, run in shadow/A-B before enable, with approval and rollback; a proposal with a metric regression is rejected."
+  AC-2: "Each recurring finding is classified as project harness craft (config, conventions/rules, skills, thin hooks/guardrails, checks) or core defect, with the cited evidence; unclassified findings are reported, not auto-changed."
+  AC-3: "Project changes are proposals: a readable diff to config/skills/rules/hook-guardrail config, run in shadow/A-B before enable, with approval and rollback; a proposal with a metric regression is rejected; safety-floor invariants cannot be weakened."
   AC-4: "Core defects produce a GitHub issue draft, never a code edit or PR: deduplicated, secret/PII redacted (Silver/Gold redaction via `redact_text`; HG-SECRET-ARGV only blocks secrets in argv), opt-in, and created only after owner approval."
   AC-5: "The loop runs as an explicit --once command or scheduled task, never as a daemon, and writes no stray .md outside docs/templates/skills."
   AC-6: "Every applied change or filed issue links to the evidence and run IDs that motivated it; the report states measured effect or marks it unmeasured."
@@ -36,8 +36,8 @@ Existing `hkit` already has a dream/self-improvement loop and offline feature
 calibration (`ADR-H02`, `hkit dream`, `SPEC-H03`, `SPEC-H04`, `SPEC-H36`), but it does not
 close the per-project loop:
 
-- per-project harness config and skills are not proposed from observed evidence;
-- there is no path from a recurring project failure to a local guardrail/skill change;
+- per-project harness craft (config, skills, conventions/rules, thin hooks/guardrails) is not proposed from observed evidence;
+- there is no path from a recurring project failure to a local guardrail/skill/rule change;
 - core defects found in a project do not become structured, redacted GitHub issue drafts.
 
 AI Engineer talks support the direction:
