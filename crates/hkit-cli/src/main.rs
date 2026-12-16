@@ -31,6 +31,7 @@ mod ast;
 #[cfg(test)]
 mod ast_tests;
 mod ptop;
+mod risk;
 mod route;
 mod run;
 mod run_llm;
@@ -184,6 +185,20 @@ fn main() -> ExitCode {
                 .unwrap_or_else(|| PathBuf::from(".")),
         ),
         Commands::Doctor { repo } => config::run_doctor_with_mode(&repo, None, mode),
+        Commands::Risk {
+            diff,
+            base,
+            json,
+            repo,
+        } => risk::run_risk(
+            risk::RiskArgs {
+                diff,
+                base,
+                json,
+                repo,
+            },
+            mode,
+        ),
         Commands::Curate {
             repo,
             escalate_check,
