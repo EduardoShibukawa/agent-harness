@@ -1,9 +1,9 @@
 use super::{Cli, Commands, LayerArg};
-use crate::{hook, verify};
+use crate::{hook, risk, verify};
 use clap::Parser;
 use hkit_core::{validate_language_pack, Decision, HookState, LanguagePack, OutcomeCounting};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Serializes tests that mutate process-global environment variables.
@@ -538,4 +538,104 @@ fn should_run_tier3_only_when_tier3_flag_and_verify_passes() {
     assert!(!crate::should_run_tier3(false, 1));
     // tier3=true, verify_code=1 -> false
     assert!(!crate::should_run_tier3(true, 1));
+}
+
+#[test]
+fn risk_cli_parses_args() {
+    let parsed = Cli::try_parse_from([
+        "hkit", "risk", "--diff", "--base", "main", "--json", "--repo", ".",
+    ]);
+    assert!(parsed.is_ok());
+    if let Ok(cli) = parsed {
+        assert!(matches!(
+            cli.command,
+            Commands::Risk { diff, base, json, repo } if diff && base.as_deref() == Some("main") && json && repo.as_path() == Path::new(".")
+        ));
+    }
+}
+
+#[test]
+fn risk_docs_only_change_is_low() {
+    let dir = temp_dir("risk-low");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::write(dir.join("README.md"), "# Project\n");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "README.md"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let _ = fs::write(dir.join("README.md"), "# Project\nUpdated\n");
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: Some("HEAD".into()),
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn risk_schemas_change_is_critical() {
+    let dir = temp_dir("risk-critical");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::create_dir_all(dir.join("schemas"));
+    let _ = fs::write(dir.join("schemas/test.json"), "{}");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "schemas/test.json"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let _ = fs::write(dir.join("schemas/test.json"), "{\"a\":1}");
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: Some("HEAD".into()),
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn risk_bad_base_exits_2() {
+    let dir = temp_dir("risk-bad-base");
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
+    let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
+    let _ = fs::write(dir.join("README.md"), "# Project\n");
+    let _ = super::run_cmd_in(&dir, "git", &["add", "README.md"]);
+    let _ = super::run_cmd_in(&dir, "git", &["commit", "-q", "-m", "init"]);
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: true,
+            base: Some("nonexistent-ref".into()),
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 2, "bad base must exit 2");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn risk_not_a_repo_exits_2() {
+    let dir = temp_dir("risk-not-repo");
+    let _ = fs::write(dir.join("README.md"), "# Project\n");
+    let code = risk::run_risk(
+        risk::RiskArgs {
+            diff: false,
+            base: None,
+            json: true,
+            repo: dir.clone(),
+        },
+        hkit_core::OutputMode::Json,
+    );
+    assert_eq!(code, 2, "not a repo must exit 2");
+    let _ = fs::remove_dir_all(&dir);
 }

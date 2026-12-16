@@ -511,3 +511,53 @@ def test_h44_stack_names_match_the_parser_pattern() -> None:
     bad_receipt = {**receipt, "stacks_checked": ["Go"]}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.Draft202012Validator(receipt_schema).validate(bad_receipt)
+
+
+# SPEC-H65:AC-1 — risk assessment schema validation
+def test_risk_assessment_schema_validates_output() -> None:
+    schema = load_schema("risk_assessment.schema.json")
+    validator = jsonschema.Draft202012Validator(schema)
+
+    # Valid minimal risk assessment
+    valid = {
+        "schema_version": "risk_assessment/1",
+        "policy_version": "risk_floor/1",
+        "class": "low",
+        "reasons": [{"path": "README.md", "rule": "low-docs", "class": "low"}],
+        "files": [{"path": "README.md", "status": "modified", "added": 1, "removed": 1}],
+        "changed_lines": 2,
+    }
+    validator.validate(valid)
+
+    # All class values accepted
+    for cls in ["low", "medium", "high", "critical"]:
+        payload = {**valid, "class": cls}
+        validator.validate(payload)
+
+    # Extra property rejected (additionalProperties: false)
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "surprise": True})
+
+    # Bad class enum rejected
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "class": "unknown"})
+
+    # Missing required field rejected
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({k: v for k, v in valid.items() if k != "class"})
+
+    # Bad reason structure rejected
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "reasons": [{"rule": "missing-class"}]})
+
+    # Bad file structure rejected
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "files": [{"path": "x.md"}]})
+
+    # Wrong schema_version rejected
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "schema_version": "risk_assessment/2"})
+
+    # Wrong policy_version rejected
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate({**valid, "policy_version": "risk_floor/2"})

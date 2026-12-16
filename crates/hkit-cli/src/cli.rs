@@ -142,6 +142,17 @@ pub(crate) enum Commands {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Advisory PR risk classification from diff.
+    Risk {
+        #[arg(long)]
+        diff: bool,
+        #[arg(long)]
+        base: Option<String>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// Print the Seatbelt profile denying writes under the protected roots.
     BronzeProfile {
         #[arg(long)]
