@@ -174,11 +174,19 @@ defmodule Workshop.Capabilities.Registry do
   defp wrap_verify({:error, :timeout}),
     do: {:error, {:dispatch_error, :TIMEOUT, "hkit verify timed out"}}
 
-  defp wrap_verify({:error, {:non_zero_exit, code, out}}),
-    do:
-      {:error,
-       {:dispatch_error, :HARNESS_FAILED,
-        "hkit verify exited with #{code}: #{String.slice(out, 0, 500)}"}}
+  defp wrap_verify({:error, {:non_zero_exit, code, out}}) do
+    # Non-zero exit with parseable FAIL verdict = FAIL result (ok: true)
+    case JSON.decode(out) do
+      {:ok, %{"verdict" => "FAIL"}} ->
+        {:ok,
+         %{verdict: "FAIL", receipt_hash: "", working_tree_hash: "", git_sha: "", tests_run: 0}}
+
+      _ ->
+        {:error,
+         {:dispatch_error, :HARNESS_FAILED,
+          "hkit verify exited with #{code}: #{String.slice(out, 0, 500)}"}}
+    end
+  end
 
   defp wrap_verify({:error, {:invalid_json, msg}}),
     do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify invalid JSON: #{msg}"}}
@@ -189,8 +197,8 @@ defmodule Workshop.Capabilities.Registry do
   defp wrap_verify({:error, {:stale_receipt, msg}}),
     do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify stale receipt: #{msg}"}}
 
-  defp wrap_verify({:error, {:git_failed, code, out}}),
-    do: {:error, {:dispatch_error, :INTERNAL, "git rev-parse failed: #{code} #{out}"}}
+  defp wrap_verify({:error, {:zero_tests_executed, msg}}),
+    do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify #{msg}"}}
 
   defp wrap_verify({:error, :invalid_worktree}),
     do: {:error, {:dispatch_error, :INVALID_ARGS, "invalid worktree"}}
