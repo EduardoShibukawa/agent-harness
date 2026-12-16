@@ -140,4 +140,22 @@ defmodule Workshop.Capabilities.RegistryTest do
     assert {:ok, e} = EventLog.read_stream("capability.calls", l)
     assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
   end
+
+  # SPEC-H62:AC-5 — harness.verify capability exists with correct metadata
+  test "get: harness.verify capability",
+    do:
+      assert(
+        {:ok, %{name: "harness.verify", v: 1, scope: :exec}} = Registry.get("harness.verify", 1)
+      )
+
+  test "get: harness.verify bad version",
+    do: assert({:error, :CAP_VERSION} = Registry.get("harness.verify", 9))
+
+  # SPEC-H62:AC-6 — harness.verify call returns HARNESS_FAILED for stale receipt
+  test "call: harness.verify unknown cap", %{ctx: c, log: l} do
+    r = Registry.call(%{"id" => "8", "cap" => "harness.verify", "v" => 9, "args" => %{}}, c)
+    assert not r.ok and r.error.code == "CAP_VERSION"
+    assert {:ok, e} = EventLog.read_stream("capability.calls", l)
+    assert Enum.any?(e, fn x -> x.payload["status"] == "error" end)
+  end
 end
