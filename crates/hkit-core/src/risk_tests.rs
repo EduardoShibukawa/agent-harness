@@ -12,6 +12,7 @@ fn fc(p: &str, s: ChangeStatus, a: usize, r: usize) -> FileChange {
 #[test]
 fn risk_floor_table() {
     // ~20 rows: critical patterns, protected, deleted test, secret, high, medium, low, bugs, globals
+    // + 3 new rows for the per-file max invariant bug fix
     let cases = [
         (
             ".github/w.yml",
@@ -117,6 +118,30 @@ fn risk_floor_table() {
             401,
             0,
             RiskClass::High,
+        ),
+        // Bug fix: deleted test in high-path area -> critical (deleted-test rule wins over FLOOR high)
+        (
+            "crates/hkit-cli/src/foo_tests.rs",
+            ChangeStatus::Deleted,
+            0,
+            1,
+            RiskClass::Critical,
+        ),
+        // Bug fix: secret word in high-path area -> critical (secret-word rule wins over FLOOR high)
+        (
+            "crates/hkit-cli/src/auth.rs",
+            ChangeStatus::Modified,
+            1,
+            1,
+            RiskClass::Critical,
+        ),
+        // Bug fix: secret word in low-docs area -> critical (secret-word rule wins over FLOOR low)
+        (
+            "docs/reports/auth-notes.md",
+            ChangeStatus::Modified,
+            1,
+            1,
+            RiskClass::Critical,
         ),
     ];
     for (p, s, a, r, exp) in cases {

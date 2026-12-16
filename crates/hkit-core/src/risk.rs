@@ -47,62 +47,81 @@ macro_rules! floor {
 }
 
 const FLOOR: &[(&str, RiskClass, &str)] = floor![
-    ".github/**" => Critical: "critical-path", "harness.yaml" => Critical: "critical-path",
-    "schemas/**" => Critical: "critical-path", "crates/hkit-core/**" => Critical: "critical-path",
-    "docs/specs/**" => Critical: "critical-path", "docs/adr/**" => Critical: "critical-path",
-    "VISION_AND_MVP.md" => Critical: "critical-path", "AGENTS.md" => Critical: "critical-path",
-    "CLAUDE.md" => Critical: "critical-path", "CONVENTIONS.md" => Critical: "critical-path",
-    "mise.toml" => Critical: "critical-path", "packs/**" => Critical: "critical-path",
-    "adapters/*.json" => Critical: "critical-path", "**/migrations/**" => Critical: "critical-path",
-    "Cargo.toml" => High: "high-path", "Cargo.lock" => High: "high-path",
-    "**/mix.exs" => High: "high-path", "**/mix.lock" => High: "high-path",
-    "**/pyproject.toml" => High: "high-path", "uv.lock" => High: "high-path",
-    "**/package.json" => High: "high-path", "bun.lock*" => High: "high-path",
-    "crates/hkit-cli/**" => High: "high-path", "adapters/**" => High: "high-path",
-    "skills/**" => High: "high-path", "templates/**" => High: "high-path",
+    ".github/**" => Critical: "critical-path",
+    "harness.yaml" => Critical: "critical-path",
+    "schemas/**" => Critical: "critical-path",
+    "crates/hkit-core/**" => Critical: "critical-path",
+    "docs/specs/**" => Critical: "critical-path",
+    "docs/adr/**" => Critical: "critical-path",
+    "VISION_AND_MVP.md" => Critical: "critical-path",
+    "AGENTS.md" => Critical: "critical-path",
+    "CLAUDE.md" => Critical: "critical-path",
+    "CONVENTIONS.md" => Critical: "critical-path",
+    "mise.toml" => Critical: "critical-path",
+    "packs/**" => Critical: "critical-path",
+    "adapters/*.json" => Critical: "critical-path",
+    "**/migrations/**" => Critical: "critical-path",
+    "Cargo.toml" => High: "high-path",
+    "Cargo.lock" => High: "high-path",
+    "**/mix.exs" => High: "high-path",
+    "**/mix.lock" => High: "high-path",
+    "**/pyproject.toml" => High: "high-path",
+    "uv.lock" => High: "high-path",
+    "**/package.json" => High: "high-path",
+    "bun.lock*" => High: "high-path",
+    "crates/hkit-cli/**" => High: "high-path",
+    "adapters/**" => High: "high-path",
+    "skills/**" => High: "high-path",
+    "templates/**" => High: "high-path",
     "roles.json" => High: "high-path",
-    "docs/reports/**" => Low: "low-docs", "docs/best-practices/**" => Low: "low-docs",
-    "docs/tasks/**" => Low: "low-docs", "docs/INDEX.md" => Low: "low-docs",
+    "docs/reports/**" => Low: "low-docs",
+    "docs/best-practices/**" => Low: "low-docs",
+    "docs/tasks/**" => Low: "low-docs",
+    "docs/INDEX.md" => Low: "low-docs",
     "**/README.md" => Low: "low-docs",
 ];
 
 pub fn classify(changes: &[FileChange], prot: &[String]) -> RiskAssessment {
-    let mut rs = Vec::new();
-    let mut tcl = 0;
-    let mut fc = 0;
-    let mut sp = std::collections::BTreeSet::new();
+    let mut reasons = Vec::new();
+    let mut changed_lines = 0;
+    let mut file_count = 0;
+    let mut slices = std::collections::BTreeSet::new();
     for c in changes {
-        fc += 1;
-        tcl += c.added + c.removed;
+        file_count += 1;
+        changed_lines += c.added + c.removed;
         if let Some(s) = extract_slice(&c.path) {
-            sp.insert(s);
+            slices.insert(s);
         }
-        rs.extend(classify_file_change(c, prot));
+        reasons.extend(classify_file_change(c, prot));
     }
-    if tcl > 400 {
-        rs.push(RiskReason {
+    if changed_lines > 400 {
+        reasons.push(RiskReason {
             path: None,
             rule: "diff-lines-gt-400".into(),
             class: RiskClass::High,
         });
     }
-    if fc > 10 {
-        rs.push(RiskReason {
+    if file_count > 10 {
+        reasons.push(RiskReason {
             path: None,
             rule: "file-count-gt-10".into(),
             class: RiskClass::High,
         });
     }
-    if sp.len() >= 2 {
-        rs.push(RiskReason {
+    if slices.len() >= 2 {
+        reasons.push(RiskReason {
             path: None,
             rule: "cross-slice".into(),
             class: RiskClass::High,
         });
     }
     RiskAssessment {
-        class: rs.iter().map(|r| r.class).max().unwrap_or(RiskClass::Low),
-        reasons: rs,
+        class: reasons
+            .iter()
+            .map(|r| r.class)
+            .max()
+            .unwrap_or(RiskClass::Low),
+        reasons,
     }
 }
 
@@ -116,71 +135,46 @@ fn extract_slice(p: &str) -> Option<String> {
 }
 
 fn classify_file_change(c: &FileChange, prot: &[String]) -> Vec<RiskReason> {
-    let p = &c.path;
+    let path = &c.path;
+    let mut candidates: Vec<(RiskClass, String)> = Vec::new();
     if prot.iter().any(|x| {
         if x.contains('*') {
-            glob_match(x, p)
+            glob_match(x, path)
         } else {
-            p == x || p.starts_with(&format!("{}/", x))
+            path == x || path.starts_with(&format!("{}/", x))
         }
     }) {
-        return vec![RiskReason {
-            path: Some(p.clone()),
-            rule: "protected-path".into(),
-            class: RiskClass::Critical,
-        }];
+        candidates.push((RiskClass::Critical, "protected-path".into()));
     }
-    let (mut fcl, mut fru, mut ml) = (RiskClass::Low, String::new(), false);
     for (pat, cl, ru) in FLOOR {
-        if glob_match_path(pat, p) {
-            if *cl == RiskClass::Low {
-                ml = true;
-            }
-            if *cl > fcl {
-                fcl = *cl;
-                fru = (*ru).into();
-            }
+        if glob_match_path(pat, path) {
+            candidates.push((*cl, (*ru).into()));
         }
     }
-    if fcl > RiskClass::Low {
-        let r = vec![RiskReason {
-            path: Some(p.clone()),
-            rule: fru,
-            class: fcl,
-        }];
-        if fcl == RiskClass::Critical {
-            return r;
+    if c.status == ChangeStatus::Deleted && is_test_file(path) {
+        candidates.push((RiskClass::Critical, "deleted-test".into()));
+    }
+    if has_secret_word(path) {
+        candidates.push((RiskClass::Critical, "secret-word".into()));
+    }
+    let floor_matched = FLOOR.iter().any(|(pat, _, _)| glob_match_path(pat, path));
+    if floor_matched || candidates.iter().any(|(cl, _)| *cl >= RiskClass::High) {
+        if let Some((best_class, best_rule)) = candidates.iter().max_by_key(|(cl, _)| *cl) {
+            return vec![RiskReason {
+                path: Some(path.clone()),
+                rule: best_rule.clone(),
+                class: *best_class,
+            }];
         }
-        return r;
-    } else if ml {
-        return vec![RiskReason {
-            path: Some(p.clone()),
-            rule: "low-docs".into(),
-            class: RiskClass::Low,
-        }];
     }
-    if c.status == ChangeStatus::Deleted && is_test_file(p) {
-        return vec![RiskReason {
-            path: Some(p.clone()),
-            rule: "deleted-test".into(),
-            class: RiskClass::Critical,
-        }];
-    }
-    if has_secret_word(p) {
-        return vec![RiskReason {
-            path: Some(p.clone()),
-            rule: "secret-word".into(),
-            class: RiskClass::Critical,
-        }];
-    }
-    if is_test_file(p) {
+    if is_test_file(path) {
         let cl = if c.removed == 0 && c.status != ChangeStatus::Deleted {
             RiskClass::Low
         } else {
             RiskClass::Medium
         };
         return vec![RiskReason {
-            path: Some(p.clone()),
+            path: Some(path.clone()),
             rule: if cl == RiskClass::Low {
                 "additive-test"
             } else {
@@ -190,22 +184,22 @@ fn classify_file_change(c: &FileChange, prot: &[String]) -> Vec<RiskReason> {
             class: cl,
         }];
     }
-    if is_source_file(p) {
+    if is_source_file(path) {
         return vec![RiskReason {
-            path: Some(p.clone()),
+            path: Some(path.clone()),
             rule: "source-code".into(),
             class: RiskClass::Medium,
         }];
     }
-    if is_doc_config_file(p) {
+    if is_doc_config_file(path) {
         return vec![RiskReason {
-            path: Some(p.clone()),
+            path: Some(path.clone()),
             rule: "doc-config".into(),
             class: RiskClass::Medium,
         }];
     }
     vec![RiskReason {
-        path: Some(p.clone()),
+        path: Some(path.clone()),
         rule: "unknown-path".into(),
         class: RiskClass::High,
     }]
