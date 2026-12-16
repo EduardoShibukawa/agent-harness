@@ -1,32 +1,25 @@
 defmodule Workshop.Setup.PlanTest do
   use ExUnit.Case
-  alias Workshop.Setup.Plan
 
-  @base_inspection %{
-    remote: "git@github.com:owner/repo.git",
-    default_branch: "main",
-    visibility: :private,
-    plan_capabilities: %{
-      branch_protection: :unavailable_on_plan,
-      rulesets: :unavailable_on_plan,
-      merge_queue: :unavailable_on_plan
-    },
-    existing_workflows: [],
-    mise_tasks: [],
-    bun_scripts: [],
-    harness_yaml_present: false,
-    secret_names: [],
-    protected_paths: []
-  }
+  alias Workshop.Setup.Plan
 
   # SPEC-H64:AC-6
   test "inspect: GitHub Free 403 -> unavailable_on_plan in plan" do
-    i =
-      Map.put(@base_inspection, :plan_capabilities, %{
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
         branch_protection: :unavailable_on_plan,
         rulesets: :unavailable_on_plan,
         merge_queue: :unavailable_on_plan
-      })
+      },
+      existing_workflows: [],
+      mise_tasks: [],
+      bun_scripts: [],
+      harness_yaml_present: false,
+      secret_names: []
+    }
 
     p = Plan.build(i)
     assert p.branch_protection == :unavailable_on_plan
@@ -36,13 +29,45 @@ defmodule Workshop.Setup.PlanTest do
 
   # SPEC-H64:AC-6
   test "plan: auto_merge is always disabled" do
-    p = Plan.build(@base_inspection)
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :available,
+        rulesets: :available,
+        merge_queue: :available
+      },
+      existing_workflows: [],
+      mise_tasks: [],
+      bun_scripts: [],
+      harness_yaml_present: false,
+      secret_names: []
+    }
+
+    p = Plan.build(i)
     assert p.auto_merge == :disabled
   end
 
   # SPEC-H64:AC-6
   test "plan: required checks include base + workshop when orchestrator exists" do
-    p = Plan.build(@base_inspection)
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :unavailable_on_plan,
+        rulesets: :unavailable_on_plan,
+        merge_queue: :unavailable_on_plan
+      },
+      existing_workflows: [],
+      mise_tasks: [],
+      bun_scripts: [],
+      harness_yaml_present: false,
+      secret_names: []
+    }
+
+    p = Plan.build(i)
     assert "lint (fmt+clippy)" in p.required_checks
     assert "test (mise run test-all)" in p.required_checks
     assert "verify (hkit verify --diff --ratchet --layer all)" in p.required_checks
@@ -51,14 +76,45 @@ defmodule Workshop.Setup.PlanTest do
 
   # SPEC-H64:AC-6
   test "plan: hash is deterministic for same inspection" do
-    p1 = Plan.build(@base_inspection)
-    p2 = Plan.build(@base_inspection)
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :unavailable_on_plan,
+        rulesets: :unavailable_on_plan,
+        merge_queue: :unavailable_on_plan
+      },
+      existing_workflows: [".github/workflows/ci.yml"],
+      mise_tasks: ["test"],
+      bun_scripts: ["build"],
+      harness_yaml_present: true,
+      secret_names: ["TOKEN"]
+    }
+
+    p1 = Plan.build(i)
+    p2 = Plan.build(i)
     assert Plan.hash(p1) == Plan.hash(p2)
   end
 
   # SPEC-H64:AC-6
   test "plan: secret names never appear in plan output" do
-    i = Map.put(@base_inspection, :secret_names, ["GH_TOKEN", "SECRET_VALUE"])
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :unavailable_on_plan,
+        rulesets: :unavailable_on_plan,
+        merge_queue: :unavailable_on_plan
+      },
+      existing_workflows: [],
+      mise_tasks: [],
+      bun_scripts: [],
+      harness_yaml_present: false,
+      secret_names: ["GH_TOKEN", "SECRET_VALUE"]
+    }
+
     p = Plan.build(i)
     refute String.contains?(Plan.format_text(p), "GH_TOKEN")
     refute String.contains?(JSON.encode!(p), "SECRET_VALUE")
@@ -66,7 +122,21 @@ defmodule Workshop.Setup.PlanTest do
 
   # SPEC-H64:AC-6
   test "verify: detects drift when workflows change" do
-    orig_i = Map.put(@base_inspection, :existing_workflows, [".github/workflows/ci.yml"])
+    orig_i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :unavailable_on_plan,
+        rulesets: :unavailable_on_plan,
+        merge_queue: :unavailable_on_plan
+      },
+      existing_workflows: [".github/workflows/ci.yml"],
+      mise_tasks: [],
+      bun_scripts: [],
+      harness_yaml_present: false,
+      secret_names: []
+    }
 
     curr_i =
       Map.put(orig_i, :existing_workflows, [
@@ -80,15 +150,84 @@ defmodule Workshop.Setup.PlanTest do
 
   # SPEC-H64:AC-6
   test "verify: detects drift when auto_merge changes" do
-    p = Plan.build(@base_inspection) |> Map.put(:auto_merge, :enabled)
-    assert not Plan.verify(@base_inspection, p).ok
-    assert "auto_merge changed (should remain disabled)" in Plan.verify(@base_inspection, p).drift
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :available,
+        rulesets: :available,
+        merge_queue: :available
+      },
+      existing_workflows: [],
+      mise_tasks: [],
+      bun_scripts: [],
+      harness_yaml_present: false,
+      secret_names: []
+    }
+
+    p = Plan.build(i) |> Map.put(:auto_merge, :enabled)
+    assert not Plan.verify(i, p).ok
+    assert "auto_merge changed (should remain disabled)" in Plan.verify(i, p).drift
   end
 
   # SPEC-H64:AC-6
   test "verify: no drift when inspection unchanged" do
-    p = Plan.build(@base_inspection)
-    assert Plan.verify(@base_inspection, p).ok
-    assert Plan.verify(@base_inspection, p).drift == []
+    i = %{
+      remote: "git@github.com:owner/repo.git",
+      default_branch: "main",
+      visibility: :private,
+      plan_capabilities: %{
+        branch_protection: :unavailable_on_plan,
+        rulesets: :unavailable_on_plan,
+        merge_queue: :unavailable_on_plan
+      },
+      existing_workflows: [".github/workflows/ci.yml"],
+      mise_tasks: ["test"],
+      bun_scripts: ["build"],
+      harness_yaml_present: true,
+      secret_names: ["TOKEN"]
+    }
+
+    p = Plan.build(i)
+    assert Plan.verify(i, p).ok
+    assert Plan.verify(i, p).drift == []
+  end
+end
+
+defmodule Workshop.Setup.IntegrationTest do
+  use ExUnit.Case
+
+  setup do
+    # Skip if gh auth is not available
+    case System.cmd("gh", ["auth", "status"], stderr_to_stdout: true) do
+      {_, 0} ->
+        :ok
+
+      _ ->
+        {:skip, "gh auth not available, skipping integration test"}
+    end
+  end
+
+  # SPEC-H64:AC-6
+  @tag :integration
+  test "real dry-run on this repo: exit 0, auto_merge disabled, protection unavailable_on_plan" do
+    worktree = File.cwd!()
+
+    {output, exit_code} =
+      System.cmd("mix", ["workshop.setup", "--json"], cd: worktree, stderr_to_stdout: false)
+
+    assert exit_code == 0, "Expected exit 0, got #{exit_code}: #{output}"
+
+    plan = JSON.decode!(output)
+
+    assert plan["auto_merge"] == "disabled",
+           "Expected auto_merge: 'disabled', got #{inspect(plan["auto_merge"])}"
+
+    assert plan["branch_protection"] == "unavailable_on_plan",
+           "Expected branch_protection: 'unavailable_on_plan', got #{inspect(plan["branch_protection"])}"
+
+    assert is_list(plan["required_checks"]), "required_checks should be a list"
+    assert plan["required_checks"] != [], "required_checks should not be empty"
   end
 end

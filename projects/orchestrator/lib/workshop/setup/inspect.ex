@@ -10,89 +10,93 @@ defmodule Workshop.Setup.Inspect do
             merge_queue: :available | :unavailable_on_plan
           },
           existing_workflows: [String.t()],
-          mise_tasks: [String.t()],
+          mise_tasks: [String.t()] | :unavailable,
           bun_scripts: [String.t()],
           harness_yaml_present: boolean(),
-          secret_names: [String.t()],
-          protected_paths: [String.t()]
+          secret_names: [String.t()] | :unavailable
         }
 
   @spec run(String.t()) :: {:ok, inspection()} | {:error, String.t()}
-  def run(wt) do
-    with {:ok, remote} <- gh_remote(wt),
-         {:ok, branch} <- gh_branch(wt, remote),
-         {:ok, vis} <- gh_vis(wt, remote),
-         {:ok, caps} <- gh_caps(wt, remote, branch) do
+  def run(worktree) do
+    with {:ok, remote} <- gh_remote(worktree),
+         {:ok, branch} <- gh_branch(worktree, remote),
+         {:ok, visibility} <- gh_vis(worktree, remote),
+         {:ok, caps} <- gh_caps(worktree, remote, branch) do
       {:ok,
        %{
          remote: remote,
          default_branch: branch,
-         visibility: vis,
+         visibility: visibility,
          plan_capabilities: caps,
-         existing_workflows: ls_workflows(wt),
-         mise_tasks: ls_mise(wt),
-         bun_scripts: ls_bun(wt),
-         harness_yaml_present: has_harness?(wt),
-         secret_names: yaml_list(wt, "secrets"),
-         protected_paths: yaml_list(wt, "protected_paths")
+         existing_workflows: ls_workflows(worktree),
+         mise_tasks: ls_mise(worktree),
+         bun_scripts: ls_bun(worktree),
+         harness_yaml_present: has_harness?(worktree),
+         secret_names: ls_secrets(worktree, remote)
        }}
     else
       {:error, r} -> {:error, r}
     end
   end
 
-  defp gh_remote(wt), do: sh(wt, ~w(git remote get-url origin))
+  defp gh_remote(worktree), do: sh(worktree, ~w(git remote get-url origin))
 
-  defp gh_branch(wt, r) do
-    sh(wt, ~w(git ls-remote --symref) ++ [r, "HEAD"])
-    |> then(fn {:ok, o} ->
+  defp gh_branch(worktree, remote) do
+    sh(worktree, ~w(git ls-remote --symref) ++ [remote, "HEAD"])
+    |> then(fn {:ok, output} ->
       {:ok,
-       o |> String.split("\t") |> Enum.at(1) |> String.replace("refs/heads/", "") |> String.trim()}
+       output
+       |> String.split("\t")
+       |> Enum.at(1)
+       |> String.replace("refs/heads/", "")
+       |> String.trim()}
     end)
   end
 
-  defp gh_vis(wt, r) do
-    sh(wt, ~w(gh api repos/#{repo(r)} --jq .visibility))
-    |> then(fn {:ok, o} -> {:ok, if(String.trim(o) == "public", do: :public, else: :private)} end)
+  defp gh_vis(worktree, remote) do
+    sh(worktree, ~w(gh api repos/#{repo(remote)} --jq .visibility))
+    |> then(fn {:ok, output} ->
+      {:ok, if(String.trim(output) == "public", do: :public, else: :private)}
+    end)
   end
 
-  defp gh_caps(wt, r, b) do
-    repo = repo(r)
+  defp gh_caps(worktree, remote, branch) do
+    repo = repo(remote)
 
     {:ok,
      %{
-       branch_protection: check(wt, "repos/#{repo}/branches/#{b}/protection"),
-       rulesets: check(wt, "repos/#{repo}/rulesets"),
-       merge_queue: check(wt, "repos/#{repo}/merge_queue")
+       branch_protection: check(worktree, "repos/#{repo}/branches/#{branch}/protection"),
+       rulesets: check(worktree, "repos/#{repo}/rulesets"),
+       merge_queue: check(worktree, "repos/#{repo}/merge_queue")
      }}
   end
 
-  defp check(wt, ep) do
-    case System.cmd("gh", ["api", ep], cd: wt, stderr_to_stdout: true) do
+  defp check(worktree, endpoint) do
+    case System.cmd("gh", ["api", endpoint], cd: worktree, stderr_to_stdout: true) do
       {_, 0} -> :available
       {_, 403} -> :unavailable_on_plan
       _ -> :unavailable_on_plan
     end
   end
 
-  defp repo(r),
-    do:
-      r
-      |> String.replace("git@github.com:", "")
-      |> String.replace("https://github.com/", "")
-      |> String.replace(".git", "")
+  defp repo(remote) do
+    remote
+    |> String.replace("git@github.com:", "")
+    |> String.replace("https://github.com/", "")
+    |> String.replace(".git", "")
+  end
 
-  defp sh(wt, args) do
-    case System.cmd(hd(args), tl(args), cd: wt, stderr_to_stdout: true) do
-      {o, 0} -> {:ok, String.trim(o)}
-      {o, _} -> {:error, String.trim(o)}
+  defp sh(worktree, args) do
+    case System.cmd(hd(args), tl(args), cd: worktree, stderr_to_stdout: true) do
+      {output, 0} -> {:ok, String.trim(output)}
+      {output, _} -> {:error, String.trim(output)}
     end
   end
 
-  defp ls_workflows(wt) do
-    case File.ls(Path.join([wt, ".github", "workflows"])) do
-      {:ok, f} ->
-        Enum.filter(f, &(&1 =~ ~r/\.ya?ml$/))
+  defp ls_workflows(worktree) do
+    case File.ls(Path.join([worktree, ".github", "workflows"])) do
+      {:ok, files} ->
+        Enum.filter(files, &(&1 =~ ~r/\.ya?ml$/))
         |> Enum.map(&Path.join([".github", "workflows", &1]))
         |> Enum.sort()
 
@@ -101,77 +105,57 @@ defmodule Workshop.Setup.Inspect do
     end
   end
 
-  defp ls_mise(wt) do
-    case System.cmd("mise", ["tasks", "--json"], cd: wt, stderr_to_stdout: true) do
-      {o, 0} ->
-        JSON.decode(o)
-        |> then(fn
-          {:ok, m} -> Map.keys(m) |> Enum.sort()
-          _ -> ls_mise_fb(wt)
-        end)
+  defp ls_mise(worktree) do
+    case System.cmd("mise", ["tasks", "--json"], cd: worktree, stderr_to_stdout: true) do
+      {output, 0} ->
+        case JSON.decode(output) do
+          {:ok, list} when is_list(list) ->
+            Enum.map(list, & &1["name"]) |> Enum.sort()
+
+          _ ->
+            :unavailable
+        end
 
       _ ->
-        ls_mise_fb(wt)
+        :unavailable
     end
   end
 
-  defp ls_mise_fb(wt) do
-    case File.read(Path.join([wt, "mise.toml"])) do
-      {:ok, c} ->
-        String.split(c, "\n")
-        |> Enum.filter(&String.starts_with?(String.trim(&1), "[tasks."))
-        |> Enum.map(
-          &(&1
-            |> String.trim()
-            |> String.replace("[tasks.", "")
-            |> String.replace("]", "")
-            |> String.trim())
-        )
+  defp ls_bun(worktree) do
+    case File.read(Path.join([worktree, "package.json"])) do
+      {:ok, content} ->
+        case JSON.decode(content) do
+          {:ok, %{"scripts" => scripts}} when is_map(scripts) -> Map.keys(scripts) |> Enum.sort()
+          _ -> []
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  defp has_harness?(worktree), do: File.exists?(Path.join([worktree, "harness.yaml"]))
+
+  defp ls_secrets(worktree, remote) do
+    repo = repo(remote)
+
+    case System.cmd("gh", ["api", "repos/#{repo}/actions/secrets", "--jq", ".secrets[].name"],
+           cd: worktree,
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        output
+        |> String.split("\n", trim: true)
         |> Enum.sort()
 
-      _ ->
-        []
-    end
-  end
+      {_, 403} ->
+        :unavailable
 
-  defp ls_bun(wt) do
-    case File.read(Path.join([wt, "package.json"])) do
-      {:ok, c} ->
-        JSON.decode(c)
-        |> then(fn
-          {:ok, %{"scripts" => s}} -> Map.keys(s) |> Enum.sort()
-          _ -> []
-        end)
+      {_, 404} ->
+        :unavailable
 
       _ ->
-        []
+        :unavailable
     end
-  end
-
-  defp has_harness?(wt), do: File.exists?(Path.join([wt, "harness.yaml"]))
-
-  defp yaml_list(wt, k) do
-    case File.read(Path.join([wt, "harness.yaml"])) do
-      {:ok, c} -> parse_yaml(c, k)
-      _ -> []
-    end
-  end
-
-  defp parse_yaml(c, k) do
-    Enum.reduce(String.split(c, "\n"), {false, []}, fn l, {s, a} ->
-      t = String.trim(l)
-
-      cond do
-        String.starts_with?(t, "#{k}:") -> {true, a}
-        s and String.starts_with?(t, "-") -> {true, [String.trim(t, "- \"' ") | a]}
-        s and t == "" -> {true, a}
-        s and not String.starts_with?(t, " ") and not String.starts_with?(t, "-") -> {false, a}
-        true -> {s, a}
-      end
-    end)
-    |> elem(1)
-    |> Enum.reverse()
-    |> Enum.uniq()
-    |> Enum.sort()
   end
 end
