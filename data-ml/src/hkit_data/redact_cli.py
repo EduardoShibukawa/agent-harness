@@ -1,3 +1,4 @@
+# SPEC-H62:AC-2
 """CLI for text redaction using hkit_data.medallion.redact_text."""
 
 from __future__ import annotations
@@ -20,8 +21,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.jsonl:
         return _jsonl_mode()
-    else:
-        return _default_mode()
+    return _default_mode()
 
 
 def _default_mode() -> int:
@@ -40,6 +40,10 @@ def _jsonl_mode() -> int:
             obj = json.loads(line)
         except json.JSONDecodeError:
             sys.stderr.write(f"HG-REDACT-INPUT: malformed JSON at line {line_num}\n")
+            return 2
+
+        if not isinstance(obj, dict):
+            sys.stderr.write(f"HG-REDACT-INPUT: not an object at line {line_num}\n")
             return 2
 
         if "id" not in obj or "text" not in obj:
