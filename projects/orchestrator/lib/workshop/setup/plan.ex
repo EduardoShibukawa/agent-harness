@@ -17,17 +17,17 @@ defmodule Workshop.Setup.Plan do
 
   @spec build(Inspect.inspection()) :: plan()
   def build(i) do
-    checks = [
-      "lint (fmt+clippy)",
-      "test (mise run test-all)",
-      "verify (hkit verify --diff --ratchet --layer all)",
-      "secret-scan (gitleaks)"
-    ]
-
     checks =
-      if File.exists?(Path.join(["projects", "orchestrator"])),
-        do: checks ++ ["workshop (format/compile -W/test)"],
-        else: checks
+      [
+        "Lint (fmt + clippy)",
+        "Test (test-all)",
+        "Verify (hkit verify --diff --ratchet --layer all)"
+      ] ++
+        if(File.exists?(Path.join(["projects", "orchestrator"])),
+          do: ["Workshop (format + compile + test)"],
+          else: []
+        ) ++
+        ["Secret Scan (gitleaks)"]
 
     existing = MapSet.new(i.existing_workflows)
 
