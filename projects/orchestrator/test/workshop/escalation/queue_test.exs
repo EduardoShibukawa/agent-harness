@@ -92,7 +92,7 @@ defmodule Workshop.Escalation.QueueTest do
     assert Queue.dispatch_allowed?(events)
   end
 
-  test "answer resume appends escalation.answered with resume and task.resumed",
+  test "answer resume appends escalation.answered with resume and task.resumed -> projection :task_ready",
        %{test_name: _} = ctx do
     task_id = "task-answer-1"
     {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
@@ -113,9 +113,14 @@ defmodule Workshop.Escalation.QueueTest do
     assert resumed != nil
     assert Map.get(resumed.payload, "task_id") == task_id
     assert Map.get(resumed.payload, "actor") == "human"
+
+    # Verify projected state is :task_ready
+    task_events = Enum.filter(events, fn e -> e.stream_id == "task:" <> task_id end)
+    view = Workshop.State.Projection.rebuild(task_events)
+    assert view.state == "task_ready"
   end
 
-  test "answer close appends escalation.answered with close and task.closed",
+  test "answer close appends escalation.answered with close and task.closed -> projection :closed",
        %{test_name: _} = ctx do
     task_id = "task-answer-2"
     {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
@@ -132,6 +137,11 @@ defmodule Workshop.Escalation.QueueTest do
     assert closed != nil
     assert Map.get(closed.payload, "task_id") == task_id
     assert Map.get(closed.payload, "actor") == "human"
+
+    # Verify projected state is :closed
+    task_events = Enum.filter(events, fn e -> e.stream_id == "task:" <> task_id end)
+    view = Workshop.State.Projection.rebuild(task_events)
+    assert view.state == "closed"
   end
 
   test "answering non-existent escalation returns not_found", %{test_name: _} = ctx do

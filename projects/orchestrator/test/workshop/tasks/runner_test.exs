@@ -238,64 +238,54 @@ defmodule Workshop.Tasks.RunnerTest do
                )
     end
 
-    # Run work that fails - should trigger escalation
-    # Debug: check view before running
-    {:ok, events} = EventLog.read_stream("task:" <> task_id, test_name)
-    view = Workshop.State.Projection.rebuild(events)
-    IO.inspect(view, label: "VIEW_BEFORE_RUN")
-    IO.inspect(Workshop.Tasks.Policy.next(view, :failure), label: "POLICY_NEXT_BEFORE")
-
-    # Verify packet completeness by constructing the same packet the runner would create
-    # (bypassing Redactor redaction which affects stored events)
-    reason_text = "failure"
-    attempt_num = view.attempt + 1
-
-    question =
-      "Task #{task_id} stopped (#{reason_text}) after #{attempt_num} attempt(s). Resume with a new attempt, or close?"
-
-    options = ["resume", "close"]
-    recommendation = "close"
-    summary = "Task failed or crashed" |> String.slice(0, 500)
-    spec_links = [["SPEC-H62", "§5"]]
-    task_links = [task_id]
-    evidence_hashes = ["event_id:#{view.last_event_id}"]
-    diff_refs = []
-    paths_tried = ["attempt #{view.attempt} failed"]
-    risk = :low
-    rollback = "no effect was applied by the workshop"
-    deadline = DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second) |> DateTime.to_iso8601()
-
-    packet_params = %{
-      question: question,
-      options: options,
-      recommendation: recommendation,
-      summary: summary,
-      spec_links: spec_links,
-      task_links: task_links,
-      evidence_hashes: evidence_hashes,
-      diff_refs: diff_refs,
-      paths_tried: paths_tried,
-      risk: risk,
-      rollback: rollback,
-      deadline: deadline
-    }
-
-    {:ok, packet_struct} = Workshop.Escalation.Packet.new(packet_params)
-    assert Workshop.Escalation.Packet.completeness(packet_struct) == {:ok, :complete}
-    assert packet_struct.recommendation == "close"
-    assert packet_struct.risk == :low
-    assert packet_struct.task_links == [task_id]
-    assert packet_struct.paths_tried == ["attempt #{view.attempt} failed"]
-
     assert {:error, :work_failed} =
              Runner.run(task_id, test_name, &failure_work/1, %{actor: "test", risk_class: :low})
 
-    # Verify escalation.opened event was created (packet fields redacted in storage)
+    # Verify exactly ONE escalation.opened exists for this task
     {:ok, all_events} = EventLog.read_all(0, test_name)
-    opened = Enum.find(all_events, &(&1.type == "escalation.opened"))
-    assert opened != nil
-    assert Map.get(opened.payload, "task_id") == task_id
-    assert Map.get(opened.payload, "packet") != nil
+
+    task_escalations =
+      Enum.filter(all_events, fn e ->
+        e.type == "escalation.opened" and Map.get(e.payload, "task_id") == task_id
+      end)
+
+    assert length(task_escalations) == 1
+
+    # Assert on the STORED packet (map keys are strings after JSON storage)
+    opened = hd(task_escalations)
+    stored_packet = Map.get(opened.payload, "packet")
+    assert stored_packet != nil
+
+    # Required fields (all non-empty except diff_refs which can be empty per Packet spec)
+    required_fields = [
+      "question",
+      "options",
+      "recommendation",
+      "summary",
+      "spec_links",
+      "task_links",
+      "evidence_hashes",
+      "paths_tried",
+      "risk",
+      "rollback",
+      "deadline"
+    ]
+
+    Enum.each(required_fields, fn field ->
+      val = Map.get(stored_packet, field)
+      refute is_nil(val), "field #{field} is nil"
+      refute val == [], "field #{field} is empty list"
+      refute val == "", "field #{field} is empty string"
+    end)
+
+    # diff_refs can be empty
+    assert Map.has_key?(stored_packet, "diff_refs")
+
+    # Specific value checks
+    assert Map.get(stored_packet, "recommendation") == "close"
+    assert Map.get(stored_packet, "risk") == "low"
+    assert Map.get(stored_packet, "task_links") == [task_id]
+    assert Map.get(stored_packet, "paths_tried") != []
   end
 
   test "runner timeout past low-risk cap produces escalation with recommendation resume", %{
@@ -321,30 +311,6 @@ defmodule Workshop.Tasks.RunnerTest do
                )
     end
 
-    # Verify packet completeness with recommendation "resume" for timeout
-    {:ok, events} = EventLog.read_stream("task:" <> task_id, test_name)
-    view = Workshop.State.Projection.rebuild(events)
-
-    packet_params = %{
-      question:
-        "Task #{task_id} stopped (timeout) after #{view.attempt + 1} attempt(s). Resume with a new attempt, or close?",
-      options: ["resume", "close"],
-      recommendation: "resume",
-      summary: "Task timed out after 100ms" |> String.slice(0, 500),
-      spec_links: [["SPEC-H62", "§5"]],
-      task_links: [task_id],
-      evidence_hashes: ["event_id:#{view.last_event_id}"],
-      diff_refs: [],
-      paths_tried: ["attempt #{view.attempt} failed"],
-      risk: :low,
-      rollback: "no effect was applied by the workshop",
-      deadline: DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second) |> DateTime.to_iso8601()
-    }
-
-    {:ok, packet_struct} = Workshop.Escalation.Packet.new(packet_params)
-    assert Workshop.Escalation.Packet.completeness(packet_struct) == {:ok, :complete}
-    assert packet_struct.recommendation == "resume"
-
     assert {:error, :timeout} =
              Runner.run(task_id, test_name, &hanging_work/1, %{
                actor: "test",
@@ -352,10 +318,50 @@ defmodule Workshop.Tasks.RunnerTest do
                risk_class: :low
              })
 
+    # Verify exactly ONE escalation.opened exists for this task
     {:ok, all_events} = EventLog.read_all(0, test_name)
-    opened = Enum.find(all_events, &(&1.type == "escalation.opened"))
-    assert opened != nil
-    assert Map.get(opened.payload, "task_id") == task_id
-    assert Map.get(opened.payload, "packet") != nil
+
+    task_escalations =
+      Enum.filter(all_events, fn e ->
+        e.type == "escalation.opened" and Map.get(e.payload, "task_id") == task_id
+      end)
+
+    assert length(task_escalations) == 1
+
+    # Assert on the STORED packet
+    opened = hd(task_escalations)
+    stored_packet = Map.get(opened.payload, "packet")
+    assert stored_packet != nil
+
+    # Required fields (all non-empty except diff_refs which can be empty per Packet spec)
+    required_fields = [
+      "question",
+      "options",
+      "recommendation",
+      "summary",
+      "spec_links",
+      "task_links",
+      "evidence_hashes",
+      "paths_tried",
+      "risk",
+      "rollback",
+      "deadline"
+    ]
+
+    Enum.each(required_fields, fn field ->
+      val = Map.get(stored_packet, field)
+      refute is_nil(val), "field #{field} is nil"
+      refute val == [], "field #{field} is empty list"
+      refute val == "", "field #{field} is empty string"
+    end)
+
+    # diff_refs can be empty
+    assert Map.has_key?(stored_packet, "diff_refs")
+
+    # Specific value checks - recommendation should be "resume" for timeout
+    assert Map.get(stored_packet, "recommendation") == "resume"
+    assert Map.get(stored_packet, "risk") == "low"
+    assert Map.get(stored_packet, "task_links") == [task_id]
+    assert Map.get(stored_packet, "paths_tried") != []
   end
 end
