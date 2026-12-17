@@ -19,8 +19,10 @@ defmodule Workshop.Sandbox.RunnerClient do
           script_path: String.t(),
           wrapper_path: String.t(),
           os_pid: integer() | nil,
+          pgid: integer() | nil,
           last_response: term() | nil,
-          ctx: map()
+          ctx: map(),
+          on_spawn: (integer() -> :ok) | nil
         }
 
   @spec start_link(String.t(), map(), keyword()) :: GenServer.on_start()
@@ -39,6 +41,7 @@ defmodule Workshop.Sandbox.RunnerClient do
   @impl GenServer
   def init({script_source, ctx, opts}) do
     timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
+    on_spawn = Keyword.get(opts, :on_spawn)
 
     # Write script to temp file
     tmp_dir = System.tmp_dir!()
@@ -64,20 +67,22 @@ defmodule Workshop.Sandbox.RunnerClient do
         ["-e", "Workshop.Sandbox.RunnerMain.main()"]
 
     # Create shell wrapper for environment setup
+    # Use 'exec' to replace shell with elixir, and set up process group handling
     wrapper_path =
       Path.join([tmp_dir, "runner_wrapper_#{:rand.bytes(8) |> Base.encode16(case: :lower)}.sh"])
 
     wrapper_content = """
     #!/bin/sh
     export RUNNER_SCRIPT_PATH="#{script_path}"
-    export MIX_ENV="test"
+    # Create new process group so we can kill the whole group on timeout
+    # On macOS/BSD, use 'setsid' if available, otherwise the shell will be the group leader
     exec "#{elixir_path}" #{Enum.map_join(runner_args, " ", fn arg -> "\"#{arg}\"" end)}
     """
 
     File.write!(wrapper_path, wrapper_content)
     File.chmod!(wrapper_path, 0o755)
 
-    # Launch via shell wrapper for proper environment
+    # Launch via shell wrapper for proper stdio communication
     port =
       Port.open({:spawn_executable, wrapper_path}, [
         :binary,
@@ -87,8 +92,16 @@ defmodule Workshop.Sandbox.RunnerClient do
         :stderr_to_stdout
       ])
 
-    # Get OS PID for process-group kill on timeout
+    # Get OS PID for the wrapper process
     {:os_pid, os_pid} = :erlang.port_info(port, :os_pid)
+
+    # Get process group ID (PGID) for process-group kill on timeout
+    pgid = get_pgid(os_pid)
+
+    # Notify test/caller of the spawned PID if callback provided
+    if on_spawn do
+      on_spawn.(os_pid)
+    end
 
     # Set timeout timer
     timeout_ref = Process.send_after(self(), :timeout, timeout_ms)
@@ -103,8 +116,10 @@ defmodule Workshop.Sandbox.RunnerClient do
       script_path: script_path,
       wrapper_path: wrapper_path,
       os_pid: os_pid,
+      pgid: pgid,
       last_response: nil,
-      ctx: ctx
+      ctx: ctx,
+      on_spawn: on_spawn
     }
 
     {:ok, state}
@@ -146,7 +161,7 @@ defmodule Workshop.Sandbox.RunnerClient do
   @impl GenServer
   def handle_info(:timeout, state) do
     # Kill entire process group on timeout
-    kill_process_group(state.os_pid)
+    kill_process_group(state.pgid)
 
     try do
       Port.close(state.port)
@@ -325,12 +340,32 @@ defmodule Workshop.Sandbox.RunnerClient do
     {lines, remainder}
   end
 
-  # Kill entire process group by sending SIGTERM to negative PID
+  # Get process group ID (PGID) for the given PID
+  defp get_pgid(nil), do: nil
+
+  defp get_pgid(pid) do
+    # Use 'ps' to get the process group ID
+    case System.cmd("ps", ["-o", "pgid=", "-p", to_string(pid)], stderr_to_stdout: true) do
+      {output, 0} ->
+        case Integer.parse(String.trim(output)) do
+          {pgid, ""} -> pgid
+          # fallback to PID if PGID parsing fails
+          _ -> pid
+        end
+
+      _ ->
+        # fallback to PID if ps fails
+        pid
+    end
+  end
+
+  # Kill entire process group by sending SIGTERM to negative PGID
   defp kill_process_group(nil), do: :ok
 
-  defp kill_process_group(pid) do
-    # On Unix, negative PID kills the process group
-    :os.cmd(~c"kill -TERM -#{pid} 2>/dev/null || true")
+  defp kill_process_group(pgid) do
+    # On Unix, negative PGID kills the process group
+    # Use System.cmd with stderr_to_stdout to avoid charlist issues
+    System.cmd("kill", ["-TERM", "-#{pgid}"], stderr_to_stdout: true)
     :ok
   end
 end

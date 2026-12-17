@@ -24,13 +24,15 @@ defmodule Workshop.Sandbox.Host do
           {:ok, term()} | {:error, String.t()}
   def run_script(script_source, ctx, opts \\ []) do
     timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
+    on_spawn = Keyword.get(opts, :on_spawn)
 
     with :ok <- validate_script(script_source),
          {:ok, result} <-
            RunnerClient.run(script_source, ctx,
              timeout_ms: timeout_ms,
              traceparent: ctx.traceparent,
-             tracestate: ctx.tracestate
+             tracestate: ctx.tracestate,
+             on_spawn: on_spawn
            ) do
       # Unwrap envelope response: %{ok: true, result: actual_result}
       actual_result =

@@ -68,6 +68,36 @@ defmodule Workshop.Sandbox.HostTest do
     assert {:error, "runner timed out"} = Host.run_script(source, c, timeout_ms: 50)
   end
 
+  # SPEC-H62:AC-5 — no orphan process after timeout
+  @tag :sandbox
+  test "run_script: timeout leaves no orphan process", %{ctx: c} do
+    # CPU-bound script that runs long enough to be killed
+    # String.duplicate + multiple String.reverse creates CPU work without anonymous functions
+    source =
+      "String.duplicate(\"ab\", 50_000_000) |> String.reverse() |> String.reverse() |> String.reverse()"
+
+    # Capture the runner PID via on_spawn callback
+    runner_pid_ref = self()
+
+    result =
+      Host.run_script(source, c,
+        timeout_ms: 1_000,
+        on_spawn: fn pid -> send(runner_pid_ref, {:runner_pid, pid}) end
+      )
+
+    assert {:error, "runner timed out"} = result
+
+    # Wait for the on_spawn message
+    assert_receive {:runner_pid, pid}, 1_000
+
+    # Wait a bit after timeout for process cleanup
+    Process.sleep(500)
+
+    # Verify process is gone using kill -0 (checks if process exists without signaling)
+    {_, status} = System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true)
+    assert status != 0, "Expected process #{pid} to be dead, but it still exists"
+  end
+
   # SPEC-H62:AC-5 — write capability denied at request time
   @tag :sandbox
   test "run_script: write capability scope denied", %{ctx: c} do
