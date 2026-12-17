@@ -57,6 +57,7 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
         "test-data-ml",
         "test-catalogs",
         "test-adapters",
+        "workshop:check",
     ]
 
     assert tasks["judge"]["run"] == "uv run --project data-ml hkit-judge pr --repo ."
