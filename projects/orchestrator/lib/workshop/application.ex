@@ -9,7 +9,8 @@ defmodule Workshop.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      Workshop.State.EventLog
+      Workshop.State.Redactor,
+      {Workshop.State.EventLog, redactor_name: Workshop.State.Redactor}
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: Workshop.Supervisor)

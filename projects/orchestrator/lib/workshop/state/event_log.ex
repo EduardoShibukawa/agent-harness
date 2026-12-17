@@ -8,11 +8,11 @@ defmodule Workshop.State.EventLog do
       stream_id TEXT,
       version INTEGER,
       type TEXT,
-      payload TEXT,          -- JSON
+      payload TEXT,          -- JSON (redacted)
       trace_id TEXT NULL,
       span_id TEXT NULL,
       actor TEXT,
-      payload_hash TEXT,     -- sha256 of canonical JSON
+      payload_hash TEXT,     -- sha256 of canonical JSON (redacted)
       created_at TEXT        -- ISO8601 UTC
     )
   UNIQUE(stream_id, version)
@@ -21,21 +21,28 @@ defmodule Workshop.State.EventLog do
   PRAGMAs: journal_mode=WAL, synchronous=NORMAL, busy_timeout=5000, foreign_keys=ON
   Writes: BEGIN IMMEDIATE, one short transaction per append.
   Optimistic concurrency: version checked inside transaction.
+  Redaction: every string in payload is redacted via Workshop.State.Redactor Port
+  before insert; fail-closed on redactor unavailability.
   """
 
   use GenServer
 
   alias Workshop.State.Path
+  alias Workshop.State.Redactor
 
   @spec start_link(keyword) :: GenServer.on_start()
   def start_link(opts \\ []) do
     db_path = Keyword.get(opts, :db_path, Path.default())
     name = Keyword.get(opts, :name, __MODULE__)
-    GenServer.start_link(__MODULE__, %{db_path: db_path}, name: name)
+    redactor_name = Keyword.get(opts, :redactor_name, Redactor)
+
+    GenServer.start_link(__MODULE__, %{db_path: db_path, redactor_name: redactor_name},
+      name: name
+    )
   end
 
   @spec append(String.t(), non_neg_integer, String.t(), map, map, atom() | pid()) ::
-          {:ok, map} | {:error, :version_conflict}
+          {:ok, map} | {:error, :version_conflict | :redactor_unavailable}
   def append(stream_id, expected_version, type, payload, meta \\ %{}, name \\ __MODULE__) do
     GenServer.call(name, {:append, stream_id, expected_version, type, payload, meta})
   end
@@ -58,7 +65,9 @@ defmodule Workshop.State.EventLog do
       {:ok, conn} ->
         :ok = configure_pragmas(conn)
         :ok = ensure_schema(conn)
-        {:ok, Map.put(state, :conn, conn)}
+        state = Map.put(state, :conn, conn)
+        state = Map.put(state, :redactor_name, state.redactor_name)
+        {:ok, state}
 
       {:error, reason} ->
         {:stop, reason}
@@ -70,17 +79,24 @@ defmodule Workshop.State.EventLog do
 
   @impl true
   def handle_call({:append, stream_id, expected_version, type, payload, meta}, _from, state) do
-    case in_transaction(state.conn, fn conn ->
-           do_append(conn, stream_id, expected_version, type, payload, meta)
-         end) do
-      {:ok, event} ->
-        {:reply, {:ok, event}, state}
+    # Redact payload before insert (fail-closed)
+    case Redactor.redact(payload, state.redactor_name) do
+      {:ok, redacted_payload} ->
+        case in_transaction(state.conn, fn conn ->
+               do_append(conn, stream_id, expected_version, type, redacted_payload, meta)
+             end) do
+          {:ok, event} ->
+            {:reply, {:ok, event}, state}
 
-      {:error, :version_conflict} ->
-        {:reply, {:error, :version_conflict}, state}
+          {:error, :version_conflict} ->
+            {:reply, {:error, :version_conflict}, state}
 
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      {:error, :redactor_unavailable} ->
+        {:reply, {:error, :redactor_unavailable}, state}
     end
   end
 
@@ -152,9 +168,15 @@ defmodule Workshop.State.EventLog do
              "SELECT COALESCE(MAX(version), 0) FROM events WHERE stream_id = ?",
              [stream_id]
            ) do
-        {:ok, [[v]]} -> v
-        {:ok, []} -> 0
-        {:error, e} -> {:error, e}
+        {:ok, [[v]]} ->
+          v
+
+        {:ok, []} ->
+          0
+
+        {:error, e} ->
+          # Return the actual error, not :version_conflict
+          {:error, e}
       end
 
     if current_version != expected_version do
@@ -278,13 +300,20 @@ defmodule Workshop.State.EventLog do
         try do
           result = fun.(conn)
 
-          case Exqlite.Sqlite3.execute(conn, "COMMIT;") do
-            :ok ->
+          case result do
+            {:error, _reason} ->
+              Exqlite.Sqlite3.execute(conn, "ROLLBACK;")
               result
 
-            {:error, _} ->
-              Exqlite.Sqlite3.execute(conn, "ROLLBACK;")
-              {:error, :commit_failed}
+            _ ->
+              case Exqlite.Sqlite3.execute(conn, "COMMIT;") do
+                :ok ->
+                  result
+
+                {:error, _} ->
+                  Exqlite.Sqlite3.execute(conn, "ROLLBACK;")
+                  {:error, :commit_failed}
+              end
           end
         catch
           kind, reason ->

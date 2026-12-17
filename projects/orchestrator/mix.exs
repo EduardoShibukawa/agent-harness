@@ -22,7 +22,8 @@ defmodule Workshop.MixProject do
   defp deps do
     [
       {:exqlite, "~> 0.43.0"},
-      {:muontrap, "~> 2.1"}
+      {:muontrap, "~> 2.1"},
+      {:stream_data, "~> 0.6", only: :test}
     ]
   end
 end
