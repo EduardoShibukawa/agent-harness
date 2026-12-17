@@ -95,13 +95,13 @@ defmodule Workshop.Sandbox.OsProfile do
         [
           binary,
           "-D",
-          "WORKTREE=#{worktree}",
+          "WORKTREE=#{physical(worktree)}",
           "-D",
-          "RUN_TMP=#{run_tmp}",
+          "RUN_TMP=#{physical(run_tmp)}",
           "-D",
-          "ELIXIR_ROOT=#{elixir_root}",
+          "ELIXIR_ROOT=#{physical(elixir_root)}",
           "-D",
-          "ERL_ROOT=#{erl_root}",
+          "ERL_ROOT=#{physical(erl_root)}",
           "-f",
           profile_path()
         ]
@@ -122,6 +122,18 @@ defmodule Workshop.Sandbox.OsProfile do
 
       _ ->
         nil
+    end
+  end
+
+  # Seatbelt matches physical paths, so resolve symlinks such as /var -> /private/var.
+  defp physical(path) do
+    try do
+      case System.cmd("/bin/pwd", ["-P"], cd: path, stderr_to_stdout: true) do
+        {out, 0} -> String.trim(out)
+        _ -> path
+      end
+    rescue
+      _ -> path
     end
   end
 end

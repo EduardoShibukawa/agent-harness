@@ -295,8 +295,12 @@ defmodule Workshop.Sandbox.RunnerClient do
 
       true ->
         case JSON.decode(line) do
-          {:ok, request} ->
+          {:ok, request} when is_map(request) ->
             handle_capability_request(request, state)
+
+          {:ok, _} ->
+            # Ignore JSON that is not a capability request
+            {:noreply, state}
 
           {:error, _} ->
             # Ignore invalid JSON
