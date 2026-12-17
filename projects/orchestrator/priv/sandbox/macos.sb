@@ -22,6 +22,7 @@
 (allow file-read* (subpath "/System"))
 (allow file-read* (subpath "/opt/homebrew"))
 (allow file-read* (subpath (param "ELIXIR_ROOT")))
+(allow file-read* (subpath (param "ERL_ROOT")))
 (allow file-read* (subpath (param "WORKTREE")))
 (allow file-read* (subpath (param "RUN_TMP")))
 
