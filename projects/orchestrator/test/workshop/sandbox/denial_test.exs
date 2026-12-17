@@ -43,7 +43,8 @@ defmodule Workshop.Sandbox.DenialTest do
     binary = Keyword.get(opts, :sandbox_bin, "/usr/bin/sandbox-exec")
 
     if usable and File.exists?(binary) do
-      prefix = OsProfile.sandbox_command(opts, state.worktree, state.run_tmp, "/usr", "/usr")
+      prefix =
+        OsProfile.sandbox_command(opts, state.worktree, state.run_tmp, "/usr", "/usr", "/usr")
 
       {out, status} =
         System.cmd(hd(prefix), tl(prefix) ++ ["/bin/sh", "-c", shell],
@@ -112,7 +113,8 @@ defmodule Workshop.Sandbox.DenialTest do
     on_exit(fn -> System.delete_env("HKIT_T11_CANARY") end)
 
     if OsProfile.seatbelt_usable?() do
-      prefix = OsProfile.sandbox_command([], state.worktree, state.run_tmp, "/usr", "/usr")
+      prefix =
+        OsProfile.sandbox_command([], state.worktree, state.run_tmp, "/usr", "/usr", "/usr")
 
       env_args =
         Enum.map(OsProfile.runner_env(state.run_tmp, ""), fn {key, value} ->

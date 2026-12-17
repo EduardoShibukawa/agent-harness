@@ -92,7 +92,17 @@ defmodule Workshop.Sandbox.RunnerClient do
       Enum.flat_map(ebin_paths, fn path -> ["-pa", path] end) ++
         ["-e", "Workshop.Sandbox.RunnerMain.main()"]
 
-    case launch_command(launcher, opts, ctx.worktree || ".", run_tmp, elixir_root, erl_root) do
+    app_root = Application.app_dir(:workshop) |> Path.dirname()
+
+    case launch_command(
+           launcher,
+           opts,
+           ctx.worktree || ".",
+           run_tmp,
+           elixir_root,
+           erl_root,
+           app_root
+         ) do
       {:error, detail} ->
         File.rm_rf(run_tmp)
         {:stop, {:sandbox_denied, detail}}
@@ -159,15 +169,15 @@ defmodule Workshop.Sandbox.RunnerClient do
 
   # :direct exists only in the test build; production builds reject it below.
   if Mix.env() == :test do
-    defp launch_command(:direct, _opts, _worktree, _run_tmp, _elixir_root, _erl_root),
+    defp launch_command(:direct, _opts, _worktree, _run_tmp, _elixir_root, _erl_root, _app_root),
       do: {:ok, []}
   end
 
-  defp launch_command(:os_sandbox, opts, worktree, run_tmp, elixir_root, erl_root) do
+  defp launch_command(:os_sandbox, opts, worktree, run_tmp, elixir_root, erl_root, app_root) do
     binary = OsProfile.binary(opts)
 
     if OsProfile.available?(binary) do
-      case OsProfile.sandbox_command(opts, worktree, run_tmp, elixir_root, erl_root) do
+      case OsProfile.sandbox_command(opts, worktree, run_tmp, elixir_root, erl_root, app_root) do
         nil ->
           {:error, "SANDBOX_DENIED: unsupported sandbox OS #{inspect(OsProfile.os())}}"}
 
@@ -179,7 +189,7 @@ defmodule Workshop.Sandbox.RunnerClient do
     end
   end
 
-  defp launch_command(other, _opts, _worktree, _run_tmp, _elixir_root, _erl_root) do
+  defp launch_command(other, _opts, _worktree, _run_tmp, _elixir_root, _erl_root, _app_root) do
     {:error, "SANDBOX_DENIED: unknown launcher #{inspect(other)}"}
   end
 

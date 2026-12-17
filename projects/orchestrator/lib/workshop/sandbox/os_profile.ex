@@ -82,12 +82,12 @@ defmodule Workshop.Sandbox.OsProfile do
     ]
   end
 
-  @spec sandbox_command(keyword(), String.t(), String.t(), String.t(), String.t()) ::
+  @spec sandbox_command(keyword(), String.t(), String.t(), String.t(), String.t(), String.t()) ::
           [
             String.t()
           ]
           | nil
-  def sandbox_command(opts, worktree, run_tmp, elixir_root, erl_root) do
+  def sandbox_command(opts, worktree, run_tmp, elixir_root, erl_root, app_root) do
     binary = binary(opts)
 
     case os() do
@@ -102,6 +102,8 @@ defmodule Workshop.Sandbox.OsProfile do
           "ELIXIR_ROOT=#{physical(elixir_root)}",
           "-D",
           "ERL_ROOT=#{physical(erl_root)}",
+          "-D",
+          "APP_ROOT=#{physical(app_root)}",
           "-f",
           profile_path()
         ]
