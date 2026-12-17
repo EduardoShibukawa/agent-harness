@@ -6,15 +6,17 @@ defmodule Workshop.Sandbox.OsProfile do
   outside the allowlisted paths (the real `~/.ssh` is unreadable), writes outside the
   per-run tmp dir, and all network access. It has no memory cgroups; `ulimit -v`/`-t`
   in the launcher are the only resource limits. Linux: bubblewrap with `--unshare-net`,
-  read-only binds and a tmpfs `/tmp`. Agent shells here already run under Seatbelt, so
-  nested `sandbox-exec` fails with `sandbox_apply: Operation not permitted`; the owner
-  proves real denials by running the denial tests from a plain terminal, while every
-  agent shell proves the fail-closed branch (SANDBOX_DENIED, never an unsandboxed run).
+  read-only binds and a tmpfs `/tmp`. Agent shells are themselves sandboxed: nested
+  deny-default profiles abort (134) or fail with `sandbox_apply: Operation not permitted`,
+  while permissive probes can still succeed, so `seatbelt_usable?/0` probes with a
+  deny-default profile. The owner/verifier runs the denial tests in a non-nested shell
+  (Orca terminal or plain terminal) for real denials; agent shells prove fail-closed
+  (SANDBOX_DENIED, never an unsandboxed run).
   `launcher: :direct` exists only in the test build (compile-time) for protocol tests;
   production always uses the OS sandbox.
   """
 
-  @probe_profile "(version 1)(allow default)"
+  @probe_profile "(version 1)(deny default)(allow process-exec)(allow file-read* (literal \"/\"))(allow file-read* (subpath \"/bin\"))(allow file-read* (subpath \"/usr\"))(allow file-read* (subpath \"/System\"))"
   @macos_binary "/usr/bin/sandbox-exec"
   @linux_binary "/usr/bin/bwrap"
 
