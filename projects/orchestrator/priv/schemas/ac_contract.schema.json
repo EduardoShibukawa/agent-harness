@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/ac_contract.schema.json",
+  "title": "AcceptanceCriterion",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "statement",
+    "kind",
+    "given",
+    "when",
+    "then",
+    "recipe",
+    "oracle",
+    "evidence",
+    "risk_class",
+    "milestone",
+    "independent_verifier"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^AC-[0-9]+$",
+      "minLength": 1
+    },
+    "statement": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "api_contract",
+        "cli",
+        "ux",
+        "judge",
+        "schema",
+        "docs",
+        "trace",
+        "sandbox",
+        "ci",
+        "perf"
+      ]
+    },
+    "given": {
+      "type": "string",
+      "minLength": 1
+    },
+    "when": {
+      "type": "string",
+      "minLength": 1
+    },
+    "then": {
+      "type": "string",
+      "minLength": 1
+    },
+    "recipe": {
+      "type": "string",
+      "minLength": 1
+    },
+    "oracle": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "risk_class": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"]
+    },
+    "milestone": {
+      "type": "string",
+      "enum": ["MVP", "V1", "V2"]
+    },
+    "independent_verifier": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
