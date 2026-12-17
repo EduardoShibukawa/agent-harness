@@ -556,6 +556,10 @@ fn risk_cli_parses_args() {
 
 #[test]
 fn risk_branch_commit_schemas_no_base_is_critical() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-critical-no-base");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
@@ -580,6 +584,10 @@ fn risk_branch_commit_schemas_no_base_is_critical() {
 
 #[test]
 fn risk_uncommitted_docs_reports_is_low() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-low-docs");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
@@ -604,6 +612,10 @@ fn risk_uncommitted_docs_reports_is_low() {
 
 #[test]
 fn risk_untracked_src_is_medium() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-untracked-src");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
@@ -627,6 +639,10 @@ fn risk_untracked_src_is_medium() {
 
 #[test]
 fn risk_renamed_test_file_has_status_renamed() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-renamed");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
@@ -650,6 +666,10 @@ fn risk_renamed_test_file_has_status_renamed() {
 
 #[test]
 fn risk_bad_base_exits_2() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-bad-base");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
@@ -672,6 +692,10 @@ fn risk_bad_base_exits_2() {
 
 #[test]
 fn risk_no_diff_flag_exits_2() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-no-diff");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
@@ -714,6 +738,10 @@ fn risk_diff_lines_gt_400_is_high_with_correct_counts() {
     // Reproduction: base commit with src/a.rs (10 lines) + tests/b_test.py (5 lines)
     // feat branch: src/a.rs -> 300 lines (290 added), new src/c.rs (200 lines), rename tests/b_test.py -> tests/d_test.py
     // Expected: class=high (diff-lines-gt-400), changed_lines=490, src/a.rs added=290, tests/d_test.py status=renamed
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
     let dir = temp_dir("risk-diff-lines-gt-400");
     let _ = super::run_cmd_in(&dir, "git", &["init", "-b", "main", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
