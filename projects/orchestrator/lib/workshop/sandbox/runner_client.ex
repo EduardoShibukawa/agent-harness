@@ -2,7 +2,7 @@ defmodule Workshop.Sandbox.RunnerClient do
   @moduledoc """
   Manages a runner process with bidirectional JSON-lines communication over stdio.
   Uses a shell wrapper for environment setup and Port for communication.
-  Process-group kill on timeout via OS PID from port.
+  BEAM port children lead their own process group (erl_child_setup), so -pid targets only the runner.
   """
 
   use GenServer
@@ -19,7 +19,6 @@ defmodule Workshop.Sandbox.RunnerClient do
           script_path: String.t(),
           wrapper_path: String.t(),
           os_pid: integer() | nil,
-          pgid: integer() | nil,
           last_response: term() | nil,
           ctx: map(),
           on_spawn: (integer() -> :ok) | nil
@@ -94,9 +93,6 @@ defmodule Workshop.Sandbox.RunnerClient do
     # Get OS PID for the runner process
     {:os_pid, os_pid} = :erlang.port_info(port, :os_pid)
 
-    # Get process group ID (PGID) for process-group kill on timeout
-    pgid = get_pgid(os_pid)
-
     # Notify test/caller of the spawned PID if callback provided
     if on_spawn do
       on_spawn.(os_pid)
@@ -115,7 +111,6 @@ defmodule Workshop.Sandbox.RunnerClient do
       script_path: script_path,
       wrapper_path: wrapper_path,
       os_pid: os_pid,
-      pgid: pgid,
       last_response: nil,
       ctx: ctx,
       on_spawn: on_spawn
@@ -159,8 +154,10 @@ defmodule Workshop.Sandbox.RunnerClient do
 
   @impl GenServer
   def handle_info(:timeout, state) do
-    # Kill process group on timeout
-    kill_process_group(state.pgid)
+    # BEAM port children lead their own process group (erl_child_setup), so -pid targets only the runner
+    if state.os_pid do
+      System.cmd("kill", ["-KILL", "-#{state.os_pid}"], stderr_to_stdout: true)
+    end
 
     try do
       Port.close(state.port)
@@ -337,32 +334,5 @@ defmodule Workshop.Sandbox.RunnerClient do
     lines = Enum.drop(parts, -1)
     remainder = List.last(parts)
     {lines, remainder}
-  end
-
-  # Get process group ID (PGID) for the given PID
-  defp get_pgid(nil), do: nil
-
-  defp get_pgid(pid) do
-    case System.cmd("ps", ["-o", "pgid=", "-p", to_string(pid)], stderr_to_stdout: true) do
-      {output, 0} ->
-        case Integer.parse(String.trim(output)) do
-          {pgid, ""} -> pgid
-          # fallback to PID if PGID parsing fails
-          _ -> pid
-        end
-
-      _ ->
-        # fallback to PID if ps fails
-        pid
-    end
-  end
-
-  # Kill entire process group by sending SIGTERM to negative PGID
-  defp kill_process_group(nil), do: :ok
-
-  defp kill_process_group(pgid) do
-    # On Unix, negative PGID kills the process group
-    System.cmd("kill", ["-TERM", "-#{pgid}"], stderr_to_stdout: true)
-    :ok
   end
 end
