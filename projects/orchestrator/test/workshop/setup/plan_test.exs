@@ -68,10 +68,20 @@ defmodule Workshop.Setup.PlanTest do
     }
 
     p = Plan.build(i)
-    assert "lint (fmt+clippy)" in p.required_checks
-    assert "test (mise run test-all)" in p.required_checks
-    assert "verify (hkit verify --diff --ratchet --layer all)" in p.required_checks
-    assert "secret-scan (gitleaks)" in p.required_checks
+    assert "Lint (fmt + clippy)" in p.required_checks
+    assert "Test (test-all)" in p.required_checks
+    assert "Verify (hkit verify --diff --ratchet --layer all)" in p.required_checks
+    assert "Secret Scan (gitleaks)" in p.required_checks
+
+    old_labels = [
+      "lint (fmt+clippy)",
+      "test (mise run test-all)",
+      "verify (hkit verify --diff --ratchet --layer all)",
+      "workshop (format/compile -W/test)",
+      "secret-scan (gitleaks)"
+    ]
+
+    refute Enum.any?(old_labels, &(&1 in p.required_checks))
   end
 
   # SPEC-H64:AC-6
