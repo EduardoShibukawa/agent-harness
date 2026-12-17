@@ -55,7 +55,7 @@
 │       ├── agent_shim.rs     # Agent runtime shim used by `hkit run wrap`
 │       └── output.rs         # CLI output modes + `doctor`/`verify` result emitters
 ├── roles.json                # Role -> pool catalog (`orchestrator`, `implementer`, `reviewer`, `vision_judge`, `curator`)
-├── skills/                   # 7 skills: 5 universal (`orchestrate`, `reflect`, `review`, `verify`, `release`) + `dream_loop`, `bootstrap_dream_loop`
+├── skills/                   # 8 skills: 6 universal (`orchestrate`, `reflect`, `review`, `verify`, `release`, `hook-hints`) + `dream_loop`, `bootstrap_dream_loop`
 ├── packs/                    # Declarative Language Packs (<= 25 lines: `rust.json`, `python.json`, `typescript.json`)
 ├── adapters/                 # Host shims, installed via `hkit attach` or `hkit install-user`; gate policy stays in Rust
 │   ├── antigravity_hooks.json  # JSON hook configs (<= 50 lines each)

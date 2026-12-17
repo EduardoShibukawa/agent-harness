@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SKILLS: [(&str, &str); 5] = [
+const SKILLS: [(&str, &str); 6] = [
     (
         "orchestrate",
         include_str!("../../../skills/orchestrate/SKILL.md"),
@@ -13,6 +13,7 @@ const SKILLS: [(&str, &str); 5] = [
     ("review", include_str!("../../../skills/review/SKILL.md")),
     ("verify", include_str!("../../../skills/verify/SKILL.md")),
     ("release", include_str!("../../../skills/release/SKILL.md")),
+    ("hook-hints", include_str!("../../../skills/hook-hints/SKILL.md")),
 ];
 
 /// Skill destinations relative to `$HOME`. Only `hkit-<name>` dirs are ever touched.
