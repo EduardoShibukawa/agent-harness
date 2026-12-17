@@ -2,6 +2,7 @@ defmodule Workshop.Sandbox.DenialTest do
   use ExUnit.Case
   alias Workshop.Sandbox.{Host, OsProfile}
   @secret "hkit-t11-canary-secret"
+  @direct [launcher: :direct]
   setup do
     tmp =
       Path.join(System.tmp_dir!(), "hkit_t11_#{:rand.bytes(4) |> Base.encode16(case: :lower)}")
@@ -12,6 +13,8 @@ defmodule Workshop.Sandbox.DenialTest do
     File.mkdir_p!(run_tmp)
     outside = Path.join(tmp, "outside.ex")
     File.write!(outside, "outside the worktree")
+    ok_path = Path.join(worktree, "ok.txt")
+    File.write!(ok_path, "ok")
     {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false])
     {:ok, port} = :inet.port(socket)
 
@@ -20,7 +23,14 @@ defmodule Workshop.Sandbox.DenialTest do
       File.rm_rf!(tmp)
     end)
 
-    %{tmp: tmp, worktree: worktree, run_tmp: run_tmp, outside: outside, port: port}
+    %{
+      tmp: tmp,
+      worktree: worktree,
+      run_tmp: run_tmp,
+      outside: outside,
+      ok_path: ok_path,
+      port: port
+    }
   end
 
   defp ctx(worktree) do
@@ -32,6 +42,14 @@ defmodule Workshop.Sandbox.DenialTest do
       traceparent: nil,
       tracestate: nil
     }
+  end
+
+  defp sandboxed(prefix, shell, state) do
+    System.cmd(hd(prefix), tl(prefix) ++ ["/bin/sh", "-c", shell],
+      env: OsProfile.runner_env(state.run_tmp, ""),
+      cd: state.run_tmp,
+      stderr_to_stdout: true
+    )
   end
 
   # Nested Seatbelt cannot apply here, so agent shells take the fail-closed branch;
@@ -46,13 +64,13 @@ defmodule Workshop.Sandbox.DenialTest do
       prefix =
         OsProfile.sandbox_command(opts, state.worktree, state.run_tmp, "/usr", "/usr", "/usr")
 
-      {out, status} =
-        System.cmd(hd(prefix), tl(prefix) ++ ["/bin/sh", "-c", shell],
-          env: OsProfile.runner_env(state.run_tmp, ""),
-          cd: state.run_tmp,
-          stderr_to_stdout: true
-        )
+      {control_out, control_status} = sandboxed(prefix, "cat #{state.ok_path}", state)
+      assert control_status == 0, "sandbox positive control failed: #{control_out}"
 
+      assert String.contains?(control_out, "ok"),
+             "sandbox positive control output: #{control_out}"
+
+      {out, status} = sandboxed(prefix, shell, state)
       assert status != 0, "expected sandbox denial, got status 0: #{out}"
     else
       assert {:error, "SANDBOX_DENIED" <> _} = Host.run_script(script, ctx(state.worktree), opts)
@@ -79,6 +97,12 @@ defmodule Workshop.Sandbox.DenialTest do
     else
       assert {:error, "SANDBOX_DENIED" <> _} = result
     end
+  end
+
+  # SPEC-H62:AC-5 — a non-zero runner exit returns an error tuple, not a caller crash.
+  test "non-zero runner exit returns an error tuple", state do
+    assert {:error, "RUNNER_FAILED: status " <> _} =
+             Host.run_script("raise \"intentional runner failure\"", ctx(state.worktree), @direct)
   end
 
   def shell_ssh(_state), do: "cat #{System.user_home!()}/.ssh/id_rsa"

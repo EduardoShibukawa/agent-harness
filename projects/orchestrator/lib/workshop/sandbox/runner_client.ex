@@ -80,11 +80,7 @@ defmodule Workshop.Sandbox.RunnerClient do
 
     elixir_root = elixir_path |> Path.dirname() |> Path.dirname()
 
-    erl_root =
-      case System.find_executable("erl") do
-        nil -> elixir_root
-        path -> path |> Path.dirname() |> Path.dirname()
-      end
+    erl_root = to_string(:code.root_dir())
 
     ebin_paths = get_all_ebin_paths()
 
@@ -241,7 +237,15 @@ defmodule Workshop.Sandbox.RunnerClient do
         {:noreply, %{state | result: denial}}
       end
     else
-      {:stop, {:error, "runner exited with status #{status}"}, state}
+      failure = {:error, "RUNNER_FAILED: status #{status}"}
+      File.rm_rf(state.run_tmp)
+
+      if state.caller do
+        GenServer.reply(state.caller, failure)
+        {:stop, :normal, state}
+      else
+        {:noreply, %{state | result: failure}}
+      end
     end
   end
 
