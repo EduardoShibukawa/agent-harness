@@ -1,13 +1,18 @@
 defmodule Workshop.Sandbox.RunnerClient do
   @moduledoc """
   Manages a runner process with bidirectional JSON-lines communication over stdio.
-  Uses a shell wrapper for environment setup and Port for communication.
+  A shell wrapper scrubs the environment, applies rlimits and execs under the OS sandbox;
+  it never falls back to an unsandboxed runner.
   BEAM port children lead their own process group (erl_child_setup), so -pid targets only the runner.
   """
 
   use GenServer
 
+  alias Workshop.Sandbox.OsProfile
+
   @default_timeout_ms 30_000
+  @ulimit_v_kb 8_388_608
+  @ulimit_t_sec 30
 
   @type state :: %{
           port: Port.t(),
@@ -18,6 +23,8 @@ defmodule Workshop.Sandbox.RunnerClient do
           caller: {:pid, reference()} | nil,
           script_path: String.t(),
           wrapper_path: String.t(),
+          run_tmp: String.t(),
+          sandbox_error: boolean(),
           os_pid: integer() | nil,
           last_response: term() | nil,
           ctx: map(),
@@ -32,9 +39,15 @@ defmodule Workshop.Sandbox.RunnerClient do
   @spec run(String.t(), map(), keyword()) :: {:ok, term()} | {:error, String.t()}
   def run(script_source, ctx, opts \\ []) do
     timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
-    {:ok, pid} = GenServer.start_link(__MODULE__, {script_source, ctx, opts}, [])
-    # Use longer timeout for GenServer.call so runner's timeout handler can reply
-    GenServer.call(pid, :run, timeout_ms + 1000)
+
+    case GenServer.start(__MODULE__, {script_source, ctx, opts}, []) do
+      {:ok, pid} ->
+        # Use longer timeout for GenServer.call so runner's timeout handler can reply
+        GenServer.call(pid, :run, timeout_ms + 1000)
+
+      {:error, reason} ->
+        {:error, "SANDBOX_DENIED: #{inspect(reason)}"}
+    end
   end
 
   @impl GenServer
@@ -42,86 +55,135 @@ defmodule Workshop.Sandbox.RunnerClient do
     timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
     on_spawn = Keyword.get(opts, :on_spawn)
 
-    # Write script to temp file
-    tmp_dir = System.tmp_dir!()
+    launcher =
+      case Keyword.get(opts, :launcher) do
+        nil -> :os_sandbox
+        value -> value
+      end
 
-    script_path =
-      Path.join([tmp_dir, "runner_script_#{:rand.bytes(8) |> Base.encode16(case: :lower)}.exs"])
+    run_tmp =
+      Path.join([
+        System.tmp_dir!(),
+        "hkit_run_#{:rand.bytes(8) |> Base.encode16(case: :lower)}"
+      ])
 
-    :ok = File.write(script_path, script_source)
+    File.mkdir_p!(run_tmp)
+    script_path = Path.join(run_tmp, "script.exs")
+    wrapper_path = Path.join(run_tmp, "wrapper.sh")
+    File.write!(script_path, script_source)
 
-    # Resolve absolute path to elixir
     elixir_path =
       case System.find_executable("elixir") do
-        nil -> {:stop, {:error, :runner_unavailable}}
+        nil -> raise "elixir is unavailable in PATH"
         path -> path
       end
 
-    # Get all ebin paths for the current environment
+    elixir_root = elixir_path |> Path.dirname() |> Path.dirname()
     ebin_paths = get_all_ebin_paths()
 
-    # Build runner args: -pa for each ebin path, then -e with entry point
     runner_args =
       Enum.flat_map(ebin_paths, fn path -> ["-pa", path] end) ++
         ["-e", "Workshop.Sandbox.RunnerMain.main()"]
 
-    # Create shell wrapper for environment setup
-    wrapper_path =
-      Path.join([tmp_dir, "runner_wrapper_#{:rand.bytes(8) |> Base.encode16(case: :lower)}.sh"])
+    case launch_command(launcher, opts, ctx.worktree || ".", run_tmp, elixir_root) do
+      {:error, detail} ->
+        File.rm_rf(run_tmp)
+        {:stop, {:sandbox_denied, detail}}
 
-    runner_args_str = Enum.map_join(runner_args, " ", fn arg -> "\"#{arg}\"" end)
+      {:ok, prefix} ->
+        env =
+          OsProfile.runner_env(run_tmp, script_path, [
+            Path.dirname(elixir_path),
+            Path.dirname(System.find_executable("erl") || "")
+          ])
+          |> Enum.map_join(" ", fn {key, value} -> "#{key}=#{shell_quote(value)}" end)
 
-    wrapper_content = """
-    #!/bin/sh
-    export RUNNER_SCRIPT_PATH="#{script_path}"
-    exec "#{elixir_path}" #{runner_args_str}
-    """
+        prefix_str = Enum.map_join(prefix, " ", &shell_quote/1)
+        runner_args_str = Enum.map_join(runner_args, " ", &shell_quote/1)
 
-    File.write!(wrapper_path, wrapper_content)
-    File.chmod!(wrapper_path, 0o755)
+        ulimits =
+          "ulimit -v #{@ulimit_v_kb} 2>/dev/null || true\nulimit -t #{@ulimit_t_sec} 2>/dev/null || true\n"
 
-    # Launch via shell wrapper for proper environment and stdio
-    port =
-      Port.open({:spawn_executable, wrapper_path}, [
-        :binary,
-        {:line, 65_536},
-        :exit_status,
-        :use_stdio,
-        :stderr_to_stdout
-      ])
+        wrapper_content =
+          "#!/bin/sh\n" <>
+            ulimits <>
+            "exec /usr/bin/env -i #{env} " <>
+            "#{prefix_str} #{shell_quote(elixir_path)} #{runner_args_str}\n"
 
-    # Get OS PID for the runner process
-    {:os_pid, os_pid} = :erlang.port_info(port, :os_pid)
+        File.write!(wrapper_path, wrapper_content)
+        File.chmod!(wrapper_path, 0o755)
 
-    # Notify test/caller of the spawned PID if callback provided
-    if on_spawn do
-      on_spawn.(os_pid)
+        port =
+          Port.open({:spawn_executable, wrapper_path}, [
+            :binary,
+            {:line, 65_536},
+            :exit_status,
+            :use_stdio,
+            :stderr_to_stdout
+          ])
+
+        {:os_pid, os_pid} = :erlang.port_info(port, :os_pid)
+
+        if on_spawn, do: on_spawn.(os_pid)
+
+        timeout_ref = Process.send_after(self(), :timeout, timeout_ms)
+
+        state = %{
+          port: port,
+          buffer: "",
+          pending_requests: %{},
+          timeout_ref: timeout_ref,
+          result: nil,
+          caller: nil,
+          script_path: script_path,
+          wrapper_path: wrapper_path,
+          run_tmp: run_tmp,
+          sandbox_error: false,
+          os_pid: os_pid,
+          last_response: nil,
+          ctx: ctx,
+          on_spawn: on_spawn
+        }
+
+        {:ok, state}
     end
+  end
 
-    # Set timeout timer
-    timeout_ref = Process.send_after(self(), :timeout, timeout_ms)
+  # :direct exists only in the test build; production builds reject it below.
+  if Mix.env() == :test do
+    defp launch_command(:direct, _opts, _worktree, _run_tmp, _elixir_root), do: {:ok, []}
+  end
 
-    state = %{
-      port: port,
-      buffer: "",
-      pending_requests: %{},
-      timeout_ref: timeout_ref,
-      result: nil,
-      caller: nil,
-      script_path: script_path,
-      wrapper_path: wrapper_path,
-      os_pid: os_pid,
-      last_response: nil,
-      ctx: ctx,
-      on_spawn: on_spawn
-    }
+  defp launch_command(:os_sandbox, opts, worktree, run_tmp, elixir_root) do
+    binary = OsProfile.binary(opts)
 
-    {:ok, state}
+    if OsProfile.available?(binary) do
+      case OsProfile.sandbox_command(opts, worktree, run_tmp, elixir_root) do
+        nil ->
+          {:error, "SANDBOX_DENIED: unsupported sandbox OS #{inspect(OsProfile.os())}}"}
+
+        command ->
+          {:ok, command}
+      end
+    else
+      {:error, "sandbox binary #{binary} is unavailable"}
+    end
+  end
+
+  defp launch_command(other, _opts, _worktree, _run_tmp, _elixir_root) do
+    {:error, "SANDBOX_DENIED: unknown launcher #{inspect(other)}"}
   end
 
   @impl GenServer
   def handle_call(:run, from, state) do
-    {:noreply, %{state | caller: from}}
+    case state.result do
+      nil ->
+        {:noreply, %{state | caller: from}}
+
+      result ->
+        GenServer.reply(from, result)
+        {:stop, :normal, state}
+    end
   end
 
   @impl GenServer
@@ -149,7 +211,19 @@ defmodule Workshop.Sandbox.RunnerClient do
 
   @impl GenServer
   def handle_info({_port, {:exit_status, status}}, state) do
-    {:stop, {:error, "runner exited with status #{status}"}, state}
+    if status == 71 or state.sandbox_error do
+      File.rm_rf(state.run_tmp)
+      denial = {:error, "SANDBOX_DENIED: sandbox could not be applied"}
+
+      if state.caller do
+        GenServer.reply(state.caller, denial)
+        {:stop, :normal, state}
+      else
+        {:noreply, %{state | result: denial}}
+      end
+    else
+      {:stop, {:error, "runner exited with status #{status}"}, state}
+    end
   end
 
   @impl GenServer
@@ -203,17 +277,22 @@ defmodule Workshop.Sandbox.RunnerClient do
   defp handle_runner_line(line, state) do
     line = String.trim(line)
 
-    if line == "" do
-      {:noreply, state}
-    else
-      case JSON.decode(line) do
-        {:ok, request} ->
-          handle_capability_request(request, state)
+    cond do
+      line == "" ->
+        {:noreply, state}
 
-        {:error, _} ->
-          # Ignore invalid JSON
-          {:noreply, state}
-      end
+      String.contains?(line, "sandbox_apply") or String.contains?(line, "SANDBOX_DENIED") ->
+        {:noreply, %{state | sandbox_error: true}}
+
+      true ->
+        case JSON.decode(line) do
+          {:ok, request} ->
+            handle_capability_request(request, state)
+
+          {:error, _} ->
+            # Ignore invalid JSON
+            {:noreply, state}
+        end
     end
   end
 
@@ -262,8 +341,7 @@ defmodule Workshop.Sandbox.RunnerClient do
         ArgumentError -> :ok
       end
 
-      File.rm(state.script_path)
-      File.rm(state.wrapper_path)
+      File.rm_rf(state.run_tmp)
 
       # Use last_response as result if available, otherwise result, otherwise error
       final_result =
@@ -327,6 +405,10 @@ defmodule Workshop.Sandbox.RunnerClient do
       traceparent: ctx.traceparent || System.get_env("TRACEPARENT"),
       tracestate: ctx.tracestate || System.get_env("TRACESTATE")
     }
+  end
+
+  defp shell_quote(value) do
+    "'" <> String.replace(value, "'", "'\\\\''") <> "'"
   end
 
   defp split_lines(buffer) do

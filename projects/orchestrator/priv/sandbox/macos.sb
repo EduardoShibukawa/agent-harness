@@ -1,0 +1,19 @@
+(version 1)
+(deny default)
+
+;; No network* rule exists: every socket operation is denied.
+(allow process-exec)
+(allow sysctl-read)
+
+;; Reads: OS runtime, the Erlang/Elixir install, the task worktree (read-only)
+;; and this run's private tmp. The real ~/.ssh is not on any allowlist.
+(allow file-read* (subpath "/bin"))
+(allow file-read* (subpath "/usr"))
+(allow file-read* (subpath "/System"))
+(allow file-read* (subpath "/opt/homebrew"))
+(allow file-read* (subpath (param "ELIXIR_ROOT")))
+(allow file-read* (subpath (param "WORKTREE")))
+(allow file-read* (subpath (param "RUN_TMP")))
+
+;; Writes: only this run's private tmp dir.
+(allow file-write* (subpath (param "RUN_TMP")))
