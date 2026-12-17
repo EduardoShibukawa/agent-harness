@@ -1,0 +1,1 @@
+# Add `denied?/2` to Workshop.Sandbox.ScriptPolicy — walk AST, deny dangerous calls, allow cap/2.

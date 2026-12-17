@@ -1,0 +1,1 @@
+# Add `call_with_timeout/4` to Workshop.Harness.Hkit — System.cmd/3 with timeout, env -i + allowlist.

@@ -1,0 +1,1 @@
+# Add `validate/1` to Workshop.Escalation.Packet — check all fields, recommendation in options, risk valid, deadline ISO8601.

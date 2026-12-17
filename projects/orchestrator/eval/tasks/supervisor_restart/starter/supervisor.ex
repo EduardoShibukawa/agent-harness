@@ -1,0 +1,1 @@
+# Add `recover_task/3` to Workshop.Tasks.Supervisor — read task stream, rebuild via Projection.

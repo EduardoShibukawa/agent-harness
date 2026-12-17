@@ -1,0 +1,1 @@
+Implement `recover_task/3` in `Workshop.Tasks.Supervisor` — rebuild task state from event log after restart.

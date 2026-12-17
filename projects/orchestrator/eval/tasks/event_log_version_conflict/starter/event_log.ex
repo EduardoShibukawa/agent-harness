@@ -1,0 +1,1 @@
+# Add `append_safe/6` to Workshop.State.EventLog with single SQL transaction + version check.
