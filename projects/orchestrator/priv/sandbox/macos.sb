@@ -1,0 +1,31 @@
+(version 1)
+(deny default)
+
+;; No network* rule exists: every socket operation is denied.
+(allow process-exec)
+(allow process-fork)
+(allow sysctl-read)
+
+;; Elixir forks workers and reads metadata; the shell needs /dev and /dev/null.
+(allow file-read-metadata)
+(allow file-read* (subpath "/private/var/select"))
+(allow file-read* (subpath "/dev"))
+(allow file-write* (literal "/dev/null"))
+
+;; The process must read the root directory entry itself; without this it aborts (134).
+(allow file-read* (literal "/"))
+
+;; Reads: OS runtime, the Erlang/Elixir install, the task worktree (read-only)
+;; and this run's private tmp. The real ~/.ssh is not on any allowlist.
+(allow file-read* (subpath "/bin"))
+(allow file-read* (subpath "/usr"))
+(allow file-read* (subpath "/System"))
+(allow file-read* (subpath "/opt/homebrew"))
+(allow file-read* (subpath (param "ELIXIR_ROOT")))
+(allow file-read* (subpath (param "ERL_ROOT")))
+(allow file-read* (subpath (param "APP_ROOT")))
+(allow file-read* (subpath (param "WORKTREE")))
+(allow file-read* (subpath (param "RUN_TMP")))
+
+;; Writes: only this run's private tmp dir.
+(allow file-write* (subpath (param "RUN_TMP")))

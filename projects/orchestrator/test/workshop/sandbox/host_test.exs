@@ -4,6 +4,8 @@ defmodule Workshop.Sandbox.HostTest do
   alias Workshop.Sandbox.Host
   alias Workshop.State.EventLog
 
+  @direct [launcher: :direct]
+
   @tag :sandbox
   setup do
     tmp = System.tmp_dir!()
@@ -35,7 +37,7 @@ defmodule Workshop.Sandbox.HostTest do
   @tag :sandbox
   test "run_script: valid repo.read_file cap returns content", %{ctx: c} do
     source = "cap(\"repo.read_file\", %{\"path\" => \"foo.ex\"})"
-    assert {:ok, result} = Host.run_script(source, c)
+    assert {:ok, result} = Host.run_script(source, c, @direct)
     assert is_map(result)
     assert result["content"] =~ "defmodule Foo"
   end
@@ -46,7 +48,7 @@ defmodule Workshop.Sandbox.HostTest do
     source = "File.read!(\"foo.ex\")"
 
     assert {:error, "script validation failed: module 'File' is not allowed"} =
-             Host.run_script(source, c)
+             Host.run_script(source, c, @direct)
   end
 
   # SPEC-H62:AC-5 — script using System.cmd rejected before launch
@@ -55,7 +57,7 @@ defmodule Workshop.Sandbox.HostTest do
     source = "System.cmd(\"ls\", [\"-la\"])"
 
     assert {:error, "script validation failed: module 'System' is not allowed"} =
-             Host.run_script(source, c)
+             Host.run_script(source, c, @direct)
   end
 
   # SPEC-H62:AC-5 — looping script killed at timeout with no orphan
@@ -65,7 +67,7 @@ defmodule Workshop.Sandbox.HostTest do
     # List.duplicate/2 + Enum.join/2 creates a large string without anonymous functions
     source = "List.duplicate(\"x\", 5000000) |> Enum.join(\"\")"
     # Use very short timeout for test
-    assert {:error, "runner timed out"} = Host.run_script(source, c, timeout_ms: 50)
+    assert {:error, "runner timed out"} = Host.run_script(source, c, @direct ++ [timeout_ms: 50])
   end
 
   # SPEC-H62:AC-5 — no orphan process after timeout
@@ -80,9 +82,14 @@ defmodule Workshop.Sandbox.HostTest do
     runner_pid_ref = self()
 
     result =
-      Host.run_script(source, c,
-        timeout_ms: 1_000,
-        on_spawn: fn pid -> send(runner_pid_ref, {:runner_pid, pid}) end
+      Host.run_script(
+        source,
+        c,
+        @direct ++
+          [
+            timeout_ms: 1_000,
+            on_spawn: fn pid -> send(runner_pid_ref, {:runner_pid, pid}) end
+          ]
       )
 
     assert {:error, "runner timed out"} = result
@@ -110,12 +117,17 @@ defmodule Workshop.Sandbox.HostTest do
     runner_pid_ref = self()
 
     result =
-      Host.run_script(source, c,
-        on_spawn: fn pid ->
-          # Signal 0 to the negative PID succeeds only while the runner's own group exists.
-          {_, s} = System.cmd("kill", ["-0", "-#{pid}"], stderr_to_stdout: true)
-          send(runner_pid_ref, {:group_check, s})
-        end
+      Host.run_script(
+        source,
+        c,
+        @direct ++
+          [
+            on_spawn: fn pid ->
+              # Signal 0 to the negative PID succeeds only while the runner's own group exists.
+              {_, s} = System.cmd("kill", ["-0", "-#{pid}"], stderr_to_stdout: true)
+              send(runner_pid_ref, {:group_check, s})
+            end
+          ]
       )
 
     assert {:ok, _} = result
@@ -128,7 +140,7 @@ defmodule Workshop.Sandbox.HostTest do
   test "run_script: write capability scope denied", %{ctx: c} do
     # harness.verify has scope :exec, should be denied
     source = "cap(\"harness.verify\", %{})"
-    assert {:ok, result} = Host.run_script(source, c)
+    assert {:ok, result} = Host.run_script(source, c, @direct)
     # The runner gets an error response from host, which causes runner to exit with error
     assert match?({:error, _}, result) or (is_map(result) and result["error"])
   end
@@ -137,7 +149,7 @@ defmodule Workshop.Sandbox.HostTest do
   @tag :sandbox
   test "run_script: unknown capability denied", %{ctx: c} do
     source = "cap(\"unknown.cap\", %{})"
-    assert {:ok, result} = Host.run_script(source, c)
+    assert {:ok, result} = Host.run_script(source, c, @direct)
     assert match?({:error, _}, result) or (is_map(result) and result["error"])
   end
 
@@ -145,7 +157,7 @@ defmodule Workshop.Sandbox.HostTest do
   @tag :sandbox
   test "run_script: invalid args rejected", %{ctx: c} do
     source = "cap(\"repo.read_file\", %{\"unknown\" => \"foo\"})"
-    assert {:ok, result} = Host.run_script(source, c)
+    assert {:ok, result} = Host.run_script(source, c, @direct)
     assert match?({:error, _}, result) or (is_map(result) and result["error"])
   end
 
@@ -155,7 +167,7 @@ defmodule Workshop.Sandbox.HostTest do
     source = "Code.eval_string(\"1 + 1\")"
     # Should fail fast without spawning runner
     assert {:error, "script validation failed: module 'Code' is not allowed"} =
-             Host.run_script(source, %{c | worktree: "/nonexistent"})
+             Host.run_script(source, %{c | worktree: "/nonexistent"}, @direct)
   end
 
   # SPEC-H62:AC-5 — multiple cap calls in sequence (last expression wins)
@@ -168,7 +180,7 @@ defmodule Workshop.Sandbox.HostTest do
     cap("repo.read_file", %{"path" => "bar.ex"})
     """
 
-    assert {:ok, result} = Host.run_script(source, c)
+    assert {:ok, result} = Host.run_script(source, c, @direct)
     assert is_map(result)
     # Last expression (second cap call) returns bar.ex content
     assert result["content"] =~ "defmodule Bar"

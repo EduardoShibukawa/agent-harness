@@ -29,6 +29,8 @@ defmodule Workshop.Sandbox.Host do
     with :ok <- validate_script(script_source),
          {:ok, result} <-
            RunnerClient.run(script_source, ctx,
+             sandbox_bin: Keyword.get(opts, :sandbox_bin),
+             launcher: Keyword.get(opts, :launcher),
              timeout_ms: timeout_ms,
              traceparent: ctx.traceparent,
              tracestate: ctx.tracestate,
