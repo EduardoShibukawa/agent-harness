@@ -4,6 +4,7 @@ defmodule Workshop.Capabilities.Registry do
   """
 
   alias Workshop.Capabilities.{Envelope, Repo, Receipt}
+  alias Workshop.Harness.Hkit
 
   @type scope :: :read | :write | :exec
   @type capability :: %{
@@ -44,6 +45,14 @@ defmodule Workshop.Capabilities.Registry do
       scope: :read,
       args_schema: %{"task_id" => :string},
       timeout_ms: 5_000,
+      side_effects: false
+    },
+    "harness.verify" => %{
+      name: "harness.verify",
+      v: 1,
+      scope: :exec,
+      args_schema: %{},
+      timeout_ms: 120_000,
       side_effects: false
     }
   }
@@ -135,15 +144,61 @@ defmodule Workshop.Capabilities.Registry do
 
   defp dispatch(capability, args, ctx) do
     case capability.name do
-      "repo.read_file" -> wrap(Repo.read_file(ctx.worktree, capability.v, args))
-      "repo.search" -> wrap(Repo.search(ctx.worktree, args))
-      "state.task_get" -> wrap(Repo.task_get(ctx.worktree, args, ctx.event_log))
-      _ -> {:error, {:dispatch_error, :CAP_UNKNOWN, "unknown capability"}}
+      "repo.read_file" ->
+        wrap(Repo.read_file(ctx.worktree, capability.v, args))
+
+      "repo.search" ->
+        wrap(Repo.search(ctx.worktree, args))
+
+      "state.task_get" ->
+        wrap(Repo.task_get(ctx.worktree, args, ctx.event_log))
+
+      "harness.verify" ->
+        trace_ctx =
+          %{}
+          |> Map.put("traceparent", ctx["traceparent"] || System.get_env("TRACEPARENT"))
+          |> Map.put("tracestate", ctx["tracestate"] || System.get_env("TRACESTATE"))
+
+        wrap_verify(Hkit.run(ctx.worktree, [], trace_ctx))
+
+      _ ->
+        {:error, {:dispatch_error, :CAP_UNKNOWN, "unknown capability"}}
     end
   end
 
   defp wrap({:ok, result, _}), do: {:ok, result}
   defp wrap({:error, code, msg}), do: {:error, {:dispatch_error, code, msg}}
+
+  defp wrap_verify({:ok, result}), do: {:ok, result}
+
+  defp wrap_verify({:error, :timeout}),
+    do: {:error, {:dispatch_error, :TIMEOUT, "hkit verify timed out"}}
+
+  defp wrap_verify({:error, {:non_zero_exit, code, out}}) do
+    # Non-zero exit with parseable FAIL verdict = FAIL result (ok: true)
+    case JSON.decode(out) do
+      {:ok, %{"verdict" => "FAIL"}} ->
+        {:ok,
+         %{verdict: "FAIL", receipt_hash: "", working_tree_hash: "", git_sha: "", tests_run: 0}}
+
+      _ ->
+        {:error,
+         {:dispatch_error, :HARNESS_FAILED,
+          "hkit verify exited with #{code}: #{String.slice(out, 0, 500)}"}}
+    end
+  end
+
+  defp wrap_verify({:error, {:invalid_json, msg}}),
+    do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify invalid JSON: #{msg}"}}
+
+  defp wrap_verify({:error, {:missing_receipt, msg}}),
+    do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify missing receipt: #{msg}"}}
+
+  defp wrap_verify({:error, {:stale_receipt, msg}}),
+    do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify stale receipt: #{msg}"}}
+
+  defp wrap_verify({:error, {:zero_tests_executed, msg}}),
+    do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify #{msg}"}}
 
   defp err(id, cap_name, cap_version, code, msg, ctx, retryable \\ false) do
     Receipt.log_call(

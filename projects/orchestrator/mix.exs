@@ -21,7 +21,8 @@ defmodule Workshop.MixProject do
 
   defp deps do
     [
-      {:exqlite, "~> 0.43.0"}
+      {:exqlite, "~> 0.43.0"},
+      {:muontrap, "~> 2.1"}
     ]
   end
 end
