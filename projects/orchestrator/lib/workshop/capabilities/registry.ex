@@ -54,6 +54,14 @@ defmodule Workshop.Capabilities.Registry do
       args_schema: %{},
       timeout_ms: 120_000,
       side_effects: false
+    },
+    "harness.fast_check" => %{
+      name: "harness.fast_check",
+      v: 1,
+      scope: :exec,
+      args_schema: %{"files" => :list},
+      timeout_ms: 60_000,
+      side_effects: false
     }
   }
 
@@ -161,6 +169,20 @@ defmodule Workshop.Capabilities.Registry do
 
         wrap_verify(Hkit.run(ctx.worktree, [], trace_ctx))
 
+      "harness.fast_check" ->
+        # Pass full context including actor, task_id, event_log, and trace ids
+        full_ctx =
+          Map.put(ctx, "traceparent", ctx["traceparent"] || System.get_env("TRACEPARENT"))
+          |> Map.put("tracestate", ctx["tracestate"] || System.get_env("TRACESTATE"))
+
+        case Workshop.Harness.FastCheck.run(args["files"], full_ctx) do
+          {:error, {:invalid_args, msg}} ->
+            {:error, {:dispatch_error, :INVALID_ARGS, msg}}
+
+          result ->
+            wrap_fast_check(result)
+        end
+
       _ ->
         {:error, {:dispatch_error, :CAP_UNKNOWN, "unknown capability"}}
     end
@@ -168,6 +190,10 @@ defmodule Workshop.Capabilities.Registry do
 
   defp wrap({:ok, result, _}), do: {:ok, result}
   defp wrap({:error, code, msg}), do: {:error, {:dispatch_error, code, msg}}
+
+  defp wrap_fast_check(result) do
+    {:ok, result}
+  end
 
   defp wrap_verify({:ok, result}), do: {:ok, result}
 
@@ -201,10 +227,12 @@ defmodule Workshop.Capabilities.Registry do
     do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify #{msg}"}}
 
   defp err(id, cap_name, cap_version, code, msg, ctx, retryable \\ false) do
+    task_id = Map.get(ctx, :task_id, "unknown")
+
     Receipt.log_call(
       ctx.event_log,
       ctx.actor,
-      ctx.task_id,
+      task_id,
       cap_name,
       cap_version,
       %{},
