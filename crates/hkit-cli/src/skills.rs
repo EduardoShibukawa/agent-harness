@@ -13,7 +13,10 @@ const SKILLS: [(&str, &str); 6] = [
     ("review", include_str!("../../../skills/review/SKILL.md")),
     ("verify", include_str!("../../../skills/verify/SKILL.md")),
     ("release", include_str!("../../../skills/release/SKILL.md")),
-    ("hook-hints", include_str!("../../../skills/hook-hints/SKILL.md")),
+    (
+        "hook-hints",
+        include_str!("../../../skills/hook-hints/SKILL.md"),
+    ),
 ];
 
 /// Skill destinations relative to `$HOME`. Only `hkit-<name>` dirs are ever touched.
