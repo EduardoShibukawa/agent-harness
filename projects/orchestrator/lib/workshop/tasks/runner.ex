@@ -6,6 +6,7 @@ defmodule Workshop.Tasks.Runner do
   - Reads the current task view from the event log (via Projection)
   - Runs the provided work function with a timeout
   - Appends attempt.started / attempt.finished / attempt.timed_out events
+  - Appends escalation events when policy decides to escalate
   - Holds NO durable truth — crash → Supervisor restart reloads from events
 
   The work function receives the task_view and must return {:ok, result} | {:error, reason}.
@@ -106,20 +107,32 @@ defmodule Workshop.Tasks.Runner do
 
       {:error, :timeout} ->
         case append_attempt_timed_out(event_log_name, task_id, view.attempt + 1, meta) do
-          {:ok, _} -> {:error, :timeout}
-          {:error, reason} -> {:error, reason}
+          {:ok, _} ->
+            handle_escalation(event_log_name, task_id, view, :timeout, meta)
+            {:error, :timeout}
+
+          {:error, reason} ->
+            {:error, reason}
         end
 
       {:error, {:work_error, reason}} ->
         case append_attempt_finished(event_log_name, task_id, view.attempt + 1, nil, reason, meta) do
-          {:ok, _} -> {:error, :work_failed}
-          {:error, reason} -> {:error, reason}
+          {:ok, _} ->
+            handle_escalation(event_log_name, task_id, view, :failure, meta)
+            {:error, :work_failed}
+
+          {:error, reason} ->
+            {:error, reason}
         end
 
       {:error, {:exit, reason}} ->
         case append_attempt_finished(event_log_name, task_id, view.attempt + 1, nil, reason, meta) do
-          {:ok, _} -> {:error, :work_failed}
-          {:error, reason} -> {:error, reason}
+          {:ok, _} ->
+            handle_escalation(event_log_name, task_id, view, :failure, meta)
+            {:error, :work_failed}
+
+          {:error, reason} ->
+            {:error, reason}
         end
     end
   end
@@ -207,6 +220,45 @@ defmodule Workshop.Tasks.Runner do
 
       {:error, _} ->
         {:error, :event_log_error}
+    end
+  end
+
+  defp handle_escalation(event_log_name, task_id, view, outcome, meta) do
+    # Check policy — if escalate, append task.escalation_requested event
+    case Policy.next(view, outcome) do
+      :escalate ->
+        append_escalation_requested(event_log_name, task_id, view, outcome, meta)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp append_escalation_requested(event_log_name, task_id, view, reason, meta) do
+    stream_id = "task:" <> task_id
+
+    case EventLog.read_stream(stream_id, event_log_name) do
+      {:ok, events} ->
+        expected_version = length(events)
+
+        EventLog.append(
+          stream_id,
+          expected_version,
+          "task.escalation_requested",
+          %{
+            task_id: task_id,
+            attempt: view.attempt,
+            risk_class: Policy.risk_class(view),
+            reason: to_string(reason),
+            meta: meta
+          },
+          meta,
+          event_log_name
+        )
+
+      {:error, _} ->
+        # Best effort
+        :ok
     end
   end
 end
