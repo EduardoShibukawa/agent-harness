@@ -3,7 +3,14 @@
 
 ;; No network* rule exists: every socket operation is denied.
 (allow process-exec)
+(allow process-fork)
 (allow sysctl-read)
+
+;; Elixir forks workers and reads metadata; the shell needs /dev and /dev/null.
+(allow file-read-metadata)
+(allow file-read* (subpath "/private/var/select"))
+(allow file-read* (subpath "/dev"))
+(allow file-write* (literal "/dev/null"))
 
 ;; The process must read the root directory entry itself; without this it aborts (134).
 (allow file-read* (literal "/"))

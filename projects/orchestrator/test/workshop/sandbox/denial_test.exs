@@ -40,12 +40,15 @@ defmodule Workshop.Sandbox.DenialTest do
     usable = OsProfile.seatbelt_usable?()
     IO.puts("[SPEC-H62:AC-5] branch=#{if usable, do: "seatbelt", else: "fail_closed"}")
 
-    if usable do
-      prefix = OsProfile.sandbox_command([], state.worktree, state.run_tmp, "/usr")
+    binary = Keyword.get(opts, :sandbox_bin, "/usr/bin/sandbox-exec")
+
+    if usable and File.exists?(binary) do
+      prefix = OsProfile.sandbox_command(opts, state.worktree, state.run_tmp, "/usr")
 
       {out, status} =
         System.cmd(hd(prefix), tl(prefix) ++ ["/bin/sh", "-c", shell],
           env: OsProfile.runner_env(state.run_tmp, ""),
+          cd: state.run_tmp,
           stderr_to_stdout: true
         )
 
@@ -59,8 +62,10 @@ defmodule Workshop.Sandbox.DenialTest do
   for binary <- ["/no/such/sandbox-exec", "/usr/bin/sandbox-exec"] do
     @case_bin binary
 
-    test "sandbox binary #{binary} fails closed", state do
-      check("cap(\"repo.read_file\", %{})", "true", state, sandbox_bin: @case_bin)
+    test "sandbox binary #{binary} denies or refuses", state do
+      outside_write = "touch #{Path.join(state.tmp, "created_by_runner")}"
+
+      check("cap(\"repo.read_file\", %{})", outside_write, state, sandbox_bin: @case_bin)
     end
   end
 
@@ -109,9 +114,14 @@ defmodule Workshop.Sandbox.DenialTest do
     if OsProfile.seatbelt_usable?() do
       prefix = OsProfile.sandbox_command([], state.worktree, state.run_tmp, "/usr")
 
+      env_args =
+        Enum.map(OsProfile.runner_env(state.run_tmp, ""), fn {key, value} ->
+          "#{key}=#{value}"
+        end)
+
       {out, status} =
-        System.cmd(hd(prefix), tl(prefix) ++ ["/usr/bin/env"],
-          env: OsProfile.runner_env(state.run_tmp, ""),
+        System.cmd("/usr/bin/env", ["-i" | env_args ++ prefix ++ ["/usr/bin/env"]],
+          cd: state.run_tmp,
           stderr_to_stdout: true
         )
 

@@ -117,6 +117,7 @@ defmodule Workshop.Sandbox.RunnerClient do
           Port.open({:spawn_executable, wrapper_path}, [
             :binary,
             {:line, 65_536},
+            {:cd, run_tmp},
             :exit_status,
             :use_stdio,
             :stderr_to_stdout
