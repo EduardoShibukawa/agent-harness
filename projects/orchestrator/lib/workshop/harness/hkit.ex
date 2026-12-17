@@ -3,35 +3,38 @@ defmodule Workshop.Harness.Hkit do
   Runs the `hkit` CLI via MuonTrap with process-group kill on timeout.
 
   The fixed capability `harness.verify` v1 executes:
-    `hkit verify --diff --ratchet --layer all --repo <worktree>` with `HKIT_OUTPUT=json`
+    `hkit verify --format json --diff --ratchet --layer all --repo <worktree>`
 
   Real hkit contract:
-    - stdout: {"receipt_hash":"blake3:<12hex>","verdict":"PASS|FAIL"}
+    - stdout PASS: {"receipt_hash":"blake3:<12hex>","verdict":"PASS"}
+    - stdout FAIL: {"verdict":"FAIL","receipt_hash":"blake3:<12hex>","log":".storage/receipts/last-fail.log","essential":"...","hint":...,"code":"..."}
     - .storage/receipts/latest.json contains full receipt with keys:
       receipt_id, git_sha, working_tree_hash ("blake3:<64hex>"), receipt_hash ("blake3:<64hex>"),
       verdict, tests_run, tests_passed, tests_failed, stacks_checked, layers_checked,
       ratchet_status, timestamp_utc, epoch_secs, command, summary, features_profile
 
-  Validation:
+  Validation (PASS only):
     - receipt.verdict == stdout verdict
     - receipt.receipt_hash starts with stdout receipt_hash
     - receipt.git_sha == `git rev-parse HEAD` in worktree
     - receipt.epoch_secs >= run start time (stale receipt rejection)
     - tests_run > 0 when verdict == "PASS" (fail-closed: 0 tests executed = HARNESS_FAILED)
 
-  Returns: %{verdict, receipt_hash, working_tree_hash, git_sha, tests_run}
+  Returns: %{verdict, receipt_hash, working_tree_hash, git_sha, tests_run, log, summary}
   """
 
   @default_timeout_ms 120_000
   @default_hkit_bin "hkit"
-  @verify_argv ["verify", "--diff", "--ratchet", "--layer", "all", "--repo"]
+  @verify_argv ["verify", "--format", "json", "--diff", "--ratchet", "--layer", "all", "--repo"]
 
   @type result :: %{
           verdict: String.t(),
           receipt_hash: String.t(),
           working_tree_hash: String.t(),
           git_sha: String.t(),
-          tests_run: non_neg_integer()
+          tests_run: non_neg_integer(),
+          log: String.t() | nil,
+          summary: String.t() | nil
         }
 
   @type run_result ::
@@ -54,34 +57,40 @@ defmodule Workshop.Harness.Hkit do
     traceparent = Map.get(ctx, "traceparent") || System.get_env("TRACEPARENT")
     tracestate = Map.get(ctx, "tracestate") || System.get_env("TRACESTATE")
     run_start_time = DateTime.utc_now() |> DateTime.to_unix()
+    argv = Keyword.get(opts, :argv, @verify_argv ++ [worktree])
 
-    with {:ok, argv} <- build_verify_argv(worktree),
-         {:ok, env} <- build_env(traceparent, tracestate),
-         {:ok, {stdout, exit_code}} <- run_muontrap(hkit_bin, argv, env, timeout_ms, worktree) do
+    with {:ok, env} <- build_env(traceparent, tracestate),
+         {:ok, {stdout, exit_code}} <- run_muontrap(hkit_bin, argv, env, timeout_ms) do
       case parse_stdout(stdout) do
         {:ok, parsed} ->
           # Check if this is a FAIL verdict (non-zero exit but valid JSON with verdict FAIL)
           if exit_code != 0 and parsed.verdict == "FAIL" do
-            # Get git_sha from worktree for FAIL case
+            # FAIL: parse receipt_hash, log, essential from stdout; get git_sha from worktree
             case System.cmd("git", ["rev-parse", "HEAD"], cd: worktree, stderr_to_stdout: true) do
               {git_sha, 0} ->
+                git_sha = String.trim(git_sha)
+
                 {:ok,
                  %{
                    verdict: "FAIL",
-                   receipt_hash: "",
+                   receipt_hash: parsed.receipt_hash || "",
                    working_tree_hash: "",
-                   git_sha: String.trim(git_sha),
-                   tests_run: 0
+                   git_sha: git_sha,
+                   tests_run: 0,
+                   log: parsed.log,
+                   summary: parsed.summary
                  }}
 
               _ ->
                 {:ok,
                  %{
                    verdict: "FAIL",
-                   receipt_hash: "",
+                   receipt_hash: parsed.receipt_hash || "",
                    working_tree_hash: "",
                    git_sha: "",
-                   tests_run: 0
+                   tests_run: 0,
+                   log: parsed.log,
+                   summary: parsed.summary
                  }}
             end
           else
@@ -107,21 +116,11 @@ defmodule Workshop.Harness.Hkit do
     end
   end
 
-  @spec build_verify_argv(String.t()) :: {:ok, [String.t()]} | {:error, term}
-  defp build_verify_argv(worktree) do
-    case Path.expand(worktree) do
-      expanded when is_binary(expanded) and expanded != "" ->
-        {:ok, @verify_argv ++ [expanded]}
-
-      _ ->
-        {:error, :invalid_worktree}
-    end
-  end
-
   @spec build_env(String.t() | nil, String.t() | nil) :: {:ok, [{String.t(), String.t()}]}
   defp build_env(traceparent, tracestate) do
     # ALLOWLIST only - only these vars are passed to the child process.
     # We use `env -i` in run_muontrap to start with a clean environment.
+    # HKIT_OUTPUT removed - using --format json flag instead to avoid leaking into cargo test
     allowed_vars = [
       "PATH",
       "HOME",
@@ -144,8 +143,7 @@ defmodule Workshop.Harness.Hkit do
       Enum.filter(
         [
           {"TRACEPARENT", traceparent},
-          {"TRACESTATE", tracestate},
-          {"HKIT_OUTPUT", "json"}
+          {"TRACESTATE", tracestate}
         ],
         fn {_, v} -> v != nil end
       )
@@ -157,18 +155,18 @@ defmodule Workshop.Harness.Hkit do
           String.t(),
           [String.t()],
           [{String.t(), String.t()}],
-          non_neg_integer(),
-          String.t()
+          non_neg_integer()
         ) ::
           {:ok, {String.t(), non_neg_integer() | :timeout}}
           | {:error, :timeout}
           | {:error, {:non_zero_exit, non_neg_integer(), String.t()}}
-  defp run_muontrap(bin, argv, env, timeout_ms, worktree) do
+  defp run_muontrap(bin, argv, env, timeout_ms) do
     # Use `env -i` to start with a clean environment, then set only allowed vars
+    # This ensures no parent env vars leak through
     env_args = Enum.flat_map(env, fn {k, v} -> [k <> "=" <> v] end)
     full_argv = ["env", "-i" | env_args] ++ [bin | argv]
 
-    case MuonTrap.cmd("env", full_argv, timeout: timeout_ms, cd: worktree, stderr_to_stdout: true) do
+    case MuonTrap.cmd("env", full_argv, timeout: timeout_ms, stderr_to_stdout: true) do
       {out, 0} ->
         {:ok, {out, 0}}
 
@@ -184,17 +182,36 @@ defmodule Workshop.Harness.Hkit do
   end
 
   @spec parse_stdout(String.t()) ::
-          {:ok, %{verdict: String.t(), receipt_hash: String.t() | nil}}
+          {:ok,
+           %{
+             verdict: String.t(),
+             receipt_hash: String.t() | nil,
+             log: String.t() | nil,
+             summary: String.t() | nil
+           }}
           | {:error, {:invalid_json, String.t()}}
   defp parse_stdout(stdout) do
     case JSON.decode(stdout) do
+      {:ok,
+       %{
+         "verdict" => verdict,
+         "receipt_hash" => receipt_hash,
+         "log" => log,
+         "essential" => essential
+       }}
+      when is_binary(verdict) and is_binary(receipt_hash) and is_binary(log) and
+             is_binary(essential) ->
+        # FAIL verdict with receipt_hash, log, and essential
+        summary = String.slice(essential, 0, 500)
+        {:ok, %{verdict: verdict, receipt_hash: receipt_hash, log: log, summary: summary}}
+
       {:ok, %{"verdict" => verdict, "receipt_hash" => receipt_hash}}
       when is_binary(verdict) and is_binary(receipt_hash) ->
-        {:ok, %{verdict: verdict, receipt_hash: receipt_hash}}
+        {:ok, %{verdict: verdict, receipt_hash: receipt_hash, log: nil, summary: nil}}
 
       {:ok, %{"verdict" => verdict}} when is_binary(verdict) ->
         # FAIL verdict without receipt_hash (e.g., missing manifest)
-        {:ok, %{verdict: verdict, receipt_hash: nil}}
+        {:ok, %{verdict: verdict, receipt_hash: nil, log: nil, summary: nil}}
 
       {:ok, _} ->
         {:error, {:invalid_json, "stdout missing 'verdict'"}}
@@ -286,7 +303,9 @@ defmodule Workshop.Harness.Hkit do
       receipt_hash: receipt["receipt_hash"],
       working_tree_hash: receipt["working_tree_hash"],
       git_sha: receipt["git_sha"],
-      tests_run: receipt["tests_run"] || 0
+      tests_run: receipt["tests_run"] || 0,
+      log: nil,
+      summary: nil
     }
   end
 end

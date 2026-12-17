@@ -200,9 +200,6 @@ defmodule Workshop.Capabilities.Registry do
   defp wrap_verify({:error, {:zero_tests_executed, msg}}),
     do: {:error, {:dispatch_error, :HARNESS_FAILED, "hkit verify #{msg}"}}
 
-  defp wrap_verify({:error, :invalid_worktree}),
-    do: {:error, {:dispatch_error, :INVALID_ARGS, "invalid worktree"}}
-
   defp err(id, cap_name, cap_version, code, msg, ctx, retryable \\ false) do
     Receipt.log_call(
       ctx.event_log,
