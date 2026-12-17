@@ -9,7 +9,8 @@ defmodule Workshop.State.Projection do
           state: String.t(),
           attempt: non_neg_integer(),
           last_event_id: non_neg_integer(),
-          projection_version: pos_integer()
+          projection_version: pos_integer(),
+          risk_class: :low | :medium | :high | :critical
         }
 
   @type event :: %{
@@ -32,7 +33,8 @@ defmodule Workshop.State.Projection do
       state: "task_ready",
       attempt: 0,
       last_event_id: 0,
-      projection_version: 1
+      projection_version: 1,
+      risk_class: :high
     }
   end
 
@@ -49,6 +51,18 @@ defmodule Workshop.State.Projection do
 
           "TaskAttemptIncremented" ->
             apply_attempt_increment(view, event)
+
+          "TaskCreated" ->
+            apply_task_created(view, event)
+
+          "task.escalation_requested" ->
+            apply_escalation_requested(view, event)
+
+          "task.resumed" ->
+            apply_task_resumed(view, event)
+
+          "task.closed" ->
+            apply_task_closed(view, event)
 
           _ ->
             view
@@ -69,14 +83,27 @@ defmodule Workshop.State.Projection do
 
   @spec rebuild([event()]) :: task_view()
   def rebuild(events) do
-    # Find the task_id from the first TaskCreated event, or use a default
+    # Find the task_id from the first event's stream_id (not payload, which may be redacted)
     task_id =
       case Enum.find(events, fn e -> e.type == "TaskCreated" end) do
-        nil -> "unknown"
-        event -> Map.get(event.payload, "task_id", "unknown")
+        nil ->
+          case List.first(events) do
+            nil -> "unknown"
+            event -> extract_task_id_from_stream(event.stream_id)
+          end
+
+        event ->
+          extract_task_id_from_stream(event.stream_id)
       end
 
     Enum.reduce(events, init(task_id), &apply_event(&2, &1))
+  end
+
+  defp extract_task_id_from_stream(stream_id) do
+    case String.split(stream_id, ":") do
+      ["task", task_id] -> task_id
+      _ -> "unknown"
+    end
   end
 
   defp apply_state_change(view, event) do
@@ -87,5 +114,30 @@ defmodule Workshop.State.Projection do
   defp apply_attempt_increment(view, event) do
     increment = Map.get(event.payload, "increment", 1)
     %{view | attempt: view.attempt + increment}
+  end
+
+  defp apply_escalation_requested(view, _event) do
+    %{view | state: "escalated"}
+  end
+
+  defp apply_task_resumed(view, _event) do
+    %{view | state: "task_ready"}
+  end
+
+  defp apply_task_closed(view, _event) do
+    %{view | state: "closed"}
+  end
+
+  defp apply_task_created(view, event) do
+    risk_class =
+      case Map.get(event.payload, "risk_class") do
+        "low" -> :low
+        "medium" -> :medium
+        "high" -> :high
+        "critical" -> :critical
+        _ -> view.risk_class
+      end
+
+    %{view | risk_class: risk_class}
   end
 end

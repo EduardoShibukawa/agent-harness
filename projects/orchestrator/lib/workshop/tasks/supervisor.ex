@@ -18,6 +18,7 @@ defmodule Workshop.Tasks.Supervisor do
   alias Workshop.State.Projection
   alias Workshop.Tasks.Policy
   alias Workshop.Tasks.Runner
+  alias Workshop.Escalation.Queue
 
   @spec start_link(keyword) :: Supervisor.on_start()
   def start_link(opts \\ []) do
@@ -46,37 +47,50 @@ defmodule Workshop.Tasks.Supervisor do
           | {:error, :escalated | :event_log_error | :projection_error | :no_supervisor}
 
   def start_task(task_id, work_fun, meta \\ %{}, supervisor \\ __MODULE__) do
-    # 1. Read current task view to check policy before starting
-    case read_task_view(task_id, meta[:event_log] || Workshop.State.EventLog) do
-      {:ok, view} ->
-        # Merge meta into view for policy checks
-        view_with_meta = Map.merge(view, meta)
+    event_log_name = meta[:event_log] || Workshop.State.EventLog
 
-        # 2. Check policy — if escalation needed, don't start
-        case Policy.next(view_with_meta, :failure) do
-          :escalate ->
-            # Append escalation requested event
-            append_escalation_event(task_id, view_with_meta, meta)
-            {:error, :escalated}
+    # 1. Check dispatch_allowed? before starting any attempt
+    case EventLog.read_all(0, event_log_name) do
+      {:ok, all_events} ->
+        if not Queue.dispatch_allowed?(all_events) do
+          {:error, :dispatch_paused}
+        else
+          # 2. Read current task view to check policy before starting
+          case read_task_view(task_id, event_log_name) do
+            {:ok, view} ->
+              # Merge meta into view for policy checks
+              view_with_meta = Map.merge(view, meta)
 
-          :failed ->
-            # cancelled or failed terminal state
-            {:error, :escalated}
+              # 3. Check policy — if escalation needed, don't start
+              case Policy.next(view_with_meta, :failure) do
+                :escalate ->
+                  # Append escalation requested event
+                  append_escalation_event(task_id, view_with_meta, meta)
+                  {:error, :escalated}
 
-          # :retry or :done (should not be :done here)
-          _ ->
-            # 3. Start the runner as a supervised task
-            child_spec =
-              {Task,
-               fn ->
-                 Runner.run(task_id, meta[:event_log] || Workshop.State.EventLog, work_fun, meta)
-               end}
+                :failed ->
+                  # cancelled or failed terminal state
+                  {:error, :escalated}
 
-            DynamicSupervisor.start_child(supervisor, child_spec)
+                # :retry or :done (should not be :done here)
+                _ ->
+                  # 4. Start the runner as a supervised task
+                  child_spec =
+                    {Task,
+                     fn ->
+                       Runner.run(task_id, event_log_name, work_fun, meta)
+                     end}
+
+                  DynamicSupervisor.start_child(supervisor, child_spec)
+              end
+
+            {:error, :projection_error} ->
+              {:error, :projection_error}
+          end
         end
 
-      {:error, :projection_error} ->
-        {:error, :projection_error}
+      {:error, _} ->
+        {:error, :event_log_error}
     end
   end
 

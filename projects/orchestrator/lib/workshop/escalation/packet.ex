@@ -68,11 +68,17 @@ defmodule Workshop.Escalation.Packet do
 
   @spec completeness(t()) :: {:ok, :complete} | {:error, :incomplete, [atom()]}
   def completeness(packet) do
+    # diff_refs can be empty (no diffs yet); all other list fields must be non-empty
+    optional_empty_fields = [:diff_refs]
+
     missing =
       @required_fields
       |> Enum.filter(fn field ->
         value = Map.get(packet, field)
-        is_nil(value) or (is_list(value) and value == []) or (is_binary(value) and value == "")
+
+        is_nil(value) or
+          (is_binary(value) and value == "") or
+          (is_list(value) and value == [] and field not in optional_empty_fields)
       end)
 
     if missing == [] do

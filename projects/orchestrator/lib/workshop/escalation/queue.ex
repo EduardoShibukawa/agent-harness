@@ -57,7 +57,7 @@ defmodule Workshop.Escalation.Queue do
           # meta: %{actor, trace_id, span_id}
           map()
         ) ::
-          {:ok, String.t()} | {:error, :queue_full | :incomplete_packet | :event_log_error}
+          {:ok, String.t()} | {:error, :incomplete_packet | :event_log_error}
 
   def open(event_log_name, task_id, packet, meta \\ %{}) do
     # 1. Validate packet completeness (fail-closed)
@@ -66,45 +66,35 @@ defmodule Workshop.Escalation.Queue do
         {:error, :incomplete_packet}
 
       {:ok, :complete} ->
-        # 2. Check queue bound
-        case EventLog.read_all(0, event_log_name) do
-          {:ok, all_events} ->
-            if dispatch_allowed?(all_events) do
-              # 3. Generate escalation_id and append opened event
-              escalation_id = generate_escalation_id()
+        # 2. Always append escalation.opened for complete packets
+        # The bound only pauses DISPATCH (checked via dispatch_allowed?/1)
+        escalation_id = generate_escalation_id()
 
-              stream_id = "escalation:" <> escalation_id
+        stream_id = "escalation:" <> escalation_id
 
-              payload = %{
-                escalation_id: escalation_id,
-                task_id: task_id,
-                packet: struct_to_map(packet)
-              }
+        payload = %{
+          escalation_id: escalation_id,
+          task_id: task_id,
+          packet: struct_to_map(packet)
+        }
 
-              case EventLog.append(
-                     stream_id,
-                     0,
-                     "escalation.opened",
-                     payload,
-                     meta,
-                     event_log_name
-                   ) do
-                {:ok, _event} ->
-                  {:ok, escalation_id}
+        case EventLog.append(
+               stream_id,
+               0,
+               "escalation.opened",
+               payload,
+               meta,
+               event_log_name
+             ) do
+          {:ok, _event} ->
+            {:ok, escalation_id}
 
-                {:error, :version_conflict} ->
-                  # Should not happen on new stream, but handle anyway
-                  {:error, :event_log_error}
-
-                {:error, reason} ->
-                  {:error, reason}
-              end
-            else
-              {:error, :queue_full}
-            end
-
-          {:error, _} ->
+          {:error, :version_conflict} ->
+            # Should not happen on new stream, but handle anyway
             {:error, :event_log_error}
+
+          {:error, reason} ->
+            {:error, reason}
         end
     end
   end
@@ -122,58 +112,110 @@ defmodule Workshop.Escalation.Queue do
           {:ok, :resume | :close}
           | {:error, :not_found | :already_answered | :invalid_answer | :event_log_error}
 
+  @spec answer(
+          # event_log_name
+          atom() | pid(),
+          # escalation_id
+          String.t(),
+          # answer: "resume" | "close"
+          String.t(),
+          # meta: %{actor, trace_id, span_id}
+          map()
+        ) ::
+          {:ok, :resume | :close}
+          | {:error,
+             :not_found | :already_answered | :invalid_answer | :actor_required | :event_log_error}
+
   def answer(event_log_name, escalation_id, answer, meta \\ %{}) do
     if answer not in ["resume", "close"] do
       {:error, :invalid_answer}
     else
-      stream_id = "escalation:" <> escalation_id
+      actor = Map.get(meta, :actor)
 
-      case EventLog.read_stream(stream_id, event_log_name) do
-        {:ok, events} ->
-          # Check if already answered
-          already_answered =
-            Enum.any?(events, fn e -> e.type == "escalation.answered" end)
+      if is_nil(actor) do
+        {:error, :actor_required}
+      else
+        stream_id = "escalation:" <> escalation_id
 
-          if already_answered do
-            {:error, :already_answered}
-          else
-            # Check escalation exists
-            has_opened = Enum.any?(events, fn e -> e.type == "escalation.opened" end)
+        case EventLog.read_stream(stream_id, event_log_name) do
+          {:ok, events} ->
+            # Check if already answered
+            already_answered =
+              Enum.any?(events, fn e -> e.type == "escalation.answered" end)
 
-            if not has_opened do
-              {:error, :not_found}
+            if already_answered do
+              {:error, :already_answered}
             else
-              # Append answered event
-              expected_version = length(events)
+              # Check escalation exists and get task_id
+              opened_event = Enum.find(events, fn e -> e.type == "escalation.opened" end)
 
-              payload = %{
-                escalation_id: escalation_id,
-                answer: answer,
-                actor: Map.get(meta, :actor, "system")
-              }
+              if is_nil(opened_event) do
+                {:error, :not_found}
+              else
+                task_id = Map.get(opened_event.payload, "task_id")
+                # Append answered event
+                expected_version = length(events)
 
-              case EventLog.append(
-                     stream_id,
-                     expected_version,
-                     "escalation.answered",
-                     payload,
-                     meta,
-                     event_log_name
-                   ) do
-                {:ok, _} ->
-                  {:ok, if(answer == "resume", do: :resume, else: :close)}
+                payload = %{
+                  escalation_id: escalation_id,
+                  task_id: task_id,
+                  answer: answer,
+                  actor: actor
+                }
 
-                {:error, :version_conflict} ->
-                  {:error, :event_log_error}
+                case EventLog.append(
+                       stream_id,
+                       expected_version,
+                       "escalation.answered",
+                       payload,
+                       meta,
+                       event_log_name
+                     ) do
+                  {:ok, _} ->
+                    # Also append to task stream
+                    task_stream_id = "task:" <> task_id
 
-                {:error, reason} ->
-                  {:error, reason}
+                    case EventLog.read_stream(task_stream_id, event_log_name) do
+                      {:ok, task_events} ->
+                        task_expected_version = length(task_events)
+
+                        task_event_type =
+                          if answer == "resume", do: "task.resumed", else: "task.closed"
+
+                        task_payload = %{
+                          task_id: task_id,
+                          actor: actor,
+                          escalation_id: escalation_id
+                        }
+
+                        EventLog.append(
+                          task_stream_id,
+                          task_expected_version,
+                          task_event_type,
+                          task_payload,
+                          meta,
+                          event_log_name
+                        )
+
+                      {:error, _} ->
+                        # Best effort
+                        :ok
+                    end
+
+                    {:ok, if(answer == "resume", do: :resume, else: :close)}
+
+                  {:error, :version_conflict} ->
+                    {:error, :event_log_error}
+
+                  {:error, reason} ->
+                    {:error, reason}
+                end
               end
             end
-          end
 
-        {:error, _} ->
-          {:error, :event_log_error}
+          {:error, _} ->
+            {:error, :event_log_error}
+        end
       end
     end
   end

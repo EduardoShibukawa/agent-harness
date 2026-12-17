@@ -15,6 +15,8 @@ defmodule Workshop.Tasks.Runner do
   alias Workshop.State.EventLog
   alias Workshop.State.Projection
   alias Workshop.Tasks.Policy
+  alias Workshop.Escalation.Queue
+  alias Workshop.Escalation.Packet
 
   @type task_view :: Projection.task_view()
   @type work_fun :: (task_view() -> {:ok, term} | {:error, term})
@@ -35,14 +37,18 @@ defmodule Workshop.Tasks.Runner do
     # 1. Read current task view from event log
     case read_task_view(task_id, event_log_name) do
       {:ok, view} ->
+        # Allow meta to override risk_class (since EventLog redacts TaskCreated payload)
+        risk_class = Map.get(meta, :risk_class, Policy.risk_class(view))
+        view_with_risk = Map.put(view, :risk_class, risk_class)
+
         # 2. Determine timeout from risk class (test override for failure injection)
-        timeout_ms = Map.get(meta, :test_timeout_ms, Policy.timeout_ms(Policy.risk_class(view)))
+        timeout_ms = Map.get(meta, :test_timeout_ms, Policy.timeout_ms(risk_class))
 
         # 3. Append attempt.started and TaskAttemptIncremented events
         case append_attempt_started(event_log_name, task_id, view.attempt + 1, meta) do
           {:ok, _} ->
             # 4. Run work function under timeout
-            run_with_timeout(work_fun, view, timeout_ms, event_log_name, task_id, meta)
+            run_with_timeout(work_fun, view_with_risk, timeout_ms, event_log_name, task_id, meta)
 
           {:error, reason} ->
             {:error, reason}
@@ -224,13 +230,97 @@ defmodule Workshop.Tasks.Runner do
   end
 
   defp handle_escalation(event_log_name, task_id, view, outcome, meta) do
-    # Check policy — if escalate, append task.escalation_requested event
+    # Check policy — if escalate, append task.escalation_requested event AND open escalation in queue
     case Policy.next(view, outcome) do
       :escalate ->
         append_escalation_requested(event_log_name, task_id, view, outcome, meta)
+        open_escalation_packet(event_log_name, task_id, view, outcome, meta)
 
       _ ->
         :ok
+    end
+  end
+
+  defp open_escalation_packet(event_log_name, task_id, view, outcome, meta) do
+    # Build a complete escalation packet
+    reason_text = to_string(outcome)
+    attempt_num = view.attempt + 1
+
+    question =
+      "Task #{task_id} stopped (#{reason_text}) after #{attempt_num} attempt(s). Resume with a new attempt, or close?"
+
+    options = ["resume", "close"]
+    recommendation = if outcome == :timeout, do: "resume", else: "close"
+
+    # Get last error/timeout text for summary
+    summary = get_last_error_summary(view, outcome)
+
+    # Get spec/task links from view
+    spec_links = get_spec_links(view)
+    task_links = get_task_links(view)
+
+    # Get evidence hashes from task stream event IDs
+    evidence_hashes = get_evidence_hashes(view)
+
+    # Get paths tried (attempt outcomes)
+    paths_tried = get_paths_tried(view)
+
+    risk = Policy.risk_class(view)
+    rollback = "no effect was applied by the workshop"
+    deadline = DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second) |> DateTime.to_iso8601()
+
+    packet_params = %{
+      question: question,
+      options: options,
+      recommendation: recommendation,
+      summary: summary,
+      spec_links: spec_links,
+      task_links: task_links,
+      evidence_hashes: evidence_hashes,
+      diff_refs: [],
+      paths_tried: paths_tried,
+      risk: risk,
+      rollback: rollback,
+      deadline: deadline
+    }
+
+    with {:ok, packet} <- Packet.new(packet_params) do
+      # Use actor from meta or default
+      actor = Map.get(meta, :actor, "runner")
+      Queue.open(event_log_name, task_id, packet, Map.put(meta, :actor, actor))
+    end
+  end
+
+  defp get_last_error_summary(view, outcome) do
+    # Get the last attempt error from the view's recent events
+    # For now, use a simple summary based on outcome
+    case outcome do
+      :timeout -> "Task timed out after #{Policy.timeout_ms(Policy.risk_class(view))}ms"
+      :failure -> "Task failed or crashed"
+      _ -> "Task stopped: #{outcome}"
+    end
+    |> String.slice(0, 500)
+  end
+
+  defp get_spec_links(_view) do
+    # In a real implementation, this would come from the task's spec links
+    [["SPEC-H62", "§5"]]
+  end
+
+  defp get_task_links(view) do
+    [view.task_id]
+  end
+
+  defp get_evidence_hashes(view) do
+    # Use event IDs as evidence
+    ["event_id:#{view.last_event_id}"]
+  end
+
+  defp get_paths_tried(view) do
+    # List the attempt outcomes that were tried
+    case view.attempt do
+      0 -> ["initial attempt"]
+      n -> ["attempt #{n} failed"]
     end
   end
 

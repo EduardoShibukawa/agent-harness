@@ -50,7 +50,9 @@ defmodule Workshop.Escalation.QueueTest do
     end
   end
 
-  # SPEC-H62:AC-3 — 6th escalation blocks dispatch; resume/close transitions recorded
+  # SPEC-H62:AC-3 — 6th escalation IS recorded and dispatch_allowed? is false;
+  # answering close -> projection :closed; answering resume -> :task_ready;
+  # answer without actor -> :actor_required
 
   test "open escalation appends escalation.opened event", %{test_name: _} = ctx do
     task_id = "task-queue-1"
@@ -69,18 +71,18 @@ defmodule Workshop.Escalation.QueueTest do
     assert {:error, :missing_fields, _missing} = Packet.new(incomplete)
   end
 
-  test "queue full blocks 6th escalation (dispatch_allowed? = false)", %{test_name: _} = ctx do
+  test "6th escalation IS recorded and dispatch_allowed? is false", %{test_name: _} = ctx do
     # Open 5 escalations
     for i <- 1..5 do
       {:ok, _} = open_escalation(ctx, "task-#{i}", valid_packet(), %{actor: "test"})
     end
 
-    # 6th should be rejected
-    assert {:error, :queue_full} =
-             open_escalation(ctx, "task-6", valid_packet(), %{actor: "test"})
+    # 6th IS recorded (never dropped)
+    assert {:ok, _} = open_escalation(ctx, "task-6", valid_packet(), %{actor: "test"})
 
-    # dispatch_allowed? should be false
+    # But dispatch_allowed? is false
     events = read_all_events(ctx)
+    assert Queue.count_open(events) == 6
     refute Queue.dispatch_allowed?(events)
   end
 
@@ -90,7 +92,8 @@ defmodule Workshop.Escalation.QueueTest do
     assert Queue.dispatch_allowed?(events)
   end
 
-  test "answer resume appends escalation.answered with resume", %{test_name: _} = ctx do
+  test "answer resume appends escalation.answered with resume and task.resumed",
+       %{test_name: _} = ctx do
     task_id = "task-answer-1"
     {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
 
@@ -103,9 +106,17 @@ defmodule Workshop.Escalation.QueueTest do
     assert Map.get(answered.payload, "escalation_id") == escalation_id
     assert Map.get(answered.payload, "answer") == "resume"
     assert Map.get(answered.payload, "actor") == "human"
+    assert Map.get(answered.payload, "task_id") == task_id
+
+    # Also check task.resumed event was appended
+    resumed = Enum.find(events, &(&1.type == "task.resumed"))
+    assert resumed != nil
+    assert Map.get(resumed.payload, "task_id") == task_id
+    assert Map.get(resumed.payload, "actor") == "human"
   end
 
-  test "answer close appends escalation.answered with close", %{test_name: _} = ctx do
+  test "answer close appends escalation.answered with close and task.closed",
+       %{test_name: _} = ctx do
     task_id = "task-answer-2"
     {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
 
@@ -115,10 +126,17 @@ defmodule Workshop.Escalation.QueueTest do
     answered = Enum.find(events, &(&1.type == "escalation.answered"))
     assert answered != nil
     assert Map.get(answered.payload, "answer") == "close"
+
+    # Also check task.closed event was appended
+    closed = Enum.find(events, &(&1.type == "task.closed"))
+    assert closed != nil
+    assert Map.get(closed.payload, "task_id") == task_id
+    assert Map.get(closed.payload, "actor") == "human"
   end
 
   test "answering non-existent escalation returns not_found", %{test_name: _} = ctx do
-    assert {:error, :not_found} = Queue.answer(ctx.test_name, "esc_nonexistent", "resume", %{})
+    assert {:error, :not_found} =
+             Queue.answer(ctx.test_name, "esc_nonexistent", "resume", %{actor: "human"})
   end
 
   test "answering already answered escalation returns already_answered", %{test_name: _} = ctx do
@@ -126,14 +144,23 @@ defmodule Workshop.Escalation.QueueTest do
     {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
     Queue.answer(ctx.test_name, escalation_id, "resume", %{actor: "human"})
 
-    assert {:error, :already_answered} = Queue.answer(ctx.test_name, escalation_id, "close", %{})
+    assert {:error, :already_answered} =
+             Queue.answer(ctx.test_name, escalation_id, "close", %{actor: "human"})
   end
 
-  test "invalid answer returns invalid_answer", %{test_name: _} = ctx do
+  test "answer without actor returns actor_required", %{test_name: _} = ctx do
     task_id = "task-answer-4"
     {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
 
-    assert {:error, :invalid_answer} = Queue.answer(ctx.test_name, escalation_id, "invalid", %{})
+    assert {:error, :actor_required} = Queue.answer(ctx.test_name, escalation_id, "resume", %{})
+  end
+
+  test "invalid answer returns invalid_answer", %{test_name: _} = ctx do
+    task_id = "task-answer-5"
+    {:ok, escalation_id} = open_escalation(ctx, task_id, valid_packet(), %{actor: "test"})
+
+    assert {:error, :invalid_answer} =
+             Queue.answer(ctx.test_name, escalation_id, "invalid", %{actor: "human"})
   end
 
   test "get_open_escalations returns only unanswered", %{test_name: _} = ctx do
@@ -200,10 +227,10 @@ defmodule Workshop.Escalation.QueueTest do
     assert Queue.count_open(events) == 5
     assert Queue.dispatch_allowed?(events) == false
 
-    # 6th rejected
-    assert {:error, :queue_full} = open_escalation(ctx, "task-prop-6", valid_packet(), %{})
+    # 6th IS recorded (never dropped)
+    {:ok, _} = open_escalation(ctx, "task-prop-6", valid_packet(), %{actor: "test"})
     events = read_all_events(ctx)
-    assert Queue.count_open(events) == 5
+    assert Queue.count_open(events) == 6
     assert Queue.dispatch_allowed?(events) == false
   end
 end
