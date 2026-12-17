@@ -21,7 +21,8 @@ defmodule Workshop.MixProject do
 
   defp deps do
     [
-      {:exqlite, "~> 0.43.0"}
+      {:exqlite, "~> 0.43.0"},
+      {:stream_data, "~> 0.6", only: :test}
     ]
   end
 end

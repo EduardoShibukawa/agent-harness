@@ -60,4 +60,33 @@ defmodule Workshop.State.Path do
     dir = Path.dirname(db_path)
     File.mkdir_p(dir)
   end
+
+  @spec data_ml_dir() :: String.t()
+  def data_ml_dir do
+    data_ml_dir(File.cwd!())
+  end
+
+  @spec data_ml_dir(String.t()) :: String.t()
+  def data_ml_dir(cwd) do
+    # First try to find data-ml relative to the current directory (for worktree)
+    data_ml_candidate = Path.join(cwd, "../../data-ml")
+
+    if File.exists?(data_ml_candidate) do
+      Path.expand(data_ml_candidate)
+    else
+      # Fall back to git-common-dir rule (main checkout)
+      case System.cmd("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+             cd: cwd,
+             stderr_to_stdout: true
+           ) do
+        {common_dir, 0} ->
+          common_dir = String.trim(common_dir)
+          main_checkout = Path.dirname(common_dir)
+          Path.join(main_checkout, "data-ml")
+
+        _ ->
+          Path.expand(data_ml_candidate)
+      end
+    end
+  end
 end
