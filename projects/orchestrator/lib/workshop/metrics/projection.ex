@@ -71,35 +71,51 @@ defmodule Workshop.Metrics.Projection do
     }
   end
 
+  # lost_ack_events: check version continuity per stream
   defp lost_ack(e) do
-    c = ft(e, "TaskCreated")
+    events_list = if is_list(e), do: e, else: []
+    streams = Enum.group_by(events_list, & &1["stream_id"])
 
-    t =
-      ft(e, "TaskStateChanged")
-      |> Enum.filter(&(Map.get(&1["payload"] || %{}, "state") in ["done", "failed", "closed"]))
+    {total_lost, total_expected, stream_details} =
+      Enum.reduce(streams, {0, 0, []}, fn {stream_id, events}, {lost_acc, exp_acc, details} ->
+        sorted = Enum.sort_by(events, & &1["version"])
+        versions = Enum.map(sorted, & &1["version"])
+        max_v = Enum.max(versions)
+        expected = max_v + 1
+        dup_count = length(versions) - length(Enum.uniq(versions))
+        unique_versions = length(Enum.uniq(versions))
+        lost = expected - unique_versions + dup_count
 
-    a = length(c)
+        detail = %{
+          "stream_id" => stream_id,
+          "versions" => versions,
+          "expected" => expected,
+          "lost" => lost,
+          "events" => sorted
+        }
 
-    l =
-      a -
-        length(
-          Enum.filter(c, fn x ->
-            x["payload"]["task_id"] in Enum.map(t, & &1["payload"]["task_id"])
-          end)
-        )
+        {lost_acc + lost, exp_acc + expected, [detail | details]}
+      end)
 
-    cov = if a > 0, do: 1.0, else: 1.0
-    val = if a > 0, do: l / a, else: 0.0
-    {l, a, cov, val, %{"acked" => a, "lost" => l}}
+    cov = if total_expected > 0, do: 1.0, else: 0.0
+    val = if total_expected > 0, do: total_lost / total_expected, else: 0.0
+
+    {total_lost, total_expected, cov, val,
+     %{
+       "streams" => map_size(streams),
+       "expected" => total_expected,
+       "lost" => total_lost,
+       "details" => Enum.reverse(stream_details)
+     }}
   end
 
   defp cap_receipt(e) do
     c = fst(e, "capability.calls", "capability.called")
     a = length(c)
     r = Enum.count(c, &(&1["payload"]["receipt_hash"] != ""))
-    cov = if a > 0, do: 1.0, else: 1.0
+    cov = if a > 0, do: 1.0, else: 0.0
     val = if a > 0, do: r / a, else: 1.0
-    {r, a, cov, val, %{"total" => a, "with_receipt" => r}}
+    {r, a, cov, val, %{"total" => a, "with_receipt" => r, "events" => c}}
   end
 
   defp esc_complete(e) do
@@ -121,41 +137,80 @@ defmodule Workshop.Metrics.Projection do
       "deadline"
     ]
 
-    comp =
-      Enum.count(o, fn x ->
+    {comp, details} =
+      Enum.reduce(o, {0, []}, fn x, {count, dets} ->
         p = x["payload"]["packet"] || %{}
 
-        Enum.all?(req, fn f ->
-          v = Map.get(p, f)
+        complete =
+          Enum.all?(req, fn f ->
+            v = Map.get(p, f)
 
-          v != nil and not (is_binary(v) and v == "") and
-            not (is_list(v) and v == [] and f != "diff_refs")
-        end)
+            v != nil and not (is_binary(v) and v == "") and
+              not (is_list(v) and v == [] and f != "diff_refs")
+          end)
+
+        new_count = if complete, do: count + 1, else: count
+        detail = %{"event_id" => x["event_id"], "complete" => complete, "packet" => p}
+        {new_count, [detail | dets]}
       end)
 
-    cov = if a > 0, do: 1.0, else: 1.0
+    cov = if a > 0, do: 1.0, else: 0.0
     val = if a > 0, do: comp / a, else: 1.0
-    {comp, a, cov, val, %{"total" => a, "complete" => comp}}
+    {comp, a, cov, val, %{"total" => a, "complete" => comp, "details" => Enum.reverse(details)}}
   end
 
+  # task_success_rate: use real events - attempt.finished (result=success, error=failed), attempt.timed_out, task.closed
   defp task_success(e) do
-    c = ft(e, "TaskCreated")
+    created = ft(e, "TaskCreated")
+    total_tasks = length(created)
 
-    t =
-      ft(e, "TaskStateChanged")
-      |> Enum.filter(&(Map.get(&1["payload"] || %{}, "state") in ["done", "failed", "closed"]))
+    # Collect all terminal events
+    terminal_events =
+      ft(e, "attempt.finished") ++ ft(e, "attempt.timed_out") ++ ft(e, "task.closed")
 
-    b =
-      Enum.reduce(t, %{}, fn x, a ->
-        Map.put(a, x["payload"]["task_id"], x["payload"]["state"])
+    {terminal, details} =
+      Enum.reduce(terminal_events, {%{}, []}, fn ev, {acc, dets} ->
+        # Extract task_id from stream_id (format: "task:<task_id>")
+        task_id =
+          case String.split(ev["stream_id"], ":") do
+            ["task", id] -> id
+            _ -> Map.get(ev["payload"], "task_id")
+          end
+
+        payload = ev["payload"]
+
+        new_status =
+          cond do
+            task_id && is_map(payload) && Map.has_key?(payload, "result") -> "done"
+            task_id && is_map(payload) && Map.has_key?(payload, "error") -> "failed"
+            task_id && ev["type"] == "attempt.timed_out" -> "failed"
+            task_id && ev["type"] == "task.closed" -> "closed"
+            true -> nil
+          end
+
+        new_acc = if new_status, do: Map.put(acc, task_id, new_status), else: acc
+
+        detail =
+          if new_status,
+            do: %{"task_id" => task_id, "status" => new_status, "event_id" => ev["event_id"]},
+            else: nil
+
+        {new_acc, [detail | dets]}
       end)
 
-    a = length(c)
-    w = map_size(b)
-    d = Enum.count(b, fn {_, s} -> s == "done" end)
-    cov = if a > 0, do: w / a, else: 0.0
-    val = if w > 0, do: d / w, else: 0.0
-    {d, w, cov, val, %{"total" => a, "with_terminal" => w, "done" => d}}
+    tasks_with_terminal = map_size(terminal)
+    done_count = Enum.count(terminal, fn {_, status} -> status == "done" end)
+
+    cov = if total_tasks > 0, do: tasks_with_terminal / total_tasks, else: 0.0
+    val = if tasks_with_terminal > 0, do: done_count / tasks_with_terminal, else: 0.0
+
+    {done_count, tasks_with_terminal, cov, val,
+     %{
+       "total_tasks" => total_tasks,
+       "with_terminal" => tasks_with_terminal,
+       "done" => done_count,
+       "details" => Enum.reject(details, &is_nil/1)
+     }}
   end
 
   defp span_ok(s) do
@@ -177,9 +232,10 @@ defmodule Workshop.Metrics.Projection do
     a = length(s)
     o = Enum.count(s, &(&1["status"] == :ok))
     ec = Enum.count(s, &(&1["name"] in exp))
-    cov = if ec > 0, do: min(a / ec, 1.0), else: 1.0
+    # Coverage = actual_spans / expected_spans (if expected > 0)
+    cov = if ec > 0, do: min(a / ec, 1.0), else: 0.0
     val = if ec > 0, do: o / ec, else: 0.0
-    {o, ec, cov, val, %{"total" => a, "ok" => o, "expected" => ec}}
+    {o, ec, cov, val, %{"total" => a, "ok" => o, "expected" => ec, "spans" => s}}
   end
 
   defp trace_cov(_e, s) do
@@ -192,9 +248,9 @@ defmodule Workshop.Metrics.Projection do
         is_nil(p) or p == ""
       end)
 
-    cov = if a > 0, do: 1.0, else: 1.0
+    cov = if a > 0, do: 1.0, else: 0.0
     val = if a > 0, do: r / a, else: 0.0
-    {r, a, cov, val, %{"total" => a, "with_root" => r}}
+    {r, a, cov, val, %{"total" => a, "with_root" => r, "spans" => t}}
   end
 
   defp span_comp(s) do
@@ -210,9 +266,10 @@ defmodule Workshop.Metrics.Projection do
     p = s |> Enum.map(& &1["name"]) |> Enum.uniq()
     ec = length(exp)
     pc = Enum.count(exp, &(&1 in p))
-    cov = 1.0
+    # Coverage = 1.0 if we have spans to check, 0.0 if no spans at all
+    cov = if length(s) > 0, do: 1.0, else: 0.0
     val = if ec > 0, do: pc / ec, else: 0.0
-    {pc, ec, cov, val, %{"expected" => exp, "present" => p}}
+    {pc, ec, cov, val, %{"expected" => exp, "present" => p, "spans" => s}}
   end
 
   defp ttf_signal(e) do
@@ -237,12 +294,14 @@ defmodule Workshop.Metrics.Projection do
         :insufficient_data
       end
 
-    {0, 0, cov, val, %{"latencies" => lat, "count" => c}}
+    {0, 0, cov, val, %{"latencies" => lat, "count" => c, "edits" => eds, "signals" => sig}}
   end
 
   defp ft(e, t), do: Enum.filter(e, &(&1["type"] == t))
   defp fst(e, st, t), do: Enum.filter(e, &(&1["stream_id"] == st and &1["type"] == t))
-  defp normalize_keys(m), do: Enum.into(m, %{}, fn {k, v} -> {to_string(k), v} end)
+  defp normalize_keys(m) when is_map(m), do: Enum.into(m, %{}, fn {k, v} -> {to_string(k), v} end)
+  defp normalize_keys(l) when is_list(l), do: Enum.map(l, &normalize_keys/1)
+  defp normalize_keys(other), do: other
 
   def default_window(e) do
     times =
@@ -269,9 +328,10 @@ defmodule Workshop.Metrics.Projection do
       }
   end
 
-  defp digest(d, n) do
-    json = JSON.encode!(d)
-    input = n <> "|" <> json
+  # source_digest: include the actual filtered events/spans used for computation
+  defp digest(src, metric_name) do
+    json = JSON.encode!(src)
+    input = metric_name <> "|" <> json
     :crypto.hash(:sha256, input) |> Base.encode16(case: :lower) |> String.slice(0, 16)
   end
 end

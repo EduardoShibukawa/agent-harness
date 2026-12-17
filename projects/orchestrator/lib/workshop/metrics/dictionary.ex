@@ -17,8 +17,8 @@ defmodule Workshop.Metrics.Dictionary do
       m(
         "lost_ack_events",
         "ratio",
-        "events acknowledged before crash but absent after restart",
-        "events acknowledged before crash",
+        "missing or duplicate version slots across all event streams",
+        "total expected version slots (max version per stream)",
         "event_log",
         1.0,
         "orchestrator",
@@ -47,9 +47,9 @@ defmodule Workshop.Metrics.Dictionary do
       m(
         "task_success_rate",
         "ratio",
-        "tasks reaching done with valid receipt",
-        "tasks reaching terminal state (done/failed/closed)",
-        "event_log:task state transitions",
+        "tasks with attempt.finished result (success) / tasks with terminal attempt event (attempt.finished result/error, attempt.timed_out, task.closed)",
+        "tasks with terminal attempt event",
+        "event_log:attempt.finished, attempt.timed_out, task.closed",
         0.95,
         "orchestrator",
         "separate from span_ok_rate; report cancelled separately"
