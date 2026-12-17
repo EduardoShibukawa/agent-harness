@@ -2,11 +2,11 @@ defmodule Workshop.Tasks.Policy do
   @moduledoc """
   Pure retry/timeout/escalation policy by risk class.
 
-  Caps (SPEC-H62 §5, §8):
+  Caps (SPEC-H62 §5, §8; SPEC-H65 §2.1 fail-closed):
     low      — 3 attempts, 30 min wall budget
     medium   — 2 attempts, 60 min wall budget
     high     — requires `approved_by` before effect, then 1 attempt, 60 min wall budget
-    critical — never runs without approval (escalates immediately)
+    critical — requires `approved_by` before effect, then 1 attempt, 60 min wall budget
 
   `next/2` decides the next action given a task view and the last attempt outcome.
   No I/O, no side effects — pure decision function.
@@ -24,7 +24,10 @@ defmodule Workshop.Tasks.Policy do
 
   @spec risk_class(task_view()) :: risk_class()
   def risk_class(view) do
-    Map.get(view, :risk_class, :medium)
+    case Map.get(view, :risk_class) do
+      nil -> :high
+      rc -> rc
+    end
   end
 
   @spec caps(risk_class()) :: %{
@@ -45,7 +48,7 @@ defmodule Workshop.Tasks.Policy do
   end
 
   def caps(:critical) do
-    %{attempts: 0, wall_minutes: 0, requires_approval: true}
+    %{attempts: 1, wall_minutes: 60, requires_approval: true}
   end
 
   @spec approved?(task_view()) :: boolean()
@@ -71,58 +74,30 @@ defmodule Workshop.Tasks.Policy do
     wall_min = wall_elapsed_minutes(view)
 
     cond do
-      # Cancelled is always terminal :failed regardless of risk class or caps
       outcome == :cancelled ->
         :failed
 
-      # Critical never runs without approval; if it reaches here without approval, escalate
-      rc == :critical and not approved?(view) ->
-        :escalate
-
-      # High requires approval before the effect
-      rc == :high and not approved?(view) ->
-        :escalate
-
-      # Check wall budget exceeded
-      wall_min >= c.wall_minutes ->
-        :escalate
-
-      # Check attempt cap exceeded (attempt is 0-based, caps.attempts is max attempts)
-      attempt >= c.attempts ->
-        :escalate
-
-      # Success is terminal :done
       outcome == :success ->
         :done
 
-      # Failure or timeout -> retry (within caps)
-      outcome in [:failure, :timeout] ->
-        :retry
+      rc in [:high, :critical] and not approved?(view) ->
+        :escalate
 
-      # Fallback (should not reach)
+      outcome in [:failure, :timeout] ->
+        if attempt < c.attempts and wall_min < c.wall_minutes do
+          :retry
+        else
+          :escalate
+        end
+
       true ->
+        # unknown outcome or unhandled case: fail closed
         :escalate
     end
   end
 
   @spec timeout_ms(risk_class()) :: pos_integer()
-  def timeout_ms(:low) do
-    # 30 min
-    30 * 60 * 1000
-  end
-
-  def timeout_ms(:medium) do
-    # 60 min
-    60 * 60 * 1000
-  end
-
-  def timeout_ms(:high) do
-    # 60 min
-    60 * 60 * 1000
-  end
-
-  def timeout_ms(:critical) do
-    # 60 min (never used, but defined for completeness)
-    60 * 60 * 1000
+  def timeout_ms(rc) do
+    caps(rc).wall_minutes * 60 * 1000
   end
 end
