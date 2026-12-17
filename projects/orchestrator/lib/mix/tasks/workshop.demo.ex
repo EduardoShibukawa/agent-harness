@@ -1,0 +1,292 @@
+defmodule Mix.Tasks.Workshop.Demo do
+  @moduledoc """
+  mix workshop.demo --fixture <git repo> — drives the SPEC-H62 first vertical slice:
+  intent -> design -> JUDGE -> task -> sandboxed runner edit -> harness.fast_check ->
+  harness.verify receipt -> AC verifier -> risk -> injected failure + escalation ->
+  human answer -> local PR contract. No model calls, no push, never merges.
+  """
+  use Mix.Task
+  @requirements ["app.start"]
+  @shortdoc "Run the workshop vertical-slice demo on a fixture repo (no push, no merge)"
+
+  alias Mix.Tasks.Workshop.Answer
+  alias Workshop.Capabilities.Registry
+  alias Workshop.Intent.Workflow
+  alias Workshop.Review.PrContract
+  alias Workshop.Sandbox.Host
+  alias Workshop.State.EventLog
+  alias Workshop.Tasks.Runner
+  alias Workshop.Trace.{Context, Span}
+  alias Workshop.Verify.AcVerifier
+
+  @intent_id "demo-intent"
+  @demo_edit "lib/demo_edit.ex"
+
+  @impl Mix.Task
+  def run(args) do
+    {opts, _rest, _invalid} = OptionParser.parse(args, strict: [fixture: :string])
+
+    case run(Keyword.get(opts, :fixture, File.cwd!()), []) do
+      {:ok, report} -> IO.puts(JSON.encode!(Map.drop(report, [:escalation_packet])))
+      {:error, reason} -> Mix.raise("workshop.demo failed: #{inspect(reason)}")
+    end
+  end
+
+  @doc """
+  Runs the slice against `fixture`. Options: `:event_log` (name), `:host_opts` (passed to
+  `Host.run_script/3`; the sandboxed launcher is the default). Returns `stopped_at: :fast_check`
+  when the focused tests fail; no `harness.verify` call happens in that case.
+  """
+  @spec run(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def run(fixture, opts) do
+    log = Keyword.get(opts, :event_log, EventLog)
+    meta = %{actor: "demo", human_approved: true}
+    task_span = Span.start(name: "workshop.task", trace_id: Context.new().trace_id)
+
+    with {:ok, _} <- Workflow.record_intent(@intent_id, intent_params(), meta, log),
+         {:ok, _} <- Workflow.submit_design(@intent_id, design_packet(), meta, log),
+         {:ok, _} <- Workflow.judge(@intent_id, design_packet(), [verdict()], meta, log),
+         {:ok, [primary, secondary]} <-
+           Workflow.materialize(@intent_id, design_packet(), meta, log),
+         :ok <- create_task_streams([primary, secondary], log) do
+      ctx = %{worktree: fixture, actor: "demo", task_id: primary.id, event_log: log}
+
+      case Runner.run(primary.id, log, edit_work(ctx, opts), runner_meta(primary)) do
+        {:ok, _} -> finish(fixture, primary, secondary, ctx, task_span)
+        {:error, _} -> {:ok, report(log, :fast_check, %{span_completeness: 0})}
+      end
+    end
+  end
+
+  # Runner work: sandboxed read, fixture edit, then the focused fast-check tier.
+  defp edit_work(ctx, opts) do
+    host_ctx = Map.merge(ctx, %{traceparent: nil, tracestate: nil})
+    script = ~s|cap("repo.read_file", %{"path" => "mix.exs"})|
+
+    fn _view ->
+      with {:ok, _} <- Host.run_script(script, host_ctx, Keyword.get(opts, :host_opts, [])) do
+        File.write!(Path.join(ctx.worktree, @demo_edit), "defmodule DemoEdit do\nend\n")
+        request = %{"id" => "fast", "cap" => "harness.fast_check", "v" => 1}
+
+        case Registry.call(Map.put(request, "args", %{"files" => [@demo_edit]}), ctx) do
+          %{ok: true, result: %{diagnostics: []}} -> {:ok, :edited}
+          failed -> {:error, {:fast_check_failed, failed}}
+        end
+      end
+    end
+  end
+
+  defp finish(fixture, primary, secondary, ctx, task_span) do
+    capability_span =
+      Span.start(
+        name: "workshop.capability",
+        trace_id: task_span.trace_id,
+        parent_span_id: task_span.span_id,
+        attributes: %{"gen_ai.tool.name" => "harness.verify"}
+      )
+
+    traceparent = "00-#{task_span.trace_id}-#{capability_span.span_id}-01"
+    request = %{"id" => "verify", "cap" => "harness.verify", "v" => 1, "args" => %{}}
+
+    with %{ok: true, result: verify} <-
+           Registry.call(request, Map.put(ctx, "traceparent", traceparent)),
+         acs = Enum.map(primary.acs, &%{id: &1["id"], recipe: &1["recipe"]}),
+         {:ok, ac_result} <-
+           AcVerifier.verify(%{task_id: primary.id, acs: acs, actor: "demo"}, fixture, "verifier"),
+         {:ok, _} <-
+           append_task_event(ctx.event_log, primary.id, "risk.recorded", %{
+             class: risk_class(fixture, primary)
+           }),
+         {:error, :work_failed} <-
+           Runner.run(
+             secondary.id,
+             ctx.event_log,
+             fn _ -> {:error, :injected_failure} end,
+             runner_meta(secondary)
+           ),
+         {:ok, escalation} <- find_event(ctx.event_log, "escalation.opened"),
+         {:ok, _} <-
+           Answer.answer(escalation.payload["escalation_id"], "close", "owner", ctx.event_log),
+         {:ok, pr_path} <- write_pr(fixture, primary, verify, ctx.event_log, task_span.trace_id) do
+      hkit_span =
+        Span.start(
+          name: "hkit.verify",
+          trace_id: task_span.trace_id,
+          parent_span_id: capability_span.span_id,
+          attributes: %{
+            "hkit.verdict" => verify.verdict,
+            "hkit.receipt_hash" => verify.receipt_hash
+          }
+        )
+
+      spans = Enum.map([task_span, capability_span, hkit_span], &Span.finish/1)
+      trace_path = Path.join(fixture, ".storage/orchestrator/trace/demo.json")
+      {:ok, ^trace_path} = Span.write_spans(spans, trace_path)
+      complete = Enum.count(spans, &(&1._dropped_count == 0 and &1.status == :ok))
+
+      extra = %{
+        verify: verify,
+        ac_verdict: ac_result.done.verdict,
+        pr_path: pr_path,
+        trace_path: trace_path
+      }
+
+      {:ok,
+       report(
+         ctx.event_log,
+         nil,
+         Map.put(extra, :span_completeness, div(complete * 100, length(spans)))
+       )}
+    end
+  end
+
+  defp report(log, stopped_at, extra) do
+    {:ok, events} = EventLog.read_all(0, log)
+    packet = Enum.find_value(events, &(&1.type == "escalation.opened" && &1.payload["packet"]))
+
+    Map.merge(extra, %{
+      stopped_at: stopped_at,
+      event_types: Enum.map(events, & &1.type),
+      escalation_packet: packet
+    })
+  end
+
+  defp create_task_streams(tasks, log) do
+    Enum.reduce_while(tasks, :ok, fn task, :ok ->
+      payload = %{task_id: task.id, risk_class: Atom.to_string(task.risk_class)}
+
+      case EventLog.append("task:" <> task.id, 0, "TaskCreated", payload, %{actor: "demo"}, log) do
+        {:ok, _} -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, {:task_stream, reason}}}
+      end
+    end)
+  end
+
+  defp runner_meta(task), do: %{actor: "demo", risk_class: task.risk_class}
+
+  defp append_task_event(log, task_id, type, payload) do
+    {:ok, events} = EventLog.read_stream("task:" <> task_id, log)
+
+    EventLog.append(
+      "task:" <> task_id,
+      length(events),
+      type,
+      Map.put(payload, :task_id, task_id),
+      %{actor: "demo"},
+      log
+    )
+  end
+
+  defp find_event(log, type) do
+    {:ok, events} = EventLog.read_all(0, log)
+
+    case Enum.find(events, &(&1.type == type)) do
+      nil -> {:error, {:missing_event, type}}
+      event -> {:ok, event}
+    end
+  end
+
+  # `hkit risk --diff` is a true external; when it gives no class we keep the task's own.
+  defp risk_class(fixture, task) do
+    {output, _exit} =
+      System.cmd("hkit", ["risk", "--diff", "--json", "--repo", fixture], stderr_to_stdout: true)
+
+    case JSON.decode(output) do
+      {:ok, %{"class" => class}} when is_binary(class) -> class
+      _ -> Atom.to_string(task.risk_class)
+    end
+  end
+
+  defp write_pr(fixture, task, verify, log, trace_id) do
+    acs =
+      Enum.map(
+        task.acs,
+        &%{ac_id: &1["id"], recipe: &1["recipe"], evidence_hash: verify.receipt_hash}
+      )
+
+    {:ok, contract} =
+      PrContract.new(%{
+        task_id: task.id,
+        intent_id: @intent_id,
+        spec_id: "SPEC-H62",
+        acs: acs,
+        risk_class: task.risk_class,
+        what: "Adds lib/demo_edit.ex through the sandboxed runner.",
+        why: "Proves the workshop slice end to end before any auto-merge is enabled.",
+        risk: "Fixture-only edit; high risk class keeps an L1 human merge gate.",
+        rollback: "git revert the fixture commit; nothing was pushed.",
+        question: "Does the bound receipt prove AC-1 for this commit?",
+        commit_sha: verify.git_sha,
+        trace_id: trace_id
+      })
+
+    path = Path.join(fixture, ".storage/orchestrator/pr/#{task.id}.md")
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, PrContract.body(contract))
+
+    with {:ok, _} <-
+           append_task_event(log, task.id, "pr.opened", %{path: path, auto_merge: false}) do
+      {:ok, path}
+    end
+  end
+
+  defp intent_params do
+    %{
+      goal: "Demonstrate the workshop vertical slice",
+      users: ["owner"],
+      context: "fixture git repository",
+      constraints: ["no push", "no auto-merge"],
+      success: ["PR contract written with bound evidence"],
+      non_goals: ["real model calls"],
+      assumptions: [],
+      open_questions: []
+    }
+  end
+
+  defp design_packet do
+    %{
+      design: "single vertical slice on a fixture repository",
+      fr: ["drive intent to PR contract"],
+      nfr: ["no auto-merge"],
+      stack: ["elixir"],
+      milestones: ["MVP"],
+      draft_tasks: [
+        %{id: "demo-primary", title: "edit", acs: [ac("AC-1")], risk_class: :high, depends: []},
+        %{id: "demo-secondary", title: "fail", acs: [ac("AC-2")], risk_class: :high, depends: []}
+      ],
+      open_question_answers: %{},
+      design_agent_model: "nvidia/design"
+    }
+  end
+
+  defp verdict do
+    %{
+      "schema_version" => "validation_verdict/1",
+      "task_id" => "demo",
+      "gate" => "G1",
+      "validator_model" => "google/judge",
+      "verdict" => "PASS",
+      "findings" => [],
+      "scope_ok" => true,
+      "slop_budget_ok" => true,
+      "evidence_refs" => ["fixture"]
+    }
+  end
+
+  defp ac(id) do
+    %{
+      "id" => id,
+      "statement" => "demo #{id}",
+      "kind" => "cli",
+      "given" => "fixture",
+      "when" => "demo runs",
+      "then" => "evidence is bound",
+      "recipe" => "mix test",
+      "oracle" => "exit 0",
+      "evidence" => "receipt",
+      "risk_class" => "high",
+      "milestone" => "MVP",
+      "independent_verifier" => "verifier"
+    }
+  end
+end

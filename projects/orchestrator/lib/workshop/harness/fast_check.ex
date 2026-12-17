@@ -180,8 +180,15 @@ defmodule Workshop.Harness.FastCheck do
 
   defp parse_generic(out, regex) do
     Regex.scan(regex, out)
-    |> Enum.map(fn [_, f, l, m] ->
-      %{file: String.trim(f), line: String.to_integer(l), message: String.trim(m)}
+    |> Enum.map(fn
+      [_, f, l, m] ->
+        %{file: String.trim(f), line: String.to_integer(l), message: String.trim(m)}
+
+      [_, message] ->
+        %{file: "", line: 0, message: String.trim(message)}
+
+      other ->
+        %{file: "", line: 0, message: String.trim(inspect(other))}
     end)
     |> Enum.take(20)
   end
