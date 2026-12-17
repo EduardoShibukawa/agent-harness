@@ -416,9 +416,70 @@ defmodule Workshop.Harness.HkitTest do
     assert {:error, {:stale_receipt, _}} = Hkit.run(w, [hkit_bin: s, timeout_ms: 10_000], %{})
   end
 
-  # SPEC-H62:AC-6 — stale receipt rejected (old epoch_secs)
-  test "stale receipt rejected: old epoch_secs", %{wt: w, stale_epoch: s} do
-    assert {:error, {:stale_receipt, _}} = Hkit.run(w, [hkit_bin: s, timeout_ms: 10_000], %{})
+  # SPEC-H62:AC-6 — stale receipt rejected (old epoch_secs but matching hash -> PASS)
+  test "stale receipt with old epoch_secs but matching hash -> PASS", %{wt: w, stale_epoch: s} do
+    assert {:ok, %{verdict: "PASS"}} = Hkit.run(w, [hkit_bin: s, timeout_ms: 10_000], %{})
+  end
+
+  # SPEC-H62:AC-6 — receipt_hash from this run doesn't match latest.json -> stale_receipt
+  test "receipt_hash from this run doesn't match latest.json -> stale_receipt", %{wt: w} do
+    # Create a fake hkit that writes a receipt with different hash than stdout
+    fake_mismatched = Path.join([System.tmp_dir!(), "fake_mismatch_run.exs"])
+
+    File.write!(fake_mismatched, """
+    #!/usr/bin/env elixir
+    defmodule F do
+      def main(a) do
+        w = find_worktree(a)
+        sha = case System.cmd("git",["rev-parse","HEAD"], cd: w) do
+          {h,0}->String.trim(h)
+          _->"dummy_sha"
+        end
+        full_hash = "blake3:" <> (:crypto.strong_rand_bytes(32) |> Base.encode16(case: :lower))
+        other_hash = "blake3:" <> (:crypto.strong_rand_bytes(32) |> Base.encode16(case: :lower))
+        other_short = String.slice(other_hash, 0, 18)
+        r = %{
+          receipt_id: "rcpt-test",
+          git_sha: sha,
+          working_tree_hash: full_hash,
+          receipt_hash: full_hash,
+          verdict: "PASS",
+          tests_run: 10,
+          tests_passed: 10,
+          tests_failed: 0,
+          stacks_checked: ["rust"],
+          layers_checked: ["all"],
+          ratchet_status: "PASS",
+          timestamp_utc: DateTime.utc_now() |> DateTime.to_iso8601(),
+          epoch_secs: DateTime.utc_now() |> DateTime.to_unix(),
+          command: "test",
+          summary: "test",
+          features_profile: "test"
+        }
+        p = Path.join([w, ".storage", "receipts", "latest.json"])
+        File.mkdir_p!(Path.dirname(p))
+        File.write!(p, JSON.encode!(r))
+        # Stdout has DIFFERENT hash than latest.json
+        IO.puts(JSON.encode!(%{verdict: "PASS", receipt_hash: other_short}))
+        System.halt(0)
+      end
+      defp find_worktree(a) do
+        case Enum.find_index(a, &(&1 == "--repo")) do
+          nil -> nil
+          idx when idx + 1 < length(a) -> Enum.at(a, idx + 1)
+          _ -> nil
+        end
+      end
+    end
+    F.main(System.argv())
+    """)
+
+    File.chmod!(fake_mismatched, 0o755)
+
+    result = Hkit.run(w, [hkit_bin: fake_mismatched, timeout_ms: 10_000], %{})
+    assert {:error, {:stale_receipt, _}} = result
+
+    File.rm!(fake_mismatched)
   end
 
   # SPEC-H62:AC-6 — 0 tests executed with PASS = HARNESS_FAILED

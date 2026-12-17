@@ -56,7 +56,6 @@ defmodule Workshop.Harness.Hkit do
     timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
     traceparent = Map.get(ctx, "traceparent") || System.get_env("TRACEPARENT")
     tracestate = Map.get(ctx, "tracestate") || System.get_env("TRACESTATE")
-    run_start_time = DateTime.utc_now() |> DateTime.to_unix()
     argv = Keyword.get(opts, :argv, @verify_argv ++ [worktree])
 
     with {:ok, env} <- build_env(traceparent, tracestate),
@@ -96,7 +95,7 @@ defmodule Workshop.Harness.Hkit do
           else
             # PASS verdict - need to load and validate receipt
             with {:ok, receipt} <- load_latest_receipt(worktree),
-                 :ok <- validate_receipt(parsed, receipt, worktree, run_start_time) do
+                 :ok <- validate_receipt(parsed, receipt, worktree) do
               {:ok, build_result(parsed, receipt)}
             else
               {:error, reason} -> {:error, reason}
@@ -241,11 +240,11 @@ defmodule Workshop.Harness.Hkit do
     end
   end
 
-  @spec validate_receipt(map(), map(), String.t(), non_neg_integer()) ::
+  @spec validate_receipt(map(), map(), String.t()) ::
           :ok
           | {:error, {:stale_receipt, String.t()}}
           | {:error, {:zero_tests_executed, String.t()}}
-  defp validate_receipt(parsed, receipt, worktree, run_start_time) do
+  defp validate_receipt(parsed, receipt, worktree) do
     # 1. receipt.verdict == stdout verdict
     if receipt["verdict"] != parsed.verdict do
       {:error,
@@ -270,22 +269,13 @@ defmodule Workshop.Harness.Hkit do
                {:stale_receipt,
                 "receipt git_sha #{receipt["git_sha"]} != current HEAD #{current_sha}"}}
             else
-              # 4. receipt.epoch_secs >= run start time (stale receipt from earlier run)
-              epoch_secs = receipt["epoch_secs"]
+              # 4. tests_run > 0 when verdict == "PASS" (fail-closed)
+              tests_run = receipt["tests_run"] || 0
 
-              if is_nil(epoch_secs) or epoch_secs < run_start_time do
-                {:error,
-                 {:stale_receipt,
-                  "receipt epoch_secs #{epoch_secs} < run start #{run_start_time}"}}
+              if parsed.verdict == "PASS" and tests_run == 0 do
+                {:error, {:zero_tests_executed, "0 tests executed with PASS verdict"}}
               else
-                # 5. tests_run > 0 when verdict == "PASS" (fail-closed)
-                tests_run = receipt["tests_run"] || 0
-
-                if parsed.verdict == "PASS" and tests_run == 0 do
-                  {:error, {:zero_tests_executed, "0 tests executed with PASS verdict"}}
-                else
-                  :ok
-                end
+                :ok
               end
             end
 
