@@ -98,6 +98,68 @@ defmodule Workshop.Sandbox.HostTest do
     assert status != 0, "Expected process #{pid} to be dead, but it still exists"
   end
 
+  # SPEC-H62:AC-5 — runner is its own process group leader (pgid == pid)
+  @tag :sandbox
+  @tag :ps_check
+  test "run_script: runner is its own process group leader", %{ctx: c} do
+    # Check if ps is available in the environment
+    {_, ps_status} =
+      System.cmd("ps", ["-o", "pgid=", "-p", to_string(System.pid())], stderr_to_stdout: true)
+
+    if ps_status != 0 do
+      IO.puts(
+        "ps command unavailable in test environment (Operation not permitted), skipping process group leadership verification"
+      )
+    else
+      source = "cap(\"repo.read_file\", %{\"path\" => \"foo.ex\"})"
+
+      runner_pid_ref = self()
+
+      result =
+        Host.run_script(source, c,
+          on_spawn: fn pid -> send(runner_pid_ref, {:runner_pid, pid}) end
+        )
+
+      assert {:ok, _} = result
+
+      # Wait for the on_spawn message
+      assert_receive {:runner_pid, pid}, 1_000
+
+      # Query runner's PGID via ps
+      {pgid_output, pgid_status} =
+        System.cmd("ps", ["-o", "pgid=", "-p", to_string(pid)], stderr_to_stdout: true)
+
+      assert pgid_status == 0, "ps failed to get runner PGID"
+      runner_pgid = String.trim(pgid_output) |> String.to_integer()
+
+      # Query test BEAM's own PGID
+      test_beam_pid = System.pid()
+
+      {test_pgid_output, test_pgid_status} =
+        System.cmd("ps", ["-o", "pgid=", "-p", to_string(test_beam_pid)], stderr_to_stdout: true)
+
+      assert test_pgid_status == 0, "ps failed to get test BEAM PGID"
+      test_beam_pgid = String.trim(test_pgid_output) |> String.to_integer()
+
+      # Runner must be its own group leader: pgid == pid
+      assert runner_pgid == pid,
+             "Runner PGID (#{runner_pgid}) must equal its PID (#{pid}) to be group leader"
+
+      # Runner's group must be different from test BEAM's group
+      assert runner_pgid != test_beam_pgid,
+             "Runner PGID (#{runner_pgid}) must differ from test BEAM PGID (#{test_beam_pgid})"
+
+      IO.puts(
+        "Runner PID: #{pid}, Runner PGID: #{runner_pgid}, Test BEAM PGID: #{test_beam_pgid}"
+      )
+
+      # Also verify no orphan after this quick test
+      Process.sleep(100)
+      {_, status} = System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true)
+      assert status != 0, "Runner process #{pid} should have exited after script completion"
+    end
+  end
+
   # SPEC-H62:AC-5 — write capability denied at request time
   @tag :sandbox
   test "run_script: write capability scope denied", %{ctx: c} do

@@ -67,22 +67,21 @@ defmodule Workshop.Sandbox.RunnerClient do
         ["-e", "Workshop.Sandbox.RunnerMain.main()"]
 
     # Create shell wrapper for environment setup
-    # Use 'exec' to replace shell with elixir, and set up process group handling
     wrapper_path =
       Path.join([tmp_dir, "runner_wrapper_#{:rand.bytes(8) |> Base.encode16(case: :lower)}.sh"])
+
+    runner_args_str = Enum.map_join(runner_args, " ", fn arg -> "\"#{arg}\"" end)
 
     wrapper_content = """
     #!/bin/sh
     export RUNNER_SCRIPT_PATH="#{script_path}"
-    # Create new process group so we can kill the whole group on timeout
-    # On macOS/BSD, use 'setsid' if available, otherwise the shell will be the group leader
-    exec "#{elixir_path}" #{Enum.map_join(runner_args, " ", fn arg -> "\"#{arg}\"" end)}
+    exec "#{elixir_path}" #{runner_args_str}
     """
 
     File.write!(wrapper_path, wrapper_content)
     File.chmod!(wrapper_path, 0o755)
 
-    # Launch via shell wrapper for proper stdio communication
+    # Launch via shell wrapper for proper environment and stdio
     port =
       Port.open({:spawn_executable, wrapper_path}, [
         :binary,
@@ -92,7 +91,7 @@ defmodule Workshop.Sandbox.RunnerClient do
         :stderr_to_stdout
       ])
 
-    # Get OS PID for the wrapper process
+    # Get OS PID for the runner process
     {:os_pid, os_pid} = :erlang.port_info(port, :os_pid)
 
     # Get process group ID (PGID) for process-group kill on timeout
@@ -160,7 +159,7 @@ defmodule Workshop.Sandbox.RunnerClient do
 
   @impl GenServer
   def handle_info(:timeout, state) do
-    # Kill entire process group on timeout
+    # Kill process group on timeout
     kill_process_group(state.pgid)
 
     try do
@@ -344,7 +343,6 @@ defmodule Workshop.Sandbox.RunnerClient do
   defp get_pgid(nil), do: nil
 
   defp get_pgid(pid) do
-    # Use 'ps' to get the process group ID
     case System.cmd("ps", ["-o", "pgid=", "-p", to_string(pid)], stderr_to_stdout: true) do
       {output, 0} ->
         case Integer.parse(String.trim(output)) do
@@ -364,7 +362,6 @@ defmodule Workshop.Sandbox.RunnerClient do
 
   defp kill_process_group(pgid) do
     # On Unix, negative PGID kills the process group
-    # Use System.cmd with stderr_to_stdout to avoid charlist issues
     System.cmd("kill", ["-TERM", "-#{pgid}"], stderr_to_stdout: true)
     :ok
   end
