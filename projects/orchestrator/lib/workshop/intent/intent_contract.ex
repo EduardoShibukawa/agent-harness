@@ -28,6 +28,17 @@ defmodule Workshop.Intent.IntentContract do
     :assumptions,
     :open_questions
   ]
+  @derive {JSON.Encoder,
+           only: [
+             :goal,
+             :users,
+             :context,
+             :constraints,
+             :success,
+             :non_goals,
+             :assumptions,
+             :open_questions
+           ]}
   defstruct @enforce_keys
 
   @spec new(map()) :: {:ok, t()} | {:error, :missing_fields, [atom()]}

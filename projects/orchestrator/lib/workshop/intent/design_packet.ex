@@ -1,5 +1,5 @@
 defmodule Workshop.Intent.DesignPacket do
-  @moduledoc "Pure design packet: design, fr, nfr, stack, milestones, draft_tasks (acs, risk_class, depends), open_question_answers. ACs validated via AcContract."
+  @moduledoc "Pure design packet: design, fr, nfr, stack, milestones, draft_tasks (acs, risk_class, depends), open_question_answers, design_agent_model. ACs validated via AcContract."
 
   @type dt :: %{
           id: String.t(),
@@ -15,10 +15,31 @@ defmodule Workshop.Intent.DesignPacket do
           stack: [String.t()],
           milestones: [String.t()],
           draft_tasks: [dt()],
-          open_question_answers: map()
+          open_question_answers: map(),
+          design_agent_model: String.t()
         }
 
-  @enforce_keys [:design, :fr, :nfr, :stack, :milestones, :draft_tasks, :open_question_answers]
+  @enforce_keys [
+    :design,
+    :fr,
+    :nfr,
+    :stack,
+    :milestones,
+    :draft_tasks,
+    :open_question_answers,
+    :design_agent_model
+  ]
+  @derive {JSON.Encoder,
+           only: [
+             :design,
+             :fr,
+             :nfr,
+             :stack,
+             :milestones,
+             :draft_tasks,
+             :open_question_answers,
+             :design_agent_model
+           ]}
   defstruct @enforce_keys
 
   @spec new(map()) ::
@@ -49,6 +70,9 @@ defmodule Workshop.Intent.DesignPacket do
 
       p.milestones == [] ->
         {:error, :ac_validation_failed, ["milestones: must be non-empty list"]}
+
+      p.design_agent_model == "" ->
+        {:error, :ac_validation_failed, ["design_agent_model: must be non-empty"]}
 
       true ->
         validate_tasks(p.draft_tasks, p)
@@ -98,4 +122,12 @@ defmodule Workshop.Intent.DesignPacket do
       Enum.all?(p.draft_tasks, fn t ->
         t.acs != [] and Enum.all?(t.acs, &Map.has_key?(&1, "id"))
       end)
+
+  @spec family(t()) :: String.t()
+  def family(p) do
+    case String.split(p.design_agent_model, "/") do
+      [fam | _] -> fam
+      _ -> "unknown"
+    end
+  end
 end

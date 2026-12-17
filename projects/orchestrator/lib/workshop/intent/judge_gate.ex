@@ -1,8 +1,6 @@
 defmodule Workshop.Intent.JudgeGate do
   @moduledoc "Pure JUDGE gate: deterministic rubric + System-2 validation_verdict (different model family) + human approval for critical/high. Returns :pass | {:needs_changes, reasons} | {:escalate, reason}. After 2 non-pass rounds -> escalate. materialize_tasks/2 only after PASS."
 
-  @design_agent_family "anthropic"
-
   @type vv :: %{
           schema_version: String.t(),
           task_id: String.t(),
@@ -20,7 +18,7 @@ defmodule Workshop.Intent.JudgeGate do
   def decide(p, vs, round \\ 0, human \\ false)
 
   def decide(p, vs, round, human) do
-    reasons = det(p) ++ sys2(vs) ++ hum(p, human)
+    reasons = det(p) ++ sys2(p, vs) ++ hum(p, human)
 
     cond do
       reasons == [] ->
@@ -63,15 +61,22 @@ defmodule Workshop.Intent.JudgeGate do
   defp c(v, n) when is_list(v), do: if(v != [], do: [], else: ["#{n}: must be non-empty list"])
   defp c(_, n), do: ["#{n}: must be non-empty"]
 
-  defp sys2(vs) do
+  defp sys2(p, vs) do
+    design_fam = Workshop.Intent.DesignPacket.family(p)
+
     cond do
       vs == [] ->
         ["no validation_verdict (System-2 required)"]
 
+      Enum.any?(vs, &(is_nil(&1["validator_model"]) or &1["validator_model"] == "")) ->
+        ["validation_verdict missing validator_model"]
+
       not Enum.any?(vs, fn v ->
-        String.split(v["validator_model"], "/") |> hd() != @design_agent_family
+        family(v["validator_model"]) != design_fam
       end) ->
-        ["no System-2 verdict from different model family"]
+        [
+          "System-2 verdict must come from a different model family than design agent (#{design_fam})"
+        ]
 
       not Enum.any?(vs, &(&1["verdict"] == "PASS")) ->
         ["no PASS verdict"]
@@ -83,6 +88,13 @@ defmodule Workshop.Intent.JudgeGate do
 
       true ->
         []
+    end
+  end
+
+  defp family(model) when is_binary(model) do
+    case String.split(model, "/") do
+      [fam | _] -> fam
+      _ -> "unknown"
     end
   end
 

@@ -24,7 +24,8 @@ defmodule Workshop.Intent.DesignPacketTest do
     stack: ["s"],
     milestones: ["M"],
     draft_tasks: [@t],
-    open_question_answers: %{}
+    open_question_answers: %{},
+    design_agent_model: "nvidia/nemotron-3-ultra-550b-a55b"
   }
 
   # SPEC-H62:AC-1
@@ -54,6 +55,13 @@ defmodule Workshop.Intent.DesignPacketTest do
           DesignPacket.new(Map.put(@p, :draft_tasks, []))
       )
 
+  test "empty design_agent_model",
+    do:
+      assert(
+        {:error, :ac_validation_failed, ["design_agent_model: must be non-empty"]} =
+          DesignPacket.new(Map.put(@p, :design_agent_model, ""))
+      )
+
   test "no ACs",
     do:
       assert(
@@ -81,5 +89,13 @@ defmodule Workshop.Intent.DesignPacketTest do
            )
 
     refute DesignPacket.has_critical_or_high_tasks(DesignPacket.new!(@p))
+  end
+
+  test "family extraction" do
+    assert DesignPacket.family(DesignPacket.new!(@p)) == "nvidia"
+
+    assert DesignPacket.family(
+             DesignPacket.new!(Map.put(@p, :design_agent_model, "google/gemini-4-argon"))
+           ) == "google"
   end
 end

@@ -26,7 +26,8 @@ defmodule Workshop.Intent.JudgeGateTest do
     stack: ["s"],
     milestones: ["M"],
     draft_tasks: [@t],
-    open_question_answers: %{}
+    open_question_answers: %{},
+    design_agent_model: "nvidia/nemotron-3-ultra-550b-a55b"
   }
 
   @pa %{
@@ -41,24 +42,27 @@ defmodule Workshop.Intent.JudgeGateTest do
     "evidence_refs" => ["x"]
   }
   @fa Map.merge(@pa, %{"verdict" => "FAIL"})
-  @sa Map.merge(@pa, %{"validator_model" => "anthropic/claude"})
+  # same family (nvidia)
+  @sa Map.merge(@pa, %{"validator_model" => "nvidia/nemotron-3-ultra-550b-a55b"})
+  # different family (google)
+  @ga Map.merge(@pa, %{"validator_model" => "google/gemini"})
   @sc Map.merge(@pa, %{"scope_ok" => false})
 
   setup do: {:ok, packet: DesignPacket.new!(@p)}
 
   # SPEC-H62:AC-1, AC-3
-  test "pass", %{packet: p} do
-    assert JudgeGate.decide(p, [@pa], 0, false) == :pass
+  test "pass (different family)", %{packet: p} do
+    assert JudgeGate.decide(p, [@ga], 0, false) == :pass
   end
 
   test "empty design", %{packet: p} do
-    assert {:needs_changes, r} = JudgeGate.decide(%{p | design: ""}, [@pa], 0, false)
+    assert {:needs_changes, r} = JudgeGate.decide(%{p | design: ""}, [@ga], 0, false)
     assert Enum.any?(r, &String.contains?(&1, "design"))
   end
 
   test "no ACs", %{packet: p} do
     assert {:needs_changes, r} =
-             JudgeGate.decide(%{p | draft_tasks: [%{@t | acs: []}]}, [@pa], 0, false)
+             JudgeGate.decide(%{p | draft_tasks: [%{@t | acs: []}]}, [@ga], 0, false)
 
     assert Enum.any?(r, &String.contains?(&1, "AC"))
   end
@@ -68,8 +72,11 @@ defmodule Workshop.Intent.JudgeGateTest do
              JudgeGate.decide(p, [], 0, false)
   end
 
-  test "same family", %{packet: p} do
-    assert {:needs_changes, ["no System-2 verdict from different model family"]} =
+  test "same family verdict rejected", %{packet: p} do
+    assert {:needs_changes,
+            [
+              "System-2 verdict must come from a different model family than design agent (nvidia)"
+            ]} =
              JudgeGate.decide(p, [@sa], 0, false)
   end
 
@@ -83,11 +90,11 @@ defmodule Workshop.Intent.JudgeGateTest do
   end
 
   test "critical no human", %{packet: p} do
-    assert {:escalate, _} = JudgeGate.decide(%{p | draft_tasks: [@ct]}, [@pa], 0, false)
+    assert {:escalate, _} = JudgeGate.decide(%{p | draft_tasks: [@ct]}, [@ga], 0, false)
   end
 
   test "critical human", %{packet: p} do
-    assert JudgeGate.decide(%{p | draft_tasks: [@ct]}, [@pa], 0, true) == :pass
+    assert JudgeGate.decide(%{p | draft_tasks: [@ct]}, [@ga], 0, true) == :pass
   end
 
   test "round 2 escalate", %{packet: p} do
@@ -102,5 +109,12 @@ defmodule Workshop.Intent.JudgeGateTest do
              JudgeGate.materialize_tasks(p, {:needs_changes, ["x"]})
 
     assert {:error, :judge_not_passed, _} = JudgeGate.materialize_tasks(p, {:escalate, "x"})
+  end
+
+  test "missing validator_model in verdict", %{packet: p} do
+    verdict = Map.put(@pa, "validator_model", "")
+
+    assert {:needs_changes, ["validation_verdict missing validator_model"]} =
+             JudgeGate.decide(p, [verdict], 0, false)
   end
 end
