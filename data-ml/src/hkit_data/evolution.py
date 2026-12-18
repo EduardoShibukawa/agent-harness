@@ -1,8 +1,9 @@
-"""SPEC-H60 T01/T02 — read existing ``.storage/`` artifacts, group recurring problems by
-mechanism, classify each as project craft, core defect or unclear, and turn project
-findings into gated change proposals (shadow/A-B, approval, rollback, safety floor).
-T01 writes only ``.storage/orchestrator/evolution_report.json``; unclear findings are
-never auto-changed and no proposal weakens the harness floor.
+"""SPEC-H60 T01/T02/T03 — read existing ``.storage/`` artifacts, group recurring problems
+by mechanism, classify each as project craft, core defect or unclear, turn project
+findings into gated change proposals (shadow/A-B, approval, rollback, safety floor) and
+core findings into redacted, deduplicated issue drafts that are never created without
+owner opt-in and approval. Writes only ``.storage/orchestrator/evolution_report.json``;
+unclear findings are never auto-changed and no proposal weakens the harness floor.
 """
 
 from __future__ import annotations
@@ -172,6 +173,114 @@ def shadow_evaluate(
     return decided
 
 
+# T03 — a core finding becomes a redacted, deduplicated GitHub issue draft. hkit
+# never edits code, opens a PR or calls GitHub itself: creation needs opt-in plus
+# a named owner approval, and even then it only hands the argv to the owner.
+ISSUE_VERSION = "core-issue/1"
+DRAFTED, DUPLICATE, APPROVED = "draft", "duplicate", "approved"
+KNOWN_ISSUES_REL = ".storage/orchestrator/known_issues.json"
+ISSUE_LABELS = ("core-defect", "harness")
+ISSUE_FOOTER = "Draft only: no code edit, no PR. Reported by hkit project evolution (SPEC-H60)."
+
+
+def _issue_key(mechanism: str) -> str:
+    """Dedupe identity of a mechanism: its rule name without the source prefix."""
+    return _squash(mechanism.split(":", 1)[-1])
+
+
+def _squash(text: str) -> str:
+    """Lowercase words separated by one space, so titles compare regardless of punctuation."""
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+
+
+def _issue_body(finding: dict[str, Any], key: str) -> tuple[str, int]:
+    """Expected/actual plus cited evidence, redacted before any human or API sees it."""
+    lines = [
+        f"Core defect candidate: {finding['mechanism']}",
+        "",
+        f"Expected: the harness refuses or reports {key} through its fixed safety floor.",
+        f"Actual: the same mechanism recurred {finding['occurrences']} time(s) in this project.",
+    ]
+    detail = str(finding.get("detail") or "").strip()
+    if detail:
+        lines += ["", f"Detail: {detail[:DETAIL_LIMIT]}"]
+    lines += ["", "Evidence:", *(f"- {ref}" for ref in finding["evidence"]), "", ISSUE_FOOTER]
+    return redact_text("\n".join(lines))
+
+
+def known_issues(repo: Path) -> list[Any]:
+    """Owner-maintained snapshot of open and closed issues used to dedupe drafts."""
+    snapshot = _read(Path(repo) / KNOWN_ISSUES_REL)
+    return snapshot if isinstance(snapshot, list) else []
+
+
+def build_issue_drafts(
+    findings: Iterable[dict[str, Any]], known: Iterable[Any] = ()
+) -> list[dict[str, Any]]:
+    """Draft one issue per core finding; a mechanism already reported is a duplicate.
+
+    Project and unclear findings never become issues, and every draft stays a draft
+    until :func:`approve_issue` sees opt-in and an owner approval.
+    """
+    known_keys = {
+        _squash(str(item.get("title", "") if isinstance(item, dict) else item or ""))
+        for item in known
+    }
+    drafts = []
+    for finding in findings:
+        if finding["category"] != CORE:
+            continue
+        key = _issue_key(finding["mechanism"])
+        body, redactions = _issue_body(finding, key)
+        duplicate = any(key and key in reported for reported in known_keys)
+        drafts.append(
+            {
+                "schema_version": ISSUE_VERSION,
+                "mechanism": finding["mechanism"],
+                "title": f"[core] {finding['mechanism']} recurs in a project",
+                "body": body,
+                "labels": list(ISSUE_LABELS),
+                "evidence": list(finding["evidence"]),
+                "redactions": redactions,
+                "approval": "pending",
+                "command": None,
+                "status": DUPLICATE if duplicate else DRAFTED,
+                "reason": "already reported in " + KNOWN_ISSUES_REL
+                if duplicate
+                else "awaiting opt-in and owner approval",
+            }
+        )
+    return drafts
+
+
+def approve_issue(
+    draft: dict[str, Any], *, opt_in: bool = False, approved_by: str | None = None
+) -> dict[str, Any]:
+    """Gate one draft behind opt-in plus a named approver; return argv, never run it."""
+    decided = {**dict(draft), "approval": "pending", "command": None}
+    if decided["status"] == DUPLICATE:
+        decided["approval"] = "blocked: already reported"
+    elif not opt_in:
+        decided["approval"] = "blocked: issue creation is opt-in"
+    elif not (approved_by or "").strip():
+        decided["approval"] = "blocked: owner approval required"
+    else:
+        labels = [part for label in ISSUE_LABELS for part in ("--label", label)]
+        decided["approval"] = f"approved by {approved_by.strip()}"
+        decided["command"] = [
+            "gh",
+            "issue",
+            "create",
+            "--title",
+            decided["title"],
+            "--body",
+            decided["body"],
+            *labels,
+        ]
+        decided["status"] = APPROVED
+    return decided
+
+
 def _read(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -332,6 +441,7 @@ def build_report(repo: Path) -> dict[str, Any]:
         "cost": costs,
         "findings": [f for f in findings if f["category"] != UNCLEAR],
         "unclassified": [f for f in findings if f["category"] == UNCLEAR],
+        "issue_drafts": build_issue_drafts(findings, known_issues(repo)),
     }
 
 
@@ -356,7 +466,8 @@ def main(argv: list[str] | None = None) -> int:
     path = write_report(args.repo, report)
     print(
         f"project-evolution: findings={len(report['findings'])} "
-        f"unclassified={len(report['unclassified'])} report={path}"
+        f"unclassified={len(report['unclassified'])} "
+        f"issue_drafts={len(report['issue_drafts'])} report={path}"
     )
     return 0
 
