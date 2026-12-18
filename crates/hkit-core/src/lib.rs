@@ -29,6 +29,7 @@ pub mod otel;
 pub mod output;
 pub mod providers;
 pub mod quota;
+pub mod risk;
 pub mod route;
 pub mod shell_policy;
 mod shell_scan;
