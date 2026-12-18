@@ -18,61 +18,18 @@ status: draft
 supersedes: [SPEC-H62/T17]
 resolves: [E2, E3]
 acs:
-  - id: AC-1
-    kind: sandbox
-    statement: "A request with an unknown job kind, or with cmd/argv/env fields, is denied with CHANNEL_JOB_DENIED and nothing executes."
-    recipe: "mix test test/workshop/channel/registry_test.exs"
-    oracle: "denial event present; no runner spawned (orphan_process_count=0)"
-  - id: AC-2
-    kind: sandbox
-    statement: "sandbox.denial_suite from a worktree whose tree hash differs from the pinned trusted tree is denied."
-    recipe: "mix test test/workshop/channel/trusted_tree_test.exs"
-    oracle: "fixture worktree with edited denial_test.exs -> CHANNEL_UNTRUSTED_TREE"
-  - id: AC-3
-    kind: sandbox
-    statement: "A job whose resolved worktree is not a registered worktree of the repo, or resolves to a Bronze path, is denied."
-    recipe: "mix test test/workshop/channel/worktree_test.exs"
-    oracle: "symlinked dir -> ~/.claude/projects -> deny + event"
-  - id: AC-4
-    kind: cli
-    statement: "A shimmed agent shell running `orca terminal create/send/split` with a command is denied by HG-ORCA-TERMINAL-ESCAPE."
-    recipe: "cargo test -p hkit-core shell_policy"
-    oracle: "exit 2 + hint; owner override per session allows it"
-  - id: AC-5
-    kind: sandbox
-    statement: "A request without a valid per-dispatch token, or a replayed one, is denied."
-    recipe: "mix test test/workshop/channel/token_test.exs"
-    oracle: "deny; token not present anywhere under the repo tree"
-  - id: AC-6
-    kind: trace
-    statement: "Redactor failure rejects the message; nothing is persisted or delivered."
-    recipe: "mix test test/workshop/channel/redaction_test.exs"
-    oracle: "fault-injected hkit-redact -> CHANNEL_REDACT_FAILED; log unchanged"
-  - id: AC-7
-    kind: trace
-    statement: "A canary secret in a payload is absent from the event log, live reply and OTLP export."
-    recipe: "mix test test/workshop/channel/redaction_test.exs"
-    oracle: "real hkit-redact canary probe"
-  - id: AC-8
-    kind: sandbox
-    statement: "Acknowledged requests survive host kill/restart and complete once."
-    recipe: "mix test test/workshop/channel/durability_test.exs"
-    oracle: "kill -9 during job -> lost_ack_events=0, exactly one receipt"
-  - id: AC-9
-    kind: sandbox
-    statement: "Queue full returns CHANNEL_FULL to the sender; no silent drop."
-    recipe: "mix test test/workshop/channel/queue_test.exs"
-    oracle: "fill to bound+1 -> error + event"
-  - id: AC-10
-    kind: sandbox
-    statement: "The real-branch denial suite run through the broker on the pinned tree yields 9/9 branch=seatbelt and a receipt."
-    recipe: "owner-started host; mix test test/workshop/sandbox/denial_test.exs via broker"
-    oracle: "receipt verdict=PASS, tests_run=9, git_sha + tree hash bound"
-  - id: AC-11
-    kind: trace
-    statement: "workshop.channel spans carry only H63 §2.3 allowlisted attributes and parent the job's sandbox span."
-    recipe: "mix workshop.metrics --json"
-    oracle: "span_completeness=1.0; allowlist assertion"
+  AC-1: "A request with an unknown job kind, or with cmd/argv/env fields, is denied with CHANNEL_JOB_DENIED and nothing executes."
+  AC-2: "sandbox.denial_suite from a worktree whose tree hash differs from the pinned trusted tree is denied."
+  AC-3: "A job whose resolved worktree is not a registered worktree of the repo, or resolves to a Bronze path, is denied."
+  AC-4: "A shimmed agent shell running `orca terminal create/send/split` with a command is denied by HG-ORCA-TERMINAL-ESCAPE."
+  AC-5: "A request without a valid per-dispatch token, or a replayed one, is denied."
+  AC-6: "Redactor failure rejects the message; nothing is persisted or delivered."
+  AC-7: "A canary secret in a payload is absent from the event log, live reply and OTLP export."
+  AC-8: "Acknowledged requests survive host kill/restart and complete once."
+  AC-9: "Queue full returns CHANNEL_FULL to the sender; no silent drop."
+  AC-10: "The real-branch denial suite run through the broker on the pinned tree yields 9/9 branch=seatbelt and a receipt."
+  AC-11: "workshop.channel spans carry only H63 §2.3 allowlisted attributes and parent the job's sandbox span."
+
 ---
 
 # SPEC-H67 — Execution Broker (V1)
@@ -163,6 +120,22 @@ This spec replaces that route with a small owner-run execution broker.
 4. Owner-started host runs `sandbox.denial_suite` on the pinned tree -> 9/9 `branch=seatbelt`,
    receipt bound to `git_sha` + tree hash (AC-10).
 5. `mix workshop.metrics --json` -> `span_completeness=1.0` (AC-11).
+
+### 5.1 AC recipes and oracles
+
+| AC | kind | recipe | oracle |
+|---|---|---|---|
+| AC-1 | sandbox | `mix test test/workshop/channel/registry_test.exs` | denial event present; no runner spawned (orphan_process_count=0) |
+| AC-2 | sandbox | `mix test test/workshop/channel/trusted_tree_test.exs` | fixture worktree with edited denial_test.exs -> CHANNEL_UNTRUSTED_TREE |
+| AC-3 | sandbox | `mix test test/workshop/channel/worktree_test.exs` | symlinked dir -> ~/.claude/projects -> deny + event |
+| AC-4 | cli | `cargo test -p hkit-core shell_policy` | exit 2 + hint; owner override per session allows it |
+| AC-5 | sandbox | `mix test test/workshop/channel/token_test.exs` | deny; token not present anywhere under the repo tree |
+| AC-6 | trace | `mix test test/workshop/channel/redaction_test.exs` | fault-injected hkit-redact -> CHANNEL_REDACT_FAILED; log unchanged |
+| AC-7 | trace | `mix test test/workshop/channel/redaction_test.exs` | real hkit-redact canary probe |
+| AC-8 | sandbox | `mix test test/workshop/channel/durability_test.exs` | kill -9 during job -> lost_ack_events=0, exactly one receipt |
+| AC-9 | sandbox | `mix test test/workshop/channel/queue_test.exs` | fill to bound+1 -> error + event |
+| AC-10 | sandbox | `owner-started host; mix test test/workshop/sandbox/denial_test.exs via broker` | receipt verdict=PASS, tests_run=9, git_sha + tree hash bound |
+| AC-11 | trace | `mix workshop.metrics --json` | span_completeness=1.0; allowlist assertion |
 
 ## 6. Open questions
 
