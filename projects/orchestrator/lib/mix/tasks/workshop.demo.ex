@@ -295,7 +295,9 @@ defmodule Mix.Tasks.Workshop.Demo do
         rollback: "git revert the fixture commit; nothing was pushed.",
         question: "Does the bound receipt prove AC-1 for this commit?",
         commit_sha: verify.git_sha,
-        trace_id: trace_id
+        trace_id: trace_id,
+        implementer: "demo-implementer",
+        reviewer: "demo-reviewer"
       })
 
     path = Path.join(fixture, ".storage/orchestrator/pr/#{task.id}.md")
