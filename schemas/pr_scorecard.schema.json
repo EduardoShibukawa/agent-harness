@@ -47,6 +47,12 @@
     "validation_verdict": {
       "anyOf": [{ "$ref": "validation_verdict.schema.json" }, { "type": "null" }]
     },
-    "receipt_rule_id": { "type": ["string", "null"] }
+    "receipt_rule_id": { "type": ["string", "null"] },
+    "risk_class": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+    "risk_floor": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+    "risk_reasons": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "risk_source": { "type": "string", "enum": ["floor", "jev"] },
+    "risk_disagreement": { "type": "boolean" },
+    "risk_policy_version": { "type": "string", "minLength": 1 }
   }
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -433,3 +434,69 @@ def test_default_system2_runner_passes_standalone_first(
     jc.default_system2_runner("prompt", "rev", tmp_path)
     argv = json.loads(log.read_text())
     assert argv[0] == "--standalone" and argv[1] == "run"
+
+
+# --- 14. SPEC-H65:AC-1/AC-2 JEV risk fields, raise-only -------------------
+def test_jev_risk_reads_highest_class_and_reasons() -> None:
+    body = {"answers": [{"risk_class": "medium", "risk_reasons": ["scope drift"]}]}
+    assert jc.jev_risk(body) == ("medium", ["scope drift"])
+    assert jc.jev_risk({"risk_class": "bogus", "risk_reasons": ["x"]}) == (None, [])
+
+
+@pytest.mark.parametrize(
+    ("floor_class", "raised", "expected", "disagreement", "source"),
+    [
+        ("low", "high", "high", False, "jev"),
+        ("low", None, "low", False, "floor"),
+        ("critical", "low", "critical", True, "floor"),
+        ("medium", "medium", "medium", False, "jev"),
+        ("high", "bogus", "high", False, "floor"),
+    ],
+)
+def test_risk_raise_only_decision_table(
+    floor_class: str, raised: str | None, expected: str, disagreement: bool, source: str
+) -> None:
+    floor = {"class": floor_class, "policy_version": "risk_floor/1"}
+    result = jc.risk_result(floor, raised, ["reason"])
+    assert result["risk_class"] == expected and result["risk_floor"] == floor_class
+    assert result["risk_disagreement"] is disagreement
+    assert result["risk_source"] == source
+
+
+def test_risk_floor_is_never_lowered_by_jev() -> None:
+    rng = random.Random(20261216)
+    for _ in range(200):
+        floor_class = rng.choice(jc.RISK_CLASSES)
+        raised = rng.choice((*jc.RISK_CLASSES, None, "bogus"))
+        result = jc.risk_result({"class": floor_class, "policy_version": "v"}, raised, [])
+        assert jc.RISK_RANK[result["risk_class"]] >= jc.RISK_RANK[floor_class]
+        if raised in jc.RISK_CLASSES:
+            assert result["risk_class"] == max(floor_class, raised, key=jc.RISK_RANK.__getitem__)
+            assert result["risk_disagreement"] is (jc.RISK_RANK[raised] < jc.RISK_RANK[floor_class])
+
+
+@pytest.mark.parametrize("stdout", ["", "not json", "{}", '{"class": "weird"}'])
+def test_unknown_floor_fails_closed_to_high(stdout: str) -> None:
+    assert jc.parse_floor(stdout)["class"] == "high"
+
+
+def test_jev_offline_keeps_the_floor(tmp_path: Path) -> None:
+    cfg = _cfg(jev=_jev(on_offline="skip"))
+    repo = _repo_with_config(tmp_path, cfg)
+    floor = {"class": "medium", "policy_version": "risk_floor/1"}
+    result = jc.run_jev_pr(repo, cfg, post=Spy(OSError("offline")), floor=floor)
+    assert result["offline"] is True and result["risk_class"] == "medium"
+    assert result["risk_source"] == "floor" and result["risk_disagreement"] is False
+
+
+def test_scorecard_records_risk_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo_with_config(tmp_path, _cfg(jev=_jev()))
+    _ok(monkeypatch)
+    monkeypatch.setattr(
+        jc, "risk_floor", lambda *_a, **_k: {"class": "low", "policy_version": "risk_floor/1"}
+    )
+    post = Spy({"answers": [{"confidence": 0.97}], "risk_class": "high", "risk_reasons": ["auth"]})
+    scorecard = judge.run_pr(repo, None, None, jev_post=post)
+    assert scorecard["risk_class"] == "high" and scorecard["risk_floor"] == "low"
+    assert scorecard["risk_source"] == "jev" and scorecard["risk_reasons"] == ["auth"]
+    assert scorecard["risk_policy_version"] == "risk_floor/1"
