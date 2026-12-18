@@ -42,7 +42,9 @@ acs:
 
 # SPEC-H61 — Orchestrator and ADLC Boundary
 
-> **Status:** Accepted for MVP scope (2026-12-16, round 4).
+> **Status:** Draft. The round-4 decisions (2026-12-16) are design inputs, not
+> acceptance: this spec stays `draft` until the owner approves the completed
+> V1-S3 slice (see [V1 milestone prep](../reports/2026-12-18-v1-milestone-prep.md)).
 
 ## 1. Context and terminology
 
@@ -74,7 +76,27 @@ Boundary evidence from the 2026-12-16 research:
 | Orchestrator / agents | Task ordering, model and profile choice, worker/judge dispatch, sandbox lifecycle, retries and limits, circuit breakers | Trust a worker's self-report, bypass deterministic gates, store durable truth only in memory |
 | ADLC / SDLC | Intent and specs, acceptance criteria, evidence policy, review rules, decision traces, autonomy level, learnings | Direct tool execution, silently lower thresholds, edit core |
 
-Dependency direction: ADLC/SDLC -> orchestrator/agents -> harness. One way only.
+Dependency direction: ADLC/SDLC -> orchestrator/agents -> harness. One way only;
+no reverse call, callback or shared type crosses the boundary.
+
+### 2.1 Coupling contract (AC-5)
+
+The orchestrator couples to the harness only through three interfaces:
+
+- **CLI:** invoke `hkit` subcommands (`hkit verify`, `hkit hook`, `hkit intel`,
+  ...) as separate processes with structured arguments — never an in-process
+  library call.
+- **Config:** declare project contracts in `harness.yaml` and the per-project
+  profile/skills surfaces of SPEC-H59; the harness reads config, never the
+  orchestrator's state or modules.
+- **Receipt:** consume the fail-closed JSON receipts (`.storage/receipts/*`)
+  emitted by `hkit verify`/`hkit hook` as the only proof a check ran. A worker
+  self-report is never evidence.
+
+`crates/hkit-core/**` stays Sans-IO and does not import, link against or depend
+on orchestrator or ADLC modules. A capability API is a future contract owned by
+SPEC-H62; this slice documents the boundary only and implements no capability
+API.
 
 ## 3. Draft loop (intent to deploy)
 
@@ -111,7 +133,10 @@ Dependency direction: ADLC/SDLC -> orchestrator/agents -> harness. One way only.
     a core issue draft (SPEC-H60), with provenance; post-merge failures become
     regression tests/evals and next-session context (SPEC-H64 §5).
 
-## 4. Trust verification rules
+## 4. Mandatory trust verification rules
+
+These rules are mandatory for every slice; none is optional when its condition
+applies. A slice that cannot satisfy one stays at a lower autonomy level.
 
 - Evidence is produced by deterministic commands and bound to the artifact (hash of
   output, not a claim).
@@ -183,7 +208,7 @@ critical/high never auto-merge.
 - **AC-2:** Loop specified end to end with inputs, outputs, owner and gates.
 - **AC-3:** Trust rules mandatory as listed in section 4.
 - **AC-4:** Autonomy L1-L4 tied to measured outcomes.
-- **AC-5:** Harness coupling only through CLI/config/receipt interfaces.
+- **AC-5:** Harness coupling only through CLI/config/receipt interfaces; `hkit-core` does not import or depend on orchestrator or ADLC modules; no capability API implemented here.
 - **AC-6:** Repeated failures feed back through SPEC-H60; no silent threshold changes.
 
 ## 7. Open questions
