@@ -21,7 +21,7 @@ related:
   - docs/reports/2026-12-16-elixir-agent-stages-and-docs-boundary.md
   - docs/reports/2026-12-16-web-research-addendum.md
 created: 2026-12-16T00:00:00Z
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-17T00:00:00Z
 horizon: V2
 adrs: [ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: draft
@@ -93,6 +93,15 @@ Rules:
   model/class, calibration and escalation rule.
 - Every task links to intent, design, FR/NFR, milestone and risk class; ACs must be
   traceable in the PR contract and to evidence.
+
+### 2.1 One home for task-scope fields
+
+`touch`, `tests_frozen` and `done_when` are defined authoritatively in the frontmatter of
+[templates/worker_brief.md](../../templates/worker_brief.md). [spec_contract.schema.json](../../schemas/spec_contract.schema.json)
+validates their shape only; this spec, the validator rubric and the documentation index do
+not restate or redefine them. A materialized task brief copies those keys verbatim from the
+template and an AC contract never duplicates them — one definition, one validator, no new
+template (subtract first).
 
 ## 3. Verification recipes by artifact type
 
@@ -195,6 +204,35 @@ References: [rewatch](https://github.com/holovskyi/rewatch),
 [Codecentric: bottleneck in the AI coding loop](https://www.codecentric.de/en/knowledge-hub/blog/the-bottleneck-in-the-ai-coding-loop).
 See [web-research-addendum.md](../reports/2026-12-16-web-research-addendum.md).
 
+### 3.3 One bounded recipe and one executed-test receipt per artifact type
+
+The table above states, per artifact type, the oracle and the negative/guardrail cases. Each
+type has exactly **one** executable recipe — a bounded command with a fixed fixture,
+environment and sample size — and exactly one **executed-test receipt** proving it ran on the
+final tree. This is the executable form of the same single recipe, not a second recipe; do not
+add a per-type template (subtract first).
+
+| Artifact kind (`kind`) | One bounded recipe (fixture + fixed scope) | Executed-test receipt (`evidence_receipt.schema.json`) |
+|---|---|---|
+| `api_contract` | `cd data-ml && uv run pytest -q tests/test_verify_api.py` | PASS, `tests_run > 0`, `command` = recipe, tree hash = final tree, request/response digests |
+| `cli` | `cd data-ml && uv run pytest -q tests/test_verify_cli.py` | PASS, exit-code/stdout digests, no secret in argv, tree hash = final tree |
+| `ux` | `cd data-ml && uv run pytest -q tests/test_verify_ui.py` | PASS, seeded-fixture screenshot/state assertions + redaction canary, tree hash = final tree |
+| `judge` | `cd data-ml && uv run pytest -q tests/test_judge.py tests/test_judge_cascade.py` | PASS, verdict schema valid, under-classification 0, tree hash = final tree |
+| `schema` | `cd data-ml && uv run pytest -q tests/test_contracts.py` | PASS, fixture set + up/down + compatibility, tree hash = final tree |
+| `docs` | `hkit verify --layer contract` | PASS, `layers_checked` includes `contract`, link/frontmatter/INDEX clean, tree hash = final tree |
+| `trace` | `cargo test -p hkit-cli tool_spans` | PASS, allowlist assertion + redaction canary, recomputed metric, tree hash = final tree |
+| `sandbox` | `cd data-ml && uv run pytest -q tests/test_bronze_jail.py` | PASS, denied probes + event counted, no orphan/leak, tree hash = final tree |
+| `ci` | `mise run ci-gate` | PASS, dry-run/apply snapshot + gate status, no secret in plan, tree hash = final tree |
+| `perf` | `hyperfine --warmup 3 --runs 10 '<under-test command>'` with an env digest | PASS, median + interval with sample size and environment, tree hash = final tree |
+
+An **executed-test receipt** is the single `evidence_receipt` (schemas/evidence_receipt.schema.json)
+emitted by that one recipe after the last edit: `verdict: PASS`, `tests_run > 0`, `command` equal
+to the bounded recipe, and `working_tree_hash` bound to the final tree (`git_sha` at verification
+time). A narrative, a cached receipt from an earlier tree, a skipped/zero-test run, or a tampered
+receipt is **not** an executed-test receipt and fails closed (§5, AC-4). The recipe and its
+receipt are named in the task brief's `done_when` (the single source of truth, §2.1) and traced in
+the PR contract; no claim of `done` without one.
+
 ## 4. Verifying the JUDGE (harness, design gate and review)
 
 JUDGE is both a gate and a subject under test:
@@ -234,10 +272,10 @@ A task is `done` only when all of these hold and are recorded as events/receipts
    linked to FR/NFR/milestone/AC/risk class and was materialized only after PASS.
 2. **Implementation:** change is within scope, follows VSA (ADR-H09), files `<= 750`
    lines, no forbidden patterns/secret/PII; implementer self-checks.
-3. **Independent verification:** fresh verifier runs every AC recipe on the final tree
-   after the last edit; required checks pass (`hkit verify`, stack tests, contract/CLI/UX/
-   judge/docs checks); receipt bound to the tree hash; tests not deleted/weakened/skipped;
-   `0 tests` or skipped required check is not PASS.
+3. **Independent verification:** fresh verifier runs every AC's one bounded recipe (§3.3)
+   on the final tree after the last edit; required checks pass (`hkit verify`, stack tests,
+   contract/CLI/UX/judge/docs checks); one executed-test receipt per AC is bound to the final
+   tree hash; tests not deleted/weakened/skipped; `0 tests` or skipped required check is not PASS.
 4. **Review:** reviewer != implementer, fresh context; risk-tiered review verdict and
    human approval where required; findings resolved; no open blocking comments.
 5. **Evidence:** trace_id/span_id, receipt, artifacts/screenshots/digests and eval
@@ -280,12 +318,19 @@ verified, the task is `failed`/`escalated`, not `done`.
    `signal.emitted` events, returns compact actionable diagnostics, and never treats
    watch/hot-reload output as acceptance evidence.
 
+Docs part (V1-S8, AC-1/AC-2): §2.1 makes the brief frontmatter the single source of truth for
+`touch`/`tests_frozen`/`done_when` and §3.3 gives one bounded recipe plus one executed-test
+receipt per artifact type; the spec stays `draft`, no new template is added, and the schema and
+frozen-test parts remain in tasks T01/T02.
+
 ## 8. Acceptance Criteria
 
 - **AC-1:** AC contract observable/bounded/independently checkable with oracle/recipe/
   expected/evidence; vague AC rejected before task materialization.
 - **AC-2:** Recipes defined for API contract, CLI, UX, harness/judge, schema/migration,
-  docs, observability/metrics, sandbox/security, CI/setup and performance.
+  docs, observability/metrics, sandbox/security, CI/setup and performance. The docs part is
+  §2.1 (brief as single source of truth) and §3.3 (one bounded recipe + executed-test receipt
+  per artifact type); T01/T02 carry the schema and verifier parts.
 - **AC-3:** JUDGE verification: deterministic/base-commit/offline/tamper/schema tests,
   calibration set, JEV vs System-2/human agreement, under-classification 0, frozen
   threshold, adversarial probes.
