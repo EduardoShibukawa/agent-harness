@@ -100,3 +100,75 @@ fn test_invalid_input_fails_closed_and_refuses_overwrite() {
         Some("keep\n")
     );
 }
+
+/// AC-7: one core, artisanal craft per repo, no frozen preset and no core writes.
+#[test]
+fn test_ac7_same_core_composes_different_craft_per_repo() {
+    let rust_repo = temp_repo("ac7-rust");
+    let python_repo = temp_repo("ac7-python");
+    let mut rust = answers(&rust_repo);
+    rust.apply = true;
+    let mut python = answers(&python_repo);
+    python.apply = true;
+    python.stacks = vec!["python".into(), "typescript".into()];
+    python.verify_commands = vec!["uv run pytest -q".into()];
+    python.protected_paths = vec!["data".into()];
+    python.references = vec!["docs/python.md".into()];
+    python.model_tier = Some("middle".into());
+    assert_eq!(run_setup(&rust), 0);
+    assert_eq!(run_setup(&python), 0);
+
+    let read_config = |repo: &Path| {
+        fs::read_to_string(repo.join("harness.yaml"))
+            .ok()
+            .and_then(|text| parse_harness_config(&text).ok())
+    };
+    let rust_cfg = read_config(&rust_repo);
+    let python_cfg = read_config(&python_repo);
+    assert!(
+        rust_cfg.is_some() && python_cfg.is_some(),
+        "both repos must produce a valid harness through the same core"
+    );
+    if let (Some(rust_cfg), Some(python_cfg)) = (rust_cfg, python_cfg) {
+        let expected_python = Some(vec!["python".to_string(), "typescript".to_string()]);
+        assert_eq!(rust_cfg.stacks, Some(vec!["rust".to_string()]));
+        assert_eq!(python_cfg.stacks, expected_python);
+        assert_ne!(rust_cfg.references, python_cfg.references);
+        assert_ne!(rust_cfg.project_name, python_cfg.project_name);
+        assert_eq!(rust_cfg.resolved_profile(), "frontier");
+        assert_eq!(python_cfg.resolved_profile(), "middle");
+    }
+    for repo in [&rust_repo, &python_repo] {
+        assert!(!repo.join("crates").exists(), "setup must not modify core");
+        assert!(!repo.join("schemas").exists(), "setup must not modify core");
+    }
+}
+
+/// AC-7: per-repo craft is replaceable, so stale rules never freeze.
+#[test]
+fn test_ac7_stale_craft_is_removed_on_force_reapply() {
+    let repo = temp_repo("ac7-stale");
+    let mut first = answers(&repo);
+    first.apply = true;
+    first.references = vec!["docs/first.md".into()];
+    first.non_goals = vec!["First goal".into()];
+    assert_eq!(run_setup(&first), 0);
+    let mut second = answers(&repo);
+    second.apply = true;
+    second.force = true;
+    second.intent = Some("Second intent".into());
+    second.references = Vec::new();
+    second.non_goals = Vec::new();
+    assert_eq!(run_setup(&second), 0);
+    let text = fs::read_to_string(repo.join("harness.yaml")).ok();
+    let cfg = text
+        .as_deref()
+        .and_then(|raw| parse_harness_config(raw).ok());
+    assert!(cfg.is_some(), "rewritten harness must stay valid");
+    if let Some(cfg) = cfg {
+        assert_eq!(cfg.intent.as_deref(), Some("Second intent"));
+        assert!(cfg.references.is_empty(), "stale references must be gone");
+        assert!(cfg.non_goals.is_empty(), "stale non-goals must be gone");
+        assert!(!text.as_deref().unwrap_or("").contains("docs/first.md"));
+    }
+}
