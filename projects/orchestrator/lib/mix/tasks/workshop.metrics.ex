@@ -8,10 +8,10 @@ defmodule Mix.Tasks.Workshop.Metrics do
   @impl Mix.Task
   def run(args) do
     {opts, _, _} =
-      OptionParser.parse(args, strict: [json: :boolean, db: :string, "trace-dir": :string])
+      OptionParser.parse(args, strict: [json: :boolean, db: :string, trace_dir: :string])
 
     db = Keyword.get(opts, :db, ".storage/orchestrator/state.db")
-    dir = Keyword.get(opts, :"trace-dir", ".storage/orchestrator/traces")
+    dir = Keyword.get(opts, :trace_dir, ".storage/orchestrator/traces")
     as_json = Keyword.get(opts, :json, false)
 
     case read_events(db) do
@@ -56,7 +56,7 @@ defmodule Mix.Tasks.Workshop.Metrics do
 
   defp parse_spans(j) do
     case JSON.decode(j) do
-      %{"resourceSpans" => rs} ->
+      {:ok, %{"resourceSpans" => rs}} ->
         Enum.flat_map(rs, fn r ->
           Enum.flat_map(r["scopeSpans"], & &1["spans"]) |> Enum.map(&to_span/1)
         end)
