@@ -113,6 +113,26 @@ defmodule Workshop.Metrics.Dictionary do
         0.95,
         "orchestrator",
         "keep only if median ≤ 0.70× and success within −5 pp"
+      ),
+      m(
+        "channel_denied_count",
+        "count",
+        "channel.denied events",
+        "N/A (count)",
+        "event_log:channel.denied",
+        1.0,
+        "orchestrator",
+        "must be 0 for valid requests; denials are explicit and recorded"
+      ),
+      m(
+        "channel_p95_ms",
+        "milliseconds",
+        "p95 of channel.accepted to channel.result",
+        "N/A (percentile)",
+        "event_log:channel.accepted, channel.result",
+        0.95,
+        "orchestrator",
+        "diagnostic only; host timeout 120s"
       )
     ]
     |> Enum.map(fn {n, u, num, den, src, cov, own, gr} ->
