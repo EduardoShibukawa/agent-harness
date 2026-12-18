@@ -10,12 +10,14 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-17T00:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
 
 Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and [CONVENTIONS.md](../CONVENTIONS.md) for active invariants and module boundaries.
+
+Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one authoritative home: the frontmatter of [templates/worker_brief.md](../templates/worker_brief.md); [spec_contract.schema.json](../schemas/spec_contract.schema.json) only validates its shape. [SPEC-H66](specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md) defines one bounded verification recipe and one executed-test receipt per artifact type (§3.3, §5).
 
 ## 1. Vision & Architecture
 
@@ -105,7 +107,7 @@ Start with [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and
 | **SPEC-H63** | Observability, Traces & Metrics | [Observability, Traces and Success Metrics — Tool and Milestone Contract](specs/SPEC-H63-observability-traces-and-metrics.md) | Draft (2026-12-16): trace/event model, span/attribute allowlist, signals/evals, metric dictionary per tool, milestone targets MVP/V1/V2/Vn and gates W0–W4, collection/audit/retention |
 | **SPEC-H64** | CI/CD, Auto-Merge & Setup | [CI/CD, Auto-Merge, Post-Merge Learning and Agent Setup](specs/SPEC-H64-ci-cd-auto-merge-and-setup.md) | Draft (2026-12-16): PR/merge-queue pipeline with mise/bun, risk-tiered required checks/review, evidence-gated low-risk auto-merge, post-merge observation/learning, agent-run setup with owner confirmation |
 | **SPEC-H65** | Risk Review, Elixir Agents & Docs | [Risk-Tiered Review with JEV, Specialized Elixir Agents and Documentation Role](specs/SPEC-H65-risk-review-specialized-agents-and-docs.md) | Draft (2026-12-16): critical/high/medium/low risk classification with JEV first pass + System-2 escalation, Elixir stage role catalog with T7 evals, docs role with separate Tucupi engine boundary |
-| **SPEC-H66** | ACs & Definition of Done | [Acceptance Criteria, Verification Recipes and Definition of Done](specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md) | Draft (2026-12-16): observable AC contract, recipes per artifact type (API/CLI/UX/judge/docs/schema/trace/sandbox/CI/perf), UX screenshots/video/traces, fast loop vs hot reload, JUDGE verification, fail-closed DoD |
+| **SPEC-H66** | ACs & Definition of Done | [Acceptance Criteria, Verification Recipes and Definition of Done](specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md) | Draft (2026-12-16, docs part 2026-12-17): observable AC contract, recipes per artifact type (API/CLI/UX/judge/docs/schema/trace/sandbox/CI/perf), UX screenshots/video/traces, fast loop vs hot reload, JUDGE verification, fail-closed DoD; `worker_brief.md` frontmatter is the single source of truth for `touch`/`tests_frozen`/`done_when`, §3.3 gives one bounded recipe + executed-test receipt per artifact type |
 | **SPEC-H42** | Bronze OS Layer | [OS-Level Read-Only Layer for Bronze Sources](specs/SPEC-H42-bronze-os-layer.md) | Active (2026-12-11; merged #46: spike, Seatbelt profile via hkit shims for foreign repos, per-host doctor, replay test). AC-1 is now the doctor contract, cited in `config_tests.rs`; the spike Q1-Q8 text stays in §2 as outcome |
 | **SPEC-H43** | Bronze inline-interpreter precision | [Bronze Gate Precision for Inline Interpreters and Inert Text](specs/SPEC-H43-bronze-inline-interpreter-precision.md) | Active (merged #50/#51); inline scripts, heredocs, `/.` suffixes and grep patterns no longer false-deny; precision replay 12 → 0 denies with 0 new denies; AC-1..AC-5 cited in `bronze_inline`, `bronze_heredoc`, `bronze_h43_fix` and `test_bronze_replay.py` |
 | **SPEC-H36** | **E5** · Project Skills & Progressive MCP | [Project-Scoped Skill Calibration & Stateless 2-Tool MCP](specs/SPEC-H36-project-skill-calibration-and-mcp.md) | Active (2026-12-11); closes E4 `add_entry` schema gap, adds `.hkit/skills/` surface, `hkit-mcp` (2 meta-tools, `<= 400` turn-1 tokens); ACs cited in `test_calibrate.py` / `test_surface.py` / `test_skills_mcp.py`, tasks `T01..T04` |
