@@ -480,6 +480,16 @@ def test_unknown_floor_fails_closed_to_high(stdout: str) -> None:
     assert jc.parse_floor(stdout)["class"] == "high"
 
 
+def test_risk_floor_fails_closed_when_the_cli_raises(tmp_path: Path) -> None:
+    def boom(_args: list[str]) -> str:
+        raise OSError("hkit missing")
+
+    assert jc.risk_floor(tmp_path, runner=boom) == {
+        "class": "high",
+        "policy_version": "unknown",
+    }
+
+
 def test_jev_offline_keeps_the_floor(tmp_path: Path) -> None:
     cfg = _cfg(jev=_jev(on_offline="skip"))
     repo = _repo_with_config(tmp_path, cfg)
