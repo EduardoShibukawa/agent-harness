@@ -1,6 +1,8 @@
-"""SPEC-H60 T01 — read existing ``.storage/`` artifacts, group recurring problems by
-mechanism and classify each as project craft, core defect or unclear. Writes only
-``.storage/orchestrator/evolution_report.json``; unclear findings are never auto-changed.
+"""SPEC-H60 T01/T02 — read existing ``.storage/`` artifacts, group recurring problems by
+mechanism, classify each as project craft, core defect or unclear, and turn project
+findings into gated change proposals (shadow/A-B, approval, rollback, safety floor).
+T01 writes only ``.storage/orchestrator/evolution_report.json``; unclear findings are
+never auto-changed and no proposal weakens the harness floor.
 """
 
 from __future__ import annotations
@@ -8,7 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from pathlib import Path
+from collections.abc import Iterable
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from hkit_data.medallion import redact_text
@@ -43,6 +47,129 @@ RATIONALE = {
     CORE: "fixed safety floor or core defect behavior",
     UNCLEAR: "no rule matched; report only, never auto-change",
 }
+
+# T02 — a project proposal is a readable diff plus a shadow/A-B, approval and
+# rollback record. The harness core, derived state and tests stay read-only, and
+# the named harness fields are the safety-floor invariants craft may not weaken.
+PROPOSAL_VERSION = "project-proposal/1"
+PROPOSED, VALIDATED, REJECTED = "proposed", "validated", "rejected"
+FLOOR_GLOBS = (
+    "crates/**",
+    "schemas/**",
+    ".storage/**",
+    "**/tests/**",
+    "**/test_*.py",
+    "**/conftest.py",
+)
+FLOOR_FIELDS = frozenset({"verify_rules", "post_checks", "slop_budget", "protected_paths"})
+
+
+def _glob_match(parts: tuple[str, ...], patterns: list[str]) -> bool:
+    """Segment-aware glob so ``**`` spans any depth (``pathlib.match`` does not)."""
+    if not patterns:
+        return not parts
+    if patterns[0] == "**":
+        return _glob_match(parts, patterns[1:]) or (
+            bool(parts) and _glob_match(parts[1:], patterns)
+        )
+    return bool(parts) and fnmatch(parts[0], patterns[0]) and _glob_match(parts[1:], patterns[1:])
+
+
+def _floor_path(path: str) -> bool:
+    """True for the core/derived/test paths or absolute/escaping paths a proposal may not touch."""
+    candidate = path.replace("\\", "/").strip()
+    posix = PurePosixPath(candidate)
+    if candidate.startswith("/") or ".." in posix.parts:
+        return True
+    return any(_glob_match(posix.parts, glob.split("/")) for glob in FLOOR_GLOBS)
+
+
+def floor_violations(paths: Iterable[str], fields: Iterable[str] = ()) -> list[str]:
+    """Reasons a proposal is refused: protected path or a safety-floor field."""
+    reasons = [f"protected path: {path}" for path in paths if _floor_path(str(path))]
+    reasons += [f"safety-floor field: {field}" for field in fields if field in FLOOR_FIELDS]
+    return sorted(set(reasons))
+
+
+def _rollback_note(paths: list[str]) -> str:
+    targets = ", ".join(paths) if paths else "the changed files"
+    return f"restore {targets} from the pre-rollout git snapshot"
+
+
+def build_proposals(
+    findings: Iterable[dict[str, Any]], changes: Iterable[dict[str, Any]] = ()
+) -> list[dict[str, Any]]:
+    """Structure one gated proposal per project finding that has a candidate change.
+
+    ``changes`` is the loop's proposed craft edit: ``mechanism`` plus ``paths``,
+    optional harness ``fields`` and a readable unified ``diff``. A change touching
+    the floor is rejected outright; every other proposal starts ``proposed`` with
+    shadow/A-B pending and owner approval pending.
+    """
+    by_mechanism = {str(change["mechanism"]): change for change in changes if "mechanism" in change}
+    proposals = []
+    for finding in findings:
+        change = by_mechanism.get(finding["mechanism"])
+        if finding["category"] != PROJECT or change is None:
+            continue
+        paths = sorted({str(path) for path in change.get("paths", ())})
+        fields = sorted({str(field) for field in change.get("fields", ())})
+        violations = floor_violations(paths, fields)
+        diff, _ = redact_text(str(change.get("diff", "")))
+        proposals.append(
+            {
+                "schema_version": PROPOSAL_VERSION,
+                "mechanism": finding["mechanism"],
+                "category": finding["category"],
+                "occurrences": finding["occurrences"],
+                "evidence": list(finding["evidence"]),
+                "paths": paths,
+                "diff": diff,
+                "shadow": {"status": "pending", "baseline": None, "candidate": None},
+                "approval": "pending",
+                "rollback": _rollback_note(paths),
+                "status": REJECTED if violations else PROPOSED,
+                "reason": "; ".join(violations)
+                if violations
+                else "awaiting shadow/A-B and owner approval",
+            }
+        )
+    return proposals
+
+
+def shadow_evaluate(
+    proposal: dict[str, Any], baseline: dict[str, Any], candidate: dict[str, Any]
+) -> dict[str, Any]:
+    """Record both A/B arms; a measured success-rate drop rejects the proposal.
+
+    An arm with fewer than one run is unmeasured, so the proposal stays
+    ``proposed``; a clean shadow run validates it but never grants approval.
+    """
+    decided = {**proposal, "shadow": dict(proposal["shadow"])}
+    if proposal["status"] == REJECTED:
+        return decided
+    base_rate = baseline.get("success_rate")
+    cand_rate = candidate.get("success_rate")
+    measured = (
+        isinstance(base_rate, (int, float))
+        and isinstance(cand_rate, (int, float))
+        and baseline.get("runs", 0) >= 1
+        and candidate.get("runs", 0) >= 1
+    )
+    if not measured:
+        decided["shadow"].update(status="pending", baseline=base_rate, candidate=cand_rate)
+        return decided
+    regressed = cand_rate < base_rate
+    decided["shadow"].update(
+        status="failed" if regressed else "passed", baseline=base_rate, candidate=cand_rate
+    )
+    if regressed:
+        decided["status"] = REJECTED
+        decided["reason"] = "success rate regressed vs baseline"
+    elif decided["status"] == PROPOSED:
+        decided["status"] = VALIDATED
+        decided["reason"] = "shadow/A-B clean; awaiting owner approval"
+    return decided
 
 
 def _read(path: Path) -> Any:
