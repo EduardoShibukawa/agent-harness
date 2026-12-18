@@ -4,7 +4,7 @@
 use crate::loop_guard_state::{self, ContextSlot};
 use crate::{agy_allow_json, canonical_repo, HookHost};
 use hkit_core::{
-    evaluate_pre_tool_use, evaluate_pre_tool_use_modes, normalize_hook_payload, Decision,
+    evaluate_pre_tool_use, evaluate_pre_tool_use_with_override, normalize_hook_payload, Decision,
     HookDecision, HookPhaseEvent, HostKind, PreToolInput,
 };
 use serde_json::{json, Value};
@@ -457,6 +457,7 @@ pub(crate) fn run_hook_pre(
     }
 }
 fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<HookDecision>) {
+    let owner_orca_override = std::env::var("HKIT_OWNER_ORCA_OVERRIDE").as_deref() == Ok("1");
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,
         Err(err) => {
@@ -496,7 +497,7 @@ fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<H
         return (deny, None);
     }
     let modes = cfg.map(|c| c.features).unwrap_or_default();
-    evaluate_pre_tool_use_modes(&input, &modes)
+    evaluate_pre_tool_use_with_override(&input, &modes, owner_orca_override)
 }
 
 /// Read stdin only when it is piped (not a terminal), returning `None` for empty input.

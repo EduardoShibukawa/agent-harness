@@ -149,6 +149,17 @@
       "toggleable": false
     },
     {
+      "id": "orca_terminal_escape",
+      "group": "safety",
+      "job": "Stops a shimmed agent from opening or driving an Orca terminal instead of using the owner-started broker.",
+      "rule_ids": ["HG-ORCA-TERMINAL-ESCAPE"],
+      "surface": "pre",
+      "code": ["crates/hkit-core/src/shell_policy.rs:593"],
+      "current_toggle": "none (owner session override via HKIT_OWNER_ORCA_OVERRIDE=1 at the CLI boundary)",
+      "metric": "HG-ORCA-TERMINAL-ESCAPE deny count on orca terminal control commands; zero expected outside owner sessions.",
+      "toggleable": false
+    },
+    {
       "id": "stop_receipt",
       "group": "completion_proof",
       "job": "Prevents an agent from stopping without a fresh, complete, successful verification receipt.",

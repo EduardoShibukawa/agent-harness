@@ -1972,3 +1972,26 @@ fn spec_h38_ac5_no_features_block_replays_fixtures() -> Result<(), String> {
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// SPEC-H65:AC-1 — the CLI boundary reads HKIT_OWNER_ORCA_OVERRIDE; unset stays fail-closed.
+#[test]
+fn test_owner_orca_override_gates_terminal_escape() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(err) => err.into_inner(),
+    };
+    let dir = temp_repo("orca-override");
+    let input = || cli_input("Bash", Some("orca terminal create -c id"), None);
+    std::env::remove_var("HKIT_OWNER_ORCA_OVERRIDE");
+    let blocked = evaluate_pre(input(), &dir).0;
+    assert_eq!(blocked.decision, Decision::Deny, "unset must deny");
+    assert_eq!(blocked.rule_id, "HG-ORCA-TERMINAL-ESCAPE");
+    std::env::set_var("HKIT_OWNER_ORCA_OVERRIDE", "1");
+    assert_eq!(
+        evaluate_pre(input(), &dir).0.decision,
+        Decision::Allow,
+        "owner session override must allow"
+    );
+    std::env::remove_var("HKIT_OWNER_ORCA_OVERRIDE");
+    let _ = fs::remove_dir_all(&dir);
+}
