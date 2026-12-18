@@ -110,7 +110,6 @@ jobs:
     # GitHub-hosted macOS is not under the hkit shim: Seatbelt applies for real.
     runs-on: macos-latest
     timeout-minutes: 20
-    needs: []
     steps:
       - name: Checkout PR head
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
