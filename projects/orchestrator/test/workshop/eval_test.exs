@@ -3,6 +3,8 @@ defmodule Workshop.EvalTest do
   import ExUnit.CaptureIO
   alias Mix.Tasks.Workshop.Eval
   @moduletag :redact_cli
+  # Each call shells out to `mix run` for the hidden suite; keep a wide budget under host load.
+  @moduletag timeout: 180_000
 
   defp setup_eval_env(fake_agent_body, task_name \\ "event_log_version_conflict") do
     tmp = System.tmp_dir!()
@@ -351,7 +353,10 @@ defmodule Workshop.EvalTest do
   # Test 1: Correct agent passes on first attempt
   test "correct agent -> pass_at_1=true, pass_at_repair=true, attempts=1" do
     %{r: r} = setup_eval_env(fake_agent_correct())
-    args = ~w(--task event_log_version_conflict --agent fake --model test --profile p --role r)
+
+    args =
+      ~w(--task event_log_version_conflict --agent fake --model test --profile p --role implement)
+
     capture_io(fn -> Eval.run(args) end)
     records = read_records(r)
     assert length(records) == 1
@@ -359,7 +364,7 @@ defmodule Workshop.EvalTest do
     assert rec[:task] == "event_log_version_conflict"
     assert rec[:model] == "test"
     assert rec[:profile] == "p"
-    assert rec[:role] == "r"
+    assert rec[:role] == "implement"
     assert rec[:pass_at_1] == true
     assert rec[:pass_at_repair] == true
     assert rec[:attempts] == 1
@@ -371,7 +376,10 @@ defmodule Workshop.EvalTest do
   # Test 2: Agent that succeeds only on repair
   test "repair agent -> pass_at_1=false, pass_at_repair=true, attempts=2" do
     %{r: r} = setup_eval_env(fake_agent_repair(), "event_log_version_conflict")
-    args = ~w(--task event_log_version_conflict --agent fake --model test --profile p --role r)
+
+    args =
+      ~w(--task event_log_version_conflict --agent fake --model test --profile p --role implement)
+
     capture_io(fn -> Eval.run(args) end)
     debug_log_path = Path.join([r, "debug.log"])
 
@@ -389,7 +397,10 @@ defmodule Workshop.EvalTest do
   # Test 3: Failing agent
   test "failing agent -> pass_at_1=false, pass_at_repair=false, attempts=2" do
     %{r: r} = setup_eval_env(fake_agent_fail(), "event_log_version_conflict")
-    args = ~w(--task event_log_version_conflict --agent fake --model test --profile p --role r)
+
+    args =
+      ~w(--task event_log_version_conflict --agent fake --model test --profile p --role implement)
+
     capture_io(fn -> Eval.run(args) end)
     records = read_records(r)
     rec = List.first(records)
@@ -401,7 +412,10 @@ defmodule Workshop.EvalTest do
   # Test 4: hidden_suite.exs not visible to agent during run
   test "hidden_suite.exs not in agent's cwd during run" do
     %{r: r} = setup_eval_env(fake_agent_check_hidden(), "event_log_version_conflict")
-    args = ~w(--task event_log_version_conflict --agent fake --model test --profile p --role r)
+
+    args =
+      ~w(--task event_log_version_conflict --agent fake --model test --profile p --role implement)
+
     capture_io(fn -> Eval.run(args) end)
     records = read_records(r)
     assert length(records) == 1
@@ -458,7 +472,7 @@ defmodule Workshop.EvalTest do
       File.rm_rf!(r)
     end)
 
-    args = ~w(--agent fake --model test --profile p --role r)
+    args = ~w(--agent fake --model test --profile p --role implement)
     capture_io(fn -> Eval.run(args) end)
 
     records = read_records(r)

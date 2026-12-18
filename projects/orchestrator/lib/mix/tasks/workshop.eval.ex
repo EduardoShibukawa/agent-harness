@@ -6,6 +6,8 @@ defmodule Mix.Tasks.Workshop.Eval do
 
   def run(args) do
     o = parse(args)
+    r = o[:role] || "implement"
+    validate_role!(r)
 
     a =
       o[:agent] ||
@@ -16,7 +18,6 @@ defmodule Mix.Tasks.Workshop.Eval do
 
     m = o[:model] || "unknown"
     p = o[:profile] || "default"
-    r = o[:role] || "implementer"
 
     tasks_to_run =
       if o[:task] do
@@ -82,5 +83,23 @@ defmodule Mix.Tasks.Workshop.Eval do
     end
 
     o
+  end
+
+  # SPEC-H65:AC-4 — a --role must be one of the manifest's lifecycle stages.
+  defp validate_role!(role) do
+    manifest = role_manifest()
+
+    if Map.has_key?(manifest, role) do
+      :ok
+    else
+      expected = manifest |> Map.keys() |> Enum.sort() |> Enum.join(", ")
+      IO.puts("ERROR: unknown role #{inspect(role)}; expected one of #{expected}")
+      System.halt(2)
+    end
+  end
+
+  defp role_manifest do
+    path = Path.join([Path.expand("../../..", __DIR__), "eval", "role_tasks.json"])
+    JSON.decode!(File.read!(path))
   end
 end

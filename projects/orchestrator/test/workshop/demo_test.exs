@@ -154,19 +154,33 @@ defmodule Workshop.DemoTest do
       spec_id: "S",
       acs: unbound,
       risk_class: :low,
-      what: "w"
+      what: "w",
+      why: "y",
+      risk: "r",
+      rollback: "b",
+      question: "q",
+      commit_sha: "c",
+      trace_id: "x",
+      implementer: "alice",
+      reviewer: "bob"
     }
 
-    params =
-      Map.merge(params, %{
-        why: "y",
-        risk: "r",
-        rollback: "b",
-        question: "q",
-        commit_sha: "c",
-        trace_id: "x"
-      })
-
     assert {:error, {:missing_fields, [:evidence_hash]}} = PrContract.new(params)
+
+    bound = [%{ac_id: "AC-1", recipe: "mix test", evidence_hash: "abc123"}]
+    assert {:error, :same_actor} = PrContract.new(%{params | acs: bound, reviewer: "alice"})
+  end
+
+  # SPEC-H65:AC-4 — workshop.eval rejects a stage outside the role manifest with exit 2.
+  test "workshop.eval rejects an unknown role with exit 2" do
+    {output, exit_code} =
+      System.cmd("mix", ["workshop.eval", "--role", "unknown", "--agent", "true"],
+        cd: File.cwd!(),
+        env: [{"MIX_ENV", "test"}],
+        stderr_to_stdout: true
+      )
+
+    assert exit_code == 2
+    assert output =~ "unknown role"
   end
 end
