@@ -147,6 +147,70 @@ def test_shadow_decision_is_the_sign_of_the_success_rate_delta() -> None:
         assert decided["status"] == (evolution.REJECTED if cand < base else evolution.VALIDATED)
 
 
+CORE_FINDING = {
+    "mechanism": "hook-denial:HG-BRONZE-READONLY",
+    "source": "hook_denial",
+    "category": evolution.CORE,
+    "rationale": "fixed safety floor",
+    "occurrences": 3,
+    "evidence": [".storage/harness/hook_events.jsonl"],
+    "detail": "GITHUB_TOKEN=ghp_1234567890abcdef",
+}
+
+
+def test_core_finding_drafts_one_redacted_issue() -> None:
+    draft = evolution.build_issue_drafts([CORE_FINDING])[0]
+    assert draft["status"] == evolution.DRAFTED and draft["redactions"] == 1
+    assert "ghp_1234567890abcdef" not in draft["body"]
+    assert "Expected:" in draft["body"] and "Actual:" in draft["body"]
+    assert CORE_FINDING["evidence"][0] in draft["body"]
+
+
+@pytest.mark.parametrize(
+    "known",
+    [{"title": "HG-BRONZE-READONLY is ignored"}, "hg_bronze_readonly"],
+    ids=["title", "text"],
+)
+def test_already_reported_mechanism_is_a_blocked_duplicate(known: object) -> None:
+    draft = evolution.build_issue_drafts([CORE_FINDING], [known])[0]
+    assert draft["status"] == evolution.DUPLICATE
+    blocked = evolution.approve_issue(draft, opt_in=True, approved_by="owner")
+    assert blocked["status"] == evolution.DUPLICATE and blocked["command"] is None
+
+
+@pytest.mark.parametrize(
+    ("opt_in", "approved_by"),
+    [(False, "owner"), (True, None), (True, "  ")],
+    ids=["no-opt-in", "no-approver", "blank-approver"],
+)
+def test_creation_is_blocked_without_opt_in_and_owner_approval(
+    opt_in: bool, approved_by: str | None
+) -> None:
+    draft = evolution.build_issue_drafts([CORE_FINDING])[0]
+    blocked = evolution.approve_issue(draft, opt_in=opt_in, approved_by=approved_by)
+    assert blocked["status"] == evolution.DRAFTED and blocked["command"] is None
+    assert blocked["approval"].startswith("blocked: ")
+
+
+def test_approved_draft_hands_over_argv_and_creates_nothing(tmp_path: Path) -> None:
+    before = sorted(p.name for p in tmp_path.rglob("*"))
+    draft = evolution.build_issue_drafts([CORE_FINDING])[0]
+    approved = evolution.approve_issue(draft, opt_in=True, approved_by="owner")
+    assert approved["status"] == evolution.APPROVED
+    assert approved["command"][:3] == ["gh", "issue", "create"]
+    assert "pr" not in approved["command"]
+    assert sorted(p.name for p in tmp_path.rglob("*")) == before
+
+
+def test_report_drafts_only_core_findings_and_never_writes_markdown(tmp_path: Path) -> None:
+    repo = _seeded_repo(tmp_path)
+    _write(repo, evolution.KNOWN_ISSUES_REL, [{"title": "HG-BRONZE-READONLY write"}])
+    drafts = evolution.build_report(repo)["issue_drafts"]
+    assert [d["mechanism"] for d in drafts] == ["hook-denial:HG-BRONZE-READONLY"]
+    assert drafts[0]["status"] == evolution.DUPLICATE
+    assert list(repo.rglob("*.md")) == []
+
+
 def test_unmeasured_shadow_and_unclear_finding_do_not_advance() -> None:
     pending = evolution.shadow_evaluate(_proposal(["harness.yaml"]), {"runs": 0}, {"runs": 0})
     assert pending["status"] == evolution.PROPOSED
