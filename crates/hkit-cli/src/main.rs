@@ -36,6 +36,7 @@ mod route;
 mod run;
 mod run_llm;
 mod run_wrap;
+mod setup;
 mod skills;
 mod state_store;
 mod tia;
@@ -228,6 +229,7 @@ fn main() -> ExitCode {
             force,
             layers,
         } => config::run_init(&repo, force, layers.as_deref()),
+        Commands::Setup(args) => setup::run_setup(&args),
         Commands::Run { action } => match action {
             RunAction::Start {
                 spec,
