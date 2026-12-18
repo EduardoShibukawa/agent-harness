@@ -19,7 +19,7 @@ defmodule Workshop.Channel.Broker do
     GenServer.call(
       Keyword.get(opts, :name, __MODULE__),
       {:submit, request, token, opts},
-      Keyword.get(opts, :timeout, 60_000)
+      Keyword.get(opts, :timeout, 180_000)
     )
   end
 
@@ -32,6 +32,7 @@ defmodule Workshop.Channel.Broker do
       repo: Keyword.get(opts, :repo),
       pin: pin(Keyword.get(opts, :repo)),
       worktrees_root: Keyword.get(opts, :worktrees_root),
+      tree_check: Keyword.get(opts, :tree_check, :enforce),
       executor: executor(Keyword.get(opts, :executor)),
       open: MapSet.new(),
       results: %{},
@@ -146,7 +147,7 @@ defmodule Workshop.Channel.Broker do
     end
   end
 
-  defp check_tree(%{repo: nil}, _job), do: {:ok, nil}
+  defp check_tree(%{tree_check: :skip}, _job), do: {:ok, nil}
 
   defp check_tree(%{pin: {:ok, pin}, repo: repo, worktrees_root: root}, job) do
     with {:ok, %{path: path}} <- Worktree.resolve_safe(repo, job.task_id, worktree_root: root),

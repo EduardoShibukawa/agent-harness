@@ -31,7 +31,15 @@ defmodule Workshop.Channel.RedactionTest do
       {EventLog, db_path: Path.join(dir, "s.db"), name: log, redactor_name: redactor}
     )
 
-    base = [name: broker, event_log: log, redactor: redactor, token_dir: tok, executor: executor]
+    base = [
+      name: broker,
+      event_log: log,
+      redactor: redactor,
+      token_dir: tok,
+      executor: executor,
+      tree_check: :skip
+    ]
+
     opts = Keyword.merge(base, overrides)
     start_supervised!({Broker, opts})
     %{broker: broker, log: log, token_dir: tok, broker_opts: opts}

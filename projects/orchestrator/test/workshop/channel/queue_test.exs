@@ -31,7 +31,15 @@ defmodule Workshop.Channel.QueueTest do
       {EventLog, db_path: Path.join(dir, "s.db"), name: log, redactor_name: redactor}
     )
 
-    base = [name: broker, event_log: log, redactor: redactor, token_dir: tok, executor: executor]
+    base = [
+      name: broker,
+      event_log: log,
+      redactor: redactor,
+      token_dir: tok,
+      executor: executor,
+      tree_check: :skip
+    ]
+
     opts = Keyword.merge(base, overrides)
     start_supervised!({Broker, opts})
     %{broker: broker, log: log, token_dir: tok, broker_opts: opts}
@@ -101,5 +109,18 @@ defmodule Workshop.Channel.QueueTest do
            )
 
     Enum.each(tasks, &Task.await(&1, 5_000))
+  end
+
+  test "the default tree check denies a request with no pinned repo" do
+    # SPEC-H67:AC-2
+    stack = stack(fn _job, _ctx -> {:ok, %{}} end, [])
+    stop_supervised(Broker)
+    start_supervised!({Broker, Keyword.delete(stack.broker_opts, :tree_check)})
+
+    assert {:error, :CHANNEL_UNTRUSTED_TREE} =
+             Broker.submit(@request, token!(stack.token_dir), name: stack.broker)
+
+    {:ok, events} = EventLog.read_all(0, stack.log)
+    assert Enum.any?(events, &(&1.type == "channel.denied"))
   end
 end
