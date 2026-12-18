@@ -3,6 +3,8 @@ defmodule Workshop.EvalTest do
   import ExUnit.CaptureIO
   alias Mix.Tasks.Workshop.Eval
   @moduletag :redact_cli
+  # Each call shells out to `mix run` for the hidden suite; keep a wide budget under host load.
+  @moduletag timeout: 180_000
 
   defp setup_eval_env(fake_agent_body, task_name \\ "event_log_version_conflict") do
     tmp = System.tmp_dir!()
