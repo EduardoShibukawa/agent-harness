@@ -15,6 +15,32 @@
       "minLength": 1,
       "maxLength": 100
     },
+    "profile": {
+      "type": "string",
+      "enum": ["frontier", "middle", "local"]
+    },
+    "model_tier": {
+      "type": "string",
+      "minLength": 1
+    },
+    "intent": {
+      "type": "string",
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "non_goals": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "protected_paths": {
       "type": "array",
       "items": {

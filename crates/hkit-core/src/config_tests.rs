@@ -239,6 +239,11 @@ fn test_parse_harness_config_rejects_invalid_and_unknown_fields_fail_closed() ->
         routing_overrides: RoutingOverrides::default(),
         self_improvement: serde_json::Value::Null,
         contract: ContractConfig::default(),
+        profile: None,
+        model_tier: None,
+        intent: None,
+        references: Vec::new(),
+        non_goals: Vec::new(),
         context_budget: None,
         context_map: None,
         features: Default::default(),
@@ -364,6 +369,57 @@ fn t06_completion_proof_auto_verify_parses_and_rejects_invalid() -> Result<(), S
         invalid.is_err(),
         "an unknown mode must fail closed: {invalid:?}"
     );
+    Ok(())
+}
+
+// SPEC-H59:AC-2/AC-3 — profile/tier/intent/references/non_goals parse, validate and fall back.
+#[test]
+fn h59_profile_fields_parse_validate_and_fall_back() -> Result<(), String> {
+    let raw = r#"
+version: 1
+project_name: adaptive
+profile: middle
+model_tier: frontier
+intent: "Keep Bronze read-only"
+references: [docs/VISION.md, AGENTS.md]
+non_goals: ["no auto-merge"]
+"#;
+    let cfg = parse_harness_config(raw).map_err(|e| format!("valid profile config: {e:?}"))?;
+    assert_eq!(cfg.profile.as_deref(), Some("middle"));
+    assert_eq!(cfg.model_tier.as_deref(), Some("frontier"));
+    assert_eq!(cfg.intent.as_deref(), Some("Keep Bronze read-only"));
+    assert_eq!(cfg.references.len(), 2);
+    assert_eq!(cfg.non_goals, vec!["no auto-merge"]);
+    assert_eq!(cfg.resolved_profile(), "middle", "explicit profile wins");
+
+    // Fallback: a known tier selects its profile; unknown or absent tier is conservative.
+    for (tier, expected) in [
+        (Some("frontier"), "frontier"),
+        (Some("middle"), "middle"),
+        (Some("gpt-5-unclassified"), "local"),
+        (None, "local"),
+    ] {
+        let line = tier
+            .map(|t| format!("model_tier: {t}\n"))
+            .unwrap_or_default();
+        let doc = format!("version: 1\nproject_name: p\n{line}");
+        assert_eq!(parse_harness_config(&doc)?.resolved_profile(), expected);
+    }
+
+    for bad in [
+        "profile: expert\n",
+        "profile: \"\"\n",
+        "model_tier: \"\"\n",
+        "intent: \"  \"\n",
+        "references: [ok, \"\"]\n",
+        "non_goals: [\"\"]\n",
+    ] {
+        let doc = format!("version: 1\nproject_name: p\n{bad}");
+        assert!(
+            parse_harness_config(&doc).is_err(),
+            "must fail closed: {doc}"
+        );
+    }
     Ok(())
 }
 

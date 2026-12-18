@@ -385,6 +385,11 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
         routing_overrides: hkit_core::RoutingOverrides::default(),
         self_improvement: serde_json::Value::Null,
         contract: hkit_core::ContractConfig::default(),
+        profile: None,
+        model_tier: None,
+        intent: None,
+        references: Vec::new(),
+        non_goals: Vec::new(),
         context_budget: None,
         context_map: Some(hkit_core::ContextMapConfig {
             enabled,
