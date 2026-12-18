@@ -1,1 +1,8 @@
-# Add `validate/1` to Workshop.Escalation.Packet — check all fields, recommendation in options, risk valid, deadline ISO8601.
+defmodule EvalTask.Packet do
+  @moduledoc "Agent must implement validate/1 here."
+
+  @spec validate(map()) :: :ok | {:error, [atom()]}
+  def validate(_packet) do
+    {:error, [:not_implemented]}
+  end
+end
