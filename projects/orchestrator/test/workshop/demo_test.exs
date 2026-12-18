@@ -10,7 +10,12 @@ defmodule Workshop.DemoTest do
   @moduletag timeout: 300_000
 
   setup do
-    root = Path.join(System.tmp_dir!(), "demo_test_#{System.unique_integer([:positive])}")
+    root =
+      Path.join(
+        System.tmp_dir!(),
+        "demo_test_#{System.pid()}_#{:erlang.unique_integer([:positive])}_#{Base.encode16(:rand.bytes(4), case: :lower)}"
+      )
+
     fixture = Path.join(root, "fixture")
     bin_dir = Path.join(root, "bin")
     File.mkdir_p!(bin_dir)
