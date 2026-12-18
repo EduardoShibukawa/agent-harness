@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::shell_policy::{
-    check_git_segment, check_protected_shell_mutation, check_worktree_removal,
-    collect_protected_paths, is_sleep_polling_loop, path_hits_protected,
+    check_git_segment, check_orca_terminal_escape, check_protected_shell_mutation,
+    check_worktree_removal, collect_protected_paths, is_sleep_polling_loop, path_hits_protected,
 };
 pub use crate::shell_policy::{
     find_command_head, is_git_commit_command, is_worker_done_success_command, split_shell_lists,
@@ -67,6 +67,16 @@ pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
 pub fn evaluate_pre_tool_use_modes(
     input: &PreToolInput,
     modes: &crate::features::FeatureModes,
+) -> (HookDecision, Option<HookDecision>) {
+    evaluate_pre_tool_use_with_override(input, modes, false)
+}
+
+/// `evaluate_pre_tool_use_modes` with the CLI boundary's owner-session flag for
+/// `HG-ORCA-TERMINAL-ESCAPE`. The core reads no env itself, so it stays Sans-IO.
+pub fn evaluate_pre_tool_use_with_override(
+    input: &PreToolInput,
+    modes: &crate::features::FeatureModes,
+    owner_orca_override: bool,
 ) -> (HookDecision, Option<HookDecision>) {
     let protected = collect_protected_paths(&input.protected_paths);
     // A patch or multi-path tool carries every path it writes; checking only the first
@@ -184,6 +194,10 @@ pub fn evaluate_pre_tool_use_modes(
             }
         }
         if let Some(decision) = check_worktree_removal(cmd_name, &tokens[cmd_idx + 1..]) {
+            return (decision, None);
+        }
+        let orca_escape = check_orca_terminal_escape(cmd_name, &tokens[cmd_idx + 1..]);
+        if let Some(decision) = orca_escape.filter(|_| !owner_orca_override) {
             return (decision, None);
         }
         let later_segment = seg_idx + 1 < segments.len();
