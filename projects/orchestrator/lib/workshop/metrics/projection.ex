@@ -55,6 +55,9 @@ defmodule Workshop.Metrics.Projection do
 
         "code_mode_tokens_ratio" ->
           {0, 0, 0.0, :insufficient_data, %{"code_mode" => 0, "llm" => 0}}
+
+        _ ->
+          {0, 0, 0.0, :insufficient_data, %{}}
       end
 
     value = if cov >= rule, do: val, else: :insufficient_data
