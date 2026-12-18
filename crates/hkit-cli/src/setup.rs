@@ -88,6 +88,9 @@ fn verify_rules(commands: &[String]) -> Vec<PathCommandRule> {
     }]
 }
 
+/// Short intent document written by `--apply` and linked from `AGENTS.md` (AC-6).
+const INTENT_DOC: &str = "docs/intent.md";
+
 pub(crate) fn run_setup(args: &SetupArgs) -> u8 {
     let plan = match build_plan(args) {
         Ok(plan) => plan,
@@ -101,29 +104,72 @@ pub(crate) fn run_setup(args: &SetupArgs) -> u8 {
         println!("plan only; rerun with --apply to write harness.yaml");
         return 0;
     }
-    let path = crate::util::canonical_repo(&args.repo).join("harness.yaml");
-    if path.exists() && !args.force {
+    let repo = crate::util::canonical_repo(&args.repo);
+    let config = repo.join("harness.yaml");
+    if config.exists() && !args.force {
         eprintln!(
             "FAIL {} exists; use --apply --force to overwrite",
-            path.display()
+            config.display()
         );
         return 1;
     }
-    match write_atomic(&path, &plan.text) {
-        Ok(()) => {
-            println!("wrote {}", path.display());
-            0
-        }
-        Err(err) => {
-            eprintln!("FAIL cannot write harness.yaml: {err}");
-            1
+    if let Err(err) = write_atomic(&config, &plan.text) {
+        eprintln!("FAIL cannot write harness.yaml: {err}");
+        return 1;
+    }
+    println!("wrote {}", config.display());
+    if let Some(intent) = args
+        .intent
+        .as_deref()
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+    {
+        let doc = repo.join(INTENT_DOC);
+        match write_atomic(&doc, &intent_document(intent, &args.non_goals)) {
+            Ok(()) => println!("wrote {}", doc.display()),
+            Err(err) => {
+                eprintln!("FAIL cannot write intent doc: {err}");
+                return 1;
+            }
         }
     }
+    println!(
+        "\nPaste into AGENTS.md:\n\n{}",
+        agents_snippet(plan.profile)
+    );
+    0
 }
 
-/// Write via a sibling temp file so a failure leaves no partial `harness.yaml`.
+/// The one place agent-facing docs link config, profile and intent (AC-6).
+fn agents_snippet(profile: &str) -> String {
+    format!(
+        "## Project harness\n\
+         - Config: `harness.yaml`; profile name from its `profile:` field (`{}` here).\n\
+         - Intent: `{}`, written by `hkit setup --apply`.\n\
+         - Fixed floor: bronze read-only, secret redaction, fail-closed verification.",
+        profile, INTENT_DOC
+    )
+}
+
+/// Render the short intent document setup writes next to the config.
+fn intent_document(intent: &str, non_goals: &[String]) -> String {
+    let mut text = format!("# Project intent\n\n{intent}\n");
+    if !non_goals.is_empty() {
+        text.push_str("\n## Non-goals\n\n");
+        for goal in non_goals {
+            text.push_str(&format!("- {goal}\n"));
+        }
+    }
+    text
+}
+
+/// Write via a sibling temp file so a failure leaves no partial file.
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    let tmp = path.with_extension("yaml.tmp");
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    }
+    let tmp = path.with_extension("tmp");
     fs::write(&tmp, text).map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|err| {
         let _ = fs::remove_file(&tmp);
@@ -163,3 +209,24 @@ fn list(items: &[String]) -> String {
 #[cfg(test)]
 #[path = "setup_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::*;
+
+    #[test]
+    fn snippet_names_config_profile_and_intent() {
+        let snippet = agents_snippet("middle");
+        assert!(snippet.contains("`harness.yaml`"), "{snippet}");
+        assert!(snippet.contains("`profile:` field"), "{snippet}");
+        assert!(snippet.contains("`docs/intent.md`"), "{snippet}");
+        assert!(snippet.contains("middle"), "{snippet}");
+    }
+
+    #[test]
+    fn intent_document_lists_non_goals() {
+        let doc = intent_document("Ship setup", &["No core edits".into()]);
+        assert!(doc.starts_with("# Project intent\n\nShip setup\n"), "{doc}");
+        assert!(doc.contains("## Non-goals\n\n- No core edits\n"), "{doc}");
+    }
+}
