@@ -28,6 +28,14 @@ DEFAULT_PASS_THRESHOLD = 75.0
 STOP_HOOK_TIMEOUT = 30
 GIT_TIMEOUT = 10
 OK_RULE = "HG-STOP-OK"
+RISK_FIELDS = (
+    "risk_class",
+    "risk_floor",
+    "risk_reasons",
+    "risk_source",
+    "risk_disagreement",
+    "risk_policy_version",
+)
 
 
 class ConfigError(Exception):
@@ -242,7 +250,7 @@ def _ai_assessment(
     jev_post: Any,
     system2_runner: Any,
     route_runner: Any,
-) -> tuple[Any, Any, str, dict[str, Any]] | None:
+) -> tuple[Any, Any, str, dict[str, Any], dict[str, Any]] | None:
     """Run the opt-in cascade; return semantic-pillar inputs or None when no AI verdict."""
     from hkit_data import judge_cascade as jc
 
@@ -253,6 +261,8 @@ def _ai_assessment(
         return None
     files = jc.changed_files(repo, base)
     risk_hit_flag = jc.risk_hit(files, jc.merged_risk_paths(config))
+    floor = jc.risk_floor(repo, base)
+    risk = jc.risk_result(floor, None, [])
     jev_summary: dict[str, Any] | None = None
     escalated = False
     jev: dict[str, Any] = {}
@@ -264,6 +274,7 @@ def _ai_assessment(
             receipt_summary=receipt_summary,
             base=base,
             post=jev_post,
+            floor=floor,
         )
         keys = (
             "executed",
@@ -277,10 +288,11 @@ def _ai_assessment(
             "judge_path",
         )
         jev_summary = {key: jev.get(key) for key in keys}
+        risk = {key: jev[key] for key in RISK_FIELDS if jev.get(key) is not None}
         escalated = bool(jev.get("escalate"))
         risk_hit_flag = risk_hit_flag or bool(jev.get("risk_hit"))
         if jev.get("judge_path") == "skipped_offline":
-            return (jev_summary, None, "skipped_offline", {})
+            return (jev_summary, None, "skipped_offline", {}, risk)
     verdict = None
     if s2_on:
         verdict = jc.run_system2_pr(
@@ -304,7 +316,13 @@ def _ai_assessment(
         notes = f"JEV confident min_confidence={jev.get('min_confidence')}"
     else:
         return None
-    return (jev_summary, verdict, judge_path, {"score": score, "status": status, "notes": notes})
+    return (
+        jev_summary,
+        verdict,
+        judge_path,
+        {"score": score, "status": status, "notes": notes},
+        risk,
+    )
 
 
 def deterministic_scorecard(
@@ -341,6 +359,7 @@ def deterministic_scorecard(
         },
     ]
     jev_summary, validation_verdict, semantic = None, None, {}
+    risk: dict[str, Any] = {}
     judge_path = "deterministic_only" if enabled else "disabled"
     # P0 FAIL never reaches the AI gates: no JEV, no System-2.
     ai = None
@@ -358,7 +377,7 @@ def deterministic_scorecard(
         )
     has_semantic = bool(ai and ai[3])
     if ai:
-        jev_summary, validation_verdict, judge_path, semantic = ai
+        jev_summary, validation_verdict, judge_path, semantic, risk = ai
     pillars = [
         {
             "id": "verification_and_layers",
@@ -386,7 +405,7 @@ def deterministic_scorecard(
             }
         )
     scored = score_report({"hard_gates": gates, "pillars": pillars}, threshold)
-    return {
+    scorecard = {
         "schema_version": "pr_scorecard/1",
         "git_sha": git_sha(repo),
         "base_sha": base,
@@ -403,6 +422,8 @@ def deterministic_scorecard(
         "validation_verdict": validation_verdict,
         "receipt_rule_id": rule_id,
     }
+    scorecard.update(risk)
+    return scorecard
 
 
 def validate_scorecard(scorecard: dict[str, Any]) -> None:

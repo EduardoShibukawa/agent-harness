@@ -52,6 +52,13 @@ VERDICTS = {"PASS", "FAIL", "NEEDS_CHANGES"}
 CHOICES = {"A", "B", "TIE"}
 LABEL_SCORE = {"PASS": 100.0, "NEEDS_CHANGES": 50.0, "FAIL": 0.0}
 
+RISK_CLASSES = ("low", "medium", "high", "critical")
+RISK_RANK = {name: rank for rank, name in enumerate(RISK_CLASSES)}
+UNKNOWN_RISK_CLASS = "high"
+UNKNOWN_POLICY_VERSION = "unknown"
+FLOOR_TIMEOUT_SECS = 15
+RISK_REASON_LIMIT = 10
+
 PostFn = Callable[[str, dict[str, Any], dict[str, str], float], dict[str, Any]]
 RunnerFn = Callable[[str, str, Path], dict[str, Any] | None]
 
@@ -93,6 +100,82 @@ def merged_risk_paths(config: dict[str, Any]) -> list[str]:
 
 def risk_hit(files: list[str], patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(path, pattern) for path in files for pattern in patterns)
+
+
+def redacted_reasons(raw: list[str]) -> list[str]:
+    """Bound and redact model-supplied reasons; empty entries are dropped."""
+    out: list[str] = []
+    for item in raw[:RISK_REASON_LIMIT]:
+        text, _ = redact_text(str(item)[:200])
+        if text.strip():
+            out.append(text)
+    return out
+
+
+def jev_risk(body: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """Highest valid risk class a JEV reply declares, with short redacted reasons."""
+    nodes: list[dict[str, Any]] = [body]
+    answers = body.get("answers") or body.get("questions")
+    if isinstance(answers, list):
+        nodes += [item for item in answers if isinstance(item, dict)]
+    classes = [str(node["risk_class"]) for node in nodes if node.get("risk_class") in RISK_CLASSES]
+    if not classes:
+        return None, []
+    declared: list[str] = []
+    for node in nodes:
+        raw = node.get("risk_reasons")
+        if isinstance(raw, list):
+            declared += [str(item) for item in raw]
+    return max(classes, key=RISK_RANK.__getitem__), redacted_reasons(declared)
+
+
+def risk_result(floor: dict[str, Any], raised: str | None, reasons: list[str]) -> dict[str, Any]:
+    """Raise-only merge: effective = max(floor, JEV); a lower JEV class is recorded."""
+    floor_class = str(floor["class"])
+    effective, source, disagreement = floor_class, "floor", False
+    if raised in RISK_CLASSES:
+        if RISK_RANK[raised] < RISK_RANK[floor_class]:
+            disagreement = True
+        else:
+            effective, source = raised, "jev"
+    return {
+        "risk_class": effective,
+        "risk_floor": floor_class,
+        "risk_reasons": reasons if source == "jev" else [],
+        "risk_source": source,
+        "risk_disagreement": disagreement,
+        "risk_policy_version": str(floor["policy_version"]),
+    }
+
+
+def parse_floor(stdout: str) -> dict[str, Any]:
+    """Parse ``hkit risk --json``; a missing or unknown class fails closed to high."""
+    unknown = {"class": UNKNOWN_RISK_CLASS, "policy_version": UNKNOWN_POLICY_VERSION}
+    try:
+        data = json.loads(stdout or "")
+    except ValueError:
+        return unknown
+    if not isinstance(data, dict) or data.get("class") not in RISK_CLASSES:
+        return unknown
+    version = data.get("policy_version")
+    return {
+        "class": str(data["class"]),
+        "policy_version": str(version) if version else UNKNOWN_POLICY_VERSION,
+    }
+
+
+def risk_floor(
+    repo: Path, base: str | None = None, runner: Callable[[list[str]], str] | None = None
+) -> dict[str, Any]:
+    """Deterministic floor from the advisory ``hkit risk --diff --json`` CLI."""
+    args = ["hkit", "risk", "--diff", "--json", "--repo", str(repo)]
+    if base:
+        args += ["--base", base]
+    try:
+        stdout = runner(args) if runner is not None else _run(args, timeout=FLOOR_TIMEOUT_SECS)
+    except _JUDGE_ERRORS:
+        return {"class": UNKNOWN_RISK_CLASS, "policy_version": UNKNOWN_POLICY_VERSION}
+    return parse_floor(stdout)
 
 
 def anti_slop_risk(payload: dict[str, Any]) -> float:
@@ -181,6 +264,7 @@ def run_jev_pr(
     receipt_summary: str = "",
     base: str | None = None,
     post: PostFn | None = None,
+    floor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Calibrated first pass.  Offline/error escalates or skips per ``on_offline``."""
     jev = config.get("jev") or {}
@@ -199,6 +283,8 @@ def run_jev_pr(
     if not config.get("enabled") or not jev.get("enabled"):
         return result
     result["executed"] = True
+    if floor is None:
+        floor = risk_floor(repo, base)
     files = changed_files(repo, base)
     result["changed_files"] = files
     result["risk_hit"] = risk_hit(files, merged_risk_paths(config))
@@ -221,6 +307,7 @@ def run_jev_pr(
         reason = f"jev unreachable: {type(exc).__name__}"
     if reason or not isinstance(body, dict):
         result.update(offline=True, reason=reason or "jev response not an object")
+        result.update(risk_result(floor, None, []))
         result["escalate"] = on_offline == "escalate"
         if on_offline != "escalate":
             result["judge_path"] = "skipped_offline"
@@ -229,6 +316,8 @@ def run_jev_pr(
     result["confidences"] = values
     result["min_confidence"] = min_confidence(values)
     result["anti_slop_risk"] = anti_slop_risk(body)
+    raised, raised_reasons = jev_risk(body)
+    result.update(risk_result(floor, raised, raised_reasons))
     too_many = int(((config.get("system2") or {}).get("diff_files_escalate_gt")) or 0)
     reasons: list[str] = []
     if not values:
