@@ -154,6 +154,41 @@ fn risk_floor_table() {
     }
 }
 
+// SPEC-H65:AC-1 — channel trust-boundary guardrail paths are critical-path.
+#[test]
+fn channel_trust_boundary_is_critical() {
+    for (p, rule) in [
+        (
+            "projects/orchestrator/priv/channel/jobs.json",
+            "critical-path",
+        ),
+        (
+            "projects/orchestrator/lib/workshop/channel/host.ex",
+            "critical-path",
+        ),
+        ("launchd/com.hkit.channel.plist", "critical-path"),
+        ("com.hkit.channel.plist", "critical-path"),
+    ] {
+        let r = classify(&[fc(p, ChangeStatus::Modified, 1, 1)], &[]);
+        assert_eq!(r.class, RiskClass::Critical, "{p}");
+        assert_eq!(r.reasons[0].rule, rule, "{p}");
+    }
+    // Non-channel slice code stays medium (no over-classification).
+    assert_eq!(
+        classify(
+            &[fc(
+                "projects/orchestrator/lib/workshop/verify/docs_check.ex",
+                ChangeStatus::Modified,
+                1,
+                1
+            )],
+            &[]
+        )
+        .class,
+        RiskClass::Medium
+    );
+}
+
 #[test]
 fn secret_word_not_substring() {
     for (p, exp) in [
