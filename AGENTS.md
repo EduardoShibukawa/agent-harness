@@ -2,6 +2,11 @@
 
 > Judgment, not volume. Read `ARCHITECTURE.md` and `CONVENTIONS.md` before coding.
 
+## Project harness
+- Config: `harness.yaml`; the profile name is its `profile:` field (`frontier` | `middle` | `local`).
+- Intent: `docs/intent.md`, written by `hkit setup --apply`.
+- Setup never writes before confirmation; `hkit setup --repo .` prints the plan and this snippet.
+
 ## Repository Map
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
 - `VISION_AND_MVP.md` — `MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` + graduation triggers
