@@ -24,7 +24,7 @@
     "HG-STOP-NO-HARNESS",
     "HG-STOP-OK",
     "HG-STOP-STRUCT-OK",
-    "HG-VERIFY-NO-TESTS"
+    "HG-VERIFY-NO-TESTS", "HG-GRAPH-CYCLE", "HG-GRAPH-UNUSED", "HG-GRAPH-BOUNDARY"
   ],
   "features": [
     {
@@ -251,7 +251,7 @@
       "id": "evidence_contract",
       "group": "sdlc_discipline",
       "job": "Stops work from closing without acceptance coverage, proven red tests and a scoped diff.",
-      "rule_ids": ["HG-AC-ORPHAN", "HG-AC-UNCOVERED", "HG-FROZEN-TEST", "HG-SCOPE-TOUCH", "HG-RED-UNPROVEN"],
+      "rule_ids": ["HG-AC-ORPHAN", "HG-AC-UNCOVERED", "HG-FROZEN-TEST", "HG-SCOPE-TOUCH", "HG-RED-UNPROVEN", "HG-BRONZE"],
       "surface": "verify",
       "code": ["crates/hkit-core/src/contract.rs:478", "crates/hkit-core/src/contract.rs:500", "crates/hkit-core/src/contract.rs:572", "crates/hkit-core/src/contract.rs:562", "crates/hkit-cli/src/contract.rs:185"],
       "current_toggle": "none",

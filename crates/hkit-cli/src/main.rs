@@ -2,11 +2,15 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod bots;
 mod bronze_os;
+mod claude_llm;
 mod cli;
 mod codeintel;
 mod config;
 mod contract;
 mod curate;
+mod graph;
+#[cfg(test)]
+mod graph_tests;
 mod hints;
 #[cfg(test)]
 mod hints_tests;
@@ -83,6 +87,11 @@ pub(crate) fn derive_span_id(parent_span_id: &str, discriminator: &str) -> Strin
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let mode = output::resolve_output_mode(cli.output_mode, cli.compact);
+    let graph_mode = match cli.output_mode {
+        cli::OutputModeArg::Json => 2,
+        cli::OutputModeArg::Compact => 1,
+        _ => 0,
+    };
     let code = match cli.command {
         Commands::Hook { phase } => hook::run_hook(phase),
         Commands::Verify {
@@ -91,6 +100,7 @@ fn main() -> ExitCode {
             ratchet,
             update_ratchet,
             tier3,
+            json,
             layer,
             layers,
             repo,
@@ -105,7 +115,11 @@ fn main() -> ExitCode {
             },
             tier3,
             &repo,
-            mode,
+            if json {
+                hkit_core::OutputMode::Json
+            } else {
+                mode
+            },
         ),
         Commands::Intel {
             diff,
@@ -219,6 +233,26 @@ fn main() -> ExitCode {
                 route::run_curate(&repo, escalate_check)
             }
         }
+        Commands::Graph {
+            repo,
+            json,
+            query,
+            cycles,
+            diag,
+            incremental,
+            max_files,
+        } => graph::run_graph(
+            &repo,
+            json,
+            graph::GraphOptions {
+                query,
+                cycles,
+                diag,
+                incremental,
+                max_files,
+            },
+            graph_mode,
+        ),
         Commands::Mise { action } => match action {
             MiseAction::Sync { repo } => mise::run_mise_sync(&repo),
         },
