@@ -163,6 +163,7 @@ defmodule Workshop.Agent do
       forced_final: forced_final,
       tools: tool_names,
       final_length: if(final, do: byte_size(final), else: 0),
+      error: if(final == nil, do: "no final answer", else: nil),
       timestamp: DateTime.utc_now() |> DateTime.to_iso8601()
     }
 

@@ -47,12 +47,22 @@ defmodule Workshop.Agent.External do
           {:error, :timeout}
       end
 
+    error =
+      case result do
+        {:ok, _} -> nil
+        {:error, reason} -> inspect(reason)
+      end
+
     record = %{
       trace_id: trace_id,
       task_id: Keyword.get(opts, :task_id, "external_run"),
       model: command,
       steps: 0,
       status: if(match?({:ok, _}, result), do: "ok", else: "error"),
+      forced_final: false,
+      tools: [],
+      final_length: 0,
+      error: error,
       timestamp: DateTime.utc_now() |> DateTime.to_iso8601()
     }
 
