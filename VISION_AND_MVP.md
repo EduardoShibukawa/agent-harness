@@ -19,6 +19,16 @@ specialized agents and docs role in
 [SPEC-H65](docs/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md); AC recipes
 and Definition of Done in [SPEC-H66](docs/specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md).
 
+## V1 operational learnings (2026-12-18)
+
+- Agent integration is not uniform: pi needs `--api-key` (auth.json is stale), codex needs
+  `--skip-git-repo-check`; both need timeouts. Add a standard agent adapter (env, timeout,
+  module naming) to the eval kit and broker.
+- The eval runner must print progress and bound agent/suite time; otherwise runs look hung.
+- Hidden suites must halt on success (`System.halt(0)`), not only on failure.
+- Keep eval baseline optional; V1 core does not depend on it.
+- Specs stay `draft` until owner approval; learnings are recorded here, not as status flips.
+
 ## Earlier hkit Horizon Detail (folded into the program milestones)
 
 The table below is the earlier `hkit`/Harness² roadmap. Its criteria remain as detailed

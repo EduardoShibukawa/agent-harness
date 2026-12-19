@@ -3,9 +3,10 @@
 > Judgment, not volume. Read `ARCHITECTURE.md` and `CONVENTIONS.md` before coding.
 
 ## Project harness
-- Config: `harness.yaml`; the profile name is its `profile:` field (`frontier` | `middle` | `local`).
-- Intent: `docs/intent.md`, written by `hkit setup --apply`.
-- Setup never writes before confirmation; `hkit setup --repo .` prints the plan and this snippet.
+- Root config: `.harness/config.yaml`; profile is `profile:` (`frontier` | `middle` | `local`).
+- Per-app config: `.harness/<app>/config.yaml`; legacy root `harness.yaml` is a fallback.
+- Intent: `docs/intent.md`. Setup never writes before confirmation.
+- Current state and diagrams: `docs/status/ESTADO-ATUAL.md`; docs tool research: `docs/reports/2026-12-19-docs-tools-research.md`.
 
 ## Repository Map
 - `ARCHITECTURE.md` — Physical layout, dependency DAG, and horizon boundaries
@@ -13,7 +14,7 @@
 - `CONVENTIONS.md` — 10 minimalism/anti-test-bloat rules + 14 anti-slop conventions
 - `crates/hkit-core/` — 100% Sans-IO Rust core (`lib`, `config`, `hooks`, `hook_payload`, `shell_policy`, `allowlist`, `bronze`, `bronze_names`, `loop_guard`, `context_budget`, `intel`, `quota`, `route`, `verify`, `contract`, `atr`, `comment`, `complexity`, `correlate`, `metrics`, `mise`, `otel`, `output`, `providers`, `<= 750L` formatted)
 - `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `contract`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `user_adapters`, `state_store`, `tool_spans`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
-- `harness.yaml` & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
+- `.harness/config.yaml` (legacy `harness.yaml` fallback) & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Host shims: JSON hook configs (`antigravity_hooks.json`, `claude_settings.json`, `codex_hooks.json`, `<= 50` lines) and TS lifecycle glue (`opencode_plugin.ts`, `pi_extension.ts`, `agent_shim.ts`, `<= 750L`); gate policy stays in Rust
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`, `judge_config`, `pr_scorecard`, `harness2_config`)
 - `docs/INDEX.md` — Consolidated documentation entry point; `docs/adr/ADR-H01..H12` & `docs/reports/` — decisions & verified findings
@@ -28,9 +29,9 @@
 2. **Zero secret/PII leakage:** Mandatory redaction in Silver/Gold/Quarantine and `HG-SECRET-ARGV`/`HG-LAYER-API-SECRET-LEAK` blocks.
 3. **Design Gate first:** Declare target, <= N files, Non-Goals, and deepest module plan in <= 10 lines before editing.
 4. **Subtraction-First:** Strictly 2 Rust crates (`<= 750L`/file formatted), Python modules `<= 750L`/file formatted, `AGENTS.md <= 80` lines (`CLAUDE.md` is the one-line `@AGENTS.md` import).
-5. **Fail-Closed Verification:** Invalid `harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
+5. **Fail-Closed Verification:** Invalid `.harness/config.yaml`/`harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
 6. **Bots are owner-governed:** `~/.orca/bots/*` is READ-ONLY; `hkit curate --bots` only reports drift vs `.storage/bots_baseline.json`, and only the owner runs `--approve-bots`.
-7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `harness.yaml`).
+7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `.harness/config.yaml` or legacy `harness.yaml`).
 
 ## Verification Commands (`Wave 8`)
 ```bash

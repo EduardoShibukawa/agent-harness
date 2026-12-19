@@ -406,6 +406,7 @@ name = "hkit-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "chrono",
  "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
