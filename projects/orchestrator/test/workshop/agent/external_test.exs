@@ -3,6 +3,7 @@ defmodule Workshop.Agent.ExternalTest do
 
   alias Workshop.Agent.External
 
+  # SPEC-H68:AC-5
   test "runs a simple command and returns output" do
     tmp = System.tmp_dir!()
     dir = Path.join(tmp, "ext_test_#{:rand.uniform()}")

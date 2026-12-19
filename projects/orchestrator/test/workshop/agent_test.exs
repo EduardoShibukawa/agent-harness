@@ -9,6 +9,7 @@ defmodule Workshop.AgentTest do
     {:ok, dir: dir}
   end
 
+  # SPEC-H68:AC-1 SPEC-H68:AC-2 SPEC-H68:AC-3 SPEC-H68:AC-4
   test "run_task writes agent_output.md using fake curl", %{dir: dir} do
     fake = Path.join(dir, "fake_curl.sh")
 

@@ -523,6 +523,7 @@ fn red_commit_allowed_gates_staged_paths_to_frozen_tests() {
 
 #[test]
 fn finding_hints_follow_rule_mapping() {
+    // SPEC-H70:AC-1 — every verify finding includes a short hint and suggested next command.
     // SPEC-H70:AC-2 — hints and suggested commands are deterministic per rule id.
     let uncovered = finding(
         "HG-AC-UNCOVERED",

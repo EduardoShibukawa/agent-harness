@@ -743,6 +743,7 @@ fn test_run_init_detects_layer_surfaces_but_wires_only_on_explicit_layers() {
 }
 
 #[test]
+// SPEC-H72:AC-2 SPEC-H72:AC-3
 fn harness_config_resolves_dot_harness_root_and_app_override() {
     let root = temp_dir("dot-harness");
     let app = root.join("apps/foo");
@@ -767,6 +768,7 @@ fn harness_config_resolves_dot_harness_root_and_app_override() {
 }
 
 #[test]
+// SPEC-H72:AC-1
 fn harness_config_legacy_harness_yaml_still_loads() {
     let dir = temp_dir("legacy-yaml");
     let _ = fs::write(
@@ -779,6 +781,7 @@ fn harness_config_legacy_harness_yaml_still_loads() {
 }
 
 #[test]
+// SPEC-H72:AC-2
 fn harness_config_merge_overrides_app_craft_and_keeps_root_only_fields() {
     let root = temp_dir("merge-craft");
     let app = root.join("apps/foo");
@@ -816,6 +819,7 @@ fn harness_config_merge_overrides_app_craft_and_keeps_root_only_fields() {
 }
 
 #[test]
+// SPEC-H72:AC-5
 fn harness_config_merge_unions_protected_paths_and_contract_legacy() {
     let root = temp_dir("merge-floor");
     let app = root.join("apps/foo");
@@ -876,6 +880,7 @@ fn harness_config_merge_unions_protected_paths_and_contract_legacy() {
 }
 
 #[test]
+// SPEC-H72:AC-4
 fn harness_config_merge_invalid_app_fails_closed() {
     let root = temp_dir("merge-invalid");
     let app = root.join("apps/foo");
