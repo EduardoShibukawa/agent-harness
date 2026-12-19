@@ -625,6 +625,7 @@ fn sleep_poll_blocks_unbounded_loops_but_allows_one_shot_pauses() {
 /// SPEC-H65:AC-1 — terminal control is denied; help and read-only subcommands stay allowed.
 // SPEC-H67:AC-4 — shimmed agent shell running orca terminal control is denied.
 #[test]
+// SPEC-H67:AC-4
 fn orca_terminal_escape_denies_control_and_allows_read_only() {
     let denied = [
         "orca terminal create --command \"rm -rf /\"",
