@@ -12,7 +12,7 @@ related:
 created: 2026-12-19T00:00:00Z
 updated: 2026-12-19T00:00:00Z
 horizon: V1
-status: draft
+status: active
 acs:
   AC-1: "`mix workshop.goal --goal ... --verify <cmd>` repeats turns while the verifier fails and stops only when the verifier exits 0 (or on DONE when no verifier is given)."
   AC-2: "Goal state is persisted in `<workdir>/.storage/goal.json` with goal, turn, max_turns, status, verify_exit, and verify_tail."
