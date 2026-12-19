@@ -99,6 +99,9 @@ pub(crate) fn dispatch_stop(
             Some("receipt_only"),
         );
     }
+    if hk == HostKind::Claude {
+        crate::claude_llm::emit(&root, payload);
+    }
     crate::tool_spans::on_stop(&root);
     if hk == HostKind::Claude {
         if let (Some(rendered), 0) = crate::hook_state::stop_render(&decision, hk) {

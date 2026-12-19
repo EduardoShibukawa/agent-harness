@@ -128,7 +128,7 @@ fn resolve_repo_root(repo: &Path, payload: Option<&Value>) -> PathBuf {
     let start = canonical_repo(&base);
     let mut cur = Some(start.as_path());
     while let Some(dir) = cur {
-        if dir.join("harness.yaml").exists() {
+        if dir.join(".harness").is_dir() || dir.join("harness.yaml").exists() {
             return dir.to_path_buf();
         }
         if dir.join(".git").exists() {
@@ -137,6 +137,10 @@ fn resolve_repo_root(repo: &Path, payload: Option<&Value>) -> PathBuf {
         cur = dir.parent();
     }
     start
+}
+
+fn has_harness_contract(dir: &Path) -> bool {
+    dir.join(".harness").is_dir() || dir.join("harness.yaml").exists()
 }
 
 pub(crate) fn deny_reason(d: &HookDecision) -> String {
@@ -173,7 +177,7 @@ fn no_harness(
     rule_id: &str,
     empty: bool,
 ) -> Option<u8> {
-    if !require || root.join("harness.yaml").exists() {
+    if !require || has_harness_contract(root) {
         return None;
     }
     match host_kind(host, payload) {

@@ -9,7 +9,7 @@
 //! command, waits for it, and flushes the root span.
 
 use crate::now_nanos;
-use crate::util::{format_utc_iso, now_epoch_secs};
+use crate::util::{format_utc_iso, now_epoch_secs, trace_env_slice};
 use hkit_core::otel::RootSpanAttrs;
 use serde_json::json;
 use std::env;
@@ -180,20 +180,7 @@ pub(crate) fn run_wrap(
         model: &model_str,
         version: env!("CARGO_PKG_VERSION"),
     };
-    let env_slice: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| {
-            matches!(
-                k.as_str(),
-                "TRACEPARENT"
-                    | "TRACESTATE"
-                    | "ORCA_AGENT_SESSION_ID"
-                    | "ORCA_AGENT_SESSION_SPAWN_TOKEN"
-                    | "ORCA_RUN_ID"
-                    | "ORCA_WORKSPACE_ID"
-                    | "ORCA_AGENT"
-            )
-        })
-        .collect();
+    let env_slice = trace_env_slice();
     let trace =
         match hkit_core::otel::start_root_trace(&attrs, output.join("trace.otlp.json"), &env_slice)
         {

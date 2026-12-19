@@ -3,9 +3,12 @@ use crate::Decision;
 
 #[test]
 fn test_parse_root_harness_yaml_and_full_contract() -> Result<(), String> {
-    let root_yaml = include_str!("../../../harness.yaml");
+    let root_yaml = include_str!("../../../.harness/config.yaml");
     let parsed = parse_harness_config(root_yaml);
-    assert!(parsed.is_ok(), "root harness.yaml must parse: {parsed:?}");
+    assert!(
+        parsed.is_ok(),
+        "root .harness/config.yaml must parse: {parsed:?}"
+    );
     if let Ok(cfg) = parsed {
         assert_eq!(cfg.version, 1);
         assert_eq!(cfg.project_name, "agent-harness");
@@ -373,6 +376,7 @@ fn t06_completion_proof_auto_verify_parses_and_rejects_invalid() -> Result<(), S
 }
 
 // SPEC-H59:AC-2/AC-3 — profile/tier/intent/references/non_goals parse, validate and fall back.
+// SPEC-H59:AC-3
 #[test]
 fn h59_profile_fields_parse_validate_and_fall_back() -> Result<(), String> {
     let raw = r#"

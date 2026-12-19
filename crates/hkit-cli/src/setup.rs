@@ -1,9 +1,12 @@
 //! `hkit setup`: print a project harness plan and write it only with `--apply`.
 
-use crate::cli::SetupArgs;
+use crate::cli::{SetupArgs, SetupLayout};
 use hkit_core::{parse_harness_config, PathCommandRule};
 use serde::Serialize;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
 
 #[derive(Serialize)]
 struct SetupConfig<'a> {
@@ -24,7 +27,41 @@ struct SetupConfig<'a> {
 
 pub(crate) struct SetupPlan {
     pub(crate) profile: &'static str,
+    /// Resolved config path `--apply` writes (SPEC-H72 AC-6).
+    pub(crate) path: PathBuf,
     pub(crate) text: String,
+}
+
+/// Resolve the config path for the selected layout, fail-closed (SPEC-H72).
+///
+/// `legacy` keeps `harness.yaml` at the repo root; `dot-harness` writes
+/// `.harness/config.yaml`, or `.harness/<app>/config.yaml` for `--app`.
+fn config_path(repo: &Path, args: &SetupArgs) -> Result<PathBuf, String> {
+    if args.app.is_some() && args.layout != SetupLayout::DotHarness {
+        return Err("--app requires --layout dot-harness".to_string());
+    }
+    match args.layout {
+        SetupLayout::Legacy => Ok(repo.join("harness.yaml")),
+        SetupLayout::DotHarness => {
+            let Some(app) = args
+                .app
+                .as_deref()
+                .map(str::trim)
+                .filter(|app| !app.is_empty())
+            else {
+                return Ok(repo.join(".harness").join("config.yaml"));
+            };
+            let rel = Path::new(app);
+            for component in rel.components() {
+                if !matches!(component, Component::Normal(_)) {
+                    return Err(format!(
+                        "--app must be a relative path inside .harness/: '{app}'"
+                    ));
+                }
+            }
+            Ok(repo.join(".harness").join(rel).join("config.yaml"))
+        }
+    }
 }
 
 /// Build and fail-closed validate the plan; nothing is written here.
@@ -33,6 +70,7 @@ pub(crate) fn build_plan(args: &SetupArgs) -> Result<SetupPlan, String> {
     if !repo.is_dir() {
         return Err(format!("target repo does not exist: {}", repo.display()));
     }
+    let path = config_path(&repo, args)?;
     let project_name = repo
         .file_name()
         .and_then(|n| n.to_str())
@@ -65,10 +103,11 @@ pub(crate) fn build_plan(args: &SetupArgs) -> Result<SetupPlan, String> {
         protected_paths: &args.protected_paths,
         verify_rules: &verify_rules,
     })
-    .map_err(|err| format!("cannot render harness.yaml: {err}"))?;
+    .map_err(|err| format!("cannot render harness config: {err}"))?;
     let cfg = parse_harness_config(&text)?;
     Ok(SetupPlan {
         profile: cfg.resolved_profile(),
+        path,
         text,
     })
 }
@@ -101,11 +140,14 @@ pub(crate) fn run_setup(args: &SetupArgs) -> u8 {
     };
     print_plan(&plan, args);
     if !args.apply {
-        println!("plan only; rerun with --apply to write harness.yaml");
+        println!(
+            "plan only; rerun with --apply to write {}",
+            plan.path.display()
+        );
         return 0;
     }
     let repo = crate::util::canonical_repo(&args.repo);
-    let config = repo.join("harness.yaml");
+    let config = plan.path.clone();
     if config.exists() && !args.force {
         eprintln!(
             "FAIL {} exists; use --apply --force to overwrite",
@@ -114,7 +156,7 @@ pub(crate) fn run_setup(args: &SetupArgs) -> u8 {
         return 1;
     }
     if let Err(err) = write_atomic(&config, &plan.text) {
-        eprintln!("FAIL cannot write harness.yaml: {err}");
+        eprintln!("FAIL cannot write {}: {err}", config.display());
         return 1;
     }
     println!("wrote {}", config.display());
@@ -196,7 +238,16 @@ fn print_plan(plan: &SetupPlan, args: &SetupArgs) {
         list(&args.references),
         list(&args.non_goals)
     );
-    println!("  file: harness.yaml ({}); fixed floor: bronze read-only, secret redaction, loop/write guards, fail-closed verify, receipts", if args.repo.join("harness.yaml").exists() { "overwrite" } else { "create" });
+    println!("{}", file_line(plan));
+}
+
+/// One line naming the resolved output path (SPEC-H72 AC-6).
+fn file_line(plan: &SetupPlan) -> String {
+    format!(
+        "  file: {} ({}); fixed floor: bronze read-only, secret redaction, loop/write guards, fail-closed verify, receipts",
+        plan.path.display(),
+        if plan.path.exists() { "overwrite" } else { "create" }
+    )
 }
 
 fn list(items: &[String]) -> String {

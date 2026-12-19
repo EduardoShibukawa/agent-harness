@@ -21,9 +21,13 @@ fn answers(repo: &Path) -> SetupArgs {
         non_goals: vec!["No core edits".into()],
         apply: false,
         force: false,
+        layout: SetupLayout::Legacy,
+        app: None,
     }
 }
 
+// SPEC-H59:AC-1
+// SPEC-H59:AC-6
 #[test]
 fn test_plan_records_profile_tier_intent_and_craft() {
     let repo = temp_repo("plan");
@@ -102,6 +106,7 @@ fn test_invalid_input_fails_closed_and_refuses_overwrite() {
 }
 
 /// AC-7: one core, artisanal craft per repo, no frozen preset and no core writes.
+// SPEC-H59:AC-7
 #[test]
 fn test_ac7_same_core_composes_different_craft_per_repo() {
     let rust_repo = temp_repo("ac7-rust");
@@ -142,6 +147,163 @@ fn test_ac7_same_core_composes_different_craft_per_repo() {
         assert!(!repo.join("crates").exists(), "setup must not modify core");
         assert!(!repo.join("schemas").exists(), "setup must not modify core");
     }
+}
+
+/// SPEC-H72:AC-6 — the default layout keeps writing `harness.yaml` only.
+// SPEC-H72:AC-6
+#[test]
+fn test_default_layout_still_writes_harness_yaml() {
+    let repo = temp_repo("layout-legacy");
+    let mut input = answers(&repo);
+    let built = build_plan(&input);
+    assert!(built.is_ok(), "legacy plan must validate");
+    if let Ok(plan) = built {
+        assert!(
+            plan.path.ends_with("harness.yaml"),
+            "{}",
+            plan.path.display()
+        );
+        let line = file_line(&plan);
+        assert!(line.contains("harness.yaml"), "{line}");
+    }
+    assert_eq!(run_setup(&input), 0);
+    assert!(!repo.join(".harness").exists(), "plan must not write");
+    input.apply = true;
+    assert_eq!(run_setup(&input), 0);
+    assert!(
+        !repo.join(".harness").exists(),
+        "legacy apply must not touch .harness/"
+    );
+    let text = fs::read_to_string(repo.join("harness.yaml"));
+    assert!(text.is_ok(), "legacy apply must write harness.yaml");
+    if let Ok(text) = text {
+        let profile = parse_harness_config(&text)
+            .ok()
+            .map(|cfg| cfg.resolved_profile());
+        assert_eq!(profile, Some("frontier"));
+    }
+}
+
+/// SPEC-H72:AC-6 — `--layout dot-harness` plans and writes `.harness/config.yaml`.
+// SPEC-H72:AC-6
+#[test]
+fn test_dot_harness_plan_and_apply_write_root_config_that_parses() {
+    let repo = temp_repo("layout-dot-root");
+    let mut input = answers(&repo);
+    input.layout = SetupLayout::DotHarness;
+    let built = build_plan(&input);
+    assert!(built.is_ok(), "dot-harness plan must validate");
+    if let Ok(plan) = built {
+        assert!(
+            plan.path.ends_with(".harness/config.yaml"),
+            "{}",
+            plan.path.display()
+        );
+        let line = file_line(&plan);
+        assert!(line.contains(".harness/config.yaml"), "{line}");
+        assert!(line.contains("create"), "{line}");
+    }
+    assert_eq!(run_setup(&input), 0);
+    assert!(!repo.join(".harness").exists(), "plan must not write");
+    input.apply = true;
+    assert_eq!(run_setup(&input), 0);
+    let path = repo.join(".harness").join("config.yaml");
+    assert!(path.is_file(), "apply must write .harness/config.yaml");
+    assert!(
+        !repo.join("harness.yaml").exists(),
+        "dot-harness must not write harness.yaml"
+    );
+    let text = fs::read_to_string(&path);
+    assert!(text.is_ok(), "written config must be readable");
+    if let Ok(text) = text {
+        let cfg = parse_harness_config(&text);
+        assert!(cfg.is_ok(), "written .harness/config.yaml must parse");
+        if let Ok(cfg) = cfg {
+            assert_eq!(cfg.resolved_profile(), "frontier");
+            assert_eq!(cfg.intent.as_deref(), Some("Add setup planning"));
+        }
+    }
+    // the exists/--force gate applies to the dot-harness path
+    let mut again = answers(&repo);
+    again.layout = SetupLayout::DotHarness;
+    again.apply = true;
+    assert_eq!(run_setup(&again), 1, "existing config must need --force");
+}
+
+/// SPEC-H72:AC-6 — `--app data-ml` writes `.harness/data-ml/config.yaml`.
+// SPEC-H72:AC-6
+#[test]
+fn test_dot_harness_app_writes_per_app_config_that_parses() {
+    let repo = temp_repo("layout-dot-app");
+    let mut input = answers(&repo);
+    input.layout = SetupLayout::DotHarness;
+    input.app = Some("data-ml".into());
+    let built = build_plan(&input);
+    assert!(built.is_ok(), "app plan must validate");
+    if let Ok(plan) = built {
+        assert!(
+            plan.path.ends_with(".harness/data-ml/config.yaml"),
+            "{}",
+            plan.path.display()
+        );
+        let line = file_line(&plan);
+        assert!(line.contains(".harness/data-ml/config.yaml"), "{line}");
+    }
+    input.apply = true;
+    assert_eq!(run_setup(&input), 0);
+    let path = repo.join(".harness").join("data-ml").join("config.yaml");
+    assert!(path.is_file(), "apply must write the per-app config");
+    assert!(
+        !repo.join(".harness").join("config.yaml").exists(),
+        "app setup must not write the root config"
+    );
+    let text = fs::read_to_string(&path);
+    assert!(text.is_ok(), "per-app config must be readable");
+    if let Ok(text) = text {
+        let cfg = parse_harness_config(&text);
+        assert!(cfg.is_ok(), "written per-app config must parse");
+        if let Ok(cfg) = cfg {
+            assert_eq!(cfg.resolved_profile(), "frontier");
+        }
+    }
+}
+
+/// SPEC-H72:AC-6 — `--app` is fail-closed and never escapes `.harness/`.
+#[test]
+fn test_app_flag_is_fail_closed_and_scoped_to_dot_harness() {
+    let repo = temp_repo("app-guard");
+    let mut input = answers(&repo);
+    input.app = Some("data-ml".into());
+    assert!(
+        build_plan(&input).is_err(),
+        "--app without dot-harness must fail closed"
+    );
+    input.layout = SetupLayout::DotHarness;
+    for bad in ["../escape", "/etc", ".", "a/../../b", "sub/.."] {
+        let mut attempt = answers(&repo);
+        attempt.layout = SetupLayout::DotHarness;
+        attempt.app = Some(bad.to_string());
+        assert!(
+            build_plan(&attempt).is_err(),
+            "app path '{bad}' must fail closed"
+        );
+    }
+    let mut blank = answers(&repo);
+    blank.layout = SetupLayout::DotHarness;
+    blank.app = Some("   ".to_string());
+    let built = build_plan(&blank);
+    assert!(built.is_ok(), "blank --app falls back to the root config");
+    if let Ok(plan) = built {
+        assert!(plan.path.ends_with(".harness/config.yaml"));
+    }
+    assert_eq!(run_setup(&input), 0, "valid app plan must not write");
+    assert!(!repo.join(".harness").exists(), "plan must not write");
+    input.apply = true;
+    assert_eq!(run_setup(&input), 0);
+    assert!(
+        !repo.join(".harness").join("escape").exists(),
+        "setup must never write outside .harness/"
+    );
 }
 
 /// AC-7: per-repo craft is replaceable, so stale rules never freeze.

@@ -320,6 +320,104 @@ pub fn parse_harness_config(raw: &str) -> Result<HarnessConfig, String> {
     Ok(cfg)
 }
 
+/// Parse raw YAML/JSON config text into a JSON object (fail closed).
+fn parse_config_object(
+    raw: &str,
+    label: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} is empty"));
+    }
+    let value: serde_json::Value =
+        yaml_serde::from_str(trimmed).map_err(|e| format!("invalid {label}: {e}"))?;
+    match value {
+        serde_json::Value::Object(map) => Ok(map),
+        _ => Err(format!("{label} must be a mapping")),
+    }
+}
+
+/// Deserialize and validate a config value, naming its origin in the error.
+fn validate_config_value(value: serde_json::Value, label: &str) -> Result<HarnessConfig, String> {
+    let cfg: HarnessConfig =
+        serde_json::from_value(value).map_err(|e| format!("invalid {label}: {e}"))?;
+    let decision = validate_harness_config(&cfg);
+    if decision.decision == crate::Decision::Deny {
+        return Err(format!("invalid {label}: {}", decision.reason));
+    }
+    Ok(cfg)
+}
+
+/// Union two JSON lists, preserving first-seen order (root entries first).
+/// If either side is not an array the app value wins so validation fails closed.
+fn union_list_values(root: Option<serde_json::Value>, app: serde_json::Value) -> serde_json::Value {
+    match (root, app) {
+        (Some(serde_json::Value::Array(root_items)), serde_json::Value::Array(app_items)) => {
+            let mut merged: Vec<serde_json::Value> =
+                Vec::with_capacity(root_items.len() + app_items.len());
+            for item in root_items.iter().chain(app_items.iter()) {
+                if !merged.contains(item) {
+                    merged.push(item.clone());
+                }
+            }
+            serde_json::Value::Array(merged)
+        }
+        (_, app) => app,
+    }
+}
+
+/// Merge an app `contract` over a root `contract`; `legacy` is unioned so an
+/// app config can never drop a root legacy exemption.
+fn merge_contract(root: &mut serde_json::Map<String, serde_json::Value>, app: serde_json::Value) {
+    let serde_json::Value::Object(app_map) = app else {
+        root.insert("contract".to_string(), app);
+        return;
+    };
+    let root_slot = root
+        .entry("contract".to_string())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let serde_json::Value::Object(root_map) = root_slot else {
+        *root_slot = serde_json::Value::Object(app_map);
+        return;
+    };
+    for (key, value) in app_map {
+        if key == "legacy" {
+            let merged = union_list_values(root_map.remove(&key), value);
+            root_map.insert(key, merged);
+        } else {
+            root_map.insert(key, value);
+        }
+    }
+}
+
+/// Pure Sans-IO merge of a per-app harness config over the root `.harness/config.yaml`.
+///
+/// The root must be a valid config on its own. Safety-floor fields are unioned
+/// (`protected_paths`, `contract.legacy`, root entries first) so an app config
+/// cannot weaken the floor; other fields present in the app override the root.
+/// The merged result is validated and fails closed on any error.
+pub fn merge_harness_config(root_raw: &str, app_raw: &str) -> Result<HarnessConfig, String> {
+    let mut root = parse_config_object(root_raw, "root harness config")?;
+    let app = parse_config_object(app_raw, "app harness config")?;
+    validate_config_value(
+        serde_json::Value::Object(root.clone()),
+        "root harness config",
+    )?;
+    for (key, value) in app {
+        match key.as_str() {
+            "protected_paths" => {
+                let merged = union_list_values(root.remove(&key), value);
+                root.insert(key, merged);
+            }
+            "contract" => merge_contract(&mut root, value),
+            _ => {
+                root.insert(key, value);
+            }
+        }
+    }
+    validate_config_value(serde_json::Value::Object(root), "merged harness config")
+}
+
 /// Fail-closed validation of all semantic constraints in `HarnessConfig`.
 pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
     if cfg.version != 1 {

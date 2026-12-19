@@ -1,7 +1,7 @@
 //! `hkit run start/end`: create a correlated OTel trace per agent run and
 //! derive a receipt-gated verdict from the collected OTLP JSONL spans.
 
-use crate::util::{format_utc_iso, now_epoch_secs};
+use crate::util::{format_utc_iso, now_epoch_secs, trace_env_slice};
 use clap::ValueEnum;
 use hkit_core::metrics::{resource_profile, RunMetrics};
 use hkit_core::otel::{attr, attr_i64, read_otlp_jsonl, RootSpanAttrs};
@@ -110,20 +110,7 @@ fn run_start_impl(args: RunStartArgs<'_>) -> u8 {
         model,
         version: env!("CARGO_PKG_VERSION"),
     };
-    let env_slice: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| {
-            matches!(
-                k.as_str(),
-                "TRACEPARENT"
-                    | "TRACESTATE"
-                    | "ORCA_AGENT_SESSION_ID"
-                    | "ORCA_AGENT_SESSION_SPAWN_TOKEN"
-                    | "ORCA_RUN_ID"
-                    | "ORCA_WORKSPACE_ID"
-                    | "ORCA_AGENT"
-            )
-        })
-        .collect();
+    let env_slice = trace_env_slice();
     let trace =
         match hkit_core::otel::start_root_trace(&attrs, output.join("trace.otlp.json"), &env_slice)
         {

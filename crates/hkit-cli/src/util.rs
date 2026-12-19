@@ -17,9 +17,78 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// `[A-Za-z0-9._-]` (other chars become `-`), and returns
 /// `<repo>/.storage/medallion/projects/<safe>/gold` when that directory exists,
 /// otherwise the legacy `<repo>/.storage/medallion/gold`.
-/// Read the raw `project_name:` value from `harness.yaml` (line scan).
+/// Find the nearest ancestor that owns a `.harness/` directory, stopping at the git root.
+fn find_harness_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        if dir.join(".harness").is_dir() {
+            return Some(dir.to_path_buf());
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+/// Resolve the active harness config and, when it is a per-app config, the
+/// root `.harness/config.yaml` it must be merged over.
+fn resolve_harness_config(repo: &Path) -> Option<(Option<PathBuf>, PathBuf)> {
+    let start = canonical_repo(repo);
+    if let Some(root) = find_harness_root(&start) {
+        let harness = root.join(".harness");
+        let root_cfg = harness.join("config.yaml");
+        let root_cfg = root_cfg.is_file().then_some(root_cfg);
+        if start != root {
+            if let Ok(rel) = start.strip_prefix(&root) {
+                let rel_cfg = harness.join(rel).join("config.yaml");
+                if rel_cfg.is_file() {
+                    return Some((root_cfg, rel_cfg));
+                }
+                if let Some(first) = rel.components().next() {
+                    let first_cfg = harness.join(first.as_os_str()).join("config.yaml");
+                    if first_cfg.is_file() {
+                        return Some((root_cfg, first_cfg));
+                    }
+                }
+            }
+            if let Some(name) = start.file_name() {
+                let name_cfg = harness.join(name).join("config.yaml");
+                if name_cfg.is_file() {
+                    return Some((root_cfg, name_cfg));
+                }
+            }
+        }
+        if let Some(root_cfg) = root_cfg {
+            return Some((None, root_cfg));
+        }
+    }
+    let legacy = start.join("harness.yaml");
+    legacy.is_file().then_some((None, legacy))
+}
+
+/// Resolve the active harness config for `repo`.
+///
+/// Precedence: `.harness/<relative-app-path>/config.yaml`,
+/// `.harness/<first-path-segment>/config.yaml`, `.harness/<basename>/config.yaml`,
+/// then `.harness/config.yaml`; legacy `harness.yaml` is the fallback when no
+/// `.harness/` root exists.
+pub(crate) fn harness_config_path(repo: &Path) -> Option<PathBuf> {
+    resolve_harness_config(repo).map(|(_, active)| active)
+}
+
+/// Resolve the active harness config plus the root `.harness/config.yaml` when
+/// the active config is a per-app config that must be merged over it.
+pub(crate) fn harness_config_paths(repo: &Path) -> Option<(Option<PathBuf>, PathBuf)> {
+    resolve_harness_config(repo)
+}
+
+/// Read the raw `project_name:` value from the active harness config (line scan).
 pub(crate) fn project_name(repo: &Path) -> String {
-    let raw = fs::read_to_string(repo.join("harness.yaml")).unwrap_or_default();
+    let raw = harness_config_path(repo)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
     raw.lines()
         .find_map(|line| {
             let rest = line.trim_start().strip_prefix("project_name:")?;
@@ -460,6 +529,24 @@ fn process_alive(pid: u32) -> bool {
         .arg(pid.to_string())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+/// Env vars propagated into an OTLP root trace (shared by `run` and `run wrap`).
+pub(crate) fn trace_env_slice() -> Vec<(String, String)> {
+    std::env::vars()
+        .filter(|(k, _)| {
+            matches!(
+                k.as_str(),
+                "TRACEPARENT"
+                    | "TRACESTATE"
+                    | "ORCA_AGENT_SESSION_ID"
+                    | "ORCA_AGENT_SESSION_SPAWN_TOKEN"
+                    | "ORCA_RUN_ID"
+                    | "ORCA_WORKSPACE_ID"
+                    | "ORCA_AGENT"
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]

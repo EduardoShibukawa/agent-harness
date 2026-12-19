@@ -51,7 +51,7 @@ pub(crate) struct LayerInputs {
 }
 
 /// Directories never scanned for manifests.
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     ".git",
     "target",
     ".storage",
@@ -84,16 +84,35 @@ pub(crate) fn find_manifest_dir(repo: &Path, manifest: &str) -> Option<PathBuf> 
     })
 }
 
+/// Layer checks plus the structured contract findings for JSON output.
+pub(crate) struct LayerOutcome {
+    pub ok: bool,
+    pub log: String,
+    pub contract_findings: Vec<hkit_core::contract::ContractFinding>,
+}
+
 /// Check ETL + UI/API layers; fails closed on missing/inconsistent ETL artifacts.
 pub(crate) fn check_layers(repo: &Path, layer: LayerArg, opts: &LayerInputs) -> (bool, String) {
+    let outcome = check_layers_detailed(repo, layer, opts);
+    (outcome.ok, outcome.log)
+}
+
+/// Same checks as `check_layers`, also returning structured contract findings.
+pub(crate) fn check_layers_detailed(
+    repo: &Path,
+    layer: LayerArg,
+    opts: &LayerInputs,
+) -> LayerOutcome {
     let mut ok = true;
     let mut logs = String::new();
+    let mut contract_findings = Vec::new();
     let cwd = std::env::current_dir().unwrap_or_else(|_| repo.to_path_buf());
     // A repo adopts the contract layer into `all` by carrying task briefs.
     if layer == LayerArg::Contract || (layer == LayerArg::All && repo.join("docs/tasks").is_dir()) {
-        let (contract_ok, contract_log) = crate::contract::check_contract(repo, opts);
+        let (contract_ok, findings) = crate::contract::collect_contract_findings(repo, opts);
+        logs.push_str(&crate::contract::format_contract_findings(&findings));
+        contract_findings = findings;
         ok &= contract_ok;
-        logs.push_str(&contract_log);
     }
     if matches!(layer, LayerArg::All | LayerArg::Etl) {
         let (etl_ok, etl_log) = check_etl_conservation(repo, layer);
@@ -163,7 +182,11 @@ pub(crate) fn check_layers(repo: &Path, layer: LayerArg, opts: &LayerInputs) -> 
             logs.push_str(&py_log);
         }
     }
-    (ok, logs)
+    LayerOutcome {
+        ok,
+        log: logs,
+        contract_findings,
+    }
 }
 
 /// Legacy ETL conservation check over the medallion artifacts.
