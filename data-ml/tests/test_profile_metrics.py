@@ -26,6 +26,7 @@ def _metric(**fields: Any) -> dict[str, Any]:
     return {**base, "cache_hit_rate": 0.5, "turns": 3.0, "verify_pass_rate": 0.9, **fields}
 
 
+# SPEC-H59:AC-4
 def test_aggregate_groups_and_reports_the_metric_set() -> None:
     """AC-4: one full metric row per model x profile x task type."""
     rows = [
@@ -85,6 +86,7 @@ def test_promotion_blocks_until_proven(
     assert verdict["status"] == "experimental" and reason in verdict["reason"]
 
 
+# SPEC-H59:AC-5
 def test_promotion_accepts_measured_no_regression() -> None:
     """AC-5: no regression plus a measured result promotes and states the deltas."""
     verdict = promotion_decision(

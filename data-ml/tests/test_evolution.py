@@ -40,12 +40,17 @@ def _seeded_repo(tmp_path: Path) -> Path:
     return repo
 
 
+# SPEC-H60:AC-1
+# SPEC-H60:AC-2
+# SPEC-H62:AC-7
 def test_collects_every_source_and_its_costs(tmp_path: Path) -> None:
     evidence, costs, malformed = evolution.collect(_seeded_repo(tmp_path))
     assert {item["source"] for item in evidence} == set(evolution.SOURCES)
     assert malformed == 1 and costs["cost_cents"] == 30 and costs["over_budget_runs"] == 1
 
 
+# SPEC-H60:AC-5
+# SPEC-H60:AC-6
 def test_report_is_written_only_under_storage(tmp_path: Path) -> None:
     repo = _seeded_repo(tmp_path)
     path = evolution.write_report(repo, evolution.build_report(repo))
@@ -98,6 +103,7 @@ def _proposal(paths: list[str], **change: object) -> dict:
     return evolution.build_proposals([PROJECT_FINDING], [change])[0]
 
 
+# SPEC-H60:AC-3
 def test_proposal_carries_evidence_shadow_approval_and_rollback() -> None:
     proposal = _proposal(["harness.yaml"])
     assert proposal["evidence"] == PROJECT_FINDING["evidence"]
@@ -158,6 +164,7 @@ CORE_FINDING = {
 }
 
 
+# SPEC-H60:AC-4
 def test_core_finding_drafts_one_redacted_issue() -> None:
     draft = evolution.build_issue_drafts([CORE_FINDING])[0]
     assert draft["status"] == evolution.DRAFTED and draft["redactions"] == 1
