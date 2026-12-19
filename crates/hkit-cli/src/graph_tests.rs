@@ -40,6 +40,7 @@ fn file_list(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+// SPEC-H69:AC-1 SPEC-H69:AC-6
 fn graph_is_deterministic_and_sorted() {
     let repo = temp_dir("det");
     write_file(
@@ -73,6 +74,7 @@ fn graph_is_deterministic_and_sorted() {
 }
 
 #[test]
+// SPEC-H69:AC-2 SPEC-H69:AC-4
 fn graph_json_has_nodes_and_edges() {
     let repo = temp_dir("json");
     write_file(
@@ -95,6 +97,7 @@ fn graph_json_has_nodes_and_edges() {
 }
 
 #[test]
+// SPEC-H69:AC-3 SPEC-H69:AC-4
 fn graph_human_format_is_stable() {
     let repo = temp_dir("human");
     write_file(
@@ -108,6 +111,7 @@ fn graph_human_format_is_stable() {
 }
 
 #[test]
+// SPEC-H69:AC-5
 fn graph_is_read_only() {
     let repo = temp_dir("ro");
     let file = repo.join("src/lib.rs");
