@@ -25,6 +25,8 @@ defmodule Workshop.State.EventLog do
   before insert; fail-closed on redactor unavailability.
   """
 
+  # Event types (closed): task.submitted, task.completed, task.failed,
+  # autonomy.promoted, autonomy.demoted
   use GenServer
 
   alias Workshop.State.Path
@@ -45,6 +47,12 @@ defmodule Workshop.State.EventLog do
           {:ok, map} | {:error, :version_conflict | :redactor_unavailable}
   def append(stream_id, expected_version, type, payload, meta \\ %{}, name \\ __MODULE__) do
     GenServer.call(name, {:append, stream_id, expected_version, type, payload, meta})
+  end
+
+  @spec append_next(String.t(), String.t(), map, map, atom() | pid()) ::
+          {:ok, map} | {:error, :redactor_unavailable}
+  def append_next(stream_id, type, payload, meta \\ %{}, name \\ __MODULE__) do
+    GenServer.call(name, {:append_next, stream_id, type, payload, meta})
   end
 
   @spec read_stream(String.t(), atom() | pid()) :: {:ok, [map]} | {:error, term}
@@ -90,6 +98,25 @@ defmodule Workshop.State.EventLog do
 
           {:error, :version_conflict} ->
             {:reply, {:error, :version_conflict}, state}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      {:error, :redactor_unavailable} ->
+        {:reply, {:error, :redactor_unavailable}, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:append_next, stream_id, type, payload, meta}, _from, state) do
+    case Redactor.redact(payload, state.redactor_name) do
+      {:ok, redacted_payload} ->
+        case in_transaction(state.conn, fn conn ->
+               do_append_next(conn, stream_id, type, redacted_payload, meta)
+             end) do
+          {:ok, event} ->
+            {:reply, {:ok, event}, state}
 
           {:error, reason} ->
             {:reply, {:error, reason}, state}
@@ -225,6 +252,69 @@ defmodule Workshop.State.EventLog do
         {:error, reason} ->
           {:error, reason}
       end
+    end
+  end
+
+  defp do_append_next(conn, stream_id, type, payload, meta) do
+    current_version =
+      case execute_query(
+             conn,
+             "SELECT COALESCE(MAX(version), 0) FROM events WHERE stream_id = ?",
+             [stream_id]
+           ) do
+        {:ok, [[v]]} -> v
+        {:ok, []} -> 0
+        {:error, e} -> {:error, e}
+      end
+
+    case current_version do
+      {:error, e} ->
+        {:error, e}
+
+      v when is_integer(v) ->
+        version = v + 1
+        payload_json = JSON.encode!(payload)
+        payload_hash = payload_hash(payload_json)
+        created_at = DateTime.utc_now() |> DateTime.to_iso8601()
+        actor = Map.get(meta, :actor, "system")
+        trace_id = Map.get(meta, :trace_id)
+        span_id = Map.get(meta, :span_id)
+
+        case execute_query(
+               conn,
+               "INSERT INTO events (stream_id, version, type, payload, trace_id, span_id, actor, payload_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               [
+                 stream_id,
+                 version,
+                 type,
+                 payload_json,
+                 trace_id,
+                 span_id,
+                 actor,
+                 payload_hash,
+                 created_at
+               ]
+             ) do
+          {:ok, _} ->
+            event_id = last_insert_rowid(conn)
+
+            %{
+              event_id: event_id,
+              stream_id: stream_id,
+              version: version,
+              type: type,
+              payload: JSON.decode!(payload_json),
+              trace_id: trace_id,
+              span_id: span_id,
+              actor: actor,
+              payload_hash: payload_hash,
+              created_at: created_at
+            }
+            |> then(&{:ok, &1})
+
+          {:error, reason} ->
+            {:error, reason}
+        end
     end
   end
 
