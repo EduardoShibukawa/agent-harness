@@ -12,7 +12,7 @@ related:
 created: 2026-12-18T00:00:00Z
 updated: 2026-12-18T00:00:00Z
 horizon: V1
-status: active
+status: draft
 acs:
   AC-1: "The agent calls the model API (OpenAI-compatible) using a key from env/Keychain, with no external CLI dependency."
   AC-2: "Tool calls go through the capability API with receipts; read before write/exec."

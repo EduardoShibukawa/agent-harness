@@ -28,8 +28,13 @@ defmodule Mix.Tasks.Workshop.Agent do
     case agent do
       "external" ->
         command = Keyword.get(opts, :command, "pi")
+        prompt = Keyword.get(opts, :prompt)
 
-        case Workshop.Agent.External.run(workdir, command: command, timeout_ms: 120_000) do
+        case Workshop.Agent.External.run(workdir,
+               command: command,
+               prompt: prompt,
+               timeout_ms: 120_000
+             ) do
           {:ok, res} ->
             Mix.shell().info("External agent finished: #{inspect(res)}")
 

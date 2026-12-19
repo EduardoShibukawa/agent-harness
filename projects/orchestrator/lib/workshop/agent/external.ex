@@ -16,7 +16,19 @@ defmodule Workshop.Agent.External do
     File.mkdir_p!(workdir)
 
     command = Keyword.get(opts, :command, "pi")
-    args = Keyword.get(opts, :args, [])
+    prompt = Keyword.get(opts, :prompt)
+
+    args =
+      case Keyword.get(opts, :args) do
+        nil ->
+          if prompt,
+            do: ["-p", prompt, "--no-session"],
+            else: ["-p", "Complete the requested task.", "--no-session"]
+
+        provided ->
+          provided
+      end
+
     timeout_ms = Keyword.get(opts, :timeout_ms) || @default_timeout_ms
     trace_id = "ext_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
 

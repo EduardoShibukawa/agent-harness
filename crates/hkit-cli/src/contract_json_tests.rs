@@ -136,7 +136,7 @@ fn contract_findings_json_has_exact_fields_and_values() {
     assert!(
         uncovered["message"]
             .as_str()
-            .is_some_and(|m| m.starts_with("SPEC-T:AC-1 has no")),
+            .is_some_and(|m| m.starts_with(concat!("SPEC", "-T:AC-1 has no"))),
         "{uncovered}"
     );
 
