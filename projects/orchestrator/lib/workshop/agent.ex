@@ -29,10 +29,10 @@ defmodule Workshop.Agent do
 
   def chat(messages, opts \\ []) do
     case call_model(messages, [], opts) do
-      {:ok, %{"content" => content}} when is_binary(content) ->
+      {:ok, %{"content" => content}, _usage} when is_binary(content) ->
         {:ok, content}
 
-      {:ok, msg} ->
+      {:ok, msg, _usage} ->
         {:ok, Map.get(msg, "content") || ""}
 
       {:error, reason} ->
@@ -53,8 +53,8 @@ defmodule Workshop.Agent do
     tools = Workshop.Agent.Tools.list(ctx)
     trace_id = Workshop.Trace.Context.new().trace_id
 
-    {final, _steps, _spans, _tools, new_messages} =
-      loop(messages, tools, ctx, opts, trace_id, nil, 0, [], [], messages)
+    {final, _steps, _spans, _tools, new_messages, _usage} =
+      loop(messages, tools, ctx, opts, trace_id, nil, 0, [], [], messages, %{})
 
     if final == nil do
       {:error, "no final answer"}
@@ -119,8 +119,12 @@ defmodule Workshop.Agent do
         }
       )
 
-    {final, steps, spans, tool_names, _new_messages} =
-      loop(messages, tools, ctx, opts, trace_id, parent_span.span_id, 0, [], [], messages)
+    started_at = System.monotonic_time(:millisecond)
+
+    {final, steps, spans, tool_names, _new_messages, usage} =
+      loop(messages, tools, ctx, opts, trace_id, parent_span.span_id, 0, [], [], messages, %{})
+
+    duration_ms = System.monotonic_time(:millisecond) - started_at
 
     status = if final != nil, do: :ok, else: :error
     forced_final = final == @fallback_final
@@ -141,7 +145,9 @@ defmodule Workshop.Agent do
           "workshop.agent.status" => run_status,
           "workshop.agent.forced_final" => forced_final,
           "workshop.agent.final_length" => if(final, do: byte_size(final), else: 0),
-          "workshop.agent.error" => if(status == :ok, do: "", else: "no final answer")
+          "workshop.agent.error" => if(status == :ok, do: "", else: "no final answer"),
+          "gen_ai.usage.input_tokens" => Map.get(usage, "prompt_tokens", 0),
+          "gen_ai.usage.output_tokens" => Map.get(usage, "completion_tokens", 0)
         }
       )
 
@@ -164,6 +170,10 @@ defmodule Workshop.Agent do
       tools: tool_names,
       final_length: if(final, do: byte_size(final), else: 0),
       error: if(final == nil, do: "no final answer", else: nil),
+      input_tokens: Map.get(usage, "prompt_tokens", 0),
+      output_tokens: Map.get(usage, "completion_tokens", 0),
+      total_tokens: Map.get(usage, "total_tokens", 0),
+      duration_ms: duration_ms,
       timestamp: DateTime.utc_now() |> DateTime.to_iso8601()
     }
 
@@ -192,7 +202,8 @@ defmodule Workshop.Agent do
          step,
          acc_spans,
          acc_tools,
-         acc_messages
+         acc_messages,
+         acc_usage
        ) do
     if step >= @max_steps do
       # Step budget exhausted: make one last tool-free call so the model must
@@ -208,11 +219,12 @@ defmodule Workshop.Agent do
           ]
 
       case call_model(messages, [], opts) do
-        {:ok, msg} ->
-          {final_text(Map.get(msg, "content")), step, acc_spans, acc_tools, acc_messages}
+        {:ok, msg, usage} ->
+          {final_text(Map.get(msg, "content")), step, acc_spans, acc_tools, acc_messages,
+           add_usage(acc_usage, usage)}
 
         {:error, _} ->
-          {nil, step, acc_spans, acc_tools, acc_messages}
+          {nil, step, acc_spans, acc_tools, acc_messages, acc_usage}
       end
     else
       near_limit = step >= @max_steps - 3 and step > 0
@@ -248,7 +260,8 @@ defmodule Workshop.Agent do
         )
 
       case call_model(messages, step_tools, opts) do
-        {:ok, msg} ->
+        {:ok, msg, usage} ->
+          acc_usage = add_usage(acc_usage, usage)
           tool_calls = Map.get(msg, "tool_calls")
           content = Map.get(msg, "content")
 
@@ -346,18 +359,19 @@ defmodule Workshop.Agent do
               step + 1,
               acc_spans ++ [mspan] ++ tool_spans,
               new_tools,
-              new_messages ++ tool_msgs
+              new_messages ++ tool_msgs,
+              acc_usage
             )
           else
             content = final_text(Map.get(msg, "content"))
 
             {content, step + 1, acc_spans ++ [mspan], acc_tools,
-             acc_messages ++ [%{"role" => "assistant", "content" => content}]}
+             acc_messages ++ [%{"role" => "assistant", "content" => content}], acc_usage}
           end
 
         {:error, _reason} ->
           mspan = Workshop.Trace.Span.finish(mspan, status: :error)
-          {nil, step, acc_spans ++ [mspan], acc_tools, acc_messages}
+          {nil, step, acc_spans ++ [mspan], acc_tools, acc_messages, acc_usage}
       end
     end
   end
@@ -397,8 +411,9 @@ defmodule Workshop.Agent do
     case System.cmd(curl, args, stderr_to_stdout: true) do
       {out, 0} ->
         case JSON.decode(out) do
-          {:ok, %{"choices" => [%{"message" => msg} = choice | _]}} ->
-            {:ok, Map.put(msg, "_finish_reason", Map.get(choice, "finish_reason"))}
+          {:ok, %{"choices" => [%{"message" => msg} = choice | _]} = decoded} ->
+            usage = Map.get(decoded, "usage", %{})
+            {:ok, Map.put(msg, "_finish_reason", Map.get(choice, "finish_reason")), usage}
 
           {:ok, %{"error" => %{"message" => msg}}} ->
             {:error, msg}
@@ -414,6 +429,17 @@ defmodule Workshop.Agent do
 
   defp final_text(content) when is_binary(content) and content != "", do: content
   defp final_text(_), do: @fallback_final
+
+  defp add_usage(acc, usage) when is_map(usage) do
+    %{
+      "prompt_tokens" => Map.get(acc, "prompt_tokens", 0) + Map.get(usage, "prompt_tokens", 0),
+      "completion_tokens" =>
+        Map.get(acc, "completion_tokens", 0) + Map.get(usage, "completion_tokens", 0),
+      "total_tokens" => Map.get(acc, "total_tokens", 0) + Map.get(usage, "total_tokens", 0)
+    }
+  end
+
+  defp add_usage(acc, _), do: acc
 
   defp tool_ok?({:ok, _}), do: true
   defp tool_ok?({:error, _}), do: false

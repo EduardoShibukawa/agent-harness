@@ -34,6 +34,8 @@ defmodule Workshop.Agent.External do
 
     task = Task.async(fn -> System.cmd(command, args, cd: workdir, stderr_to_stdout: true) end)
 
+    started_at = System.monotonic_time(:millisecond)
+
     result =
       case Task.yield(task, timeout_ms) do
         {:ok, {out, 0}} ->
@@ -46,6 +48,8 @@ defmodule Workshop.Agent.External do
           Task.shutdown(task, :brutal_kill)
           {:error, :timeout}
       end
+
+    duration_ms = System.monotonic_time(:millisecond) - started_at
 
     error =
       case result do
@@ -63,6 +67,10 @@ defmodule Workshop.Agent.External do
       tools: [],
       final_length: 0,
       error: error,
+      input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+      duration_ms: duration_ms,
       timestamp: DateTime.utc_now() |> DateTime.to_iso8601()
     }
 
