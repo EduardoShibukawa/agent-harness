@@ -1,0 +1,130 @@
+version: 1
+project_name: agent-harness
+profile: middle
+model_tier: middle
+intent: "Compose a project harness on top of hkit: deterministic safety floor, artisanal conventions, skills, profiles and verify rules for this repo."
+references:
+  - VISION_AND_MVP.md
+  - ARCHITECTURE.md
+  - CONVENTIONS.md
+  - docs/specs/SPEC-H59-adaptive-project-harness.md
+non_goals:
+  - No core modification from project craft
+  - No weakening of safety invariants
+
+contract:
+  legacy: ["SPEC-H01", "SPEC-H02", "SPEC-H03", "SPEC-H04", "SPEC-H05", "specs/*.md"]
+
+protected_paths:
+  - /Users/shibuka/orca/workspaces/alti/grouper
+  - /Users/shibuka/Projetos/alti
+  - opencode.db
+  - .claude/projects
+  - .gemini/antigravity-cli/brain
+  - .pi/agent/sessions
+
+stacks:
+  - rust
+  - python
+
+verify_commands:
+  rust:
+    - cargo fmt --all -- --check
+    - cargo clippy --all-targets -- -D warnings
+    - cargo test
+  python:
+    - uv run ruff format --check .
+    - uv run ruff check .
+    - uv run pytest -q
+
+verify_rules:
+  - paths: ["adapters/**"]
+    run:
+      - bun test adapters/
+  - paths: ["harness/**"]
+    run:
+      - bun test harness/agent-catalogs/catalog.test.js
+      - uv run pytest -q harness/tests/
+  - paths: ["data-ml/**"]
+    run:
+      - cd data-ml && uv run ruff check . && uv run pytest -q
+  - paths: ["fixtures/kinetix/**"]
+    run:
+      - bun test fixtures/kinetix/tests/
+  - paths: ["projects/orchestrator/**"]
+    run:
+      - mise run workshop:check
+
+post_checks:
+  - paths: ["adapters/**"]
+    run:
+      - bun test adapters/
+  - paths: ["harness/*.py", "harness/tests/**"]
+    run:
+      - uv run ruff check harness/
+  - paths: ["data-ml/src/**"]
+    run:
+      - cd data-ml && uv run ruff check .
+
+slop_budget:
+  claude_md_max_lines: 80
+  max_file_lines: 750
+  max_crates: 2
+
+quota_threshold_pct: 90
+
+context_budget:
+  tokens: 300000
+  warn_at: [0.4, 0.8]
+
+routing_overrides:
+  prefer_providers:
+    - opencode
+    - cent-ai
+  pool_models:
+    orchestrator: "opencode/hy4-flash-free"
+    dreamer: "opencode/hy4-flash-free"
+    lucid: "opencode/hy4-flash-free"
+    architect: "opencode/hy4-flash-free"
+    bulk_coder: "opencode/hy4-flash-free"
+    frontier_reasoner: "openrouter/anthropic/claude-3.5-sonnet"
+    arch_reviewer: "openrouter/google/gemini-1.5-pro"
+    fast_scout: "opencode/hy4-flash-free"
+    vision_judge: "openrouter/openai/gpt-4o"
+  fallback_chain:
+    - pool: bulk_coder
+      providers: ["opencode/hy4-flash-free", "cent-ai/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"]
+    - pool: fast_scout
+      providers: ["opencode/hy4-flash-free", "cent-ai/hy4-flash-free"]
+
+self_improvement:
+  promotion_criteria:
+    min_success_rate_improvement_pct: 5.0      # +5% success rate
+    max_tokens_regression_pct: -10.0           # -10% tokens (menos é melhor)
+    max_deny_rate_regression_pct: -20.0        # -20% deny rate (menos é melhor)
+    min_latency_improvement_pct: 0.0           # 0% (não piorar latência)
+    min_cost_improvement_pct: 0.0              # 0% (não aumentar custo)
+  
+  ab_test:
+    sample_tasks: 5                            # tasks por candidate
+    max_parallel_runs: 3                       # runs simultâneos
+    timeout_per_run_sec: 300                   # 5 min por run
+  
+  loop:
+    interval_min: 60                           # intervalo entre ciclos
+    backoff_multiplier: 2.0                    # backoff exponencial em falhas
+    max_backoff_min: 240                       # max 4 horas
+    max_candidates_per_cycle: 3                # candidates a testar por ciclo
+  
+  model:
+    provider: "opencode"
+    model: "opencode/hy4-flash-free"
+    temperature: 0.3
+    max_tokens: 8192
+
+features:
+  context_economy: deny
+  anti_loop: deny
+  completion_proof: deny
+  sdlc_discipline: deny
+  code_quality: deny

@@ -30,7 +30,7 @@ created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
-status: draft
+status: active
 acs:
   AC-1: "The intent-to-escalation workflow defines roles (intent clarifier/design agent, implementer, verifier, reviewer/integrator, docs, retro), states including intent_understood and JUDGE PASS before tasks_defined, transitions, owners, bounded retries, budgets and terminal states."
   AC-2: "Durable state is an append-only event log plus derived state (SQLite WAL first), scoped by intent, epic, task, run, decision and learning; events carry trace_id/span_id when available; workers keep no durable truth in memory, rehydrate a fresh bounded context per task, and redact secrets/PII."

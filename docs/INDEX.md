@@ -10,7 +10,7 @@ related:
   - ARCHITECTURE.md
   - CONVENTIONS.md
   - VISION_AND_MVP.md
-updated: 2026-12-17T00:00:00Z
+updated: 2026-12-19T00:00:00Z
 ---
 
 # Documentation Index — `agent-harness` (`hkit`)
@@ -21,6 +21,7 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 
 ## 1. Vision & Architecture
 
+- [Estado atual (2026-12-19)](status/ESTADO-ATUAL.md): o que já existe, diagramas Mermaid (arquitetura, ciclo ADLC, config do monorepo e portão de verificação), status das specs e pendências para a visão final.
 - [VISION_AND_MVP.md](../VISION_AND_MVP.md): Program milestones (`MVP` dogfood-ready → `V1` complete vision → `V2/Vn` learned improvements) plus the earlier `hkit` horizon detail (`MVP-0 → MVP-1 → V1 → V2 → Visão Ideal` / Wave 8).
 - [ARQ-H01 — Adaptive & Judged Harness Vision (Post-Wave 8)](architecture/ARQ-H01-adaptive-harness-vision.md): Next-horizon architecture combining `hkit` deterministic execution guards (Degrau 0), opt-in `mise` / CI PR Scorecard + JEV/System-2 Judge Cascade (Degrau 1), and offline `Harness²`-style recursive calibration + Experience Library (Degrau 2), configured in `.hkit/`.
 - [ARQ-H02 — Foreign-Toolchain Repos: Intent (rev. 3)](architecture/ARQ-H02-project-archetype-intent.md): Intent only (no decision). Claims `hkit` assumes one repo = one of three toolchains; five measurable properties a fourth toolchain must satisfy through the existing `verify` path. Revision 3 accepts both 2026-12-06 `FAIL` verdicts and cuts the archetype taxonomy, project identity, per-project storage, the parallel `bootstrap` and revision 2's doctor/detection extras. Mechanism in [SPEC-H44](specs/SPEC-H44-project-bootstrap-and-project-scope.md).
@@ -122,6 +123,8 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 
 ## 5. Verification Reports (`docs/reports/`)
 
+- Docs and diagram tools research (2026-12-19): [comparativo de ferramentas com estrelas do GitHub, testes reais com Mermaid/D2/PlantUML/MkDocs/Repomix/Gitingest/Graphify e recomendação](reports/2026-12-19-docs-tools-research.md).
+- Docs tools scorecard (2026-12-19): [rank determinístico + rubricas qualitativas para humanos e agentes, bom/ruim de cada ferramenta e lições para a nossa](reports/2026-12-19-docs-tools-scorecard.md).
 - SPEC-H05 execution & harness usage: [2026-11-26-spec-h05-harness-usage-report.md](reports/2026-11-26-spec-h05-harness-usage-report.md) (T00–T12 done, open decisions listed).
 - SPEC-H44 T00: [2026-12-06-foreign-stack-fixture.md](reports/2026-12-06-foreign-stack-fixture.md) (Go fixture: `HG-CONFIG-INVALID` first, silent pack skip measured, `--layer contract` does not bypass it).
 - SPEC-H44 T01: [2026-12-07-spec-h44-t01-open-stacks.md](reports/2026-12-07-spec-h44-t01-open-stacks.md) (AC-1..AC-5 green, ratchet PASS, 656 Rust + 472 Python stack tests plus path-scoped rules when touched; Go and Ruby fixtures, eight diff-selection cases, contract RED-marker and pack `format_commands`/`work_dir_manifests` follow-ups).

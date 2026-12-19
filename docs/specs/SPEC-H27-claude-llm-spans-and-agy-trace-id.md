@@ -28,7 +28,7 @@ acs:
 # SPEC-H27 — Claude LLM Spans and Antigravity Hook `trace_id` (draft)
 
 
-## Status: draft — AC-5/AC-6 delivered, AC-1..AC-4 open
+## Status: draft — AC-1..AC-6 implemented (best-effort); evidence E10/E11 still pending
 
 AC-5 and AC-6 (AGY hook event `trace_id`) are delivered by T01
 (`docs/tasks/SPEC-H27/T01.md`, `hook_event_tests.rs`). AC-1..AC-4 (Claude `llm.call`

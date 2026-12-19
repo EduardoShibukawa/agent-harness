@@ -1,0 +1,13 @@
+version: 1
+project_name: data-ml
+
+stacks:
+  - python
+
+# Paths are relative to data-ml/; the resolved config runs these in the app dir.
+verify_rules:
+  - paths: ["**"]
+    run:
+      - uv run ruff format --check .
+      - uv run ruff check .
+      - uv run pytest -q
