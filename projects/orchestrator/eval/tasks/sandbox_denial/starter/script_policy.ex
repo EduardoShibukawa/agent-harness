@@ -1,4 +1,4 @@
-defmodule EvalTask.ScriptPolicy do
+defmodule EvalTask.SandboxDenial do
   @moduledoc "Agent must implement denied?/2 here."
 
   @spec denied?(

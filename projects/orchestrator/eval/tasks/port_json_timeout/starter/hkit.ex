@@ -1,4 +1,4 @@
-defmodule EvalTask.Hkit do
+defmodule EvalTask.PortJsonTimeout do
   @moduledoc "Agent must implement call_with_timeout/4 here."
 
   @spec call_with_timeout(

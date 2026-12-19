@@ -23,6 +23,22 @@ defmodule Workshop.Capabilities.Registry do
         }
 
   @capabilities %{
+    "shell.terminal" => %{
+      name: "shell.terminal",
+      v: 1,
+      scope: :exec,
+      args_schema: %{"command" => :string, "timeout_ms" => :integer},
+      timeout_ms: 60_000,
+      side_effects: true
+    },
+    "repo.write_file" => %{
+      name: "repo.write_file",
+      v: 1,
+      scope: :write,
+      args_schema: %{"path" => :string, "content" => :string},
+      timeout_ms: 5_000,
+      side_effects: true
+    },
     "repo.read_file" => %{
       name: "repo.read_file",
       v: 1,
@@ -152,6 +168,12 @@ defmodule Workshop.Capabilities.Registry do
 
   defp dispatch(capability, args, ctx) do
     case capability.name do
+      "shell.terminal" ->
+        wrap(Repo.terminal(ctx.worktree, capability.v, args))
+
+      "repo.write_file" ->
+        wrap(Repo.write_file(ctx.worktree, capability.v, args))
+
       "repo.read_file" ->
         wrap(Repo.read_file(ctx.worktree, capability.v, args))
 

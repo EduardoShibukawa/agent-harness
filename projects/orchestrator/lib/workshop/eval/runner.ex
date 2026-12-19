@@ -36,6 +36,7 @@ defmodule Workshop.Eval.Runner do
     File.cp_r!(t.starter_path, w)
     File.write!(Path.join([w, "PROMPT.md"]), t.prompt)
 
+    IO.puts(:stderr, "[eval] task=#{t.name} code_mode=#{code_mode} workdir=#{w}")
     # First attempt
     s = System.monotonic_time(:millisecond)
     run_agent(cmd, w)
@@ -81,8 +82,16 @@ defmodule Workshop.Eval.Runner do
   defp run_agent(cmd, w) do
     test_root = System.get_env("TEST_ROOT")
     env = if test_root, do: [{"TEST_ROOT", test_root}], else: []
-    {out, code} = System.cmd("sh", ["-c", cmd], cd: w, stderr_to_stdout: true, env: env)
+    agent_timeout = System.get_env("EVAL_AGENT_TIMEOUT") || "300"
+    wrapped = "timeout " <> agent_timeout <> " sh -c " <> shell_quote(cmd)
+    IO.puts(:stderr, "[eval] running agent")
+    {out, code} = System.cmd("sh", ["-c", wrapped], cd: w, stderr_to_stdout: true, env: env)
+    IO.puts(:stderr, "[eval] agent exited code=#{code}")
     {out, code}
+  end
+
+  defp shell_quote(s) do
+    "'" <> String.replace(s, "'", "'\\''") <> "'"
   end
 
   defp run_suite(sp, w) do
@@ -94,12 +103,22 @@ defmodule Workshop.Eval.Runner do
     # Pass workdir as env var so hidden suite can load agent's solution
     project_root = find_project_root()
 
+    IO.puts(:stderr, "[eval] running hidden suite")
+
     {output, code} =
-      System.cmd("mix", ["run", suite_dest],
+      System.cmd(
+        "sh",
+        [
+          "-c",
+          "timeout " <>
+            (System.get_env("EVAL_SUITE_TIMEOUT") || "180") <> " mix run " <> suite_dest
+        ],
         cd: project_root,
         stderr_to_stdout: true,
         env: [{"EVAL_WORKDIR", w}]
       )
+
+    IO.puts(:stderr, "[eval] suite exited code=#{code}")
 
     File.rm!(suite_dest)
 
