@@ -201,6 +201,16 @@ critical/high never auto-merge.
 - Orchestrator language is **Elixir** (ADR-H08), called by CLI/JSON to the Rust harness;
   ADLC/other projects stay open; a new Rust crate needs an ADR.
 
+## 5.1 Workshop interface (proposal, 2026-12-20)
+
+The workshop is one Elixir/OTP service (ADR-H08). Development keeps `mix workshop.*` from `projects/orchestrator/`. The user-facing path (see [ARQ-H04](../architecture/ARQ-H04-workshop-interfaces-and-server.md)):
+
+1. **Single CLI `workshop`** (escript/release): same operations as the mix tasks (`agent`, `orchestrate`, `setup`, `gate`, `docs`, `metrics`, `answer`, `channel`), no Mix at runtime, JSON output, fail-closed exit codes (0 ok, 1 FAIL, 2 usage).
+2. **Local daemon `workshop serve`**: one owner-run process on a Unix domain socket (`0600`) that keeps `Orchestrator`, `Tasks.Supervisor`, `EventLog` and waiters alive across commands; methods `submit`, `status`, `inbox`, `wait`, `cancel`, `answer`, `merge.recorded`, `metrics`, `ping`.
+3. The CLI uses the daemon when present, otherwise runs one-shot.
+
+Invariants stay: local socket only, owner token for writes, dispatch tokens for agents (like SPEC-H67), no push, no auto-merge, redaction before write, fail-closed exit codes. Implementation phases are in ARQ-H04; this is V1 scope and adds no AC to this spec yet.
+
 ## 6. Acceptance Criteria
 
 - **AC-1:** Layer boundary documented with owner and forbidden actions.

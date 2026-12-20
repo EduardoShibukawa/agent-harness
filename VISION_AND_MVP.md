@@ -9,7 +9,7 @@
 | Milestone | Meaning | Scope / exit criteria | Guardrails |
 |---|---|---|---|
 | **MVP** | Capable of dogfooding: implement using the harness/ADLC itself on this repo | First vertical slice (SPEC-H62 T0–T7), observability O1–O3, CI required checks (SPEC-H64 C1), deterministic risk floor advisory (SPEC-H65 R1), AC recipes/DoD (SPEC-H66 A1/A5), one real intent→design→JUDGE→task→worker→verify→escalation→PR→human merge on `agent-harness`; receipts, trace, human answer and merge recorded; `verified_change_rate` 100%, `trace_coverage` ≥ 95%, `span_completeness` 100%, no lost acknowledged events | No auto-merge; critical/high work stays L1 in MVP; no bypass of hooks/verify; existing gates/tests pass |
-| **V1** | Complete the vision discussed now | ADR-H07..H12 / SPEC-H59..H66 accepted and implemented: adaptive artisanal per-repo harness (profiles, skills, rules, hooks/guardrails), evolution loop, Elixir workshop, ADLC boundary, code mode, dream `--once`, observability/evals, CI/CD/risk-tiered review, setup, docs role, acceptance recipes/DoD | Critical stays L1; high moves to L2 with human approval and never auto-merge; medium L2; low-risk L3 auto-merge pilot only after W2 + owner approval; L4 disabled |
+| **V1** | Complete the vision discussed now | ADR-H07..H12 / SPEC-H59..H66 accepted and implemented: adaptive artisanal per-repo harness (profiles, skills, rules, hooks/guardrails), evolution loop, Elixir workshop (single `workshop` CLI and local Unix-socket daemon, [ARQ-H04](docs/architecture/ARQ-H04-workshop-interfaces-and-server.md)), ADLC boundary, code mode, dream `--once`, observability/evals, CI/CD/risk-tiered review, setup, docs role, acceptance recipes/DoD | Critical stays L1; high moves to L2 with human approval and never auto-merge; medium L2; low-risk L3 auto-merge pilot only after W2 + owner approval; L4 disabled |
 | **V2, V3, ... Vn** | Ideas and improvements learned from using the harness | Each version: written hypothesis, baseline metric, target, guardrail and experiment/A-B result; examples: expanded auto-merge classes, L4 delegated scope, model/profile promotion, new guardrail/skill, code-mode tuning, Elixir role splits, optional Tucupi integration | No threshold/core/CI self-edits; owner records promotion; no high-risk auto-merge; report coverage and cost |
 
 Milestone gates W0–W4, metric dictionary and success targets are in
@@ -28,6 +28,10 @@ and Definition of Done in [SPEC-H66](docs/specs/SPEC-H66-acceptance-criteria-and
 - Hidden suites must halt on success (`System.halt(0)`), not only on failure.
 - Keep eval baseline optional; V1 core does not depend on it.
 - Specs stay `draft` until owner approval; learnings are recorded here, not as status flips.
+
+## V1 interface note (2026-12-20)
+
+- Development keeps `mix workshop.*`. V1 adds the user interface in [ARQ-H04](docs/architecture/ARQ-H04-workshop-interfaces-and-server.md): first a single `workshop` CLI (no Mix at runtime, JSON, fail-closed exit codes), then an owner-run local daemon on a Unix domain socket (`0600`) with owner and dispatch tokens. No network port, no auto-merge, no bypass of hooks, verify or receipts.
 
 ## Earlier hkit Horizon Detail (folded into the program milestones)
 
