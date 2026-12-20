@@ -305,6 +305,7 @@ fn test_nested() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "macos")]
 fn skip_nested() -> bool {
     let nested = test_nested();
     if nested {
@@ -419,6 +420,7 @@ fn test_os_layer_profile_failure_runs_real_and_passes_exit_code() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn test_os_layer_applied_blocks_write_and_keeps_stdout_clean() {
     if skip_nested() {
@@ -445,6 +447,7 @@ fn test_os_layer_applied_blocks_write_and_keeps_stdout_clean() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn test_os_layer_nested_runs_real_silently() {
     if skip_nested() {
@@ -474,6 +477,7 @@ fn test_os_layer_nested_runs_real_silently() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn test_os_layer_codex_gets_inner_sandbox_off_only_when_profile_applied() {
     let real = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGV_OUT\"\n";
