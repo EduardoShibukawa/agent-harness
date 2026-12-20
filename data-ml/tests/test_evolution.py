@@ -72,6 +72,7 @@ def test_classify_splits_project_core_and_unclear(mechanism: str, category: str)
     assert evolution.classify(mechanism) == category
 
 
+# SPEC-H61:AC-6 — repeated failures feed back with provenance; no silent threshold changes.
 def test_unclassified_findings_are_reported_not_changed(tmp_path: Path) -> None:
     repo = _seeded_repo(tmp_path)
     before = sorted(p for p in repo.rglob("*") if p.is_file())
@@ -165,6 +166,7 @@ CORE_FINDING = {
 
 
 # SPEC-H60:AC-4
+# SPEC-H61:AC-6 — core failures become redacted issue drafts with provenance.
 def test_core_finding_drafts_one_redacted_issue() -> None:
     draft = evolution.build_issue_drafts([CORE_FINDING])[0]
     assert draft["status"] == evolution.DRAFTED and draft["redactions"] == 1

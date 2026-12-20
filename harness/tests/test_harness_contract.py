@@ -78,3 +78,34 @@ def test_alti_product_snapshot_truly_deleted() -> None:
 
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     assert pyproject["tool"]["pytest"]["ini_options"]["testpaths"] == ["harness/tests"]
+
+
+# SPEC-H61:AC-1
+def test_layer_boundary_is_documented() -> None:
+    """The harness/orchestrator/ADLC ownership boundary is recorded in SPEC-H61."""
+    spec = ROOT / "docs" / "specs" / "SPEC-H61-orchestrator-adlc.md"
+    text = spec.read_text(encoding="utf-8")
+    for marker in ("## 2. Layer ownership", "Harness (`hkit`)", "Orchestrator / agents", "ADLC / SDLC"):
+        assert marker in text, f"SPEC-H61 boundary missing {marker!r}"
+    assert "Dependency direction" in text
+
+
+# SPEC-H61:AC-5
+def test_harness_core_has_no_orchestrator_dependency() -> None:
+    """hkit crates never depend on the orchestrator; the orchestrator calls hkit by CLI."""
+    for cargo in (ROOT / "crates" / "hkit-core" / "Cargo.toml", ROOT / "crates" / "hkit-cli" / "Cargo.toml"):
+        manifest = cargo.read_text(encoding="utf-8")
+        assert "projects/orchestrator" not in manifest, cargo
+        assert "workshop" not in manifest.lower(), cargo
+
+    for source in (ROOT / "crates").rglob("*.rs"):
+        for line in source.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith(("use ", "extern crate ")):
+                assert "workshop" not in stripped.lower(), f"{source}: {stripped}"
+                assert "orchestrator/" not in stripped.lower(), f"{source}: {stripped}"
+
+    orchestrator_client = (
+        ROOT / "projects" / "orchestrator" / "lib" / "workshop" / "harness" / "hkit.ex"
+    ).read_text(encoding="utf-8")
+    assert "MuonTrap" in orchestrator_client and '"verify"' in orchestrator_client

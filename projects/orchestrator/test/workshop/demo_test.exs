@@ -64,6 +64,7 @@ defmodule Workshop.DemoTest do
       "defmodule #{name}Test do\n  use ExUnit.Case\n  test \"#{name}\", do: assert #{assertion}\nend\n"
 
   # SPEC-H62:AC-3 SPEC-H62:AC-4 SPEC-H62:AC-8 — full slice, escalation packet, PR contract, trace tree.
+  # SPEC-H61:AC-2 — intent -> design -> JUDGE -> dispatch -> verify -> review -> merge loop.
   test "drives the slice to a local PR contract and records the escalation", %{
     fixture: fixture,
     opts: opts
