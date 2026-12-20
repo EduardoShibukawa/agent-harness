@@ -104,6 +104,7 @@ def _proposal(paths: list[str], **change: object) -> dict:
     return evolution.build_proposals([PROJECT_FINDING], [change])[0]
 
 
+# SPEC-H64:AC-5 — failures become learning proposals with provenance; no silent threshold changes.
 # SPEC-H60:AC-3
 def test_proposal_carries_evidence_shadow_approval_and_rollback() -> None:
     proposal = _proposal(["harness.yaml"])

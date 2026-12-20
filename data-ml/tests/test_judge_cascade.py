@@ -189,6 +189,7 @@ def test_jev_low_confidence_escalates_to_system2(
     assert "G1" in sc["pillars"][2]["notes"]
 
 
+# SPEC-H64:AC-2 — JEV/System-2 may raise but never lower the deterministic risk floor.
 # --- 4. risk path touched escalates even when JEV is confident ------------
 def test_risk_path_escalation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo_with_config(tmp_path, _cfg(jev=_jev(), system2=_s2()))
