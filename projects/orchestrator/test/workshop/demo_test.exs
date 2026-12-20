@@ -134,6 +134,7 @@ defmodule Workshop.DemoTest do
     refute File.exists?(Path.join(fixture, ".storage/receipts/latest.json"))
   end
 
+  # SPEC-H66:AC-8 — recipes and DoD mapped to milestones; no auto-merge outside SPEC-H64.
   # SPEC-H62:AC-4 — merge.recorded only via the human command; the contract fails closed without evidence.
   # SPEC-H65:AC-3 — reviewer is independent from the implementer and review tier follows risk.
   test "human command is the only merge path and evidence is mandatory", %{

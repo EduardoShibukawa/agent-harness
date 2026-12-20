@@ -154,6 +154,7 @@ def test_p0_fail_short_circuits_ai(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 
 # --- 2. JEV confident -> semantic pillar, no System-2 ---------------------
+# SPEC-H66:AC-3 — JEV vs System-2 cascade calibration and agreement logging.
 def test_jev_high_confidence_is_semantic_pillar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -216,6 +217,7 @@ def test_diff_files_escalate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 # --- 6. offline skip vs escalate ------------------------------------------
+# SPEC-H66:AC-3 — offline fail-closed, distinct-family reviewer and risk raise-only.
 def test_offline_skip_omits_semantic_pillar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

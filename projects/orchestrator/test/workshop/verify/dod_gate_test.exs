@@ -32,6 +32,7 @@ defmodule Workshop.Verify.DodGateTest do
     path
   end
 
+  # SPEC-H66:AC-8 — DoD verdicts require recorded evidence; no claim without receipt.
   test "complete evidence passes" do
     assert {:ok, %{verdict: "PASS"}} = DodGate.check(valid())
   end

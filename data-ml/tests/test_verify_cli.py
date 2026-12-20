@@ -116,6 +116,7 @@ def test_cli_rules_fire_on_offending_command(
         ("print('ok ✓')", {}),
     ],
 )
+# SPEC-H66:AC-5 — CLI negative/positive probes with exit codes and reports.
 def test_clean_commands_pass(tmp_path: Path, code: str, extra: dict) -> None:
     report = _run(tmp_path, [_probe(code, **extra)])
 
@@ -237,6 +238,7 @@ def test_missing_probes_block_fails_closed(tmp_path: Path, heading: str, body: s
     assert report["verdict"] == "FAIL"
 
 
+# SPEC-H66:AC-2 — CLI recipe: bounded probes, fail-closed on missing probes.
 def test_main_writes_report_file(tmp_path: Path) -> None:
     payload = tmp_path / "snippet.py"
     payload.write_text("import json; print(json.dumps({'ok': True}))\n", encoding="utf-8")

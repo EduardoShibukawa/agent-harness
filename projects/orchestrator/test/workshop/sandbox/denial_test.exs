@@ -89,6 +89,7 @@ defmodule Workshop.Sandbox.DenialTest do
   end
 
   # SPEC-H62:AC-5 — the default launcher is the OS sandbox; no implicit direct fallback.
+  # SPEC-H66:AC-2 — sandbox/security recipe: OS sandbox denial and fail-closed.
   test "default launcher is the OS sandbox", state do
     result = Host.run_script("cap(\"repo.read_file\", %{})", ctx(state.worktree))
 

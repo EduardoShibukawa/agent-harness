@@ -71,6 +71,7 @@ def _write_trace(path: Path) -> None:
         archive.writestr("screenshots/frame-1.png", b"fake-png-bytes")
 
 
+# SPEC-H66:AC-6 — screenshot/trace evidence and visual judge verdict schema.
 class TestTrace:
     def test_summary_extracts_failures_and_stays_under_4kb(self, tmp_path: Path) -> None:
         trace = tmp_path / "trace.zip"
@@ -289,6 +290,7 @@ class TestStructure:
             assert value is None or isinstance(value, (str, int, float, bool))
 
 
+# SPEC-H66:AC-2 — UX/UI recipe: Playwright trace, structure, pixel diff, visual judge.
 class TestPixelDiff:
     def test_artifacts_ratio_and_bbox(self, tmp_path: Path) -> None:
         before = tmp_path / "before.png"

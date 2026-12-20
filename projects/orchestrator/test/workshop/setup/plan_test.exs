@@ -28,6 +28,7 @@ defmodule Workshop.Setup.PlanTest do
   end
 
   # SPEC-H64:AC-6
+  # SPEC-H66:AC-2 — CI/setup recipe: dry-run plan, required checks, auto-merge disabled.
   test "plan: auto_merge is always disabled" do
     i = %{
       remote: "git@github.com:owner/repo.git",

@@ -20,6 +20,7 @@ defmodule Workshop.Verify.DocsCheckTest do
   defp doc(path, content), do: %{path: path, content: content}
   defp verify(files, index \\ @index, existing \\ []), do: DocsCheck.check(files, index, existing)
 
+  # SPEC-H66:AC-2 — docs recipe: links, frontmatter and staleness checks.
   test "each rule fails with its HG-DOCS code and a worded finding (# SPEC-H65:AC-6)" do
     cases = [
       {"HG-DOCS-FRONTMATTER", [doc(@spec_path, "body\n")], @index, []},
@@ -35,6 +36,7 @@ defmodule Workshop.Verify.DocsCheckTest do
     end
   end
 
+  # SPEC-H66:AC-7 — docs recipe: links, frontmatter, staleness findings.
   test "URLs, anchors, code fences and a named STALE path are ignored (# SPEC-H65:AC-6)" do
     body = "[a](https://x)\n[b](#sec)\n```\n[c](nope.md)\n```\nSTALE: docs/tasks/x.md\n"
     assert {:ok, %{docs_only: true}} = verify([doc(@report_path, body)])

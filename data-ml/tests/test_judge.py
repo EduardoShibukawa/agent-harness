@@ -134,6 +134,7 @@ def test_non_mapping_config_exit_two(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 # --- 3. base-commit config prevents PR-head self-disabling -----------------
+# SPEC-H66:AC-2 — harness/JUDGE recipe: deterministic scorecard, config base-commit, schema.
 def test_base_config_prevents_head_self_disable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,6 +211,7 @@ def test_ok_receipt_uses_devnull_and_required_rule(
 
 
 # --- 5. $0 score_report reaches 100/A without OTLP -------------------------
+# SPEC-H66:AC-3 — deterministic scorecard, base-commit, offline and tamper tests.
 def test_deterministic_score_reaches_100_grade_a(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,6 +247,7 @@ def test_budget_drift_lowers_deterministic_score(
 
 
 # --- 6. scorecard schema validation ----------------------------------------
+# SPEC-H66:AC-3 — schema validation for every judge verdict/scorecard.
 def test_scorecard_validates_against_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

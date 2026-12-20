@@ -120,6 +120,7 @@ def test_schema_boolean_and_nested_forms() -> None:
     assert all(v.is_valid(x) for x in ok) and not any(v.is_valid(x) for x in bad)
 
 
+# SPEC-H66:AC-3 — calibration set: mine, redact and label offline with provenance.
 def test_daily_mine_offline_redacts_and_writes_queue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

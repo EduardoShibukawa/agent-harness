@@ -15,6 +15,7 @@ _REPO_ROOT = _DATA_ML_ROOT.parent
 
 
 # SPEC-H24:AC-6
+# SPEC-H66:AC-2 — schema recipe: wheel packaging keeps every schema resolvable.
 def test_wheel_contains_every_schema(tmp_path: Path) -> None:
     result = subprocess.run(
         ["uv", "build", "--wheel", "-o", str(tmp_path)],

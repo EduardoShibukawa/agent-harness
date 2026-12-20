@@ -154,6 +154,8 @@ defmodule Workshop.Metrics.ProjectionTest do
     %{events: events, spans: spans, win: win, task: task}
   end
 
+  # SPEC-H66:AC-2 — observability/metrics recipe: deterministic recompute from source digest.
+  # SPEC-H66:AC-7 — observability recipe: metric recomputation from source digest.
   # SPEC-H63:AC-3 — deterministic recompute, tamper detection, coverage rules
   # SPEC-H63:AC-4 — versioned dict, span_ok_rate vs task_success_rate separated
 
