@@ -109,3 +109,34 @@ def test_harness_core_has_no_orchestrator_dependency() -> None:
         ROOT / "projects" / "orchestrator" / "lib" / "workshop" / "harness" / "hkit.ex"
     ).read_text(encoding="utf-8")
     assert "MuonTrap" in orchestrator_client and '"verify"' in orchestrator_client
+
+
+# SPEC-H64:AC-1
+def test_ci_workflow_required_checks_and_triggers() -> None:
+    """PR CI triggers on pull_request and merge_group with pinned mise tooling."""
+    import re
+
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "pull_request:" in ci and "merge_group:" in ci
+    assert "jdx/mise-action@" in ci
+    assert "mise run test-all" in ci
+    assert "hkit verify" in ci
+    for line in ci.splitlines():
+        if "uses:" in line:
+            assert re.search(r"@[0-9a-f]{40}\b", line), f"unpinned action: {line}"
+
+
+# SPEC-H64:AC-7
+def test_mise_toolchain_and_ci_cover_bun_and_no_inline_shell() -> None:
+    """mise pins bun and CI covers adapter/catalog bun tasks without inline shell."""
+    import tomllib
+
+    mise = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))
+    assert "bun" in mise.get("tools", {})
+    tasks = mise.get("tasks", {})
+    assert set(tasks["test-all"]["depends"]) >= {"test-catalogs", "test-adapters"}
+    for name, spec in tasks.items():
+        run = spec.get("run")
+        commands = [run] if isinstance(run, str) else (run or [])
+        for cmd in commands:
+            assert "sh -c" not in cmd and "bash -c" not in cmd, (name, cmd)
