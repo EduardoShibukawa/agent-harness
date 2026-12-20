@@ -94,8 +94,21 @@ defmodule Workshop.Channel.LauncherTest do
       )
 
     on_exit(fn ->
-      :gen_tcp.close(server.listen)
-      if Process.alive?(server.broker), do: GenServer.stop(server.broker)
+      try do
+        :gen_tcp.close(server.listen)
+      catch
+        _, _ -> :ok
+      end
+
+      if Process.alive?(server.broker) do
+        try do
+          GenServer.stop(server.broker)
+        catch
+          _, _ -> :ok
+        end
+      end
+
+      if Process.alive?(server.reader), do: Process.exit(server.reader, :kill)
     end)
 
     Map.merge(server, %{log: log, token_dir: token_dir})
