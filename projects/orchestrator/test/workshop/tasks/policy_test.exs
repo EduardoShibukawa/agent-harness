@@ -111,6 +111,7 @@ defmodule Workshop.Tasks.PolicyTest do
     assert Policy.risk_class(view) == :high
   end
 
+  # SPEC-H63:AC-5 — promotion requires measured evidence and sufficient sample, not a demo.
   # SPEC-H61:AC-4 — autonomy L1-L4 tied to risk class and measured outcomes
   # SPEC-H61:AC-3 — high/critical never auto-merge; human approval required
   test "autonomy and auto_merge follow the risk/evidence decision table" do

@@ -65,6 +65,7 @@ defmodule Workshop.DemoTest do
 
   # SPEC-H62:AC-3 SPEC-H62:AC-4 SPEC-H62:AC-8 — full slice, escalation packet, PR contract, trace tree.
   # SPEC-H61:AC-2 — intent -> design -> JUDGE -> dispatch -> verify -> review -> merge loop.
+  # SPEC-H63:AC-8 — O1-O4 observability spans and completeness in the demo trace.
   test "drives the slice to a local PR contract and records the escalation", %{
     fixture: fixture,
     opts: opts

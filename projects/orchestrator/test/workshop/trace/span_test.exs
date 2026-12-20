@@ -2,7 +2,8 @@ defmodule Workshop.Trace.SpanTest do
   use ExUnit.Case
   alias Workshop.Trace.Span
 
-  # SPEC-H63:AC-1, AC-2
+  # SPEC-H63:AC-1
+  # SPEC-H63:AC-2
 
   setup do
     on_exit(fn -> File.rm_rf!(".storage") end)

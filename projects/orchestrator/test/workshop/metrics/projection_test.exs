@@ -156,6 +156,7 @@ defmodule Workshop.Metrics.ProjectionTest do
 
   # SPEC-H66:AC-2 — observability/metrics recipe: deterministic recompute from source digest.
   # SPEC-H66:AC-7 — observability recipe: metric recomputation from source digest.
+  # SPEC-H63:AC-6 — deterministic recompute, definition version, source digest, insufficient_data.
   # SPEC-H63:AC-3 — deterministic recompute, tamper detection, coverage rules
   # SPEC-H63:AC-4 — versioned dict, span_ok_rate vs task_success_rate separated
 
@@ -538,6 +539,7 @@ defmodule Workshop.Metrics.ProjectionTest do
     assert m["denominator"] == 5
   end
 
+  # SPEC-H63:AC-9 — risk/review/docs/fast-feedback metrics live in the dictionary.
   # SPEC-H65:AC-8 — risk, review, docs and specialized-agent metrics are in the dictionary.
   test "dictionary includes risk, review, docs and specialized-agent metrics" do
     names = Dictionary.all() |> Enum.map(& &1.name)

@@ -24,7 +24,7 @@ created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
-status: draft
+status: active
 acs:
   AC-1: "One linked evidence model: every workshop/harness event carries trace_id and span_id when available; W3C context propagates orchestrator -> worker -> hkit; one trace per task attempt with intent/task/attempt correlation; existing agent.task, llm.call, tool.call, hkit.verify spans are preserved and mapped to OTel GenAI."
   AC-2: "Span attributes use an allowlist of IDs, counts, timing, tokens, statuses, hashes and repo-relative paths; no prompts/outputs/secrets/PII/Bronze content in spans; content lives in redacted artifacts referenced by hash; local-first export with opt-in backend."
@@ -39,7 +39,7 @@ acs:
 
 # SPEC-H63 — Observability, Traces and Success Metrics
 
-> **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
+> **Status:** Active. Accepted for MVP scope (2026-12-16, round 4). Companion to
 > [ADR-H10](../adr/ADR-H10-observability-traces-and-metrics.md) (Proposed) and the
 > [research report](../reports/2026-12-16-observability-and-metrics-research.md).
 > Source talks: Raindrop, Arize, Microsoft and LangChain at AI Engineer 2026;
