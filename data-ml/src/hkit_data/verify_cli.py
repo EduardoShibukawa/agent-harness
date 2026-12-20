@@ -156,6 +156,14 @@ def _run_tui(
     cols, rows = int(tui.get("cols", 80)), int(tui.get("rows", 24))
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    # Disable echo on the slave before spawn so a late quit key cannot be
+    # echoed into the captured output (which would trip HG-TUI-WIDTH).
+    try:
+        _attrs = termios.tcgetattr(slave)
+        _attrs[3] &= ~termios.ECHO
+        termios.tcsetattr(slave, termios.TCSANOW, _attrs)
+    except (termios.error, OSError):
+        pass
     chunks: list[bytes] = []
     try:
         child = subprocess.Popen(
