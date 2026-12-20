@@ -37,6 +37,13 @@ defmodule Workshop.Roles.CardsTest do
     end
   end
 
+  # SPEC-H65:AC-7 — docs role consumes Tucupi via CLI/MCP and never edits its engine.
+  test "docs role card forbids editing the Tucupi engine" do
+    card = Cards.card(:docs)
+    assert "editing the Tucupi engine" in card.forbidden_actions
+    assert "optional Tucupi facts" in card.inputs
+  end
+
   # SPEC-H65:AC-4 — the manifest covers every stage and names existing eval tasks.
   test "manifest covers all stages and every eval task directory exists" do
     manifest = JSON.decode!(File.read!(@manifest))

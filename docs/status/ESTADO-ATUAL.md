@@ -210,14 +210,14 @@ Prioridade sugerida:
 | SPEC-H62 | Runtime e ferramentas do Workshop | active |
 | SPEC-H63 | Observabilidade, traces e métricas | draft |
 | SPEC-H64 | CI/CD, auto-merge e setup | draft |
-| SPEC-H65 | Risco, revisão, agentes e docs role | draft |
+| SPEC-H65 | Risco, revisão, agentes e docs role | active |
 | SPEC-H66 | ACs, recipes e DoD | draft |
 | SPEC-H67 | Canal de comunicação entre agentes | active |
 | SPEC-H68 | Runtime do agente e compatibilidade ADLC | active |
-| SPEC-H69 | Grafo multi-stack e diagnósticos | draft (T01-T03 concluídas: query, ciclos, diagnósticos, incremental) |
-| SPEC-H70 | Hints de verificação e erros de compilador | draft (T01/T02 implementados) |
-| SPEC-H71 | Goal loop do agente e gate de verificação | draft (T01-T03) |
-| SPEC-H72 | Config `.harness` de monorepo | draft (T01-T03) |
+| SPEC-H69 | Grafo multi-stack e diagnósticos | active |
+| SPEC-H70 | Hints de verificação e erros de compilador | active |
+| SPEC-H71 | Goal loop do agente e gate de verificação | active |
+| SPEC-H72 | Config `.harness` de monorepo | active |
 
 ## 9. Como verificar o estado
 

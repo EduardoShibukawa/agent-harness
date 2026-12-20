@@ -437,6 +437,7 @@ def test_default_system2_runner_passes_standalone_first(
 
 
 # --- 14. SPEC-H65:AC-1/AC-2 JEV risk fields, raise-only -------------------
+# SPEC-H65:AC-2 — JEV triage reuses the cascade and resolves risk class/reasons.
 def test_jev_risk_reads_highest_class_and_reasons() -> None:
     body = {"answers": [{"risk_class": "medium", "risk_reasons": ["scope drift"]}]}
     assert jc.jev_risk(body) == ("medium", ["scope drift"])

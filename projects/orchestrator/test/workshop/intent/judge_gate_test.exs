@@ -101,6 +101,7 @@ defmodule Workshop.Intent.JudgeGateTest do
     assert {:escalate, _} = JudgeGate.decide(p, [@fa], 2, false)
   end
 
+  # SPEC-H65:AC-9 — tasks materialize only after the intent-first gate and a JUDGE PASS verdict.
   test "materialize", %{packet: p} do
     assert {:ok, ts} = JudgeGate.materialize_tasks(p, :pass)
     assert length(ts) == 1 and Enum.at(ts, 0).id == "t1"

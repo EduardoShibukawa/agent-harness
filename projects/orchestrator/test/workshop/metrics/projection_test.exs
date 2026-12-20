@@ -535,4 +535,23 @@ defmodule Workshop.Metrics.ProjectionTest do
     assert m["numerator"] == 1
     assert m["denominator"] == 5
   end
+
+  # SPEC-H65:AC-8 — risk, review, docs and specialized-agent metrics are in the dictionary.
+  test "dictionary includes risk, review, docs and specialized-agent metrics" do
+    names = Dictionary.all() |> Enum.map(& &1.name)
+
+    for name <- [
+          "risk_classification_coverage",
+          "review_independence_rate",
+          "docs_drift_rate",
+          "specialized_agent_eval_coverage"
+        ] do
+      metric = Dictionary.get(name)
+      assert metric != nil
+      assert metric.coverage_rule > 0.0
+      assert metric.guardrail != ""
+    end
+
+    assert "risk_classification_coverage" in names
+  end
 end
