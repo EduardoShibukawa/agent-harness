@@ -1,5 +1,6 @@
 defmodule Workshop.Sandbox.DenialTest do
   use ExUnit.Case
+  @moduletag :sandbox
   alias Workshop.Sandbox.{Host, OsProfile}
   @secret "hkit-t11-canary-secret"
   @direct [launcher: :direct]

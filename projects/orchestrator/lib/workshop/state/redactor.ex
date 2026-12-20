@@ -35,6 +35,10 @@ defmodule Workshop.State.Redactor do
   end
 
   @impl true
+  def handle_call({:redact, _payload}, _from, %{port: nil} = state) do
+    {:reply, {:error, :redactor_unavailable}, state}
+  end
+
   def handle_call({:redact, payload}, _from, %{port: port} = state) do
     case redact_via_port(port, payload) do
       {:ok, redacted_payload} ->
@@ -62,22 +66,37 @@ defmodule Workshop.State.Redactor do
   end
 
   @impl true
+  def handle_info({port, {:exit_status, _status}}, %{port: port} = state) do
+    {:noreply, %{state | port: nil}}
+  end
+
+  def handle_info({port, :exit_status}, %{port: port} = state) do
+    {:noreply, %{state | port: nil}}
+  end
+
+  def handle_info({port, {:data, _data}}, %{port: port} = state) do
+    {:noreply, state}
+  end
+
   def handle_info({:EXIT, _port, _reason}, state) do
     # Port crashed; mark as unavailable
     {:noreply, Map.put(state, :port, nil)}
   end
 
   @impl true
-  def terminate(_reason, %{port: port}) when is_port(port) do
-    Port.close(port)
+  def terminate(_reason, %{port: port}) do
+    if is_port(port) and Port.info(port) != nil do
+      Port.close(port)
+    end
+
     :ok
+  rescue
+    ArgumentError -> :ok
   end
 
-  @impl true
-  def terminate(_reason, %{port: nil}), do: :ok
-
   defp default_command do
-    # Configurable via Application env, else direct python module from data-ml venv
+    # Configurable via Application env; otherwise prefer `uv run` so the data-ml
+    # environment is installed before any process uses it (avoids venv race).
     case Application.fetch_env(:workshop, :redact_command) do
       {:ok, cmd} when is_list(cmd) ->
         cmd
@@ -85,18 +104,17 @@ defmodule Workshop.State.Redactor do
       _ ->
         data_ml_path = Workshop.State.Path.data_ml_dir()
         python = Path.join(data_ml_path, ".venv/bin/python")
+        uv = System.find_executable("uv")
 
-        if File.exists?(python) do
-          [python, "-m", "hkit_data.redact_cli", "--jsonl"]
-        else
-          # Fallback to uv if venv not found
-          uv = System.find_executable("uv")
-
-          if uv do
+        cond do
+          uv != nil ->
             [uv, "run", "--project", data_ml_path, "hkit-redact", "--jsonl"]
-          else
-            ["uv", "run", "--project", data_ml_path, "hkit-redact", "--jsonl"]
-          end
+
+          File.exists?(python) ->
+            [python, "-m", "hkit_data.redact_cli", "--jsonl"]
+
+          true ->
+            ["hkit-redact", "--jsonl"]
         end
     end
   end
@@ -132,22 +150,29 @@ defmodule Workshop.State.Redactor do
         end)
 
       jsonl_input = Enum.join(input_lines, "\n") <> "\n"
-      Port.command(port, jsonl_input)
 
-      # Read exactly input_count response lines
-      case read_port_lines(port, input_count, []) do
-        {:ok, lines} ->
-          # Parse responses and verify ids match
-          case parse_responses(lines, input_count) do
-            {:ok, redacted_list} ->
-              {:ok, fill_strings(payload, redacted_list)}
+      try do
+        Port.command(port, jsonl_input)
+      rescue
+        ArgumentError ->
+          {:error, :port_closed}
+      else
+        _ ->
+          # Read exactly input_count response lines
+          case read_port_lines(port, input_count, []) do
+            {:ok, lines} ->
+              # Parse responses and verify ids match
+              case parse_responses(lines, input_count) do
+                {:ok, redacted_list} ->
+                  {:ok, fill_strings(payload, redacted_list)}
+
+                {:error, reason} ->
+                  {:error, reason}
+              end
 
             {:error, reason} ->
               {:error, reason}
           end
-
-        {:error, reason} ->
-          {:error, reason}
       end
     end
   end

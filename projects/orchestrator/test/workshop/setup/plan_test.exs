@@ -247,6 +247,7 @@ defmodule Workshop.Setup.IntegrationTest do
 
   # SPEC-H64:AC-6
   @tag :integration
+  @tag :requires_gh
   test "real dry-run on this repo: exit 0, auto_merge disabled, protection unavailable_on_plan" do
     worktree = File.cwd!()
 

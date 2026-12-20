@@ -83,8 +83,10 @@ function dropForeignVenv(
 function harnessPathUpward(): string | null {
   let dir = process.cwd()
   for (let i = 0; i < 12 && dir !== "/"; i++) {
-    const candidate = join(dir, "harness.yaml")
-    if (existsSync(candidate)) return candidate
+    for (const rel of [".harness/config.yaml", "harness.yaml"]) {
+      const candidate = join(dir, rel)
+      if (existsSync(candidate)) return candidate
+    }
     dir = dirname(dir)
   }
   return null

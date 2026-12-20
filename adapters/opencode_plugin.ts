@@ -2,15 +2,19 @@ import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-/** Walk parent dirs to the nearest `harness.yaml`, stopping at the git root. */
+/** A directory carries a harness contract via `.harness/config.yaml` or legacy `harness.yaml`. */
+function hasHarnessConfig(dir: string): boolean {
+  return existsSync(join(dir, ".harness", "config.yaml")) || existsSync(join(dir, "harness.yaml"));
+}
+/** Walk parent dirs to the nearest harness contract, stopping at the git root. */
 function findHarnessRoot(start: string): string | null {
   let dir = start;
-  while (!existsSync(join(dir, "harness.yaml")) && !existsSync(join(dir, ".git"))) {
+  while (!hasHarnessConfig(dir) && !existsSync(join(dir, ".git"))) {
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
   }
-  return existsSync(join(dir, "harness.yaml")) ? dir : null;
+  return hasHarnessConfig(dir) ? dir : null;
 }
 const HKIT_BIN = (process.env.HKIT_BIN || "hkit").trim();
 const HKIT_LOAD_GUARD = "__hkitOpenCodeLoaded";
