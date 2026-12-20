@@ -546,8 +546,16 @@ pub(crate) fn is_working_tree_dirty(repo: &Path) -> bool {
     if !inside {
         return true;
     }
-    let (_, status) = run_cmd_in(repo, "git", &["status", "--porcelain"]);
-    !status.trim().is_empty()
+    // Only stdout matters: newer git versions may emit advisory text on stderr
+    // (e.g. hints) that would otherwise look like a dirty tree.
+    let output = std::process::Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(repo)
+        .output();
+    match output {
+        Ok(out) => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        Err(_) => true,
+    }
 }
 
 /// SPEC-H38: a stop deny whose rule group is `off`/`shadow` becomes an allow; only
