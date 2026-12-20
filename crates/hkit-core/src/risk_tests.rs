@@ -119,6 +119,7 @@ fn risk_floor_table() {
             0,
             RiskClass::High,
         ),
+        // SPEC-H64:AC-2 — deterministic risk floor, unknown defaults to high.
         // Bug fix: deleted test in high-path area -> critical (deleted-test rule wins over FLOOR high)
         (
             "crates/hkit-cli/src/foo_tests.rs",
