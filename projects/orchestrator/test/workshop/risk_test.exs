@@ -2,10 +2,12 @@ defmodule Workshop.RiskTest do
   use ExUnit.Case
   alias Workshop.Risk
 
+  # SPEC-H64:AC-2 — deterministic floor; unknown defaults to high.
   test "classify/1 returns :high for empty list" do
     assert Risk.classify([]) == :high
   end
 
+  # SPEC-H64:AC-2 — protected paths are critical.
   test "classify/1 returns :critical for secret path" do
     assert Risk.classify(["secrets"]) == :critical
   end

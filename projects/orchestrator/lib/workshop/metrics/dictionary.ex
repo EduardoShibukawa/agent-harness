@@ -173,6 +173,136 @@ defmodule Workshop.Metrics.Dictionary do
         0.95,
         "orchestrator",
         "every stage card names an existing eval task"
+      ),
+      m(
+        "ci_required_check_pass_rate",
+        "ratio",
+        "required checks passing on PR and merge group",
+        "required check runs",
+        "CI reports",
+        1.0,
+        "orchestrator",
+        "no silent skip; flaky checks fixed or quarantined"
+      ),
+      m(
+        "ci_duration_p95",
+        "milliseconds",
+        "p95 CI duration per risk class",
+        "N/A (percentile)",
+        "CI reports",
+        0.95,
+        "orchestrator",
+        "owner-tunable; report per risk class"
+      ),
+      m(
+        "merge_queue_wait_p95",
+        "milliseconds",
+        "p95 merge queue wait",
+        "N/A (percentile)",
+        "CI events",
+        0.95,
+        "orchestrator",
+        "owner-tunable; never merge on a stale head"
+      ),
+      m(
+        "flaky_check_rate",
+        "ratio",
+        "checks that flip without a code change",
+        "checks",
+        "CI reports",
+        0.95,
+        "orchestrator",
+        "0 required flaky checks; quarantine with owner/expiry"
+      ),
+      m(
+        "risk_under_classification_rate",
+        "ratio",
+        "critical/high PRs classified low",
+        "critical+high PRs",
+        "hkit risk --diff",
+        1.0,
+        "orchestrator",
+        "must be 0; unknown defaults to high"
+      ),
+      m(
+        "auto_merge_eligible_rate",
+        "ratio",
+        "low-risk PRs meeting auto-merge eligibility",
+        "low-risk PRs",
+        "event_log:merge.outcome",
+        0.95,
+        "orchestrator",
+        "diagnostic only"
+      ),
+      m(
+        "auto_merge_revert_rate",
+        "ratio",
+        "auto-merged PRs reverted",
+        "auto-merged PRs",
+        "git + merge.outcome",
+        1.0,
+        "orchestrator",
+        "<= 1% V1 pilot guardrail"
+      ),
+      m(
+        "post_merge_failure_rate",
+        "ratio",
+        "merges with failed main, revert or follow-up fix within 14 days",
+        "merges",
+        "merge.outcome + git",
+        0.95,
+        "orchestrator",
+        "compare with human baseline"
+      ),
+      m(
+        "time_to_detect",
+        "milliseconds",
+        "merge to failure detection",
+        "N/A (percentile)",
+        "merge.outcome + CI",
+        0.95,
+        "orchestrator",
+        "owner-tunable; report p50/p95"
+      ),
+      m(
+        "time_to_revert",
+        "milliseconds",
+        "merge to revert",
+        "N/A (percentile)",
+        "git",
+        0.95,
+        "orchestrator",
+        "owner-tunable; report p50/p95"
+      ),
+      m(
+        "learning_recurrence_drop",
+        "ratio",
+        "recurrence of targeted failure after learning",
+        "recurrence before learning",
+        "evolution reports",
+        0.95,
+        "orchestrator",
+        "must show a drop or reject the learning"
+      ),
+      m(
+        "setup_success_rate",
+        "ratio",
+        "verified setups",
+        "setup attempts",
+        "workshop.setup receipts",
+        1.0,
+        "orchestrator",
+        "must be 1.0 (100%)"
+      ),
+      m(
+        "setup_drift",
+        "ratio",
+        "drifted settings",
+        "checked settings",
+        "workshop.setup receipts",
+        1.0,
+        "orchestrator",
+        "0 drift; auto-merge stays disabled by default"
       )
     ]
     |> Enum.map(fn {n, u, num, den, src, cov, own, gr} ->

@@ -137,6 +137,7 @@ defmodule Workshop.DemoTest do
 
   # SPEC-H66:AC-8 — recipes and DoD mapped to milestones; no auto-merge outside SPEC-H64.
   # SPEC-H62:AC-4 — merge.recorded only via the human command; the contract fails closed without evidence.
+  # SPEC-H64:AC-3 — human command is the only merge path; no auto-merge in MVP.
   # SPEC-H65:AC-3 — reviewer is independent from the implementer and review tier follows risk.
   test "human command is the only merge path and evidence is mandatory", %{
     fixture: fixture,

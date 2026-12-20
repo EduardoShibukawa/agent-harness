@@ -25,7 +25,7 @@ created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11]
-status: draft
+status: active
 acs:
   AC-1: "CI/CD runs deterministic required checks on pull_request and merge_group from harness.yaml/mise, including hkit verify, stack tests, contract/AC traceability, secret/redaction and PR contract checks; agents cannot bypass branch protection; protected paths are critical."
   AC-2: "Every PR receives a risk class (critical/high/medium/low) from a deterministic floor; JEV/System-2 may raise but never lower it; unknown is high; owner overrides are recorded; class selects verification, review, autonomy and auto-merge eligibility."

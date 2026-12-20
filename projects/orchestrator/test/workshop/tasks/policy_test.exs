@@ -168,6 +168,19 @@ defmodule Workshop.Tasks.PolicyTest do
     end
   end
 
+  # SPEC-H64:AC-3 — kill switch, rate limits and audit sampling gate auto-merge.
+  test "auto_merge? honors kill switch and rate limit; audit sampling is deterministic" do
+    ok = [l3_allowed: true, regret_free_merge_rate: 0.96, sample_size: 40]
+    assert Policy.auto_merge?(:low, ok)
+    refute Policy.auto_merge?(:low, Keyword.put(ok, :kill_switch, true))
+    refute Policy.auto_merge?(:low, Keyword.put(ok, :rate_limit_exceeded, true))
+    refute Policy.auto_merge?(:low, ok ++ [max_merges_per_hour: 5, merges_last_hour: 5])
+    assert Policy.auto_merge?(:low, ok ++ [max_merges_per_hour: 5, merges_last_hour: 4])
+    refute Policy.audit_required?("merge-1", 0.0)
+    assert Policy.audit_required?("merge-1", 1.0)
+    assert Policy.audit_required?("merge-1", 0.1) == Policy.audit_required?("merge-1", 0.1)
+  end
+
   defp base_view do
     %{
       task_id: @test_task_id,

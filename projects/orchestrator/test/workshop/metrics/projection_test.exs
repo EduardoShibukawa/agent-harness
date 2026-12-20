@@ -558,4 +558,28 @@ defmodule Workshop.Metrics.ProjectionTest do
 
     assert "risk_classification_coverage" in names
   end
+
+  # SPEC-H64:AC-8 — CI/CD, risk and post-merge metrics are in the dictionary with guardrails.
+  test "dictionary includes CI/CD, risk and post-merge metrics" do
+    for name <- [
+          "ci_required_check_pass_rate",
+          "ci_duration_p95",
+          "merge_queue_wait_p95",
+          "flaky_check_rate",
+          "risk_under_classification_rate",
+          "auto_merge_eligible_rate",
+          "auto_merge_revert_rate",
+          "post_merge_failure_rate",
+          "time_to_detect",
+          "time_to_revert",
+          "learning_recurrence_drop",
+          "setup_success_rate",
+          "setup_drift"
+        ] do
+      metric = Dictionary.get(name)
+      assert metric != nil, "missing metric #{name}"
+      assert metric.coverage_rule > 0.0 and metric.guardrail != ""
+      assert metric.definition_version == "1.0.0"
+    end
+  end
 end

@@ -139,7 +139,31 @@ defmodule Workshop.Tasks.Policy do
   """
   @spec auto_merge?(term(), keyword() | map()) :: boolean()
   def auto_merge?(risk, opts \\ []) do
-    autonomy(risk, opts) == :l3
+    autonomy(risk, opts) == :l3 and not kill_switch?(opts) and rate_limit_ok?(opts)
+  end
+
+  @doc """
+  Deterministic audit sampling for low-risk auto-merges (SPEC-H64 §4.2).
+
+  A rate of 1.0 audits every merge, 0.0 audits none; between them a stable hash
+  of the merge id selects a fixed subset so audits are reproducible.
+  """
+  @spec audit_required?(String.t(), float()) :: boolean()
+  def audit_required?(id, rate \\ 0.1) when is_binary(id) and is_number(rate) do
+    cond do
+      rate <= 0.0 -> false
+      rate >= 1.0 -> true
+      true -> :erlang.phash2(id, 1000) < round(rate * 1000)
+    end
+  end
+
+  defp kill_switch?(opts), do: fetch_opt(opts, :kill_switch, false) == true
+
+  defp rate_limit_ok?(opts) do
+    exceeded = fetch_opt(opts, :rate_limit_exceeded, false) == true
+    max = fetch_opt(opts, :max_merges_per_hour, nil)
+    count = fetch_opt(opts, :merges_last_hour, nil)
+    not exceeded and not (is_integer(max) and is_integer(count) and count >= max)
   end
 
   defp l3_eligible?(opts) do

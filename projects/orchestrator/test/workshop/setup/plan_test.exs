@@ -28,6 +28,7 @@ defmodule Workshop.Setup.PlanTest do
   end
 
   # SPEC-H64:AC-6
+  # SPEC-H64:AC-3 — auto-merge stays off by default in MVP.
   # SPEC-H66:AC-2 — CI/setup recipe: dry-run plan, required checks, auto-merge disabled.
   test "plan: auto_merge is always disabled" do
     i = %{

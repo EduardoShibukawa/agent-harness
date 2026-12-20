@@ -77,7 +77,7 @@ defmodule Workshop.Channel.ObserveTest do
 
   test "dictionary gains exactly the two channel metrics with required fields" do
     names = Dictionary.all() |> Enum.map(& &1.name)
-    assert length(names) == 16
+    assert length(names) == 29
     assert "channel_denied_count" in names and "channel_p95_ms" in names
 
     for name <- ["channel_denied_count", "channel_p95_ms"] do
