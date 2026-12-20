@@ -506,6 +506,16 @@ defmodule Workshop.Agent do
         Enum.reduce(runs, 0, fn r, acc -> acc + (r["steps"] || 0) end) / total
       end
 
+    total_tokens =
+      Enum.reduce(runs, 0, fn r, acc -> acc + (r["total_tokens"] || 0) end)
+
+    avg_duration_ms =
+      if total == 0 do
+        0.0
+      else
+        Enum.reduce(runs, 0, fn r, acc -> acc + (r["duration_ms"] || 0) end) / total
+      end
+
     tool_freq =
       runs
       |> Enum.flat_map(fn r -> r["tools"] || [] end)
@@ -518,6 +528,9 @@ defmodule Workshop.Agent do
       errors: errors,
       success_rate: if(total == 0, do: 0.0, else: ok / total),
       avg_steps: avg_steps,
+      total_tokens: total_tokens,
+      avg_tokens: if(total == 0, do: 0.0, else: total_tokens / total),
+      avg_duration_ms: avg_duration_ms,
       tool_frequency: tool_freq
     }
   end

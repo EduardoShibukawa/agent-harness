@@ -78,4 +78,19 @@ defmodule Workshop.AgentLearnTest do
     assert result.errors == 0
     assert result.success_rate == 0.0
   end
+
+  # SPEC-H63:AC-4 — token usage and latency are aggregated from run records.
+  test "learn aggregates token usage and duration", %{dir: dir} do
+    jsonl = Path.join(dir, "runs.jsonl")
+
+    File.write!(jsonl, """
+    {"status":"ok","steps":3,"tools":[],"total_tokens":100,"duration_ms":1000}
+    {"status":"ok","steps":5,"tools":[],"total_tokens":300,"duration_ms":3000}
+    """)
+
+    result = Workshop.Agent.learn(jsonl)
+    assert result.total_tokens == 400
+    assert result.avg_tokens == 200.0
+    assert result.avg_duration_ms == 2000.0
+  end
 end
