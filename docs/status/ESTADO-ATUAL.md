@@ -195,8 +195,8 @@ Prioridade sugerida:
 2. **Implementar SPEC-H69**: concluído (T01-T03) — grafo multi-stack, consultas, ciclos e diagnósticos; pendem apenas T04+ (se houver) e stacks adicionais.
 3. **Completar o ADLC (SPEC-H61)**: traces de decisão, promoção de autonomia por evidência, papel de docs no mesmo PR e loop de aprendizado.
 4. **Fechar o runtime do agente (SPEC-H68)**: adapter para agentes externos (`pi`/`codex`) e evidência de evals.
-5. **Fechar as specs V1 ainda draft**: H63 (observabilidade/métricas), H64 (CI/CD e auto-merge), H65 (risco/revisão e docs role), H66 (ACs, recipes e DoD).
-6. **Pendências pontuais**: SPEC-H27 (spans Claude/AGY com evidência real), H59/H60 (harness adaptativo e evolução), H35 (A/B com runs reais), H36/E5.
+5. **Specs V1**: H61/H63/H64/H65/H66 ativas; restam evidências reais pendentes de H27 (sessão Claude real) e H35 (A/B com runs reais).
+6. **Pendências pontuais**: SPEC-H27 (ativa; spans Claude/AGY com evidência real pendente), H59/H60 (harness adaptativo e evolução), H35 (A/B com runs reais), H36/E5.
 7. **Endurecer o orquestrador**: corrida de `publish_inbox` corrigida e coberta por teste concorrente (concluído).
 8. **Documentação nossa**: decidir o formato final usando a pesquisa em [docs/reports/2026-12-19-docs-tools-research.md](../reports/2026-12-19-docs-tools-research.md) e a spec de docs role (SPEC-H65).
 
@@ -206,12 +206,12 @@ Prioridade sugerida:
 | --- | --- | --- |
 | SPEC-H59 | Harness adaptativo por projeto | active |
 | SPEC-H60 | Loop de evolução do projeto | active |
-| SPEC-H61 | Fronteira orquestrador/ADLC | draft (parcial: policy L1-L4 + autonomy, decision traces + payload_hash, publish_inbox race corrigida com append_next atômico + teste concorrente) |
+| SPEC-H61 | Fronteira orquestrador/ADLC | active |
 | SPEC-H62 | Runtime e ferramentas do Workshop | active |
-| SPEC-H63 | Observabilidade, traces e métricas | draft |
-| SPEC-H64 | CI/CD, auto-merge e setup | draft |
+| SPEC-H63 | Observabilidade, traces e métricas | active |
+| SPEC-H64 | CI/CD, auto-merge e setup | active |
 | SPEC-H65 | Risco, revisão, agentes e docs role | active |
-| SPEC-H66 | ACs, recipes e DoD | draft |
+| SPEC-H66 | ACs, recipes e DoD | active |
 | SPEC-H67 | Canal de comunicação entre agentes | active |
 | SPEC-H68 | Runtime do agente e compatibilidade ADLC | active |
 | SPEC-H69 | Grafo multi-stack e diagnósticos | active |
