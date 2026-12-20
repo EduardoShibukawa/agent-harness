@@ -13,7 +13,7 @@ created: 2026-11-27T19:00:00Z
 updated: 2026-11-29T00:00:00Z
 horizon: V2
 adrs: []
-status: draft
+status: active
 acs:
   AC-1: "With a Claude Stop payload carrying `transcript_path`, hkit reads only a bounded tail of that Bronze transcript through a read-list path and emits one `llm.call` span per qualifying assistant API response, without altering the Stop decision or exit code."
   AC-2: "Each Claude span uses the existing GenAI attribute vocabulary (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.operation.name=chat`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reason`) and the token arithmetic defined in this spec; lines without parseable usage, model or timestamps emit no span."
@@ -25,10 +25,10 @@ acs:
   AC-8: "Failures are silent and best-effort: a missing sink, unreadable transcript, malformed JSONL line, or absent `conversationId` never denies, defers or changes a hook decision, and never leaks transcript content into `payload_preview` or span attributes."
 ---
 
-# SPEC-H27 — Claude LLM Spans and Antigravity Hook `trace_id` (draft)
+# SPEC-H27 — Claude LLM Spans and Antigravity Hook `trace_id` (active)
 
 
-## Status: draft — AC-1..AC-6 implemented (best-effort); evidence E10/E11 still pending
+## Status: active — AC-1..AC-6 implemented (best-effort); evidence E10/E11 tracked as open
 
 AC-5 and AC-6 (AGY hook event `trace_id`) are delivered by T01
 (`docs/tasks/SPEC-H27/T01.md`, `hook_event_tests.rs`). AC-1..AC-4 (Claude `llm.call`
