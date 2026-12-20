@@ -1,7 +1,7 @@
 ---
 type: Report
-id: STATUS-2026-12-19
-title: "Estado atual do agent-harness — 2026-12-19"
+id: STATUS-2026-12-20
+title: "Estado atual do agent-harness — 2026-12-20"
 description: "Mapa visual do que existe hoje no agent-harness: hkit, Workshop/ADLC, configs .harness por app, dogfood com Orca, verificação e pendências para a visão final."
 rag_index: false
 tags: [status, architecture, diagrams, adlc, v2, mermaid]
@@ -11,22 +11,25 @@ related:
   - VISION_AND_MVP.md
   - docs/reports/2026-12-19-docs-tools-research.md
 created: 2026-12-19T00:00:00Z
-updated: 2026-12-19T00:00:00Z
+updated: 2026-12-20T00:00:00Z
 ---
 
-# Estado atual do agent-harness — 2026-12-19
+# Estado atual do agent-harness — 2026-12-20
 
-Este documento responde a três perguntas:
+Este documento responde a quatro perguntas:
 
 1. O que já existe e funciona hoje.
 2. Como as peças se conectam.
-3. O que falta para chegar à visão final.
+3. Como usar o orquestrador, o agente e o ADLC.
+4. O que falta para chegar à visão final.
 
 Use os diagramas como mapa. O texto aponta os arquivos e comandos que provam cada parte.
 
 ## 1. Visão em uma frase
 
 `hkit` é o piso determinístico (Rust, fail-closed, receipts). O Workshop/ADLC (Elixir) é o orquestrador e o agente que executa o ciclo de desenvolvimento. O repositório é um monorepo com configuração `.harness/` por app, verificado por dogfood com workers Orca e com o próprio orquestrador.
+
+Pronto para uso local? Sim, para o MVP. O orquestrador executa tarefas isoladas, o agente roda com ferramentas e traces, e o ADLC cobre setup, gate, docs, métricas e demo (362 testes verdes no Workshop). Ainda não está pronto para produção: `workshop.setup --apply` só valida o hash e não aplica; auto-merge fica desligado; e faltam evidências reais de H27 e H35.
 
 ## 2. Arquitetura atual
 
@@ -185,20 +188,98 @@ Regras atuais:
 - O modelo `nvidia/nemotron-3.5-lightning-30b-a3b` usado antes no dogfood passou a ser rejeitado pelo OpenRouter. O script de dogfood ADLC agora testa candidatos e usa `nvidia/nemotron-3.5-lightning`.
 - O inbox do orquestrador é um stream durável compartilhado. O isolamento é provado por `task_id`; um script que assume stream vazio pode ver mensagens antigas.
 - Corrida em `publish_inbox` corrigida: `EventLog.append_next/5` faz read+append em uma única transação GenServer (atômico); `publish_inbox` usa append_next; teste concorrente (`orchestrator_concurrency_test.exs`) valida retenção de todas as mensagens.
-- Muitas mudanças desta sessão ainda não têm commit. O estado atual está no worktree.
+- O trabalho de ativação de H27/H64 e a atualização de status estão commitados (`1b47c674`, `197620ea`, `edf6f8d2`). Edições de docs posteriores ficam no worktree até o próximo commit.
 
 ## 7. O que está pendente para a visão final
 
+### Milestone atual
+
+Estamos no fim do **MVP** (W0/W1), a caminho do **V1** (W2). O MVP pede: primeira fatia
+vertical (SPEC-H62), observabilidade O1–O3, CI obrigatório (SPEC-H64 C1), piso de risco
+(SPEC-H65 R1), receitas de AC/DoD (SPEC-H66 A1/A5) e **um ciclo real completo**
+intent → design → JUDGE → task → worker → verify → escalation → PR → merge humano neste
+repositório, com receipt, trace, resposta humana e merge gravados.
+
+Já existe a fatia vertical (`mix workshop.demo`), traces, receipts, gate de DoD, porta de
+risco, policy L1–L4 e dogfood do orquestrador. Falta o ciclo real completo com merge humano
+registrado e os alvos medidos (`verified_change_rate` 100%, `trace_coverage` ≥ 95%,
+`span_completeness` 100%, 0 eventos confirmados perdidos) para sair de W1 e entrar em W2.
+
+Para o **V1** (W2–W3): 30 primeiras tasks reais de intenção dentro dos alvos de V1
+(`regret_free_merge_rate` ≥ 95% em 14 dias, `revert_rate` ≤ 2%, `task_success_rate` ≥ 70%,
+`false_escalation_rate` ≤ 10%, fila ≤ 5, `spec_traceability` 100%, ≥ 30 sessões Gold com
+telemetria), pilot de auto-merge low-risk L3 só depois de W2 + aprovação do owner, e
+fechar as evidências reais de H27 e H35. Depois de V1 vem **V2/Vn**: melhorias aprendidas,
+uma por versão, com hipótese, métrica, alvo e experimento A/B.
+
+As interfaces de uso (CLI e servidor local) estão propostas em
+[ARQ-H04](../architecture/ARQ-H04-workshop-interfaces-and-server.md).
+
+Situação por spec: todas estão `active`, menos a SPEC-H35 (`draft`).
+
 Prioridade sugerida:
 
-1. **Validar e fechar o estado atual**: revisar diffs, rodar `hkit verify` final, fazer commit quando o owner pedir.
-2. **Implementar SPEC-H69**: concluído (T01-T03) — grafo multi-stack, consultas, ciclos e diagnósticos; pendem apenas T04+ (se houver) e stacks adicionais.
-3. **Completar o ADLC (SPEC-H61)**: traces de decisão, promoção de autonomia por evidência, papel de docs no mesmo PR e loop de aprendizado.
-4. **Fechar o runtime do agente (SPEC-H68)**: adapter para agentes externos (`pi`/`codex`) e evidência de evals.
-5. **Specs V1**: H61/H63/H64/H65/H66 ativas; restam evidências reais pendentes de H27 (sessão Claude real) e H35 (A/B com runs reais).
-6. **Pendências pontuais**: SPEC-H27 (ativa; spans Claude/AGY com evidência real pendente), H59/H60 (harness adaptativo e evolução), H35 (A/B com runs reais), H36/E5.
-7. **Endurecer o orquestrador**: corrida de `publish_inbox` corrigida e coberta por teste concorrente (concluído).
-8. **Documentação nossa**: decidir o formato final usando a pesquisa em [docs/reports/2026-12-19-docs-tools-research.md](../reports/2026-12-19-docs-tools-research.md) e a spec de docs role (SPEC-H65).
+1. **Evidência real de SPEC-H27 (E10/E11)**: ativa, mas a captura de spans com uma sessão Claude real e o par AGY ao vivo ainda estão "a confirmar". Precisa de um runner/transcript real.
+2. **SPEC-H35 T04**: `blocked`. AC-4 exige runs A/B reais financiados (`n >= 10` x 2 modelos x 4 braços, depois `n >= 6` slices pareados no Orca). É a única AC que impede a spec de sair de `draft`.
+3. **SPEC-H58 T03**: `blocked`. A revisão cruzada precisa de um segundo modelo; a revisão de 2026-12-11 foi de modelo único.
+4. **Fechar o ADLC (SPEC-H61)**: o MVP funciona; faltam `workshop.setup --apply` real (hoje é guardado e só valida o hash), auto-merge guiado por evidência e evidências reais de H64 (CI no GitHub).
+5. **Runtime do agente (SPEC-H68)**: adapter externo `pi`/`codex` existe; falta evidência de evals com runs reais.
+6. **Endurecer o orquestrador**: corrida de `publish_inbox` corrigida e coberta por teste concorrente (concluído).
+7. **Documentação nossa**: decidir o formato final usando a pesquisa em [docs/reports/2026-12-19-docs-tools-research.md](../reports/2026-12-19-docs-tools-research.md) e a spec de docs role (SPEC-H65).
+
+## 10. Como usar o orquestrador, o agente e o ADLC
+
+Comandos rodados de `projects/orchestrator/`. O detalhe completo está no [README do orquestrador](../../projects/orchestrator/README.md).
+
+### Orquestrador
+
+```bash
+mix workshop.orchestrate --prompt "Crie hello.txt" --workdir /tmp/w --model openai/gpt-4o-mini
+```
+
+API Elixir (exemplo completo em `.storage/orca/adlc_dogfood.exs`):
+
+```elixir
+{:ok, _} = Application.ensure_all_started(:workshop)
+{:ok, orch} = Workshop.Orchestrator.start_link(event_log: Workshop.State.EventLog)
+id = Workshop.Orchestrator.submit(%{prompt: "...", workdir: wd, model: model}, orch)
+msgs = Workshop.Orchestrator.wait_task(id, 0, 120_000, orch)
+```
+
+Funções: `submit/2`, `status/2`, `inbox/2`, `inbox_task/3`, `wait_task/4`, `resume/1`.
+Cada tarefa tem workdir próprio e isolamento por `task_id` no inbox durável.
+
+### Agente
+
+```bash
+mix workshop.agent --workdir PATH --prompt "..." --model openai/gpt-4o-mini
+mix workshop.agent --workdir PATH --agent external --command pi --prompt "..."
+mix workshop.chat --workdir PATH --model openai/gpt-4o-mini
+mix workshop.goal --goal "..." --workdir PATH --verify "mix test" --max-turns 5
+mix workshop.agent.trace --path PATH/.traces/agent_<id>.json
+mix workshop.agent.learn --workdir PATH
+```
+
+O agente usa API compatível com OpenAI (`OPENAI_API_KEY` ou keychain `openrouter_api_key`,
+base padrão `https://openrouter.ai/api/v1`, mude com `OPENAI_API_BASE`).
+Cada execução grava um trace em `.traces/` e um registro em `.storage/agent_runs.jsonl`.
+
+### ADLC
+
+```bash
+mix workshop.setup --dry-run                  # plano e hash do setup
+mix workshop.setup --verify <plan_hash>       # checa drift
+mix workshop.demo --fixture PATH              # fatia vertical completa, sem chamar modelo
+mix workshop.answer <id> resume --actor owner # resposta humana a escalação
+mix workshop.answer --merged <sha> --task-id <id> --actor owner
+mix workshop.gate --evidence evidence.json    # gate DoD fail-closed
+mix workshop.docs --files docs/INDEX.md --repo ../.. --json
+mix workshop.metrics --json --db .storage/orchestrator/state.db --trace-dir .storage/orchestrator/traces
+mix workshop.channel serve|mint|install-launchd
+```
+
+O workshop nunca faz push e nunca faz auto-merge. `workshop.setup --apply --confirm <hash>`
+valida o hash e para; o apply real não está implementado no MVP.
 
 ## 8. Specs principais e status
 
