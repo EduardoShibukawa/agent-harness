@@ -41,7 +41,37 @@ defmodule Mix.Tasks.Workshop.Demo do
   def run(fixture, opts) do
     log = Keyword.get(opts, :event_log, EventLog)
     meta = %{actor: "demo", human_approved: true}
-    task_span = Span.start(name: "workshop.task", trace_id: Context.new().trace_id)
+
+    # One trace per attempt: workshop.intent is the root context. workshop.task is the
+    # root span (no parentSpanId, so trace_coverage stays 1.0) and links to the intent
+    # for intent-level correlation (SPEC-H63 §2.1).
+    trace = Context.new()
+
+    intent_span =
+      Span.start(
+        name: "workshop.intent",
+        trace_id: trace.trace_id,
+        attributes: %{
+          "workshop.intent_id" => @intent_id,
+          "workshop.spec_id" => "SPEC-H62",
+          "workshop.autonomy_level" => "L1",
+          "workshop.risk_class" => "high",
+          "workshop.repo" => "fixture",
+          "workshop.profile" => "demo"
+        }
+      )
+
+    task_span =
+      Span.start(
+        name: "workshop.task",
+        trace_id: trace.trace_id,
+        links: [%{trace_id: trace.trace_id, span_id: intent_span.span_id}],
+        attributes: %{
+          "workshop.task_id" => "demo-primary",
+          "workshop.intent_id" => @intent_id,
+          "workshop.attempt" => 1
+        }
+      )
 
     with {:ok, _} <- Workflow.record_intent(@intent_id, intent_params(), meta, log),
          {:ok, _} <- Workflow.submit_design(@intent_id, design_packet(), meta, log),
@@ -52,7 +82,7 @@ defmodule Mix.Tasks.Workshop.Demo do
       ctx = %{worktree: fixture, actor: "demo", task_id: primary.id, event_log: log}
 
       case Runner.run(primary.id, log, edit_work(ctx, opts), runner_meta(primary)) do
-        {:ok, _} -> finish(fixture, primary, secondary, ctx, task_span)
+        {:ok, _} -> finish(fixture, primary, secondary, ctx, intent_span, task_span)
         {:error, _} -> {:ok, report(log, :fast_check, %{span_completeness: 0})}
       end
     end
@@ -76,13 +106,26 @@ defmodule Mix.Tasks.Workshop.Demo do
     end
   end
 
-  defp finish(fixture, primary, secondary, ctx, task_span) do
+  defp finish(fixture, primary, secondary, ctx, intent_span, task_span) do
     capability_span =
       Span.start(
         name: "workshop.capability",
         trace_id: task_span.trace_id,
         parent_span_id: task_span.span_id,
         attributes: %{"gen_ai.tool.name" => "harness.verify"}
+      )
+
+    agent_span =
+      Span.start(
+        name: "agent.task",
+        trace_id: task_span.trace_id,
+        parent_span_id: task_span.span_id,
+        attributes: %{
+          "gen_ai.operation.name" => "invoke_agent",
+          "gen_ai.system" => "hkit",
+          "orca.agent" => "workshop-demo",
+          "workshop.task_id" => primary.id
+        }
       )
 
     traceparent = "00-#{task_span.trace_id}-#{capability_span.span_id}-01"
@@ -105,6 +148,18 @@ defmodule Mix.Tasks.Workshop.Demo do
              runner_meta(secondary)
            ),
          {:ok, escalation} <- find_event(ctx.event_log, "escalation.opened"),
+         # Emitted at the moment the escalation.opened event is recorded.
+         escalation_span =
+           Span.start(
+             name: "workshop.escalation",
+             trace_id: task_span.trace_id,
+             parent_span_id: task_span.span_id,
+             attributes: %{
+               "workshop.escalation.reason" => "injected_failure",
+               "workshop.escalation.risk_class" => Atom.to_string(primary.risk_class),
+               "workshop.escalation.packet_hash" => packet_hash(escalation.payload["packet"])
+             }
+           ),
          {:ok, _} <-
            Answer.answer(escalation.payload["escalation_id"], "close", "owner", ctx.event_log),
          {:ok, pr_path} <- write_pr(fixture, primary, verify, ctx.event_log, task_span.trace_id) do
@@ -119,7 +174,25 @@ defmodule Mix.Tasks.Workshop.Demo do
           }
         )
 
-      spans = Enum.map([task_span, capability_span, hkit_span], &Span.finish/1)
+      escalation_span =
+        Span.finish(
+          escalation_span,
+          attributes: %{
+            "workshop.escalation.answer" => "close",
+            "workshop.escalation.time_to_answer_ms" => 0
+          },
+          status: :ok
+        )
+
+      spans = [
+        Span.finish(intent_span, status: :ok),
+        Span.finish(task_span, status: :ok),
+        Span.finish(capability_span, status: :ok),
+        Span.finish(agent_span, status: :ok),
+        escalation_span,
+        Span.finish(hkit_span, status: :ok)
+      ]
+
       trace_path = Path.join(fixture, ".storage/orchestrator/trace/demo.json")
       {:ok, ^trace_path} = Span.write_spans(spans, trace_path)
       complete = Enum.count(spans, &(&1._dropped_count == 0 and &1.status == :ok))
@@ -150,6 +223,11 @@ defmodule Mix.Tasks.Workshop.Demo do
       escalation_packet: packet
     })
   end
+
+  defp packet_hash(packet) when is_map(packet),
+    do: :crypto.hash(:sha256, JSON.encode!(packet)) |> Base.encode16(case: :lower)
+
+  defp packet_hash(_), do: ""
 
   defp create_task_streams(tasks, log) do
     Enum.reduce_while(tasks, :ok, fn task, :ok ->
@@ -217,7 +295,9 @@ defmodule Mix.Tasks.Workshop.Demo do
         rollback: "git revert the fixture commit; nothing was pushed.",
         question: "Does the bound receipt prove AC-1 for this commit?",
         commit_sha: verify.git_sha,
-        trace_id: trace_id
+        trace_id: trace_id,
+        implementer: "demo-implementer",
+        reviewer: "demo-reviewer"
       })
 
     path = Path.join(fixture, ".storage/orchestrator/pr/#{task.id}.md")

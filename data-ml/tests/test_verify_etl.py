@@ -63,6 +63,7 @@ def rules(report: dict) -> set[str]:
     return {f["rule_id"] for f in report["findings"]}
 
 
+# SPEC-H66:AC-2 — data recipe: schema, drift, primary key, conservation, redaction.
 def test_identical_datasets_pass_and_persist(tmp_path: Path) -> None:
     base, cand = pair(tmp_path)
     manifest = write_manifest(tmp_path / "manifest.json", bronze=3, silver=3, quarantine=0)
@@ -81,6 +82,7 @@ def test_identical_datasets_pass_and_persist(tmp_path: Path) -> None:
     assert write_report(report, None, tmp_path).exists()
 
 
+# SPEC-H66:AC-7 — data recipe: schema compatibility, drift, redaction canary.
 def test_removed_column_fails_schema(tmp_path: Path) -> None:
     base, cand = pair(
         tmp_path, "id INTEGER, name VARCHAR", [(1, "alpha"), (2, "beta"), (3, "gamma")]

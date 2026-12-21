@@ -1,16 +1,25 @@
 //! Sans-IO contract gates for the typed doc chain and task diffs.
 
 use crate::atr::{gate_citations, parse_atr_document};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value;
 
 /// One binary contract outcome. `skipped` marks an informational legacy note.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContractFinding {
     pub rule_id: String,
     pub path: String,
-    pub message: String,
+    pub line: Option<usize>,
+    pub hint: Option<String>,
+    pub suggested_command: Option<String>,
     pub skipped: bool,
+    pub message: String,
+}
+
+/// Deterministic JSON array of contract findings (optional fields are `null`).
+pub fn findings_json(findings: &[ContractFinding]) -> String {
+    serde_json::to_string(findings).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// All data the gates need; the CLI owns the I/O that fills it.
@@ -175,15 +184,34 @@ fn skipped(path: &str, id: Option<&str>) -> ContractFinding {
         path: path.to_string(),
         message: format!("{} skipped: listed in contract.legacy", id.unwrap_or(path)),
         skipped: true,
+        suggested_command: None,
+        line: None,
+        hint: None,
     }
 }
 
+const BRONZE: &str = "HG-BRONZE";
+const AC_UNCOVERED: &str = "HG-AC-UNCOVERED";
+
 fn finding(rule_id: &str, path: &str, message: impl Into<String>) -> ContractFinding {
+    let hint = match rule_id {
+        BRONZE => Some("Bronze is read-only".to_string()),
+        AC_UNCOVERED => Some("cover this AC with a task and a test citation".to_string()),
+        _ => None,
+    };
+    let suggested_command = if rule_id == AC_UNCOVERED {
+        Some("hkit verify --layer contract".to_string())
+    } else {
+        None
+    };
     ContractFinding {
         rule_id: rule_id.to_string(),
         path: path.to_string(),
         message: message.into(),
         skipped: false,
+        hint,
+        suggested_command,
+        line: None,
     }
 }
 
@@ -216,20 +244,20 @@ pub fn classify_red(
     exit_code: i32,
     output: &str,
     markers: &[String],
-) -> Result<(), ContractFinding> {
+) -> Result<(), Box<ContractFinding>> {
     if exit_code == 0 {
-        return Err(finding(
+        return Err(Box::new(finding(
             "HG-RED-UNPROVEN",
             "<red>",
             "RED run passed (exit 0)",
-        ));
+        )));
     }
     if markers.is_empty() {
-        return Err(finding(
+        return Err(Box::new(finding(
             "HG-RED-UNPROVEN",
             "<red>",
             "pack has no red_assertion_markers",
-        ));
+        )));
     }
     if markers
         .iter()
@@ -237,11 +265,11 @@ pub fn classify_red(
     {
         return Ok(());
     }
-    Err(finding(
+    Err(Box::new(finding(
         "HG-RED-UNPROVEN",
         "<red>",
         "RED run failed without an assertion marker (build or import error?)",
-    ))
+    )))
 }
 
 /// The receipt-gate exception covers only a task's frozen test paths.

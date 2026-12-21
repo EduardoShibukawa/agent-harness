@@ -1,6 +1,6 @@
 //! SPEC-H08 T01: closed allowlists for recovery, agent memory and verify-then-commit.
 
-use crate::hooks::evaluate_pre_tool_use;
+use crate::hooks::{evaluate_pre_tool_use, evaluate_pre_tool_use_with_override};
 use crate::shell_policy::{
     is_agent_memory_path, is_sleep_polling_loop, is_verify_then_commit, recovery_allowed,
     split_shell_segments, strip_inert_heredoc,
@@ -620,4 +620,47 @@ fn sleep_poll_blocks_unbounded_loops_but_allows_one_shot_pauses() {
             "must allow: {cmd}"
         );
     }
+}
+
+/// SPEC-H65:AC-1 — terminal control is denied; help and read-only subcommands stay allowed.
+// SPEC-H67:AC-4 — shimmed agent shell running orca terminal control is denied.
+#[test]
+// SPEC-H67:AC-4
+fn orca_terminal_escape_denies_control_and_allows_read_only() {
+    let denied = [
+        "orca terminal create --command \"rm -rf /\"",
+        "orca terminal send --text x",
+        "orca terminal split",
+        "/usr/local/bin/orca terminal create -c id",
+        "cd /tmp && orca terminal run -c id",
+        "env FOO=bar orca terminal create -c id",
+    ];
+    for cmd in denied {
+        let decision = evaluate_pre_tool_use(&bash(cmd));
+        assert_eq!(decision.decision, Decision::Deny, "{cmd}");
+        assert_eq!(decision.rule_id, "HG-ORCA-TERMINAL-ESCAPE", "{cmd}");
+    }
+    let allowed = [
+        "orca terminal list",
+        "orca terminal --help",
+        "orca terminal read --id x",
+        "orca terminal show",
+        "orca terminal status",
+        "echo 'orca terminal create'",
+    ];
+    for cmd in allowed {
+        assert_eq!(
+            evaluate_pre_tool_use(&bash(cmd)).decision,
+            Decision::Allow,
+            "{cmd}"
+        );
+    }
+    let modes = crate::features::FeatureModes::default();
+    assert_eq!(
+        evaluate_pre_tool_use_with_override(&bash("orca terminal create"), &modes, true)
+            .0
+            .decision,
+        Decision::Allow,
+        "owner override allows terminal control"
+    );
 }

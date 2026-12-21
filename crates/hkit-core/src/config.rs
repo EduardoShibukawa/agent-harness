@@ -16,6 +16,14 @@ pub fn is_valid_stack_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
+/// Named harness profiles; safety guardrails are shared by all of them (SPEC-H59 AC-3).
+const HARNESS_PROFILES: [&str; 3] = ["frontier", "middle", "local"];
+
+/// Whether `name` is one of the three named harness profiles.
+fn is_valid_profile(name: &str) -> bool {
+    HARNESS_PROFILES.contains(&name)
+}
+
 const fn default_quota_threshold_pct() -> u8 {
     90
 }
@@ -243,6 +251,23 @@ pub struct HarnessConfig {
     pub self_improvement: serde_json::Value,
     #[serde(default)]
     pub contract: ContractConfig,
+    /// SPEC-H59 AC-2/AC-3: named capability profile. When absent the effective
+    /// profile resolves from `model_tier` and falls back to `local`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Declared model capability tier. A value outside the named profiles is
+    /// unknown and resolves conservatively to `local`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_tier: Option<String>,
+    /// One-line statement of what agents should do in this repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    /// Repo-relative references the harness must follow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
+    /// What agents must not do in this repo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub non_goals: Vec<String>,
     #[serde(default)]
     pub context_budget: Option<ContextBudget>,
     /// Symbol-map setup hook; `None` or `enabled: false` is a complete no-op.
@@ -254,6 +279,26 @@ pub struct HarnessConfig {
     /// Per-group feature modes (SPEC-H38); absent = every group `deny` (today's behaviour).
     #[serde(default, skip_serializing_if = "crate::FeatureModes::is_default")]
     pub features: crate::features::FeatureModes,
+}
+
+impl HarnessConfig {
+    /// The effective named profile (SPEC-H59 AC-3): an explicit `profile` wins;
+    /// otherwise a `model_tier` naming a profile selects it; anything unknown or
+    /// absent falls back to the conservative `local` profile.
+    pub fn resolved_profile(&self) -> &'static str {
+        if let Some(profile) = self.profile.as_deref() {
+            return match profile {
+                "frontier" => "frontier",
+                "middle" => "middle",
+                _ => "local",
+            };
+        }
+        match self.model_tier.as_deref() {
+            Some("frontier") => "frontier",
+            Some("middle") => "middle",
+            _ => "local",
+        }
+    }
 }
 
 /// Parse a `harness.yaml` (YAML or JSON) string and fail closed on any invalid
@@ -273,6 +318,104 @@ pub fn parse_harness_config(raw: &str) -> Result<HarnessConfig, String> {
         return Err(decision.reason);
     }
     Ok(cfg)
+}
+
+/// Parse raw YAML/JSON config text into a JSON object (fail closed).
+fn parse_config_object(
+    raw: &str,
+    label: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} is empty"));
+    }
+    let value: serde_json::Value =
+        yaml_serde::from_str(trimmed).map_err(|e| format!("invalid {label}: {e}"))?;
+    match value {
+        serde_json::Value::Object(map) => Ok(map),
+        _ => Err(format!("{label} must be a mapping")),
+    }
+}
+
+/// Deserialize and validate a config value, naming its origin in the error.
+fn validate_config_value(value: serde_json::Value, label: &str) -> Result<HarnessConfig, String> {
+    let cfg: HarnessConfig =
+        serde_json::from_value(value).map_err(|e| format!("invalid {label}: {e}"))?;
+    let decision = validate_harness_config(&cfg);
+    if decision.decision == crate::Decision::Deny {
+        return Err(format!("invalid {label}: {}", decision.reason));
+    }
+    Ok(cfg)
+}
+
+/// Union two JSON lists, preserving first-seen order (root entries first).
+/// If either side is not an array the app value wins so validation fails closed.
+fn union_list_values(root: Option<serde_json::Value>, app: serde_json::Value) -> serde_json::Value {
+    match (root, app) {
+        (Some(serde_json::Value::Array(root_items)), serde_json::Value::Array(app_items)) => {
+            let mut merged: Vec<serde_json::Value> =
+                Vec::with_capacity(root_items.len() + app_items.len());
+            for item in root_items.iter().chain(app_items.iter()) {
+                if !merged.contains(item) {
+                    merged.push(item.clone());
+                }
+            }
+            serde_json::Value::Array(merged)
+        }
+        (_, app) => app,
+    }
+}
+
+/// Merge an app `contract` over a root `contract`; `legacy` is unioned so an
+/// app config can never drop a root legacy exemption.
+fn merge_contract(root: &mut serde_json::Map<String, serde_json::Value>, app: serde_json::Value) {
+    let serde_json::Value::Object(app_map) = app else {
+        root.insert("contract".to_string(), app);
+        return;
+    };
+    let root_slot = root
+        .entry("contract".to_string())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let serde_json::Value::Object(root_map) = root_slot else {
+        *root_slot = serde_json::Value::Object(app_map);
+        return;
+    };
+    for (key, value) in app_map {
+        if key == "legacy" {
+            let merged = union_list_values(root_map.remove(&key), value);
+            root_map.insert(key, merged);
+        } else {
+            root_map.insert(key, value);
+        }
+    }
+}
+
+/// Pure Sans-IO merge of a per-app harness config over the root `.harness/config.yaml`.
+///
+/// The root must be a valid config on its own. Safety-floor fields are unioned
+/// (`protected_paths`, `contract.legacy`, root entries first) so an app config
+/// cannot weaken the floor; other fields present in the app override the root.
+/// The merged result is validated and fails closed on any error.
+pub fn merge_harness_config(root_raw: &str, app_raw: &str) -> Result<HarnessConfig, String> {
+    let mut root = parse_config_object(root_raw, "root harness config")?;
+    let app = parse_config_object(app_raw, "app harness config")?;
+    validate_config_value(
+        serde_json::Value::Object(root.clone()),
+        "root harness config",
+    )?;
+    for (key, value) in app {
+        match key.as_str() {
+            "protected_paths" => {
+                let merged = union_list_values(root.remove(&key), value);
+                root.insert(key, merged);
+            }
+            "contract" => merge_contract(&mut root, value),
+            _ => {
+                root.insert(key, value);
+            }
+        }
+    }
+    validate_config_value(serde_json::Value::Object(root), "merged harness config")
 }
 
 /// Fail-closed validation of all semantic constraints in `HarnessConfig`.
@@ -301,6 +444,9 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
         .is_some_and(|v| v.trim().is_empty())
     {
         return invalid_cfg("contract.vision must be non-empty when specified".to_string());
+    }
+    if let Some(reason) = validate_profile_fields(cfg) {
+        return invalid_cfg(reason);
     }
     if cfg.protected_paths.iter().any(|p| p.trim().is_empty()) {
         return invalid_cfg("protected_paths entries must be non-empty".to_string());
@@ -361,14 +507,52 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
             cfg.quota_threshold_pct
         ));
     }
-    let routing = &cfg.routing_overrides;
+    if let Some(reason) = validate_routing_overrides(&cfg.routing_overrides) {
+        return invalid_cfg(reason);
+    }
+    HookDecision::allow(
+        "HG-CONFIG-OK",
+        format!("valid harness.yaml for '{}'", cfg.project_name),
+    )
+}
+
+/// SPEC-H59 AC-2/AC-3: profile, tier, intent, references and non-goals.
+fn validate_profile_fields(cfg: &HarnessConfig) -> Option<String> {
+    if let Some(profile) = cfg.profile.as_deref() {
+        if !is_valid_profile(profile) {
+            return Some(format!(
+                "profile '{profile}' must be one of frontier, middle, local"
+            ));
+        }
+    }
+    if cfg
+        .model_tier
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        return Some("model_tier must be non-empty when specified".to_string());
+    }
+    if cfg.intent.as_deref().is_some_and(|i| i.trim().is_empty()) {
+        return Some("intent must be non-empty when specified".to_string());
+    }
+    if cfg.references.iter().any(|r| r.trim().is_empty()) {
+        return Some("references entries must be non-empty".to_string());
+    }
+    if cfg.non_goals.iter().any(|g| g.trim().is_empty()) {
+        return Some("non_goals entries must be non-empty".to_string());
+    }
+    None
+}
+
+/// Routing override constraints; blank entries fail closed.
+fn validate_routing_overrides(routing: &RoutingOverrides) -> Option<String> {
     if routing
         .exclude_families
         .iter()
         .chain(routing.prefer_providers.iter())
         .any(|s| s.trim().is_empty())
     {
-        return invalid_cfg("routing_overrides entries must be non-empty".to_string());
+        return Some("routing_overrides entries must be non-empty".to_string());
     }
     for pool in [
         ModelPool::FrontierReasoner,
@@ -382,21 +566,18 @@ pub fn validate_harness_config(cfg: &HarnessConfig) -> HookDecision {
             .for_pool(pool)
             .is_some_and(|slug| slug.trim().is_empty())
         {
-            return invalid_cfg("routing_overrides.pool_models values must be non-empty".into());
+            return Some("routing_overrides.pool_models values must be non-empty".into());
         }
     }
     for chain in &routing.fallback_chain {
         if chain.pool.trim().is_empty() || chain.providers.iter().any(|p| p.trim().is_empty()) {
-            return invalid_cfg(
+            return Some(
                 "routing_overrides.fallback_chain entries must have a pool and non-empty providers"
                     .into(),
             );
         }
     }
-    HookDecision::allow(
-        "HG-CONFIG-OK",
-        format!("valid harness.yaml for '{}'", cfg.project_name),
-    )
+    None
 }
 
 fn invalid_cfg(reason: String) -> HookDecision {

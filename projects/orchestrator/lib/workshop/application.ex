@@ -11,6 +11,7 @@ defmodule Workshop.Application do
     children = [
       Workshop.State.Redactor,
       {Workshop.State.EventLog, redactor_name: Workshop.State.Redactor},
+      Workshop.Extensions,
       {Workshop.Tasks.Supervisor, event_log: Workshop.State.EventLog}
     ]
 

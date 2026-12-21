@@ -111,6 +111,76 @@ defmodule Workshop.Tasks.PolicyTest do
     assert Policy.risk_class(view) == :high
   end
 
+  # SPEC-H63:AC-5 — promotion requires measured evidence and sufficient sample, not a demo.
+  # SPEC-H61:AC-4 — autonomy L1-L4 tied to risk class and measured outcomes
+  # SPEC-H61:AC-3 — high/critical never auto-merge; human approval required
+  test "autonomy and auto_merge follow the risk/evidence decision table" do
+    sufficient = [l3_allowed: true, regret_free_merge_rate: 0.96, sample_size: 40]
+    low_rate = [l3_allowed: true, regret_free_merge_rate: 0.50, sample_size: 40]
+    small_sample = [l3_allowed: true, regret_free_merge_rate: 0.99, sample_size: 3]
+    flag_off = [l3_allowed: false, regret_free_merge_rate: 0.99, sample_size: 400]
+
+    table = [
+      {:critical, [], :l1},
+      {:critical, sufficient, :l1},
+      {:high, sufficient, :l2},
+      {:medium, sufficient, :l2},
+      {:low, [], :l2},
+      {:low, flag_off, :l2},
+      {:low, low_rate, :l2},
+      {:low, small_sample, :l2},
+      {:low, [l3_allowed: true, regret_free_merge_rate: 0.99], :l2},
+      {:low, [l3_allowed: true, sample_size: 400], :l2},
+      {:low, sufficient, :l3},
+      {:l4, sufficient, {:error, :L4_HARD_OFF}},
+      {:unknown, sufficient, :l1},
+      {nil, sufficient, :l1}
+    ]
+
+    Enum.each(table, fn {risk, opts, expected} ->
+      assert Policy.autonomy(risk, opts) == expected,
+             "autonomy(#{inspect(risk)}, #{inspect(opts)}): expected #{inspect(expected)}"
+
+      assert Policy.auto_merge?(risk, opts) == (expected == :l3),
+             "auto_merge?(#{inspect(risk)}, #{inspect(opts)}) must track :l3"
+    end)
+  end
+
+  # SPEC-H61:AC-3, AC-4 — fixed-seed property: auto-merge only for low risk at L3
+  test "auto_merge? implies low risk and :l3 (fixed seed property)" do
+    :rand.seed(:exsplus, {7, 7, 7})
+
+    risks = [:low, :medium, :high, :critical, :l4, :unknown, nil]
+
+    for _ <- 1..200 do
+      risk = Enum.random(risks)
+
+      opts = [
+        l3_allowed: Enum.random([true, false]),
+        regret_free_merge_rate: :rand.uniform(),
+        sample_size: :rand.uniform(100)
+      ]
+
+      if Policy.auto_merge?(risk, opts) do
+        assert risk == :low
+        assert Policy.autonomy(risk, opts) == :l3
+      end
+    end
+  end
+
+  # SPEC-H64:AC-3 — kill switch, rate limits and audit sampling gate auto-merge.
+  test "auto_merge? honors kill switch and rate limit; audit sampling is deterministic" do
+    ok = [l3_allowed: true, regret_free_merge_rate: 0.96, sample_size: 40]
+    assert Policy.auto_merge?(:low, ok)
+    refute Policy.auto_merge?(:low, Keyword.put(ok, :kill_switch, true))
+    refute Policy.auto_merge?(:low, Keyword.put(ok, :rate_limit_exceeded, true))
+    refute Policy.auto_merge?(:low, ok ++ [max_merges_per_hour: 5, merges_last_hour: 5])
+    assert Policy.auto_merge?(:low, ok ++ [max_merges_per_hour: 5, merges_last_hour: 4])
+    refute Policy.audit_required?("merge-1", 0.0)
+    assert Policy.audit_required?("merge-1", 1.0)
+    assert Policy.audit_required?("merge-1", 0.1) == Policy.audit_required?("merge-1", 0.1)
+  end
+
   defp base_view do
     %{
       task_id: @test_task_id,

@@ -66,6 +66,7 @@ def _rules(report: dict[str, Any]) -> set[str]:
     return {f["rule_id"] for f in report["findings"]}
 
 
+# SPEC-H66:AC-5 — API contract negative cases fail closed with schema-checked reports.
 def test_removed_operation_fails(tmp_path: Path) -> None:
     report = _run(tmp_path, _spec(), {"openapi": "3.1.0", "paths": {}})
     assert report["verdict"] == "FAIL"
@@ -102,6 +103,7 @@ def test_response_type_change_fails(tmp_path: Path) -> None:
     assert "HG-API-TYPE" in _rules(report)
 
 
+# SPEC-H66:AC-2 — API contract recipe: OpenAPI diff, span budget, secret leak.
 def test_identical_spec_passes(tmp_path: Path) -> None:
     report = _run(tmp_path, _spec(), deepcopy(_spec()))
     assert report["verdict"] == "PASS"

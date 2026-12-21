@@ -28,6 +28,8 @@ defmodule Workshop.Setup.PlanTest do
   end
 
   # SPEC-H64:AC-6
+  # SPEC-H64:AC-3 — auto-merge stays off by default in MVP.
+  # SPEC-H66:AC-2 — CI/setup recipe: dry-run plan, required checks, auto-merge disabled.
   test "plan: auto_merge is always disabled" do
     i = %{
       remote: "git@github.com:owner/repo.git",
@@ -67,10 +69,20 @@ defmodule Workshop.Setup.PlanTest do
       secret_names: []
     }
 
-    p = Plan.build(i)
+    p = build_from_repo_root(i)
+
+    assert p.required_checks == [
+             "Lint (fmt + clippy)",
+             "Test (test-all)",
+             "Verify (hkit verify --diff --ratchet --layer all)",
+             "Workshop (format + compile + test)",
+             "Secret Scan (gitleaks)"
+           ]
+
     assert "Lint (fmt + clippy)" in p.required_checks
     assert "Test (test-all)" in p.required_checks
     assert "Verify (hkit verify --diff --ratchet --layer all)" in p.required_checks
+    assert "Workshop (format + compile + test)" in p.required_checks
     assert "Secret Scan (gitleaks)" in p.required_checks
 
     old_labels = [
@@ -82,6 +94,20 @@ defmodule Workshop.Setup.PlanTest do
     ]
 
     refute Enum.any?(old_labels, &(&1 in p.required_checks))
+  end
+
+  # Plan.build/1 resolves the orchestrator path against the working directory and
+  # mix test runs inside projects/orchestrator, so run from the repo root to
+  # exercise the conditional Workshop check (AC-6).
+  defp build_from_repo_root(inspection) do
+    original = File.cwd!()
+
+    try do
+      File.cd!(Path.expand("../..", original))
+      Plan.build(inspection)
+    after
+      File.cd!(original)
+    end
   end
 
   # SPEC-H64:AC-6
@@ -221,6 +247,7 @@ defmodule Workshop.Setup.IntegrationTest do
 
   # SPEC-H64:AC-6
   @tag :integration
+  @tag :requires_gh
   test "real dry-run on this repo: exit 0, auto_merge disabled, protection unavailable_on_plan" do
     worktree = File.cwd!()
 

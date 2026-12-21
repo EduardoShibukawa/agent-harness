@@ -3,7 +3,8 @@
 A Sans-IO Rust core plus a thin CLI for agent-harness delegation: fail-closed
 verification, hook telemetry, routing/intelligence, Medallion ETL, and idempotent
 `mise`/host-adapter integration. See `ARCHITECTURE.md` and `CONVENTIONS.md` for
-the dependency DAG and invariants.
+the dependency DAG and invariants. See [docs/status/ESTADO-ATUAL.md](docs/status/ESTADO-ATUAL.md)
+for the current state, diagrams and pending work.
 
 ## Layout
 
@@ -11,10 +12,27 @@ the dependency DAG and invariants.
 - `crates/hkit-cli/` — thin synchronous CLI (`hkit` binary).
 - `data-ml/` — Medallion ETL + Python verifiers (`hkit-data` package, `hkit-medallion`).
 - `adapters/` — host shims (Claude / OpenCode / Pi / Antigravity), all TypeScript run with `bun`.
-- `harness.yaml` + `packs/` — portability contract and language packs.
+- `.harness/config.yaml` + `.harness/<app>/config.yaml` + `packs/` — monorepo portability contract and language packs (`harness.yaml` remains a legacy fallback).
+- `projects/orchestrator/` — Elixir `workshop` runtime, agent and ADLC orchestration.
 
 JS/TS tooling runs exclusively on **bun** (pinned in `mise.toml`). There are no
 shell scripts and no inline shell steps in task definitions.
+
+## Quick start
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/EduardoShibukawa/agent-harness/main/install.sh | sh
+hkit doctor --repo .
+hkit attach .
+```
+
+Or build from source:
+
+```bash
+git clone https://github.com/EduardoShibukawa/agent-harness.git
+cd agent-harness
+./install.sh
+```
 
 ## Prerequisites
 
@@ -99,6 +117,6 @@ cd data-ml && uv run pytest -q                  # ETL/verifier tests
 
 - Bronze sources are strictly READ-ONLY.
 - No secret/PII leakage: redaction in Silver/Gold/Quarantine and secret-leak blocks.
-- Design Gate before edits; subtraction-first (strictly 2 Rust crates, file-line budgets in `harness.yaml`).
+- Design Gate before edits; subtraction-first (strictly 2 Rust crates, file-line budgets in `.harness/config.yaml`).
 - Fail-closed verification: invalid config, format drift, tampered receipts, or stale trees exit non-zero.
 - Derived state lives in `.storage/` and is never committed.

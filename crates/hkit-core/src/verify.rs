@@ -143,7 +143,10 @@ pub fn format_verify_output(passed: bool, raw_output: &str, receipt_hash: &str) 
 /// Components named `tests`/`__tests__` and the AC-9 file-name patterns count.
 pub fn is_test_path(rel: &str) -> bool {
     let parts: Vec<&str> = rel.split(['/', '\\']).collect();
-    if parts.iter().any(|p| *p == "tests" || *p == "__tests__") {
+    if parts
+        .iter()
+        .any(|p| *p == "tests" || *p == "test" || *p == "__tests__")
+    {
         return true;
     }
     let Some(name) = parts.last() else {
@@ -152,7 +155,11 @@ pub fn is_test_path(rel: &str) -> bool {
     if name.starts_with("test_") && name.ends_with(".py") {
         return true;
     }
-    if name.ends_with("_test.py") || name.ends_with("_tests.rs") {
+    if name.ends_with("_test.py")
+        || name.ends_with("_tests.rs")
+        || name.ends_with("_test.exs")
+        || name.ends_with("_test.ex")
+    {
         return true;
     }
     for suffix in [".ts", ".tsx", ".js", ".jsx"] {

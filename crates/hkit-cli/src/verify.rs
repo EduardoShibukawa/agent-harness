@@ -26,6 +26,7 @@ use crate::verify_rules::{
 };
 use crate::verify_span::emit_verify_span;
 use crate::verify_stacks::run_stacks;
+use hkit_core::contract::ContractFinding;
 
 /// All `hkit verify` inputs, threaded as one value to keep the signature compact.
 #[derive(Clone)]
@@ -380,6 +381,40 @@ fn reset_hook_state_on_pass(repo: &Path) {
     }
 }
 
+/// Emit single-line verify JSON with structured contract findings attached.
+fn emit_verify_json(
+    repo: &Path,
+    passed: bool,
+    logs: &str,
+    receipt_hash: &str,
+    findings: &[ContractFinding],
+) {
+    let persisted = if passed {
+        None
+    } else {
+        crate::output::persist_fail_log(repo, logs)
+    };
+    let rendered = hkit_core::format_verify_output_with_mode(
+        OutputMode::Json,
+        passed,
+        logs,
+        receipt_hash,
+        persisted.as_deref(),
+    );
+    let mut payload = serde_json::from_str::<serde_json::Value>(&rendered)
+        .unwrap_or_else(|_| serde_json::json!({ "verdict": if passed { "PASS" } else { "FAIL" } }));
+    let findings_value =
+        serde_json::from_str::<serde_json::Value>(&hkit_core::contract::findings_json(findings))
+            .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()));
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("findings".to_string(), findings_value);
+    }
+    match serde_json::to_string(&payload) {
+        Ok(line) => println!("{line}"),
+        Err(_) => println!("{{\"verdict\":\"FAIL\"}}"),
+    }
+}
+
 /// Main verify entry point carrying the full CLI option set (default `Normal` output).
 #[cfg(test)]
 pub(crate) fn run_verify_with(options: VerifyOptions, repo: &Path) -> u8 {
@@ -439,7 +474,8 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     }
     // SPEC-H26:AC-5 — a valid PASS for this exact tree needs no rerun. The
     // config and packs above still validate first, so bad inputs fail closed.
-    if !force && !update_ratchet {
+    // JSON mode always recomputes so structured contract findings are present.
+    if !force && !update_ratchet && mode != OutputMode::Json {
         if let Some(r) = crate::verify_cache::cached_pass(&repo_abs, layer, diff_only, ratchet) {
             if mode != OutputMode::Json {
                 println!(
@@ -557,7 +593,13 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     } else {
         "FAIL"
     };
-    let (layers_ok, layer_log) = check_layers(&repo_abs, layer, &layers);
+    let (layers_ok, layer_log, contract_findings) = if mode == OutputMode::Json {
+        let outcome = crate::layers::check_layers_detailed(&repo_abs, layer, &layers);
+        (outcome.ok, outcome.log, outcome.contract_findings)
+    } else {
+        let (ok, log) = check_layers(&repo_abs, layer, &layers);
+        (ok, log, Vec::new())
+    };
     logs.push_str(&layer_log);
     all_ok &= layers_ok;
     let tests_run = total_passed + total_failed;
@@ -639,7 +681,11 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         &receipt_hash,
         started_unix_nano,
     );
-    crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
+    if mode == OutputMode::Json {
+        emit_verify_json(&repo_abs, passed, &logs, &receipt_hash, &contract_findings);
+    } else {
+        crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
+    }
     if passed {
         reset_hook_state_on_pass(&repo_abs);
         crate::loop_guard_state::reset_all_write_thrash(&repo_abs);

@@ -588,6 +588,26 @@ pub(crate) fn check_worktree_removal(head: &str, args: &[String]) -> Option<Hook
     None
 }
 
+/// Denies the `orca terminal` subcommands that would let a shimmed agent open or
+/// drive an Orca terminal; `--help`/`-h` and read-only subcommands stay allowed.
+pub(crate) fn check_orca_terminal_escape(head: &str, args: &[String]) -> Option<HookDecision> {
+    if head != "orca" || args.first().map(String::as_str) != Some("terminal") {
+        return None;
+    }
+    if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        return None;
+    }
+    let subcommand = args.get(1).map(String::as_str)?;
+    if !matches!(subcommand, "create" | "send" | "split" | "run") {
+        return None;
+    }
+    Some(HookDecision::deny(
+        "HG-ORCA-TERMINAL-ESCAPE",
+        format!("blocked 'orca terminal {subcommand}' from a shimmed agent shell"),
+        "A shimmed agent must reach the owner-started execution broker instead of opening an Orca terminal; the owner can open the session with HKIT_OWNER_ORCA_OVERRIDE=1 to allow this.".to_string(),
+    ))
+}
+
 pub(crate) fn check_git_segment(args: &[String]) -> Option<HookDecision> {
     let (_, hookspath_config, subcmd_idx) = scan_git_globals(args);
     let idx = subcmd_idx?;

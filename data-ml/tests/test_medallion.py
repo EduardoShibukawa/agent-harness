@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 
 from hkit_data.connectors import _clip_redacted, _ingest_opencode_db
 from hkit_data.medallion import (
+    DEFAULT_SCHEMAS_DIR,
     BronzeConfig,
     _contains_unredacted_secret,
     build_laya_calibration,
@@ -140,7 +141,7 @@ def _setup_canary_bronze(tmp_path: Path) -> BronzeConfig:
         pi_sessions_dir=tmp_path / "missing-pi",
         hkit_storage_dir=None,
         output_dir=tmp_path / "medallion",
-        schemas_dir=Path("/Users/shibuka/orca/agent-harness/schemas"),
+        schemas_dir=DEFAULT_SCHEMAS_DIR,
     )
 
 

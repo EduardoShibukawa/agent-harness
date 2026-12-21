@@ -561,7 +561,7 @@ fn risk_branch_commit_schemas_no_base_is_critical() {
         Err(err) => err.into_inner(),
     };
     let dir = temp_dir("risk-critical-no-base");
-    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-b", "main", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
     let _ = fs::create_dir_all(dir.join("schemas"));
@@ -589,7 +589,7 @@ fn risk_uncommitted_docs_reports_is_low() {
         Err(err) => err.into_inner(),
     };
     let dir = temp_dir("risk-low-docs");
-    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-b", "main", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
     let _ = fs::create_dir_all(dir.join("docs/reports"));
@@ -617,7 +617,7 @@ fn risk_untracked_src_is_medium() {
         Err(err) => err.into_inner(),
     };
     let dir = temp_dir("risk-untracked-src");
-    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-b", "main", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
     let _ = fs::write(dir.join("README.md"), "# Project\n");
@@ -644,7 +644,7 @@ fn risk_renamed_test_file_has_status_renamed() {
         Err(err) => err.into_inner(),
     };
     let dir = temp_dir("risk-renamed");
-    let _ = super::run_cmd_in(&dir, "git", &["init", "-q"]);
+    let _ = super::run_cmd_in(&dir, "git", &["init", "-b", "main", "-q"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.email", "test@example.com"]);
     let _ = super::run_cmd_in(&dir, "git", &["config", "user.name", "Test"]);
     let _ = fs::write(dir.join("test_old.rs"), "#[test] fn foo() {}");

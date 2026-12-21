@@ -18,11 +18,13 @@
 - [ ] **ADR drift:** a change that contradicts an Accepted ADR requires a new ADR with `Supersedes: ADR-X`.
 - [ ] **Comment-only scope:** a comment-cleanup task changes only comment lines.
 - [ ] **Receipt-cited claims:** every outcome claim in worker_result.summary / EpicReport cites a command result or receipt; no inflated or generic positive conclusions.
+- [ ] **Brief is the single source of truth:** `templates/worker_brief.md` frontmatter is the only authoritative definition of `touch`, `tests_frozen` and `done_when`; the worker used those keys from the brief ([spec_contract.schema.json](../schemas/spec_contract.schema.json) validates shape only, it does not redefine them) and `hkit verify --layer contract` confirms the diff.
 
 ## Gate 2 — Real Behavioral Test Value (Blocking)
 - [ ] **Zero Internal Mocks / Change-Detectors:** Tests verify public contracts against real state.
 - [ ] **Branch Coverage Discipline:** No redundant cases or getter/serde bloat.
 - [ ] **Mutation Sanity Check:** `hkit verify --diff --tier3` in the worker worktree (coordinator, one run at a time) reports no survivor, or each survivor is listed as equivalent in `.cargo/mutants.toml` with a reason. Hand-made mutants cover statement deletion and method swaps.
+- [ ] **Executed-test receipt per AC:** every AC outcome claim is backed by that artifact type's one bounded recipe (SPEC-H66 §3.3) run on the final tree, with a PASS `evidence_receipt` (`tests_run > 0`, `command` = recipe, tree hash = final tree); a narrative, a cached receipt from an earlier tree, or a skipped/zero-test run is not evidence.
 
 ## Anti-Gaming Scorecard Rules
 - `P0_fail > 0` -> `FAIL`, `effective_score = min(S_min, 49.0)`, `F`

@@ -1,7 +1,7 @@
 //! Clap CLI argument definitions.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use hkit_core::ModelPool;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -69,6 +69,9 @@ pub(crate) enum Commands {
         update_ratchet: bool,
         #[arg(long)]
         tier3: bool,
+        /// Emit machine-readable JSON, including structured contract findings.
+        #[arg(long)]
+        json: bool,
         #[arg(long, value_enum, default_value_t = LayerArg::All)]
         layer: LayerArg,
         #[command(flatten)]
@@ -177,6 +180,22 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: MiseAction,
     },
+    Graph {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        cycles: bool,
+        #[arg(long)]
+        diag: bool,
+        #[arg(long)]
+        incremental: bool,
+        #[arg(long, default_value_t = 500)]
+        max_files: usize,
+    },
     InstallUser,
     UninstallUser,
     Init {
@@ -189,6 +208,8 @@ pub(crate) enum Commands {
         #[arg(long)]
         layers: Option<String>,
     },
+    /// Build a project harness plan; write only with `--apply` (SPEC-H59).
+    Setup(SetupArgs),
     Run {
         #[command(subcommand)]
         action: RunAction,
@@ -196,6 +217,49 @@ pub(crate) enum Commands {
     /// Unknown subcommands dispatch to `hkit-<name>` plugins.
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+/// Where `hkit setup --apply` writes the project harness config (SPEC-H72).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
+pub(crate) enum SetupLayout {
+    /// Legacy single `harness.yaml` at the repo root (default).
+    Legacy,
+    /// `.harness/config.yaml` at the root, `.harness/<app>/config.yaml` per app.
+    DotHarness,
+}
+
+/// `hkit setup` answers, collected from flags/env (non-interactive MVP).
+#[derive(Args)]
+pub(crate) struct SetupArgs {
+    #[arg(long, default_value = ".")]
+    pub(crate) repo: PathBuf,
+    #[arg(long, env = "HKIT_SETUP_INTENT")]
+    pub(crate) intent: Option<String>,
+    #[arg(long = "stack", env = "HKIT_SETUP_STACK")]
+    pub(crate) stacks: Vec<String>,
+    #[arg(long = "verify", env = "HKIT_SETUP_VERIFY")]
+    pub(crate) verify_commands: Vec<String>,
+    /// Protected/read-only paths, including secret locations.
+    #[arg(long = "protected", env = "HKIT_SETUP_PROTECTED")]
+    pub(crate) protected_paths: Vec<String>,
+    #[arg(long = "model-tier", env = "HKIT_SETUP_MODEL_TIER")]
+    pub(crate) model_tier: Option<String>,
+    #[arg(long, env = "HKIT_SETUP_AUTONOMY")]
+    pub(crate) autonomy: Option<String>,
+    #[arg(long = "reference", env = "HKIT_SETUP_REFERENCE")]
+    pub(crate) references: Vec<String>,
+    #[arg(long = "non-goal", env = "HKIT_SETUP_NON_GOAL")]
+    pub(crate) non_goals: Vec<String>,
+    #[arg(long)]
+    pub(crate) apply: bool,
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// Output layout: `legacy` (`harness.yaml`) or `dot-harness` (`.harness/`).
+    #[arg(long, value_enum, default_value = "legacy", env = "HKIT_SETUP_LAYOUT")]
+    pub(crate) layout: SetupLayout,
+    /// App path relative to `.harness/` for a per-app config (dot-harness only).
+    #[arg(long, env = "HKIT_SETUP_APP")]
+    pub(crate) app: Option<String>,
 }
 
 #[derive(Subcommand)]

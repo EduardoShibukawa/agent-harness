@@ -64,6 +64,8 @@ defmodule Workshop.DemoTest do
       "defmodule #{name}Test do\n  use ExUnit.Case\n  test \"#{name}\", do: assert #{assertion}\nend\n"
 
   # SPEC-H62:AC-3 SPEC-H62:AC-4 SPEC-H62:AC-8 — full slice, escalation packet, PR contract, trace tree.
+  # SPEC-H61:AC-2 — intent -> design -> JUDGE -> dispatch -> verify -> review -> merge loop.
+  # SPEC-H63:AC-8 — O1-O4 observability spans and completeness in the demo trace.
   test "drives the slice to a local PR contract and records the escalation", %{
     fixture: fixture,
     opts: opts
@@ -133,7 +135,10 @@ defmodule Workshop.DemoTest do
     refute File.exists?(Path.join(fixture, ".storage/receipts/latest.json"))
   end
 
+  # SPEC-H66:AC-8 — recipes and DoD mapped to milestones; no auto-merge outside SPEC-H64.
   # SPEC-H62:AC-4 — merge.recorded only via the human command; the contract fails closed without evidence.
+  # SPEC-H64:AC-3 — human command is the only merge path; no auto-merge in MVP.
+  # SPEC-H65:AC-3 — reviewer is independent from the implementer and review tier follows risk.
   test "human command is the only merge path and evidence is mandatory", %{
     fixture: fixture,
     opts: opts
@@ -154,19 +159,33 @@ defmodule Workshop.DemoTest do
       spec_id: "S",
       acs: unbound,
       risk_class: :low,
-      what: "w"
+      what: "w",
+      why: "y",
+      risk: "r",
+      rollback: "b",
+      question: "q",
+      commit_sha: "c",
+      trace_id: "x",
+      implementer: "alice",
+      reviewer: "bob"
     }
 
-    params =
-      Map.merge(params, %{
-        why: "y",
-        risk: "r",
-        rollback: "b",
-        question: "q",
-        commit_sha: "c",
-        trace_id: "x"
-      })
-
     assert {:error, {:missing_fields, [:evidence_hash]}} = PrContract.new(params)
+
+    bound = [%{ac_id: "AC-1", recipe: "mix test", evidence_hash: "abc123"}]
+    assert {:error, :same_actor} = PrContract.new(%{params | acs: bound, reviewer: "alice"})
+  end
+
+  # SPEC-H65:AC-4 — workshop.eval rejects a stage outside the role manifest with exit 2.
+  test "workshop.eval rejects an unknown role with exit 2" do
+    {output, exit_code} =
+      System.cmd("mix", ["workshop.eval", "--role", "unknown", "--agent", "true"],
+        cd: File.cwd!(),
+        env: [{"MIX_ENV", "test"}],
+        stderr_to_stdout: true
+      )
+
+    assert exit_code == 2
+    assert output =~ "unknown role"
   end
 end

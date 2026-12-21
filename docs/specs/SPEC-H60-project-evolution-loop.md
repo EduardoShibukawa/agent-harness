@@ -16,7 +16,7 @@ created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H02, ADR-H07]
-status: draft
+status: active
 acs:
   AC-1: "The loop collects evidence from existing artifacts (receipts, verify results, hook denials, review findings, run logs, cost/tokens) and stores derived state only in .storage/."
   AC-2: "Each recurring finding is classified as project harness craft (config, conventions/rules, skills, thin hooks/guardrails, checks) or core defect, with the cited evidence; unclassified findings are reported, not auto-changed."

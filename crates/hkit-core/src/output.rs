@@ -133,6 +133,9 @@ pub fn infer_failure_hint(code: &str, text: &str) -> Option<&'static str> {
     if code_upper.contains("HG-PACK-INVALID") {
         return Some("fix invalid packs/*.json against pack schema");
     }
+    if lower.contains("hg-secret-argv") {
+        return Some("remove the secret from argv; pass via env or file");
+    }
     if code_upper.contains("NO-STACK") {
         return Some("pass --repo pointing to a project with Cargo.toml/pyproject.toml/tsconfig.json or omit --diff");
     }
@@ -247,6 +250,14 @@ pub fn format_compact_status(ok: bool, scope: &str, detail: &str, hint: Option<&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infer_failure_hint_secret_argv() {
+        assert_eq!(
+            infer_failure_hint("HG-SECRET-ARGV", "hg-secret-argv detected"),
+            Some("remove the secret from argv; pass via env or file")
+        );
+    }
 
     #[test]
     fn extract_failure_essential_strips_compiler_and_passing_noise() {

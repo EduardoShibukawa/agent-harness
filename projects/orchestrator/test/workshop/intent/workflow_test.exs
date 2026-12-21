@@ -143,6 +143,7 @@ defmodule Workshop.Intent.WorkflowTest do
   end
 
   # Test 3: happy path produces ordered event types
+  # SPEC-H61:AC-2 — intent -> design -> JUDGE -> materialized task loop
   test "happy path produces ordered events" do
     intent_id = "test-intent-#{:rand.uniform(1_000_000)}"
     meta = %{actor: "test"}

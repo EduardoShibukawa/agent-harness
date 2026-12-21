@@ -30,7 +30,7 @@ created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
-status: draft
+status: active
 acs:
   AC-1: "The layer boundary is documented: harness owns deterministic checks and receipts; orchestrator selects agents/models/profiles, orders work and handles failure; ADLC owns intent, evidence policy, decision traces, autonomy level and learnings."
   AC-2: "The intent-to-deploy loop is specified end to end with inputs, outputs, owner and gates: intent clarification -> design/FR/NFR/stack/milestones/draft tasks -> JUDGE -> dispatch -> implement -> verify -> independent review -> merge decision -> observe -> learn."
@@ -42,7 +42,8 @@ acs:
 
 # SPEC-H61 — Orchestrator and ADLC Boundary
 
-> **Status:** Accepted for MVP scope (2026-12-16, round 4).
+> **Status:** Active. Round-4 decisions (2026-12-16) and the V1-S3 boundary
+> tests are recorded (see [V1 milestone prep](../reports/2026-12-18-v1-milestone-prep.md)).
 
 ## 1. Context and terminology
 
@@ -74,7 +75,27 @@ Boundary evidence from the 2026-12-16 research:
 | Orchestrator / agents | Task ordering, model and profile choice, worker/judge dispatch, sandbox lifecycle, retries and limits, circuit breakers | Trust a worker's self-report, bypass deterministic gates, store durable truth only in memory |
 | ADLC / SDLC | Intent and specs, acceptance criteria, evidence policy, review rules, decision traces, autonomy level, learnings | Direct tool execution, silently lower thresholds, edit core |
 
-Dependency direction: ADLC/SDLC -> orchestrator/agents -> harness. One way only.
+Dependency direction: ADLC/SDLC -> orchestrator/agents -> harness. One way only;
+no reverse call, callback or shared type crosses the boundary.
+
+### 2.1 Coupling contract (AC-5)
+
+The orchestrator couples to the harness only through three interfaces:
+
+- **CLI:** invoke `hkit` subcommands (`hkit verify`, `hkit hook`, `hkit intel`,
+  ...) as separate processes with structured arguments — never an in-process
+  library call.
+- **Config:** declare project contracts in `harness.yaml` and the per-project
+  profile/skills surfaces of SPEC-H59; the harness reads config, never the
+  orchestrator's state or modules.
+- **Receipt:** consume the fail-closed JSON receipts (`.storage/receipts/*`)
+  emitted by `hkit verify`/`hkit hook` as the only proof a check ran. A worker
+  self-report is never evidence.
+
+`crates/hkit-core/**` stays Sans-IO and does not import, link against or depend
+on orchestrator or ADLC modules. A capability API is a future contract owned by
+SPEC-H62; this slice documents the boundary only and implements no capability
+API.
 
 ## 3. Draft loop (intent to deploy)
 
@@ -111,7 +132,10 @@ Dependency direction: ADLC/SDLC -> orchestrator/agents -> harness. One way only.
     a core issue draft (SPEC-H60), with provenance; post-merge failures become
     regression tests/evals and next-session context (SPEC-H64 §5).
 
-## 4. Trust verification rules
+## 4. Mandatory trust verification rules
+
+These rules are mandatory for every slice; none is optional when its condition
+applies. A slice that cannot satisfy one stays at a lower autonomy level.
 
 - Evidence is produced by deterministic commands and bound to the artifact (hash of
   output, not a claim).
@@ -177,13 +201,23 @@ critical/high never auto-merge.
 - Orchestrator language is **Elixir** (ADR-H08), called by CLI/JSON to the Rust harness;
   ADLC/other projects stay open; a new Rust crate needs an ADR.
 
+## 5.1 Workshop interface (proposal, 2026-12-20)
+
+The workshop is one Elixir/OTP service (ADR-H08). Development keeps `mix workshop.*` from `projects/orchestrator/`. The user-facing path (see [ARQ-H04](../architecture/ARQ-H04-workshop-interfaces-and-server.md)):
+
+1. **Single CLI `workshop`** (escript/release): same operations as the mix tasks (`agent`, `orchestrate`, `setup`, `gate`, `docs`, `metrics`, `answer`, `channel`), no Mix at runtime, JSON output, fail-closed exit codes (0 ok, 1 FAIL, 2 usage).
+2. **Local daemon `workshop serve`**: one owner-run process on a Unix domain socket (`0600`) that keeps `Orchestrator`, `Tasks.Supervisor`, `EventLog` and waiters alive across commands; methods `submit`, `status`, `inbox`, `wait`, `cancel`, `answer`, `merge.recorded`, `metrics`, `ping`.
+3. The CLI uses the daemon when present, otherwise runs one-shot.
+
+Invariants stay: local socket only, owner token for writes, dispatch tokens for agents (like SPEC-H67), no push, no auto-merge, redaction before write, fail-closed exit codes. Implementation phases are in ARQ-H04; this is V1 scope and adds no AC to this spec yet.
+
 ## 6. Acceptance Criteria
 
 - **AC-1:** Layer boundary documented with owner and forbidden actions.
 - **AC-2:** Loop specified end to end with inputs, outputs, owner and gates.
 - **AC-3:** Trust rules mandatory as listed in section 4.
 - **AC-4:** Autonomy L1-L4 tied to measured outcomes.
-- **AC-5:** Harness coupling only through CLI/config/receipt interfaces.
+- **AC-5:** Harness coupling only through CLI/config/receipt interfaces; `hkit-core` does not import or depend on orchestrator or ADLC modules; no capability API implemented here.
 - **AC-6:** Repeated failures feed back through SPEC-H60; no silent threshold changes.
 
 ## 7. Open questions

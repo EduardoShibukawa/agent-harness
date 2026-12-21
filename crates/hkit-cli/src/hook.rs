@@ -4,7 +4,7 @@
 use crate::loop_guard_state::{self, ContextSlot};
 use crate::{agy_allow_json, canonical_repo, HookHost};
 use hkit_core::{
-    evaluate_pre_tool_use, evaluate_pre_tool_use_modes, normalize_hook_payload, Decision,
+    evaluate_pre_tool_use, evaluate_pre_tool_use_with_override, normalize_hook_payload, Decision,
     HookDecision, HookPhaseEvent, HostKind, PreToolInput,
 };
 use serde_json::{json, Value};
@@ -128,7 +128,7 @@ fn resolve_repo_root(repo: &Path, payload: Option<&Value>) -> PathBuf {
     let start = canonical_repo(&base);
     let mut cur = Some(start.as_path());
     while let Some(dir) = cur {
-        if dir.join("harness.yaml").exists() {
+        if dir.join(".harness").is_dir() || dir.join("harness.yaml").exists() {
             return dir.to_path_buf();
         }
         if dir.join(".git").exists() {
@@ -137,6 +137,10 @@ fn resolve_repo_root(repo: &Path, payload: Option<&Value>) -> PathBuf {
         cur = dir.parent();
     }
     start
+}
+
+fn has_harness_contract(dir: &Path) -> bool {
+    dir.join(".harness").is_dir() || dir.join("harness.yaml").exists()
 }
 
 pub(crate) fn deny_reason(d: &HookDecision) -> String {
@@ -173,7 +177,7 @@ fn no_harness(
     rule_id: &str,
     empty: bool,
 ) -> Option<u8> {
-    if !require || root.join("harness.yaml").exists() {
+    if !require || has_harness_contract(root) {
         return None;
     }
     match host_kind(host, payload) {
@@ -457,6 +461,7 @@ pub(crate) fn run_hook_pre(
     }
 }
 fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<HookDecision>) {
+    let owner_orca_override = std::env::var("HKIT_OWNER_ORCA_OVERRIDE").as_deref() == Ok("1");
     let cfg = match crate::config::load_harness_config(repo) {
         Ok(c) => c,
         Err(err) => {
@@ -496,7 +501,7 @@ fn evaluate_pre(mut input: PreToolInput, repo: &Path) -> (HookDecision, Option<H
         return (deny, None);
     }
     let modes = cfg.map(|c| c.features).unwrap_or_default();
-    evaluate_pre_tool_use_modes(&input, &modes)
+    evaluate_pre_tool_use_with_override(&input, &modes, owner_orca_override)
 }
 
 /// Read stdin only when it is piped (not a terminal), returning `None` for empty input.

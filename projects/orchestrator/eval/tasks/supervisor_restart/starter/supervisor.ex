@@ -1,4 +1,4 @@
-defmodule EvalTask.Supervisor do
+defmodule EvalTask.SupervisorRestart do
   @moduledoc "Agent must implement recover_task/3 here."
 
   @spec recover_task(

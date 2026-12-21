@@ -134,6 +134,7 @@ def test_non_mapping_config_exit_two(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 # --- 3. base-commit config prevents PR-head self-disabling -----------------
+# SPEC-H66:AC-2 — harness/JUDGE recipe: deterministic scorecard, config base-commit, schema.
 def test_base_config_prevents_head_self_disable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,6 +211,7 @@ def test_ok_receipt_uses_devnull_and_required_rule(
 
 
 # --- 5. $0 score_report reaches 100/A without OTLP -------------------------
+# SPEC-H66:AC-3 — deterministic scorecard, base-commit, offline and tamper tests.
 def test_deterministic_score_reaches_100_grade_a(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,6 +247,7 @@ def test_budget_drift_lowers_deterministic_score(
 
 
 # --- 6. scorecard schema validation ----------------------------------------
+# SPEC-H66:AC-3 — schema validation for every judge verdict/scorecard.
 def test_scorecard_validates_against_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -390,3 +393,30 @@ def test_max_suppressions_schema_bounds() -> None:
     assert not valid(10001)
     omitted = {"version": 1, "project_name": "alti", "slop_budget": {}}
     assert not list(validator.iter_errors(omitted))  # omitted -> default 0
+
+
+# SPEC-H65:AC-1 — risk fields stay optional, typed and fail closed
+@pytest.mark.parametrize("bogus", [{"risk_class": "extreme"}, {"risk_source": "model"}])
+def test_scorecard_risk_fields_optional_and_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bogus: dict[str, Any]
+) -> None:
+    repo = _make_repo(tmp_path)
+    _write_config(repo, ENABLED_CONFIG)
+    _write_baseline(repo)
+    monkeypatch.setattr(judge, "_stop_receipt", lambda _repo: OK_RECEIPT)
+    scorecard = _score(repo)
+    assert not any(key.startswith("risk_") for key in scorecard)
+    validator = judge._schema_validator(judge.SCORECARD_SCHEMA)
+    assert not list(validator.iter_errors(scorecard))
+    enriched = dict(
+        scorecard,
+        risk_class="high",
+        risk_floor="low",
+        risk_reasons=["auth path"],
+        risk_source="jev",
+        risk_disagreement=False,
+        risk_policy_version="risk_floor/1",
+    )
+    assert not list(validator.iter_errors(enriched))
+    with pytest.raises(ConfigError):
+        judge.validate_scorecard(dict(scorecard, **bogus))

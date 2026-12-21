@@ -385,6 +385,11 @@ fn h31_cfg(enabled: bool) -> HarnessConfig {
         routing_overrides: hkit_core::RoutingOverrides::default(),
         self_improvement: serde_json::Value::Null,
         contract: hkit_core::ContractConfig::default(),
+        profile: None,
+        model_tier: None,
+        intent: None,
+        references: Vec::new(),
+        non_goals: Vec::new(),
         context_budget: None,
         context_map: Some(hkit_core::ContextMapConfig {
             enabled,
@@ -735,4 +740,179 @@ fn test_run_init_detects_layer_surfaces_but_wires_only_on_explicit_layers() {
     );
     assert!(!raw.contains(".venv"), "rules must use hkit on PATH: {raw}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+// SPEC-H72:AC-2 SPEC-H72:AC-3
+fn harness_config_resolves_dot_harness_root_and_app_override() {
+    let root = temp_dir("dot-harness");
+    let app = root.join("apps/foo");
+    let _ = fs::create_dir_all(root.join(".harness/apps/foo"));
+    let _ = fs::create_dir_all(&app);
+    let _ = fs::write(
+        root.join(".harness/config.yaml"),
+        "version: 1\nproject_name: root-app\n",
+    );
+    let _ = fs::write(
+        root.join(".harness/apps/foo/config.yaml"),
+        "version: 1\nproject_name: foo-app\n",
+    );
+    let root_cfg = load_harness_config(&root).ok().flatten();
+    let app_cfg = load_harness_config(&app).ok().flatten();
+    assert_eq!(
+        root_cfg.map(|c| c.project_name),
+        Some("root-app".to_string())
+    );
+    assert_eq!(app_cfg.map(|c| c.project_name), Some("foo-app".to_string()));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+// SPEC-H72:AC-1
+fn harness_config_legacy_harness_yaml_still_loads() {
+    let dir = temp_dir("legacy-yaml");
+    let _ = fs::write(
+        dir.join("harness.yaml"),
+        "version: 1\nproject_name: legacy\n",
+    );
+    let cfg = load_harness_config(&dir).ok().flatten();
+    assert_eq!(cfg.map(|c| c.project_name), Some("legacy".to_string()));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+// SPEC-H72:AC-2
+fn harness_config_merge_overrides_app_craft_and_keeps_root_only_fields() {
+    let root = temp_dir("merge-craft");
+    let app = root.join("apps/foo");
+    let _ = fs::create_dir_all(root.join(".harness/apps/foo"));
+    let _ = fs::create_dir_all(&app);
+    let _ = fs::write(
+        root.join(".harness/config.yaml"),
+        "version: 1\nproject_name: root-app\nprofile: middle\nstacks: [rust]\nquota_threshold_pct: 85\nslop_budget:\n  scan_roots: [src]\nrouting_overrides:\n  prefer_providers: [cent-ai]\n",
+    );
+    let _ = fs::write(
+        root.join(".harness/apps/foo/config.yaml"),
+        "project_name: foo-app\nprofile: local\nstacks: [python]\nverify_commands:\n  python: [\"uv run pytest -q\"]\n",
+    );
+    let loaded = load_harness_config(&app);
+    assert!(loaded.is_ok(), "merged config must load: {loaded:?}");
+    let cfg = loaded.ok().flatten();
+    assert!(cfg.is_some(), "merged config must be present");
+    let Some(cfg) = cfg else {
+        return;
+    };
+    assert_eq!(
+        cfg.project_name, "foo-app",
+        "app project_name overrides root"
+    );
+    assert_eq!(cfg.stacks, Some(vec!["python".to_string()]));
+    assert_eq!(cfg.profile.as_deref(), Some("local"));
+    assert_eq!(cfg.verify_commands.get("python").map(Vec::len), Some(1));
+    assert_eq!(cfg.quota_threshold_pct, 85, "root-only field must survive");
+    assert_eq!(cfg.slop_budget.scan_roots, vec!["src".to_string()]);
+    assert_eq!(
+        cfg.routing_overrides.prefer_providers,
+        vec!["cent-ai".to_string()]
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+// SPEC-H72:AC-5
+fn harness_config_merge_unions_protected_paths_and_contract_legacy() {
+    let root = temp_dir("merge-floor");
+    let app = root.join("apps/foo");
+    let root_cfg = root.join(".harness/config.yaml");
+    let app_cfg = root.join(".harness/apps/foo/config.yaml");
+    let _ = fs::create_dir_all(root.join(".harness/apps/foo"));
+    let _ = fs::create_dir_all(&app);
+    let _ = fs::write(
+        &root_cfg,
+        "version: 1\nproject_name: root-app\nprotected_paths: [opencode.db, .claude/projects]\ncontract:\n  legacy: [SPEC-H01, SPEC-H02]\n  vision: docs/VISION.md\n",
+    );
+    let _ = fs::write(
+        &app_cfg,
+        "project_name: foo-app\nprotected_paths: [.claude/projects, packages/foo/native.db]\ncontract:\n  legacy: [SPEC-H02, SPEC-H03]\n",
+    );
+    let loaded = load_harness_config(&app);
+    assert!(loaded.is_ok(), "merged config must load: {loaded:?}");
+    let cfg = loaded.ok().flatten();
+    assert!(cfg.is_some(), "merged config must be present");
+    let Some(cfg) = cfg else {
+        return;
+    };
+    assert_eq!(
+        cfg.protected_paths,
+        vec![
+            "opencode.db".to_string(),
+            ".claude/projects".to_string(),
+            "packages/foo/native.db".to_string(),
+        ],
+        "root protected paths first, deduped, app cannot remove them"
+    );
+    assert_eq!(
+        cfg.contract.legacy,
+        vec![
+            "SPEC-H01".to_string(),
+            "SPEC-H02".to_string(),
+            "SPEC-H03".to_string(),
+        ],
+        "contract.legacy must be unioned"
+    );
+    assert_eq!(cfg.contract.vision.as_deref(), Some("docs/VISION.md"));
+
+    // Without `legacy` in the app contract, the root legacy exemptions stay.
+    let _ = fs::write(
+        &app_cfg,
+        "project_name: foo-app\ncontract:\n  vision: docs/APP_VISION.md\n",
+    );
+    let cfg = load_harness_config(&app).ok().flatten();
+    assert_eq!(
+        cfg.as_ref().map(|c| c.contract.legacy.clone()),
+        Some(vec!["SPEC-H01".to_string(), "SPEC-H02".to_string()])
+    );
+    assert_eq!(
+        cfg.and_then(|c| c.contract.vision),
+        Some("docs/APP_VISION.md".to_string())
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+// SPEC-H72:AC-4
+fn harness_config_merge_invalid_app_fails_closed() {
+    let root = temp_dir("merge-invalid");
+    let app = root.join("apps/foo");
+    let _ = fs::create_dir_all(root.join(".harness/apps/foo"));
+    let _ = fs::create_dir_all(&app);
+    let _ = fs::write(
+        root.join(".harness/config.yaml"),
+        "version: 1\nproject_name: root-app\n",
+    );
+    let app_cfg = root.join(".harness/apps/foo/config.yaml");
+    for bad in [
+        "project_name: foo-app\nquota_threshold_pct: 0\n",
+        "project_name: foo-app\nunknown_field: true\n",
+        "project_name: foo-app\nstacks: [Go]\n",
+        "project_name: foo-app\nverify_commands:\n  python: []\n",
+        "project_name: [unterminated\n",
+    ] {
+        let _ = fs::write(&app_cfg, bad);
+        let result = load_harness_config(&app);
+        assert!(
+            result.is_err(),
+            "invalid app config must fail closed: {bad}"
+        );
+    }
+    let _ = fs::write(&app_cfg, "project_name: foo-app\nquota_threshold_pct: 0\n");
+    let err = match load_harness_config(&app) {
+        Ok(_) => String::new(),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("merged") && err.contains("quota_threshold_pct"),
+        "error must be clear: {err}"
+    );
+    let _ = fs::remove_dir_all(&root);
 }

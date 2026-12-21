@@ -70,6 +70,9 @@ defmodule Workshop.Capabilities.Receipt do
           :ok | {:error, String.t()},
           String.t()
         ) :: {:ok, map} | {:error, term}
+  def log_call(nil, _actor, _task_id, _cap_name, _version, _args, _status, _receipt_hash),
+    do: {:ok, %{}}
+
   def log_call(event_log_pid, actor, task_id, cap_name, version, args, status, receipt_hash) do
     args_digest = args_digest(args)
 

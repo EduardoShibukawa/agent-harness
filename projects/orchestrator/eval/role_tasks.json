@@ -1,0 +1,9 @@
+{
+  "intent": "escalation_packet",
+  "design": "escalation_packet",
+  "implement": "event_log_version_conflict",
+  "verify": "supervisor_restart",
+  "review": "port_json_timeout",
+  "docs": "escalation_packet",
+  "retro": "event_log_version_conflict"
+}

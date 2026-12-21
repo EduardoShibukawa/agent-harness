@@ -26,7 +26,7 @@ created: 2026-12-16T00:00:00Z
 updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
-status: draft
+status: active
 acs:
   AC-1: "PR risk classification defines critical/high/medium/low with a deterministic floor from paths, protected areas, change kind, diff bounds and contracts; JEV/System-2 may raise but never lower it; unknown is high; owner override is recorded."
   AC-2: "JEV risk triage reuses the existing SPEC-H01 hkit-judge cascade (JEV System-1 -> System-2 G0/G1/G2), with confidence threshold, risk paths, offline fail-closed behavior, base-commit config loading and calibration labels/metrics."
@@ -83,13 +83,13 @@ class.
 
 | Class | Floor triggers (non-exhaustive) | Review / autonomy |
 |---|---|---|
-| **critical** | Secrets/auth/payments, deletes/migrations, release/deploy, CI workflows/rulesets, `harness.yaml`, `schemas/**`, `crates/hkit-core/**`, guardrails, protected paths, policy/gate docs (`docs/specs/**`, `docs/adr/**`, `VISION_AND_MVP.md`, `AGENTS.md`, `CONVENTIONS.md`), `mise.toml`, irreversible actions | System-2 + independent human + owner; L1; never auto-merge |
+| **critical** | Secrets/auth/payments, deletes/migrations, release/deploy, CI workflows/rulesets, `harness.yaml`, `schemas/**`, `crates/hkit-core/**`, guardrails, protected paths, the channel trust boundary (`projects/orchestrator/priv/channel/**`, `projects/orchestrator/lib/workshop/channel/**`, `**/launchd/**`, `**/*.plist`), policy/gate docs (`docs/specs/**`, `docs/adr/**`, `VISION_AND_MVP.md`, `AGENTS.md`, `CONVENTIONS.md`), `mise.toml`, irreversible actions | System-2 + independent human + owner; L1; never auto-merge |
 | **high** | Core runtime, public API/contracts, cross-slice, new dependency, large diff, risk paths, behavior config | Independent reviewer (different family when practical) + human; L1 in MVP, L2 in V1; never auto-merge |
 | **medium** | Normal slice code/refactor/tests without high triggers | Independent reviewer (System-2/fresh agent) + human sampling; L2; auto-merge only in V2 after evidence |
 | **low** | Non-policy docs (README, reports, best-practices), comments, formatting, generated docs; additive tests only when they do not delete/skip/weaken tests or touch protected suites | Lightweight fresh-agent review + human sampling; L3 eligible in V1 only after W2 + owner approval |
 
 Unknown or missing classification raises to `high`; an owner override is a recorded
-decision event with reason and actor. Protected/policy docs, schemas, CI/rulesets, `mise.toml` and guardrails are `critical`, never low risk. Deleted/skipped/weakened tests fail the PR contract. The class is an input, never an excuse to skip a required deterministic check.
+decision event with reason and actor. Protected/policy docs, schemas, CI/rulesets, `mise.toml`, guardrails and the channel trust boundary (owner-reviewed job registry, channel host/authorisation/tokens, and its launchd user agent) are `critical`, never low risk. Deleted/skipped/weakened tests fail the PR contract. The class is an input, never an excuse to skip a required deterministic check.
 
 ### 2.2 JEV/System-2 cascade (reuse SPEC-H01)
 

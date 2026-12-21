@@ -18,15 +18,22 @@ struct AttachManifest {
     installed_files: Vec<String>,
 }
 
-/// Load and fail-closed validate `harness.yaml` from `repo`, returning `Ok(None)` when absent.
+/// Load and fail-closed validate the active harness config for `repo`.
+/// A per-app `.harness/` config is merged over root `.harness/config.yaml`; legacy `harness.yaml` remains the fallback.
 pub(crate) fn load_harness_config(repo: &Path) -> Result<Option<HarnessConfig>, String> {
-    let path = repo.join("harness.yaml");
-    if !path.exists() {
+    let Some((root_path, path)) = crate::util::harness_config_paths(repo) else {
         return Ok(None);
-    }
+    };
     let raw =
         fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    parse_harness_config(&raw).map(Some)
+    let Some(root_path) = root_path else {
+        return parse_harness_config(&raw).map(Some);
+    };
+    let root_raw = fs::read_to_string(&root_path)
+        .map_err(|e| format!("failed to read {}: {e}", root_path.display()))?;
+    hkit_core::merge_harness_config(&root_raw, &raw)
+        .map(Some)
+        .map_err(|e| format!("failed to merge {}: {e}", path.display()))
 }
 
 /// Install host adapters and `.storage/` in `repo_path`, validating `harness.yaml` if present

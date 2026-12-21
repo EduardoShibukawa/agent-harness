@@ -2,18 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
-
-/** Walk parent dirs to the nearest `harness.yaml`, stopping at the git root. */
-function findHarnessRoot(start: string): string | null {
-  let dir = start;
-  while (true) {
-    if (existsSync(join(dir, "harness.yaml"))) return dir;
-    if (existsSync(join(dir, ".git"))) return null;
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-}
+import { findHarnessRoot, hasHarnessConfig } from "./harness_root.ts";
 
 type HookResult = { block: boolean; reason?: string; context?: string };
 

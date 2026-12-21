@@ -104,3 +104,59 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sandbox-real:
+    name: Sandbox (real-branch denial suite + receipt)
+    # GitHub-hosted macOS is not under the hkit shim: Seatbelt applies for real.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Build workshop deps
+        run: |
+          cd projects/orchestrator
+          mix deps.get
+          mix compile --warnings-as-errors
+      - name: Run real-branch denial suite and write receipt
+        shell: bash
+        env:
+          PR_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eo pipefail
+          cd projects/orchestrator
+          log="$RUNNER_TEMP/denial.log"
+          set +e
+          mix test test/workshop/sandbox/denial_test.exs --trace --no-color 2>&1 | tee "$log"
+          mix_exit=${PIPESTATUS[0]}
+          set -e
+          if [ "$mix_exit" -ne 0 ]; then
+            echo "denial suite exited $mix_exit; refusing to write a PASS receipt" >&2
+            exit 1
+          fi
+          seatbelt=$(grep -c 'branch=seatbelt' "$log" || true)
+          fail_closed=$(grep -c 'branch=fail_closed' "$log" || true)
+          tests_run=$( { sed -nE 's/^Result: ([0-9]+) passed.*/\1/p' "$log"; sed -nE 's/^([0-9]+) tests, [0-9]+ failures.*/\1/p' "$log"; } | tail -1)
+          if [ "$fail_closed" -ne 0 ] || [ "$seatbelt" -eq 0 ] || [ "$tests_run" -ne 9 ]; then
+            echo "expected 9/9 real-branch: seatbelt=$seatbelt fail_closed=$fail_closed tests_run=$tests_run" >&2
+            exit 1
+          fi
+          cd "$GITHUB_WORKSPACE"
+          tree_hash=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p .storage/receipts
+          cat > .storage/receipts/sandbox_real.json <<JSON
+          {"git_sha":"$PR_SHA","tree_hash":"$tree_hash","branch_counts":{"seatbelt":$tests_run,"fail_closed":$fail_closed},"tests_run":$tests_run,"verdict":"PASS"}
+          JSON
+          cat .storage/receipts/sandbox_real.json
+      - name: Upload receipt artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sandbox-real-receipt-${{ github.event.pull_request.head.sha || github.sha }}
+          path: .storage/receipts/sandbox_real.json
+          if-no-files-found: error

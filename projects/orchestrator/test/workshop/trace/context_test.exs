@@ -2,7 +2,8 @@ defmodule Workshop.Trace.ContextTest do
   use ExUnit.Case
   alias Workshop.Trace.Context
 
-  # SPEC-H63:AC-1, AC-2
+  # SPEC-H63:AC-1
+  # SPEC-H63:AC-2
 
   @tp "00-" <> String.duplicate("a", 32) <> "-" <> String.duplicate("b", 16) <> "-01"
 

@@ -131,6 +131,7 @@ def _contract_validator(def_name: str) -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(schema["$defs"][def_name], schema)
 
 
+# SPEC-H66:AC-2 — schema/migration compatibility recipe: frontmatter and contracts.
 def test_spec_frontmatter_validates_against_contract_def() -> None:
     errors = list(_contract_validator("spec").iter_errors(_frontmatter(SPEC_PATH)))
     assert not errors, [error.message for error in errors]

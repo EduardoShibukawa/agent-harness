@@ -1,5 +1,16 @@
 version: 1
 project_name: agent-harness
+profile: middle
+model_tier: middle
+intent: "Compose a project harness on top of hkit: deterministic safety floor, artisanal conventions, skills, profiles and verify rules for this repo."
+references:
+  - VISION_AND_MVP.md
+  - ARCHITECTURE.md
+  - CONVENTIONS.md
+  - docs/specs/SPEC-H59-adaptive-project-harness.md
+non_goals:
+  - No core modification from project craft
+  - No weakening of safety invariants
 
 contract:
   legacy: ["SPEC-H01", "SPEC-H02", "SPEC-H03", "SPEC-H04", "SPEC-H05", "specs/*.md"]

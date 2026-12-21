@@ -24,7 +24,7 @@
     "HG-STOP-NO-HARNESS",
     "HG-STOP-OK",
     "HG-STOP-STRUCT-OK",
-    "HG-VERIFY-NO-TESTS"
+    "HG-VERIFY-NO-TESTS", "HG-GRAPH-CYCLE", "HG-GRAPH-UNUSED", "HG-GRAPH-BOUNDARY"
   ],
   "features": [
     {
@@ -149,6 +149,17 @@
       "toggleable": false
     },
     {
+      "id": "orca_terminal_escape",
+      "group": "safety",
+      "job": "Stops a shimmed agent from opening or driving an Orca terminal instead of using the owner-started broker.",
+      "rule_ids": ["HG-ORCA-TERMINAL-ESCAPE"],
+      "surface": "pre",
+      "code": ["crates/hkit-core/src/shell_policy.rs:593"],
+      "current_toggle": "none (owner session override via HKIT_OWNER_ORCA_OVERRIDE=1 at the CLI boundary)",
+      "metric": "HG-ORCA-TERMINAL-ESCAPE deny count on orca terminal control commands; zero expected outside owner sessions.",
+      "toggleable": false
+    },
+    {
       "id": "stop_receipt",
       "group": "completion_proof",
       "job": "Prevents an agent from stopping without a fresh, complete, successful verification receipt.",
@@ -240,7 +251,7 @@
       "id": "evidence_contract",
       "group": "sdlc_discipline",
       "job": "Stops work from closing without acceptance coverage, proven red tests and a scoped diff.",
-      "rule_ids": ["HG-AC-ORPHAN", "HG-AC-UNCOVERED", "HG-FROZEN-TEST", "HG-SCOPE-TOUCH", "HG-RED-UNPROVEN"],
+      "rule_ids": ["HG-AC-ORPHAN", "HG-AC-UNCOVERED", "HG-FROZEN-TEST", "HG-SCOPE-TOUCH", "HG-RED-UNPROVEN", "HG-BRONZE"],
       "surface": "verify",
       "code": ["crates/hkit-core/src/contract.rs:478", "crates/hkit-core/src/contract.rs:500", "crates/hkit-core/src/contract.rs:572", "crates/hkit-core/src/contract.rs:562", "crates/hkit-cli/src/contract.rs:185"],
       "current_toggle": "none",

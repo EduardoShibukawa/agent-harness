@@ -15,7 +15,7 @@
 ├── ARCHITECTURE.md           # This physical layout & dependency DAG
 ├── VISION_AND_MVP.md         # Horizon roadmap (MVP-0 -> Visão Ideal)
 ├── CONVENTIONS.md            # Minimalism, anti-test-bloat, and anti-slop rules
-├── harness.yaml              # Canonical dogfooding portability contract (`schemas/harness_config.schema.json`)
+├── .harness/config.yaml      # Canonical dogfooding portability contract (`schemas/harness_config.schema.json`); per-app overrides in `.harness/<app>/config.yaml`; legacy `harness.yaml` fallback. See `docs/status/ESTADO-ATUAL.md` for the V2/ADLC state.
 ├── Cargo.toml                # Rust workspace (strictly 2 crates)
 ├── crates/
 │   ├── hkit-core/src/        # 100% Sans-IO pure decision core (<= 750L per file formatted)
@@ -31,10 +31,10 @@
 │   │   └── output.rs         # Output modes, compact failure signals, hints, `DREAM_CONTRACT_MAJOR`
 │   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 750L per file formatted)
 │       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
-│       ├── config.rs         # `harness.yaml` loader, `init`, `attach`/`detach`, global `install-user`/`uninstall-user`, `doctor`
+│       ├── config.rs         # `.harness/config.yaml` (legacy `harness.yaml`) loader + merge, `init`, `attach`/`detach`, global `install-user`/`uninstall-user`, `doctor`
 │       ├── hook.rs           # Standard + AGY `--host` hook runner, `--require-harness-yaml`, deny tracking, `blake3` tree hash
 │       ├── intel.rs          # Static symbols, fast subproject `ruff` diagnostics, co-change hotspots, JIT delta
-│       ├── verify.rs         # `harness.yaml` + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
+│       ├── verify.rs         # `.harness/config.yaml` (legacy fallback) + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
 │       ├── contract.rs       # Contract I/O shell: git/file collection, RED worktree proof, commit-gate exception
 │       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
@@ -123,14 +123,14 @@ flowchart TD
     Bronze["External Bronze (READ-ONLY): alti, opencode.db, ~/.claude, ~/.gemini/antigravity-cli/brain, ~/.pi/agent/sessions, .storage"] --> DataML["data-ml/ (connectors + medallion + reporting)"]
     Schemas["schemas/*.schema.json"] --> DataML
     Schemas --> Core["crates/hkit-core (Sans-IO Rust)"]
-    HarnessYAML["harness.yaml + packs/*.json"] --> CLI["crates/hkit-cli (`hkit` on PATH)"]
+    HarnessYAML[".harness/config.yaml + packs/*.json (legacy harness.yaml fallback)"] --> CLI["crates/hkit-cli (`hkit` on PATH)"]
     Core --> CLI
     CoreContract["hkit-core/src/contract.rs + comment.rs (pure contract / comment-slop gates)"] --> CLIContract["hkit-cli/src/contract.rs (git/file I/O, RED worktree, commit gate)"]
     CLIContract --> CLI
     Orca["orca account list --json"] --> CLI
     Bots["~/.orca/bots/*/SOUL.md (READ-ONLY)"] --> CLI
     Adapters["adapters/ (antigravity, claude, codex configs; opencode, pi glue)"] --> CLI
-    CLI --> UserShims["Global User Shims (gated by harness.yaml): ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/, ~/.pi/agent/extensions/"]
+    CLI --> UserShims["Global User Shims (gated by .harness/config.yaml): ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/, ~/.pi/agent/extensions/"]
     CLI --> Storage[".storage/receipts/ (latest+history), jit_context.json, hook_state.json, quota_cache.json, reports"]
     DataML --> Gold["Gold Parquet + manifest.json + laya_weights.json"]
     Gold --> CLI
@@ -155,6 +155,6 @@ flowchart TD
 - **Sans-IO Purity:** `crates/hkit-core` forbids `unsafe`, `.unwrap()`, `.expect()`, `panic!`, and performs zero filesystem, network, or subprocess I/O.
 - **Zero Crate Bloat & Mandatory Formatting:** Strictly 2 Rust crates (`hkit-core`, `hkit-cli`, each `.rs <= 750L` formatted under `cargo fmt`) and cohesive Python modules (`150..=750L` formatted under `ruff format`).
 - **Bot Governance:** `hkit` never writes `~/.orca/bots/*`; drift is detected against `.storage/bots_baseline.json`, which only the owner refreshes with `hkit curate --approve-bots`.
-- **Storage & User-Shim Isolation:** Attached host configs, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `latest.json`/`history.jsonl` receipts, `manifest.json`, Parquet datasets, and machine-generated `.storage/reports/` remain untracked in `.storage/`. User-global shims (`hkit install-user`) preserve non-`hkit` keys (e.g., `"orca-status"`) and no-op in `< 6ms` when `harness.yaml` is absent.
+- **Storage & User-Shim Isolation:** Attached host configs, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `latest.json`/`history.jsonl` receipts, `manifest.json`, Parquet datasets, and machine-generated `.storage/reports/` remain untracked in `.storage/`. User-global shims (`hkit install-user`) preserve non-`hkit` keys (e.g., `"orca-status"`) and no-op in `< 6ms` when `.harness/config.yaml` (and legacy `harness.yaml`) is absent.
 - **Judge & Harness2 Boundaries:** `hkit-judge` scoring stays deterministic/repo-only; every network or System-2 side effect lives in `judge_cascade.py` and is opt-in. `hkit-harness2` validates `harness2_config.schema.json`, writes only derived state under `.storage/`, and keeps all outward effects injected. `library.py` admits entries only after `run_id`/`receipt_hash`/metric claims are verified; calibration is opt-in and offline by default.
 - **No Active Pointer / No Daemon:** The retired `active_candidate.json` pointer is neither read by `hkit intel --jit` nor written by `promote.apply_candidate`; self-improvement is single-shot (`--once`) and never sleeps or installs a signal handler. Retired `harness/hooks/` and `harness/diagnose.py` must not be reintroduced.

@@ -16,6 +16,15 @@ use std::process::Command;
 
 /// Collect repo data and run the pure contract gates; fail closed on bad I/O.
 pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) {
+    let (ok, findings) = collect_contract_findings(repo, opts);
+    (ok, format_contract_findings(&findings))
+}
+
+/// Run the contract gates and return the structured findings with the fail-closed flag.
+pub(crate) fn collect_contract_findings(
+    repo: &Path,
+    opts: &LayerInputs,
+) -> (bool, Vec<ContractFinding>) {
     let mut findings = Vec::new();
     let repo_files = repo_files(repo, &mut findings);
     let config = match load_harness_config(repo) {
@@ -76,18 +85,35 @@ pub(crate) fn check_contract(repo: &Path, opts: &LayerInputs) -> (bool, String) 
         }
     }
 
-    let mut ok = true;
+    let ok = findings.iter().all(|finding| finding.skipped);
+    (ok, findings)
+}
+
+/// Human-readable contract findings; unchanged byte-for-byte from the pre-JSON output.
+pub(crate) fn format_contract_findings(findings: &[ContractFinding]) -> String {
     let mut log = String::new();
-    for finding in &findings {
+    for finding in findings {
+        let hint = finding
+            .hint
+            .as_deref()
+            .map(|h| format!(" | hint: {h}"))
+            .unwrap_or_default();
+        let line = finding
+            .line
+            .map(|n| format!(" line {n}"))
+            .unwrap_or_default();
+        let cmd = finding
+            .suggested_command
+            .as_deref()
+            .map(|c| format!(" | run: {c}"))
+            .unwrap_or_default();
         log.push_str(&format!(
-            "[hkit {}] {} ({})\n",
-            finding.rule_id, finding.message, finding.path
+            "[hkit {}] {} ({}{}){}{}
+",
+            finding.rule_id, finding.message, finding.path, line, hint, cmd
         ));
-        if !finding.skipped {
-            ok = false;
-        }
     }
-    (ok, log)
+    log
 }
 
 fn io_error(path: &str, message: impl Into<String>) -> ContractFinding {
@@ -96,6 +122,9 @@ fn io_error(path: &str, message: impl Into<String>) -> ContractFinding {
         path: path.to_string(),
         message: message.into(),
         skipped: false,
+        hint: None,
+        suggested_command: None,
+        line: None,
     }
 }
 
@@ -187,6 +216,9 @@ fn red_finding(message: impl Into<String>) -> ContractFinding {
         path: "<red>".to_string(),
         message: message.into(),
         skipped: false,
+        hint: None,
+        suggested_command: None,
+        line: None,
     }
 }
 
@@ -454,3 +486,7 @@ pub(crate) fn red_commit_gate(repo: &Path, cmd: &str) -> bool {
 #[cfg(test)]
 #[path = "contract_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contract_json_tests.rs"]
+mod json_tests;

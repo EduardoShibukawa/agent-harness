@@ -11,11 +11,12 @@ defmodule Workshop.Review.PrContract do
   @type t :: %__MODULE__{}
 
   @fields [:task_id, :intent_id, :spec_id, :acs, :risk_class, :what, :why] ++
-            [:risk, :rollback, :question, :commit_sha, :trace_id]
+            [:risk, :rollback, :question, :commit_sha, :trace_id, :implementer, :reviewer]
   defstruct [:review_tier | @fields]
 
   @doc "Builds a contract; fails closed on any empty field or any AC without an evidence hash."
-  @spec new(map()) :: {:ok, t()} | {:error, {:missing_fields, [atom()]}}
+  @spec new(map()) ::
+          {:ok, t()} | {:error, {:missing_fields, [atom()]}} | {:error, :same_actor}
   def new(params) do
     missing = Enum.filter(@fields, &(Map.get(params, &1) in [nil, "", []]))
 
@@ -28,6 +29,9 @@ defmodule Workshop.Review.PrContract do
 
       acs_without_evidence != [] ->
         {:error, {:missing_fields, [:evidence_hash]}}
+
+      params.implementer == params.reviewer ->
+        {:error, :same_actor}
 
       true ->
         {:ok, struct(__MODULE__, Map.put(params, :review_tier, review_tier(params.risk_class)))}
@@ -53,6 +57,7 @@ defmodule Workshop.Review.PrContract do
         "",
         "Intent: #{contract.intent_id} | Spec: #{contract.spec_id} | Commit: #{contract.commit_sha}",
         "Risk class: #{contract.risk_class} | Review tier: #{contract.review_tier} | Trace: #{contract.trace_id}",
+        "Implementer: #{contract.implementer} | Reviewer: #{contract.reviewer} (independent review)",
         "Auto-merge: disabled (human merge via `mix workshop.answer --merged <sha>`)",
         "",
         "What: #{contract.what}",

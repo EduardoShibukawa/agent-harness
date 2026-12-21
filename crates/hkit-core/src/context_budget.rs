@@ -73,6 +73,29 @@ pub struct ContextUsage {
     pub model: Option<String>,
 }
 
+/// Common guard for a Claude assistant line carrying a usage object.
+/// Returns the `message` object when the line qualifies (assistant, not sidechain,
+/// not API error, not synthetic, with an object `usage`); `None` otherwise.
+pub fn qualifying_assistant_message(value: &Value) -> Option<&Value> {
+    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    if value.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        || value.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    let message = value.get("message")?;
+    if message.get("model").and_then(Value::as_str) == Some("<synthetic>") {
+        return None;
+    }
+    let usage = message.get("usage")?;
+    if !usage.is_object() {
+        return None;
+    }
+    Some(message)
+}
+
 /// Sum the usage counters of the last qualifying line in a transcript tail:
 /// a Claude assistant line's three counters, or an Antigravity
 /// `PLANNER_RESPONSE` line's u64 `input_tokens + cache_read_tokens` (a missing
@@ -99,26 +122,12 @@ pub fn latest_context_usage(tail: &str) -> Option<ContextUsage> {
             }
             continue;
         }
-        if value.get("type").and_then(Value::as_str) != Some("assistant") {
-            continue;
-        }
-        if value.get("isSidechain").and_then(Value::as_bool) == Some(true)
-            || value.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
-        {
-            continue;
-        }
-        let Some(message) = value.get("message") else {
+        let Some(message) = qualifying_assistant_message(&value) else {
             continue;
         };
-        if message.get("model").and_then(Value::as_str) == Some("<synthetic>") {
-            continue;
-        }
         let Some(usage) = message.get("usage") else {
             continue;
         };
-        if !usage.is_object() {
-            continue;
-        }
         let counter = |key: &str| -> u64 { usage.get(key).and_then(Value::as_u64).unwrap_or(0) };
         let total = counter("input_tokens")
             .saturating_add(counter("cache_read_input_tokens"))

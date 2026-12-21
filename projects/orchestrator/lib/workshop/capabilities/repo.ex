@@ -19,6 +19,82 @@ defmodule Workshop.Capabilities.Repo do
     end
   end
 
+  def write_file(worktree, version, args) do
+    requested = Map.get(args, "path")
+    content = Map.get(args, "content", "")
+
+    cond do
+      is_nil(requested) or requested == "" ->
+        {:error, :INVALID_ARGS, "path is required"}
+
+      not is_binary(content) ->
+        {:error, :INVALID_ARGS, "content must be a string"}
+
+      String.starts_with?(requested, "/") ->
+        {:error, :SCOPE_DENIED, "path escapes the worktree"}
+
+      String.contains?(requested, "..") ->
+        {:error, :SCOPE_DENIED, "path escapes the worktree"}
+
+      true ->
+        full_path = Path.join([worktree, requested])
+        components = Path.split(requested)
+
+        case Enum.reduce_while(components, worktree, fn comp, acc ->
+               path_so_far = Path.join([acc, comp])
+
+               case File.lstat(path_so_far) do
+                 {:ok, %File.Stat{type: :symlink}} ->
+                   {:halt, :symlink}
+
+                 _ ->
+                   {:cont, path_so_far}
+               end
+             end) do
+          :symlink ->
+            {:error, :SCOPE_DENIED, "path escapes the worktree"}
+
+          _ ->
+            File.mkdir_p!(Path.dirname(full_path))
+
+            case File.write(full_path, content) do
+              :ok ->
+                {:ok, %{path: requested, bytes: byte_size(content)}, "write_file_v#{version}"}
+
+              {:error, reason} ->
+                {:error, :INTERNAL, inspect(reason)}
+            end
+        end
+    end
+  end
+
+  def terminal(worktree, version, args) do
+    command = Map.get(args, "command", "")
+    timeout = Map.get(args, "timeout_ms") || 30_000
+
+    if String.trim(command) == "" do
+      {:error, :INVALID_ARGS, "command is required"}
+    else
+      task =
+        Task.async(fn ->
+          System.cmd("sh", ["-c", command], cd: worktree, stderr_to_stdout: true)
+        end)
+
+      case Task.yield(task, timeout) do
+        {:ok, {output, 0}} ->
+          {:ok, %{output: String.slice(output, 0, 8_000), exit_code: 0}, "terminal_v#{version}"}
+
+        {:ok, {output, code}} ->
+          {:ok, %{output: String.slice(output, 0, 8_000), exit_code: code},
+           "terminal_v#{version}"}
+
+        nil ->
+          Task.shutdown(task, :brutal_kill)
+          {:error, :TIMEOUT, "command timed out after #{timeout}ms"}
+      end
+    end
+  end
+
   def search(worktree, args) do
     query = Map.get(args, "query", "")
     max_results = min(Map.get(args, "max_results", 50), @max_search_hits)

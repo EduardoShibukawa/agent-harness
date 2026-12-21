@@ -1,4 +1,4 @@
-defmodule EvalTask.EventLog do
+defmodule EvalTask.EventLogVersionConflict do
   @moduledoc "Agent must implement append_safe/6 here."
 
   @spec append_safe(

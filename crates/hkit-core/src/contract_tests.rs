@@ -520,3 +520,135 @@ fn red_commit_allowed_gates_staged_paths_to_frozen_tests() {
     };
     assert!(red_commit_allowed("test(T04): RED", &staged, second_covers));
 }
+
+#[test]
+fn finding_hints_follow_rule_mapping() {
+    // SPEC-H70:AC-1 — every verify finding includes a short hint and suggested next command.
+    // SPEC-H70:AC-2 — hints and suggested commands are deterministic per rule id.
+    // SPEC-H70:AC-5 — hints are present on findings so agents avoid repeated grep/read cycles.
+    // SPEC-H27:AC-7 — contract shapes (HookEvent.trace_id Option<String>) unchanged.
+    let uncovered = finding(
+        "HG-AC-UNCOVERED",
+        "docs/specs/SPEC-V.md",
+        format!(
+            "{} has no test citation and no task coverage",
+            cite("SPEC-V", 1)
+        ),
+    );
+    assert!(
+        uncovered.hint.as_deref().is_some_and(|h| !h.is_empty()),
+        "{uncovered:?}"
+    );
+    assert!(
+        uncovered
+            .suggested_command
+            .as_deref()
+            .is_some_and(|c| !c.is_empty()),
+        "{uncovered:?}"
+    );
+    assert!(!uncovered.skipped, "mapped finding must stay a failure");
+
+    let bronze = finding("HG-BRONZE", "protected/path", "Bronze is read-only");
+    assert!(
+        bronze.hint.as_deref().is_some_and(|h| !h.is_empty()),
+        "{bronze:?}"
+    );
+
+    // SPEC-H70:AC-2 — rules without a mapping carry no hint or command.
+    let unmapped = finding(
+        "HG-DOC-DANGLING",
+        "docs/specs/SPEC-V.md",
+        "ADR-H09 resolves to 0 files",
+    );
+    assert!(unmapped.hint.is_none(), "{unmapped:?}");
+    assert!(unmapped.suggested_command.is_none(), "{unmapped:?}");
+}
+
+#[test]
+fn skipped_findings_stay_informational() {
+    // SPEC-H70:AC-4 — skipped legacy notes keep skipped: true and are not failures.
+    let bare = spec_doc("", &["type: Spec", "id: SPEC-M"]);
+    let mut inputs = base_inputs(vec![("specs/old.md", bare)]);
+    inputs.legacy.push("specs/*.md".into());
+    let findings = evaluate_docs(&inputs);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let note = &findings[0];
+    assert_eq!(note.rule_id, "HG-DOC-SKIPPED");
+    assert!(note.skipped, "{note:?}");
+    assert!(note.hint.is_none(), "{note:?}");
+    assert!(note.suggested_command.is_none(), "{note:?}");
+    assert!(
+        !findings.iter().any(|f| !f.skipped),
+        "skipped note must not become a failure: {findings:?}"
+    );
+}
+
+#[test]
+fn findings_json_serializes_exact_fields_and_deterministic_order() {
+    // SPEC-H70:AC-3 — JSON exposes the exact finding fields with null for absent options.
+    let full = ContractFinding {
+        rule_id: "HG-AC-UNCOVERED".to_string(),
+        path: "docs/specs/SPEC-V.md".to_string(),
+        line: Some(12),
+        hint: Some("cover this AC with a task and a test citation".to_string()),
+        suggested_command: Some("hkit verify --layer contract".to_string()),
+        skipped: false,
+        message: format!("{} has no test citation", cite("SPEC-V", 1)),
+    };
+    let skipped = ContractFinding {
+        rule_id: "HG-DOC-SKIPPED".to_string(),
+        path: "specs/old.md".to_string(),
+        line: None,
+        hint: None,
+        suggested_command: None,
+        skipped: true,
+        message: "old.md skipped: listed in contract.legacy".to_string(),
+    };
+    let findings = vec![full.clone(), skipped.clone()];
+    let first = findings_json(&findings);
+    assert_eq!(
+        first,
+        findings_json(&findings),
+        "serialization must be stable"
+    );
+
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(&first).unwrap_or_default();
+    assert_eq!(parsed.len(), 2);
+    let keys: BTreeSet<&str> = parsed[0]
+        .as_object()
+        .map(|obj| obj.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let want_keys: BTreeSet<&str> = [
+        "rule_id",
+        "path",
+        "line",
+        "hint",
+        "suggested_command",
+        "skipped",
+        "message",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(keys, want_keys);
+    assert_eq!(parsed[0]["rule_id"], serde_json::json!("HG-AC-UNCOVERED"));
+    assert_eq!(parsed[0]["path"], serde_json::json!("docs/specs/SPEC-V.md"));
+    assert_eq!(parsed[0]["line"], serde_json::json!(12));
+    assert_eq!(
+        parsed[0]["hint"],
+        serde_json::json!("cover this AC with a task and a test citation")
+    );
+    assert_eq!(
+        parsed[0]["suggested_command"],
+        serde_json::json!("hkit verify --layer contract")
+    );
+    assert_eq!(parsed[0]["skipped"], serde_json::json!(false));
+    assert_eq!(
+        parsed[0]["message"],
+        serde_json::json!(format!("{} has no test citation", cite("SPEC-V", 1)))
+    );
+    assert_eq!(parsed[1]["rule_id"], serde_json::json!("HG-DOC-SKIPPED"));
+    assert_eq!(parsed[1]["line"], serde_json::Value::Null);
+    assert_eq!(parsed[1]["hint"], serde_json::Value::Null);
+    assert_eq!(parsed[1]["suggested_command"], serde_json::Value::Null);
+    assert_eq!(parsed[1]["skipped"], serde_json::json!(true));
+}
