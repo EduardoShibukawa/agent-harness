@@ -66,3 +66,7 @@ acs:
   `data-ml/tests/test_process_telemetry.py` and `crates/hkit-cli/src/skills.rs`, and recorded the
   shipped work as `docs/tasks/SPEC-H35/T01..T03`. Status stays `draft`: AC-4 is an A/B pilot with
   real runs, so it has no test to cite (`docs/tasks/SPEC-H35/T04.md`).
+- 2026-12-21: AC-4 runner adapted to use Workshop built-in agent (Elixir) instead of opencode.
+  Smoke test passed: baseline/simple quality=1.0, 16,625 tokens, 15s, 8 steps with
+  `nvidia/nemotron-3.5-lightning-30b-a3b` via NVIDIA NIM. Runner: `harness/egd_probe/runner_elixir.py`.
+  Mix task updated to accept `--base` and `--key` for custom API endpoints.
