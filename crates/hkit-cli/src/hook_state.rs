@@ -547,10 +547,12 @@ pub(crate) fn is_working_tree_dirty(repo: &Path) -> bool {
         return true;
     }
     // Only stdout matters: newer git versions may emit advisory text on stderr
-    // (e.g. hints) that would otherwise look like a dirty tree.
+    // (e.g. hints) that would otherwise look like a dirty tree. Use enhanced_path
+    // so git resolves on hosts where it is not on the default PATH (CI, mise).
     let output = std::process::Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(repo)
+        .env("PATH", crate::util::enhanced_path())
         .output();
     match output {
         Ok(out) => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
