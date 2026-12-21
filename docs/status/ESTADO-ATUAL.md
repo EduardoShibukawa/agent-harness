@@ -29,7 +29,7 @@ Use os diagramas como mapa. O texto aponta os arquivos e comandos que provam cad
 
 `hkit` é o piso determinístico (Rust, fail-closed, receipts). O Workshop/ADLC (Elixir) é o orquestrador e o agente que executa o ciclo de desenvolvimento. O repositório é um monorepo com configuração `.harness/` por app, verificado por dogfood com workers Orca e com o próprio orquestrador.
 
-Pronto para uso local? Sim, para o MVP. O orquestrador executa tarefas isoladas, o agente roda com ferramentas e traces, e o ADLC cobre setup, gate, docs, métricas e demo (362 testes verdes no Workshop). Ainda não está pronto para produção: `workshop.setup --apply` só valida o hash e não aplica; auto-merge fica desligado; e faltam evidências reais de H27 e H35.
+Pronto para uso local? Sim, para o MVP. O orquestrador executa tarefas isoladas, o agente roda com ferramentas e traces, e o ADLC cobre setup, gate, docs, métricas e demo (362 testes verdes no Workshop). O ciclo real completo intent → design → JUDGE → task → worker → verify → escalation → PR → merge humano foi concluído em 2026-12-21 (PR #59, merge `d5cc67c5`, `verified_change_rate=1.0`). Ainda não está pronto para produção: `workshop.setup --apply` só valida o hash e não aplica; auto-merge fica desligado; e faltam evidências reais de H27 e H35.
 
 ## 2. Arquitetura atual
 
@@ -201,9 +201,11 @@ intent → design → JUDGE → task → worker → verify → escalation → PR
 repositório, com receipt, trace, resposta humana e merge gravados.
 
 Já existe a fatia vertical (`mix workshop.demo`), traces, receipts, gate de DoD, porta de
-risco, policy L1–L4 e dogfood do orquestrador. Falta o ciclo real completo com merge humano
-registrado e os alvos medidos (`verified_change_rate` 100%, `trace_coverage` ≥ 95%,
-`span_completeness` 100%, 0 eventos confirmados perdidos) para sair de W1 e entrar em W2.
+risco, policy L1–L4 e dogfood do orquestrador. O ciclo real completo com merge humano foi
+registrado (PR #59, merge `d5cc67c5`): `verified_change_rate=1.0`, `task_success_rate=1.0`,
+`escalation_packet_completeness=1.0`. Os alvos de observabilidade ainda não foram atingidos
+(`trace_coverage` = insufficient_data, `span_completeness` = 0.0, `lost_ack_events` = 0.18);
+faltam spans reais com telemetria completa para sair de W1 e entrar em W2.
 
 Para o **V1** (W2–W3): 30 primeiras tasks reais de intenção dentro dos alvos de V1
 (`regret_free_merge_rate` ≥ 95% em 14 dias, `revert_rate` ≤ 2%, `task_success_rate` ≥ 70%,
