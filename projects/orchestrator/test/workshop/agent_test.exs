@@ -1,6 +1,10 @@
 defmodule Workshop.AgentTest do
   use ExUnit.Case
 
+  # Pass a key explicitly so the tests never depend on the machine's env,
+  # Keychain or Pi/opencode auth: CI has none of them.
+  @test_key "test-key-not-a-secret"
+
   setup do
     dir = System.tmp_dir!() |> Path.join("agent_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(dir)
@@ -22,7 +26,7 @@ defmodule Workshop.AgentTest do
 
     File.chmod!(fake, 0o755)
 
-    assert {:ok, out} = Workshop.Agent.run_task(dir, curl: fake)
+    assert {:ok, out} = Workshop.Agent.run_task(dir, curl: fake, key: @test_key)
     assert File.read!(out) == "Hello from agent"
   end
 
@@ -30,6 +34,7 @@ defmodule Workshop.AgentTest do
     fake = Path.join(System.tmp_dir!(), "fake_curl_bad.sh")
     File.write!(fake, "#!/bin/sh\necho '{\"error\":{\"message\":\"nope\"}}'")
     File.chmod!(fake, 0o755)
-    assert {:error, "nope"} = Workshop.Agent.chat([%{role: "user", content: "hi"}], curl: fake)
+    assert {:error, "nope"} =
+             Workshop.Agent.chat([%{role: "user", content: "hi"}], curl: fake, key: @test_key)
   end
 end
