@@ -79,7 +79,7 @@ The owner, who decides the V1 milestone on evidence, and the executor.
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I003-S01](S01-recipe-evidence.spec.md) | Recipes run on real artifacts (H66 T04, T05, T07) | critical | draft | — |
+| [AH-I003-S01](S01-recipe-evidence.spec.md) | Recipes run on real artifacts (H66 T04, T05, T07) | high | draft | — |
 | [AH-I003-S02](S02-ux-recipe.spec.md) | UX recipe with a real page (H66 T06) | medium | draft | AH-I003-S01 |
 | [AH-I003-S03](S03-dod-gate-real-slice.spec.md) | Definition of Done checked on a real slice (H66 T08) | high | draft | AH-I003-S01 |
 | [AH-I003-S04](S04-metrics-from-real-runs.spec.md) | Metrics computed from real runs (H63 T04, T07) | high | draft | AH-I003-S03, AH-I002-S04 |

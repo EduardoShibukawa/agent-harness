@@ -32,43 +32,72 @@ Better recipes make every later verifier better, so this goes first.
 
 ## Current state (evidence)
 
-- Tests that cite `SPEC-H66:AC-2`, `AC-3` and `AC-7` exist for the recipe families, but they run on fixtures.
-- The spec header still says T04-T08 are missing; no report shows one real run per artifact type.
+- SPEC-H66 §3.3 fixes ten artifact kinds with one command each: `api_contract`, `cli`, `ux`, `judge`, `schema`, `docs`, `trace`, `sandbox`, `ci`, `perf`. Nothing runs them together, and no report says which ones pass.
+- Each command was run once on 2026-12-22, on the code of `main`. `api_contract`, `cli`, `ux`, `judge`, `schema`, `trace` and `ci` pass.
+- `docs` (`hkit verify --layer contract`) fails: SPEC-H79 has no `horizon`. The rule in `crates/hkit-core/src/contract.rs` then also asks for `acs` or `atrs`, and SPEC-H79 has neither. The command runs every stack and takes over 5 minutes; `AcVerifier` stops at 2 minutes by default.
+- `sandbox` exits 0 with skipped tests: the macOS-only cases skip on Linux and inside another sandbox. The CI job `sandbox-real` covers macOS.
+- `perf` names `hyperfine`, which no workflow installs, and a placeholder instead of a command.
+- `Workshop.Verify.AcVerifier` can already run a command and count its tests, but only through `verify/4`. It ignores skipped tests, reads only the first `test result:` line of cargo, and has no count for `mise run ci-gate`.
+- The suites that T05 and T07 name already run in CI. The gap is one report that fails by kind, not more tests.
 
 ## Scope
 
 In:
-- A bun runner that lists each recipe (API, CLI, harness/judge, schema, docs, metrics, sandbox, setup, data), runs its named tests and one real artifact of this repo, and writes a JSON report under `.storage/`.
-- It fails when a recipe has no executed test or no real artifact.
+- `Workshop.Verify.Recipes`: a fixed table `kind -> {dir, command, timeout}` with the ten kinds of SPEC-H66 §3.3, and `mix workshop.recipes --repo <path> --out <file> [--only <kinds>] [--hkit <path>] [--allow-not-run <kinds>]`. Commands never come from the command line.
+- It reuses the run and count code of `AcVerifier` through one new public function. That function also returns the number of skipped tests and adds up all cargo result lines. The results of `verify/4` do not change otherwise.
+- The report has `tree_hash` (`AcVerifier.working_tree_hash/1`) and one row per kind: `kind`, `command`, `verdict`, `reason`, `tests_run`, `skipped`, `output_digest`, `tree_hash`.
+- `verdict` is `pass`, `fail` or `not_run`. `pass` needs exit 0, at least one test, no skip and the same tree before and after. Exit 0 with a skip is `not_run`, reason `skipped`; a missing tool is `not_run`, reason `no_tool`.
+- The task exits 0 only when every row is `pass`, or is `not_run` and named in `--allow-not-run`. A `fail` can never be allowed.
+- Two commands get output flags so that they can be counted: `docs` gets `--json`, and `judge` gets `-rA`. `judge` also runs `test_calibrate.py` (T05). `ci` counts the entries of `runs` in `.storage/harness/eval_report.json`, written by the same run.
+- `judge` has a fixed list of required cases, at least one each for base-commit config, receipt tamper, offline and risk under-classification. A case that did not pass fails the row by name.
+- The frontmatter of SPEC-H79, so that `docs` can pass (Q2).
 
 Out:
-- The UX recipe (S02) and the DoD gate (S03).
-- New thresholds or providers.
+- A new runner outside the verifier area (non-goal of H66 T04), new thresholds or providers.
+- An hkit `evidence_receipt` per kind, as §3.3 asks: only `hkit verify` writes that receipt. The rows here are bound to the tree but are not receipts, so SPEC-H66 AC-2 stays open on this point.
+- A real page (S02) and the DoD gate (S03).
 
 ## Done when
 
-- [ ] **AC-1** Every recipe family has at least one executed test and one real artifact, or the run fails.
-- [ ] **AC-2** Judge evidence covers tamper, offline and under-classification cases.
-- [ ] **AC-3** Docs, metrics and data recipes pass.
-- [ ] **BC** Boundary check: all recipes run on this repo's own artifacts.
+- [ ] **AC-1** The table has exactly the ten kinds of SPEC-H66 §3.3. The test reads them from that file, so a kind added or removed there fails it.
+- [ ] **AC-2** Zero tests, a non-zero exit, a timeout and a tree that changes during the run each give `fail`; a skipped test and a missing tool give `not_run`. Each case names its kind and reason, and the exit code follows the scope rule.
+- [ ] **AC-3** The `judge` row fails by name when one required case is missing or did not pass.
+- [ ] **BC** Boundary check: all ten recipes run on this repo with the hkit built from this tree.
 
 ## Verifier
 
-Run from the repo root. Every command must exit 0; a missing test file or zero executed
-tests is a failure.
+Run from the repo root in bash. Every command must exit 0. A missing file, a test that did not
+run, a skipped test or a failed command hidden by a pipe is a failure.
 
 ```sh
-# AC-1
-bun test scripts/recipe_evidence.test.ts
-# AC-2
-(cd data-ml && TMPDIR=$(mktemp -d) uv run pytest -q tests/test_judge.py tests/test_judge_cascade.py tests/test_calibrate.py)
-# AC-3
-(cd projects/orchestrator && TMPDIR=$(mktemp -d) mix test test/workshop/verify/docs_check_test.exs test/workshop/metrics/projection_test.exs) && (cd data-ml && TMPDIR=$(mktemp -d) uv run pytest -q tests/test_verify_etl.py tests/test_schema_packaging.py)
-# Every AC is cited by a test (L1)
-for n in 1 2 3; do git grep --untracked -q "AH-I003-S01:AC-$n" -- \
-  scripts/recipe_evidence.test.ts || exit 1; done
-# BC
-mise run recipes:evidence && jq -e '(.recipes | length) >= 9 and all(.recipes[]; .tests_run > 0 and .artifact != null)' .storage/receipts/recipes.json
+set -euo pipefail
+export TMPDIR; TMPDIR=$(mktemp -d /tmp/ah.XXXXXX)   # private and short
+# ran <AC> <app dir> <mix test args>: exits 0, and a test named "AH-I003-S01:<AC> ..." ran and passed
+ran() { ac=$1; app=$2; shift 2
+  (cd "$app" && mix test --trace "$@") 2>&1 | tee "$TMPDIR/$ac.log"
+  grep -Eq "AH-I003-S01:$ac .*\([0-9.]+ms\)" "$TMPDIR/$ac.log"; }
+
+O=projects/orchestrator
+T=test/workshop/verify/recipes_test.exs
+ran AC-1 $O $T
+for c in zero-tests exit-code timeout tree-changed skipped no-tool; do ran "AC-2 $c" $O $T; done
+ran AC-3 $O $T
+# AcVerifier still behaves as before
+(cd $O && mix test test/workshop/verify/ac_verifier_test.exs)
+# BC: the real commands, with the hkit of this tree (about 10 minutes)
+cargo build -q -p hkit-cli
+R=$PWD
+(cd $O && mix workshop.recipes --repo "$R" --hkit "$R/target/debug/hkit" \
+  --allow-not-run perf,sandbox --out "$TMPDIR/recipes.json")
+jq -e '.tree_hash as $h
+  | ([.recipes[].kind] | sort) == ["api_contract","ci","cli","docs","judge","perf","sandbox","schema","trace","ux"]
+  and all(.recipes[]; .tree_hash == $h)
+  and all(.recipes[] | select(.kind != "perf" and .kind != "sandbox"); .verdict == "pass" and .tests_run > 0 and .skipped == 0)
+  and all(.recipes[] | select(.kind == "sandbox"); .verdict == "pass" or (.reason == "skipped" and .tests_run > 0))
+  and all(.recipes[] | select(.kind == "perf"); .verdict == "not_run" and .reason == "no_tool")' "$TMPDIR/recipes.json"
+# without the allowance, a recipe that did not run is not a success
+if (cd $O && mix workshop.recipes --repo "$R" --only perf --out "$TMPDIR/perf.json"); then exit 1; fi
+jq -e '.recipes[0].reason == "no_tool"' "$TMPDIR/perf.json"
 ```
 
 ## Gates
@@ -76,27 +105,29 @@ mise run recipes:evidence && jq -e '(.recipes | length) >= 9 and all(.recipes[];
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | no recipe without a test and an artifact |
+| Boundary check | block above, `BC` line | cloud | eight kinds pass; `perf` is `not_run`; `sandbox` passes or reports its skips |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
 
 ## Size and risk
 
-- Risk class: **critical (`mise.toml`)**.
-- 1 slice(s), the largest about 280 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed.
+- Risk class: **high**.
+- 1 slice(s), the largest about 290 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed.
 
 Touch files:
 
-- `scripts/recipe_evidence.ts`
-- `scripts/recipe_evidence.test.ts`
-- `mise.toml`
+- `projects/orchestrator/lib/workshop/verify/recipes.ex`
+- `projects/orchestrator/lib/workshop/verify/ac_verifier.ex`
+- `projects/orchestrator/lib/mix/tasks/workshop.recipes.ex`
+- `projects/orchestrator/test/workshop/verify/recipes_test.exs`
+- `docs/apps/hkit/specs/SPEC-H79-docs-by-app-and-task-required.md`
 
-## Verifier requirements (lessons L1-L9)
+## Verifier requirements (lessons L1-L15)
 
 | Lesson | Requirement in this SPEC |
 |---|---|
-| L1 test names | The verifier runs the named test files and checks that each AC is cited as `AH-I003-S01:AC-n`. |
-| L2 parallel runs | Suite commands set their own short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
+| L1, L12 test names | Each AC has a test named `AH-I003-S01:AC-n ...`, and the verifier proves that it ran and passed. A name in a comment, a skipped test or zero matches does not count. |
+| L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
 | L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
@@ -104,11 +135,19 @@ Touch files:
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
 | L8 hooks | Write files with the file tool; keep shell commands simple; never bypass a hook. |
 | L9 timeouts | Before a local model takes a slice, time one small real slice and size the runner timeout from it. |
+| L11 exit codes | `pipefail` is on; no gate is piped into `tail`. |
+| L15 judge runs | The judge runs with the hkit stop gate off, in a checkout where it cannot overwrite verdicts or baselines. |
 
 ## Risks and rollback
 
+- The `docs` recipe runs every stack, so it needs its own timeout (15 minutes).
+- The new SPEC-H79 frontmatter may lead the contract layer to ask for a test that cites its AC. If so, report it to the owner; do not weaken the rule.
+- S03 also uses `ac_verifier.ex` and starts after this SPEC.
 - Additive change; revert the PR to roll back.
 
 ## Questions for the owner
 
-No open question. The SPEC still needs the owner's approval.
+| # | Question | Options | Recommendation | Answer |
+|---|---|---|---|---|
+| Q1 | How is the `perf` kind proven? | (a) leave it open here, reported as `not_run`; (b) install `hyperfine` and choose the command to measure | (a): §3.3 names no command, so there is nothing to measure yet. Not blocking. | |
+| Q2 | SPEC-H79 has no `horizon` and no AC, so the `docs` recipe fails. Who fixes it? | (a) this SPEC adds `horizon: V2` and one AC, "specs and tasks live under `docs/apps/<app>/`"; (b) the owner writes them first | (a). Blocking: the boundary check needs `docs` to pass. | |
