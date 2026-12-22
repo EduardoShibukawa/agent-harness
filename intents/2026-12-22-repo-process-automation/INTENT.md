@@ -147,7 +147,8 @@ Each question lives in the SPEC it blocks, because the executor reads only the S
 | Q6 | Do we add an OpenAI key for the judge? | S01 | **answered 2026-12-22:** no OpenAI; NVIDIA for every hosted model call, with the existing environment |
 
 S06 was added on 2026-12-22 from the owner's message on local orchestration; its blocking
-questions Q14 and Q15 are open. S07 (metrics per PR) was added the same day; Q18 and Q19 are open. The first six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
+questions Q14 and Q15 were answered the same day. S07 (metrics per PR) was added the same day; Q18
+and Q19 were answered too. The first six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
 taken by default" in S01 and S03; the owner can change any of them before approving.
 
 ## SPECs

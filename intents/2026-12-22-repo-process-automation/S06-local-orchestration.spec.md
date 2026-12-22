@@ -22,8 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S06 — Three-layer local orchestration with a context supervisor
 
-> **Draft.** Q14 and Q15 are blocking. Nothing here runs until the owner approves this SPEC by id
-> and hash.
+> **Draft.** The owner answered Q14 and Q15 on 2026-12-22 and the answers are in the text. No
+> question blocks. Nothing here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -62,7 +62,8 @@ In:
    session's context size from the hook payload's transcript (read-only) and the SPEC boundary
    marker (below), and decides:
    - below the threshold and not at a boundary: nothing;
-   - over the threshold (Q15), or at a SPEC boundary with more than half the threshold used: it
+   - over the threshold of 120,000 tokens (Q15), or at a SPEC boundary with more than half the
+     threshold used: it
      starts a fresh general orchestrator through the launcher, waits until the new session has
      written its first boot line, then asks the old one to stop. The old session is never stopped
      in the middle of a turn: the hook only runs between turns.
@@ -75,7 +76,8 @@ In:
    `.storage/orchestrator/boundary`) after the SPEC's PR or task notes hold what happened.
 3. **General orchestrator (Q14).** Prioritizes SPECs, starts one SPEC orchestrator per SPEC, reads
    their process notes at the end of each SPEC, and turns repeated findings into INTENT drafts for
-   the owner (never edits the process directly). Model per Q14.
+   the owner (never edits the process directly). Model (Q14): a mid-size model for routine steps;
+   the largest model only for prioritizing the queue and hard calls.
 4. **SPEC orchestrator.** `skills/orchestrate/SPEC.md`: runs one approved SPEC through dogfood
    (S05's `mac_dispatch.ts` for Mac jobs), one DRAFT task at a time, and ends with a "Process notes"
    section in the PR's `Verification` artifact: what slowed it, tools that failed, tokens and turns
@@ -223,8 +225,8 @@ Rollback: remove the `Stop` hook; the general orchestrator runs as today.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q14 | Which model runs the general orchestrator? | (a) a mid-size model for routine steps, and the largest model only for prioritizing the queue and hard calls; (b) the largest model for everything, as in your message | (a): most of its turns are reading state and dispatching, where a mid-size model is enough and costs much less. Blocking: your message named the largest model | | | |
-| Q15 | When does the supervisor restart the general orchestrator? | (a) when its context passes 120,000 tokens, or at the end of a SPEC step once it passes 60,000; (b) every hour, as in your message | (a): the cost grows with context, not with time; a quiet hour costs little and a busy half hour costs a lot. Blocking: your message suggested hourly | | | |
+| Q14 | Which model runs the general orchestrator? | (a) a mid-size model for routine steps, and the largest model only for prioritizing the queue and hard calls; (b) the largest model for everything, as in your message | (a): most of its turns are reading state and dispatching, where a mid-size model is enough and costs much less. Blocking: your message named the largest model | (a) a mid-size model for routine steps, the largest only for prioritizing the queue and hard calls | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 3 |
+| Q15 | When does the supervisor restart the general orchestrator? | (a) when its context passes 120,000 tokens, or at the end of a SPEC step once it passes 60,000; (b) every hour, as in your message | (a): the cost grows with context, not with time; a quiet hour costs little and a busy half hour costs a lot. Blocking: your message suggested hourly | (a) restart past 120,000 tokens of context, or at the end of a SPEC step past 60,000 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 1 |
 
 ## Decisions taken by default
 

@@ -22,8 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S07 — Cost, tokens and time to main for every PR
 
-> **Draft.** Q18 and Q19 are blocking. Nothing here runs until the owner approves this SPEC by id
-> and hash.
+> **Draft.** The owner answered Q18 and Q19 on 2026-12-22 and the answers are in the text. No
+> question blocks. Nothing here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -168,8 +168,8 @@ Rollback: remove the step from the review round; the script stays unused.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q18 | How do we show cost? | (a) tokens per source always, plus a USD equivalent at public prices with the price date; (b) tokens only | (a): dollars are easier to compare, and the date and the word "equivalent" keep them honest, since the subscription and NVIDIA are not billed per token. Blocking: you asked for cost | | | |
-| Q19 | Claude Duet shows usage per account, not per task. What do we do for Duet PRs? | (a) per PR `not_measured`; once a week, the Duet credit used that week, read from Settings > Usage, as one line; (b) read the usage page before and after every Duet task | (a): (b) costs you a step per task and still mixes in the chat's own usage. Blocking: only you or the coordinator can read that page | | | |
+| Q18 | How do we show cost? | (a) tokens per source always, plus a USD equivalent at public prices with the price date; (b) tokens only | (a): dollars are easier to compare, and the date and the word "equivalent" keep them honest, since the subscription and NVIDIA are not billed per token. Blocking: you asked for cost | (a) tokens per source always, plus a USD equivalent at public prices with the price date | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 2 |
+| Q19 | Claude Duet shows usage per account, not per task. What do we do for Duet PRs? | (a) per PR `not_measured`; once a week, the Duet credit used that week, read from Settings > Usage, as one line; (b) read the usage page before and after every Duet task | (a): (b) costs you a step per task and still mixes in the chat's own usage. Blocking: only you or the coordinator can read that page | (a) `not_measured` per PR; one weekly line with the Duet credit used that week | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 3 |
 
 ## Decisions taken by default
 
