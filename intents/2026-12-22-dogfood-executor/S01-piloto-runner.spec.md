@@ -16,7 +16,7 @@ approval:
   spec_hash: a1eafa207d07ba18d8f9f7a3b29b521898aa435573a1641bd39ebb0c744bdd7e
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEXnZUcvwRTcxeYS2SSZZRLR
   quote: "aprovo vanos"   # resposta à pergunta "você aprova a SPEC AH-I001-S01 com essas escolhas?" (cmsg_01UxSukBWj4nVfUtqr2oC2zE2wr16xjMQFFZu8QkTJtQ1K)
-pr: https://github.com/EduardoShibukawa/agent-harness/pull/72
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/79
 updated: 2026-12-22
 ---
 
