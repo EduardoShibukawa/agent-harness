@@ -21,7 +21,7 @@ horizon: V2
 adrs: [ADR-H08, ADR-H09, ADR-H10]
 status: draft
 acs:
-  AC-1: "Workshop depends on projects/agent by path and uses only its public API and extension points; workflow extensions (AGENTS.md, skills, rules, subagents, commands, tools) load through the Agent; existing state, escalation, sandbox, risk and AC-verifier tests stay green."
+  AC-1: "Workshop depends on apps/cavaco by path and uses only its public API and extension points; workflow extensions (AGENTS.md, skills, rules, subagents, commands, tools) load through the Agent; existing state, escalation, sandbox, risk and AC-verifier tests stay green."
   AC-2: "The local OTP server is primary over the Unix socket (JSON lines: submit, status, inbox, stream, answer, cancel), owner-only and fail-closed; Mix tasks are thin clients; errors are logged and returned to clients; HTTP/protobuf stays deferred with a written decision."
   AC-3: "Pipeline stages INTENT/SPEC/TASKS/JUDGE/VERIFIER/BASELINE are pluggable extensions with a fixed fail-closed contract; the baseline gate is on from day 1 (first real run seeds it; any later drop fails); JUDGE runs a cheap calibrated first pass + System-2 escalation; models are chosen local-first from the hkit catalog with budget/normal/fast profiles."
   AC-4: "The hkit bridge is an optional CLI/JSON extension: it passes TRACEPARENT, reads hkit JSON/receipts, and skips or falls back when hkit is absent; hkit is never a compile-time or runtime-start dependency."
@@ -74,7 +74,7 @@ decision ladder/classifiers (SPEC-H77).
 
 | Task | Deliverable | ACs | Risk | Depends |
 | --- | --- | --- | --- | --- |
-| T01 | Workshop depends on `projects/agent` by path; public API only; tests green | AC-1 | high | H73 T06, H73 T09 |
+| T01 | Workshop depends on `apps/cavaco` by path; public API only; tests green | AC-1 | high | H73 T06, H73 T09 |
 | T02 | Unix socket server protocol + owner auth + thin mix tasks | AC-2 | high | T01 |
 | T03 | Workflow extension loaders via Agent + optional hkit bridge with TRACEPARENT and fallback | AC-1, AC-4 | high | T01, H73 T06, H73 T07 |
 | T04 | Pipeline stage extension contract, baseline day-1 gate, JEV cascade, local-first model profiles | AC-3 | high | T03 |
@@ -84,6 +84,6 @@ decision ladder/classifiers (SPEC-H77).
 
 ## 5. Verification
 
-Per-task `done_when`; spec closes with `mise run workshop:check`, `mise run agent:check`,
+Per-task `done_when`; spec closes with `mise run workshop:check`, `mise run cavaco:check`,
 `hkit verify --diff --ratchet --layer all --repo .`; the dogfood slice stores evidence
 and baseline under `.storage/`; JUDGE runs after implementation on the final tree.

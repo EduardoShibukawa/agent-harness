@@ -42,9 +42,10 @@ blocking I/O, dirty schedulers for long calls, fuzz/property tests, timeouts.
 
 ## 4. Agent split (physical layout)
 
-Status: decided — separate Mix apps: Agent in `projects/agent/`, Workshop in
-`projects/orchestrator/` depending on it by path. App name and module prefix are chosen
-in SPEC (for example `workshop_agent`, `Agent.*`). Mise tasks run both check/tests.
+Status: decided — separate Mix apps: Cavaco (agent core) in `apps/cavaco/`, Workshop in
+`projects/orchestrator/` depending on it by path. App name is `:cavaco` and module
+prefix is `Cavaco.*` (renamed from `:cavaco`/`Agent.*` by SPEC-R1). Mise tasks
+run both check/tests.
 
 ## 5. Web UI stack
 

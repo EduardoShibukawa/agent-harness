@@ -18,7 +18,7 @@ defmodule Mix.Tasks.Workshop.Demo do
   alias Workshop.Tasks.Runner
   alias Workshop.Trace.{Context, Span}
   alias Workshop.Verify.AcVerifier
-  alias Agent.Loop, as: AgentLoop
+  alias Cavaco.Loop, as: CavacoLoop
 
   @intent_id "demo-intent"
   @demo_edit "lib/demo_edit.ex"
@@ -392,7 +392,9 @@ defmodule Mix.Tasks.Workshop.Demo do
     ]
 
     {:ok, text, _steps, _tools, _msgs, _usage} =
-      AgentLoop.run(messages, [], %{}, model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
+      CavacoLoop.run(messages, [], %{},
+        model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+      )
 
     case JSON.decode(text) do
       {:ok, parsed} when is_map(parsed) -> parsed

@@ -24,11 +24,11 @@ separate folders, one monorepo). Both tools know the repo has two apps.
   SPEC for efficiency. Owner auth fail-closed, no public network by default. Use
   Elixir's strengths: supervision, concurrency, state, crash recovery, distribution.
 - **Built as extensions over a separate minimal agent product.** The Elixir agent
-  core is its own Mix app under `projects/agent/` (owner decision): small, extensible,
-  open-closed. It owns the model loop, provider API, sessions, tool registry, extension
-  points, local server/RPC, config hierarchy and tracing hooks. Workshop lives in
-  `projects/orchestrator/`, depends on the agent app by path, and adapts it only
-  through extension points; it never patches the agent core.
+  core is its own Mix app under `apps/cavaco/` (`:cavaco`, owner decision): small,
+  extensible, open-closed. It owns the model loop, provider API, sessions, tool
+  registry, extension points, local server/RPC, config hierarchy and tracing hooks.
+  Workshop lives in `projects/orchestrator/`, depends on the cavaco app by path, and
+  adapts it only through extension points; it never patches the agent core.
 - Artisanal harness for this repo: state (SQLite event log), sandbox (OS-process
   code-mode), intent/design/JUDGE gate, AC verifier, risk/escalation, PR contract,
   setup, metrics. All of this lives in Workshop as extensions/config.
