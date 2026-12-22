@@ -17,6 +17,6 @@ updated: 2026-12-22
 ## Touch files per task
 
 - **1:** `projects/orchestrator/test/test_helper.exs`, `projects/orchestrator/test/workshop/isolation_test.exs`, `projects/orchestrator/test/workshop/intent/workflow_test.exs`, `projects/orchestrator/test/workshop/agent_live_test.exs`, `apps/cavaco/test/test_helper.exs`, `apps/cavaco/test/cavaco/isolation_test.exs`
-- **2:** `crates/hkit-cli/src/main_tests.rs`, `crates/hkit-cli/src/stop_quality_tests.rs`, `crates/hkit-cli/src/mutation_tests.rs`
+- **2:** `crates/hkit-cli/src/main_tests.rs`, `crates/hkit-cli/src/mutation_tests.rs`
 
 Task 3 is a check, not a slice. Tasks 1 and 2 are independent. PR #80, which edited `agent_live_test.exs`, merged on 2026-12-22.

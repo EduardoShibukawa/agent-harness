@@ -41,7 +41,7 @@ Two suites running together must not break each other, otherwise no later verifi
 - 45 lines in the ExUnit suites use `:rand.uniform` for temporary names. ExUnit seeds `:rand`, so rerunning a seed reuses old files: seed 1 gave 19 failures with a shared temp dir and none with a fresh one.
 - `projects/orchestrator/test/workshop/intent/workflow_test.exs:10` hardcodes a `/tmp` path.
 - `apps/cavaco/lib/cavaco/secrets.ex` falls back from the environment to the keychain and to two auth files in the home folder, so tests see real keys on a developer machine and none in CI.
-- `crates/hkit-cli/src/main_tests.rs:10` already has a shared `ENV_LOCK` for tests that change the environment. Five calls still use `.lock().unwrap()` (four in `stop_quality_tests.rs`, one in `mutation_tests.rs`), so one panic makes them fail too. The gap is these calls, not a missing lock.
+- `crates/hkit-cli/src/main_tests.rs:10` already has a shared `ENV_LOCK` for tests that change the environment. Every call recovers from a poisoned lock except one: `crates/hkit-cli/src/mutation_tests.rs:249` still uses `.lock().unwrap()`, so one panic makes it fail too (the calls in `stop_quality_tests.rs` were fixed in PR #93). The gap is this call, not a missing lock.
 
 ## Scope
 
@@ -50,7 +50,7 @@ In:
 - In the same files: no real key. Provider key variables are removed, `CAVACO_KEYCHAIN_CMD` points to a command that finds nothing, and `CAVACO_PI_AUTH_PATH` and `CAVACO_OPENCODE_AUTH_PATH` point to missing files.
 - The `:openai_live` test keeps working: the helper saves `OPENAI_API_KEY` in the application environment before removing it, and `agent_live_test.exs` changes from `System.get_env` to that saved value. No other test reads it.
 - A unique temp name in `workflow_test.exs`.
-- One `env_guard()` helper next to `ENV_LOCK` that recovers from a poisoned lock; the five calls use it.
+- One `env_guard()` helper next to `ENV_LOCK` that recovers from a poisoned lock; the call in `mutation_tests.rs` uses it.
 
 Out:
 - `agent_test.exs` (S03 owns it).
@@ -136,7 +136,6 @@ Touch files:
 - `apps/cavaco/test/test_helper.exs`
 - `apps/cavaco/test/cavaco/isolation_test.exs`
 - `crates/hkit-cli/src/main_tests.rs`
-- `crates/hkit-cli/src/stop_quality_tests.rs`
 - `crates/hkit-cli/src/mutation_tests.rs`
 
 ## Verifier requirements (lessons L1-L15)
@@ -159,7 +158,6 @@ Touch files:
 
 - Unix socket paths have a length limit, so the temp dir stays short.
 - Removing the key too early breaks the live OpenAI workflow. After the merge, check its next run on `main` (L6).
-- `stop_quality_tests.rs` has 781 lines on `main` (over the limit since PR #99): the change replaces lines and adds none.
 - Test-only change; revert to roll back.
 
 ## Questions for the owner
