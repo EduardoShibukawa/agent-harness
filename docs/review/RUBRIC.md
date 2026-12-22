@@ -343,7 +343,7 @@ model family than the author (section 1, rule 4) and reads the SPEC, DRAFT and I
 
 | ID | Criterion | 2 when |
 |---|---|---|
-| SC1 | Verifiable ACs | A command can prove each AC true or false; no "works well" or "is robust" |
+| SC1 | Verifiable ACs | A command can prove each AC true or false; no "works well" or "is robust". **0 when any AC has no command that proves it**; 1 only when every AC has a command and one proves less than the AC says |
 | SC2 | Real check | At least one check calls the real boundary (process, API, model), not a fake |
 | SC3 | Scope and non-goals | What is in and what is out are explicit, and no AC falls outside the scope |
 | SC4 | Dependencies and order | SPECs and open PRs it needs or collides with are named, and the order works |

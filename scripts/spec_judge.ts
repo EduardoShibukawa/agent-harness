@@ -76,11 +76,47 @@ export interface JudgeOutput {
 }
 
 /** Parses the judge's last message; throws on bad JSON or a missing or out-of-range score. */
+/** The balanced `{...}` objects in a text, in order, skipping braces inside JSON strings. */
+function jsonObjects(text: string): string[] {
+  const out: string[] = [];
+  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+    let depth = 0;
+    let inString = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inString) {
+        if (c === "\\") i++;
+        else if (c === '"') inString = false;
+      } else if (c === '"') inString = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        out.push(text.slice(start, i + 1));
+        start = i;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** The first JSON object in the judge's answer that has `scores`, even with prose or fences around it. */
+function judgeJson(text: string): Record<string, any> {
+  const candidates = jsonObjects(text);
+  if (candidates.length === 0) throw new Error("no JSON object in the judge output");
+  let lastError: Error | null = null;
+  for (const c of candidates) {
+    try {
+      const raw = JSON.parse(c);
+      if (raw && typeof raw === "object" && raw.scores) return raw;
+    } catch (e) {
+      lastError = e as Error;
+    }
+  }
+  throw lastError ?? new Error("no JSON object with scores in the judge output");
+}
+
 export function parseJudgeOutput(text: string): JudgeOutput {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end < start) throw new Error("no JSON object in the judge output");
-  const raw = JSON.parse(text.slice(start, end + 1));
+  const raw = judgeJson(text);
   const scores: Record<string, number> = {};
   const details: Record<string, { section: string; fix: string }> = {};
   for (const id of SCORE_IDS) {
