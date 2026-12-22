@@ -40,7 +40,7 @@ pub fn dead_links(
 
 /// `(1-based line, target)` of every inline link or image outside code, minus URLs and
 /// same-page anchors. The target drops its `#fragment` and `?query`.
-pub fn relative_links(text: &str) -> Vec<(usize, String)> {
+fn relative_links(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut fence: Option<&str> = None;
     for (index, line) in text.lines().enumerate() {
@@ -132,7 +132,7 @@ fn percent_decode(target: &str) -> String {
 
 /// Repo-relative path of `target` linked from a doc in `dir`; `None` when it climbs
 /// above the root. A leading `/` is the repo root, as GitHub renders it.
-pub fn resolve(dir: &str, target: &str) -> Option<String> {
+fn resolve(dir: &str, target: &str) -> Option<String> {
     let start = if target.starts_with('/') { "" } else { dir };
     let mut parts: Vec<&str> = start.split('/').filter(|p| !p.is_empty()).collect();
     for part in target.split('/') {

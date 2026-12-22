@@ -242,7 +242,7 @@
       "job": "Prevents specs, contracts and docs from drifting so requirements stop matching the code.",
       "rule_ids": ["HG-DESIGN-MISSING", "HG-DOC-CONTRACT-MISSING", "HG-DOC-DANGLING", "HG-DOC-LINK", "HG-DOC-SKIPPED", "HG-CONTRACT-IO"],
       "surface": "verify",
-      "code": ["crates/hkit-core/src/contract.rs:416", "crates/hkit-core/src/contract.rs:288", "crates/hkit-core/src/contract.rs:371", "crates/hkit-cli/src/hook_state.rs:443", "crates/hkit-cli/src/contract.rs:94"],
+      "code": ["crates/hkit-core/src/contract.rs:416", "crates/hkit-core/src/contract.rs:288", "crates/hkit-core/src/contract.rs:371", "crates/hkit-cli/src/hook_state.rs:443", "crates/hkit-cli/src/contract.rs:94", "crates/hkit-core/src/doc_links.rs:8"],
       "current_toggle": "none",
       "metric": "Contract finding counts per code; design-gate failures block stop on dirty trees.",
       "toggleable": true
