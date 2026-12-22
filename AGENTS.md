@@ -6,6 +6,8 @@
 
 **Work queue: [`intents/`](intents/README.md)** — INTENT, then SPEC and DRAFT aligned with the owner; only an owner-approved SPEC runs ([executor](intents/EXECUTOR.md)).
 
+**Language and PRs ([SPEC-H80](docs/apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md)):** everything in git and on GitHub is English (code, docs, commits, PR bodies, reviews, artifacts), whatever language the owner chats in. PR bodies follow `.github/pull_request_template.md`; evidence goes to PR artifacts (`Intent`, `Verification`, `Review`, `Fixes and decisions`) pinned to the SHA they describe; reviews follow `docs/review/RUBRIC.md`.
+
 ## Project harness
 - Root config: `.harness/config.yaml`; profile is `profile:` (`frontier` | `middle` | `local`).
 - Per-app config: `.harness/<app>/config.yaml`; legacy root `harness.yaml` is a fallback.

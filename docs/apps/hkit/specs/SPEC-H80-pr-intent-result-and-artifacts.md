@@ -2,8 +2,8 @@
 type: Spec
 id: SPEC-H80
 title: "English-only repos, Intent + Verified Result PRs, PR artifacts"
-delivery: draft
-delivery_note: "approved; rollout in progress (§7)"
+delivery: partial
+delivery_note: "approved; §7 step 2 in both repos (PR template, AGENTS.md, rubric v3); renderer, intents and doc translation pending"
 approval:
   by: owner
   at: 2026-12-22T15:13:15Z
