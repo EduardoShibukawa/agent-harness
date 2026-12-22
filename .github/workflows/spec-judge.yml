@@ -6,18 +6,23 @@
 # The scripts and the rubric come from main. With a PR number, the SPEC, DRAFT and INTENT come
 # from the PR head as data: they are downloaded, never checked out or executed. With no PR
 # number, the SPEC is judged as it is on main. `spec=self-test` judges the planted fixture
-# three times and the good one once (BC-1).
+# three times and the good one once (BC-1). `spec=list-models` only lists the model ids NVIDIA's
+# API serves to this key (GET /models), to pick a judge model; it never prints the key.
 name: Spec judge
 
 on:
   workflow_dispatch:
     inputs:
       spec:
-        description: "SPEC path in the PR head (intents/.../Snn-x.spec.md), or self-test"
+        description: "SPEC path (intents/.../Snn-x.spec.md), self-test, or list-models"
         required: true
         default: self-test
       pr:
         description: "PR number that holds the SPEC (empty: the SPEC on main, or self-test)"
+        required: false
+        default: ""
+      model:
+        description: "Judge model id on NVIDIA's API (empty: the pinned JUDGE_MODEL)"
         required: false
         default: ""
 
@@ -52,7 +57,7 @@ jobs:
       - name: Install codex
         run: npm install --global "@openai/codex@${CODEX_VERSION}"
       - name: Fetch the SPEC from the PR head
-        if: inputs.spec != 'self-test' && inputs.pr != ''
+        if: inputs.spec != 'self-test' && inputs.spec != 'list-models' && inputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
@@ -79,10 +84,18 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PR: ${{ inputs.pr }}
           SPEC: ${{ inputs.spec }}
+          MODEL_INPUT: ${{ inputs.model }}
         run: |
           set -euo pipefail
           if [ -z "$OPENAI_API_KEY" ]; then echo "::error::OPENAI_API_KEY is empty in the openai-integration environment"; exit 1; fi
-          if [ "$SPEC" = "self-test" ]; then
+          JUDGE_MODEL="${MODEL_INPUT:-$JUDGE_MODEL}"
+          [[ "$JUDGE_MODEL" =~ ^[A-Za-z0-9._/:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
+          echo "Judge model: $JUDGE_MODEL"
+          if [ "$SPEC" = "list-models" ]; then
+            # The key goes in a header read from the environment; only model ids are printed.
+            curl --silent --show-error --fail --header "Authorization: Bearer $OPENAI_API_KEY" "$JUDGE_BASE_URL/models" \
+              | jq -r '.data[].id' | sort
+          elif [ "$SPEC" = "self-test" ]; then
             bun scripts/spec_judge.ts --self-test --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
           elif [ -z "$PR" ]; then
             [[ "$SPEC" =~ ^intents/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.spec\.md$ ]] || { echo "::error::spec must be intents/<dir>/<file>.spec.md"; exit 1; }
