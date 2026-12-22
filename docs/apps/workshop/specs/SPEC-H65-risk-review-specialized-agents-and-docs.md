@@ -23,7 +23,7 @@ related:
   - docs/reports/2026-12-16-elixir-and-llm-coding.md
   - docs/reports/2026-12-16-elixir-agent-stages-and-docs-boundary.md
 created: 2026-12-16T00:00:00Z
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
@@ -35,7 +35,7 @@ acs:
   AC-5: "Elixir agent design uses the researched tooling and limits: Elixir 1.20 type inference/warnings-as-errors, ExUnit/doctests, optional Dialyzer, ElixirLS MCP code intelligence, privileged Tidewave-style runtime introspection, no untrusted eval in the main BEAM, and T7 evals per model x profile x role."
   AC-6: "A documentation role is part of the ADLC: it decides and updates task-scoped docs in the same PR, checks links/frontmatter/INDEX/staleness and reports drift; docs-only changes are low risk."
   AC-7: "Tucupi remains a separate knowledge-compiler engine (facts graph, OKF v0.3 bundle, drift, MCP/llms.txt); the workshop consumes it through CLI/MCP when available and never reimplements its extractor/graph/drift or creates a second source of truth."
-  AC-8: "Metrics for risk classification, review, specialized agents, documentation and drift are defined with targets/guardrails and fold into SPEC-H63 milestone gates; no auto-merge outside SPEC-H64 policy."
+  AC-8: "Metrics for risk classification, review, specialized agents, documentation and drift are defined with targets/guardrails and fold into SPEC-H63 milestone gates; no auto-merge outside SPEC-H64 policy and the owner decision in §2.5."
   AC-9: "The design agent follows the intent-first gate (ADR-H12): intent contract understood first, then design, FR/NFR, stack, milestones and draft task breakdown, all open questions answered, testable ACs with recipes per SPEC-H66, and JUDGE PASS before tasks are materialized or dispatched."
 ---
 
@@ -83,10 +83,10 @@ class.
 
 | Class | Floor triggers (non-exhaustive) | Review / autonomy |
 |---|---|---|
-| **critical** | Secrets/auth/payments, deletes/migrations, release/deploy, CI workflows/rulesets, `harness.yaml`, `schemas/**`, `crates/hkit-core/**`, guardrails, protected paths, the channel trust boundary (`projects/orchestrator/priv/channel/**`, `projects/orchestrator/lib/workshop/channel/**`, `**/launchd/**`, `**/*.plist`), policy/gate docs (`docs/specs/**`, `docs/adr/**`, `VISION_AND_MVP.md`, `AGENTS.md`, `CONVENTIONS.md`), `mise.toml`, irreversible actions | System-2 + independent human + owner; L1; never auto-merge |
-| **high** | Core runtime, public API/contracts, cross-slice, new dependency, large diff, risk paths, behavior config | Independent reviewer (different family when practical) + human; L1 in MVP, L2 in V1; never auto-merge |
-| **medium** | Normal slice code/refactor/tests without high triggers | Independent reviewer (System-2/fresh agent) + human sampling; L2; auto-merge only in V2 after evidence |
-| **low** | Non-policy docs (README, reports, best-practices), comments, formatting, generated docs; additive tests only when they do not delete/skip/weaken tests or touch protected suites | Lightweight fresh-agent review + human sampling; L3 eligible in V1 only after W2 + owner approval |
+| **critical** | Secrets/auth/payments, deletes/migrations, release/deploy, CI workflows/rulesets, `harness.yaml`, `schemas/**`, `crates/hkit-core/**`, guardrails, protected paths, the channel trust boundary (`projects/orchestrator/priv/channel/**`, `projects/orchestrator/lib/workshop/channel/**`, `**/launchd/**`, `**/*.plist`), policy/gate docs (`docs/specs/**`, `docs/apps/*/specs/**`, `docs/adr/**`, `VISION_AND_MVP.md`, `AGENTS.md`, `CONVENTIONS.md`), `mise.toml`, irreversible actions | System-2 + independent human + owner; L1; no auto-merge, except Claude-opened PRs under §2.5 |
+| **high** | Core runtime, public API/contracts, cross-slice, new dependency, large diff, risk paths, behavior config | Independent reviewer (different family when practical) + human; L1 in MVP, L2 in V1; no auto-merge, except Claude-opened PRs under §2.5 |
+| **medium** | Normal slice code/refactor/tests without high triggers | Independent reviewer (System-2/fresh agent) + human sampling; L2; auto-merge only in V2 after evidence, except Claude-opened PRs under §2.5 |
+| **low** | Non-policy docs (README, reports, best-practices), comments, formatting, generated docs; additive tests only when they do not delete/skip/weaken tests or touch protected suites | Lightweight fresh-agent review + human sampling; L3 eligible in V1 only after W2 + owner approval; Claude-opened PRs under §2.5 |
 
 Unknown or missing classification raises to `high`; an owner override is a recorded
 decision event with reason and actor. Protected/policy docs, schemas, CI/rulesets, `mise.toml`, guardrails and the channel trust boundary (owner-reviewed job registry, channel host/authorisation/tokens, and its launchd user agent) are `critical`, never low risk. Deleted/skipped/weakened tests fail the PR contract. The class is an input, never an excuse to skip a required deterministic check.
@@ -147,7 +147,7 @@ dev/held-out split before blocking.
 | Class | Reviewers | Focus | Output |
 |---|---|---|---|
 | critical | System-2 + independent human + owner | security, data loss, rollback, CI/guardrail/policy integrity | verdict + explicit human approval + rollback proof |
-| high | independent reviewer (fresh context, different family when practical) + human | spec fit, design/contracts, OTP lifecycle, tests, risk | verdict + human approval (L1 MVP, L2 V1; never auto-merge) |
+| high | independent reviewer (fresh context, different family when practical) + human | spec fit, design/contracts, OTP lifecycle, tests, risk | verdict + human approval (L1 MVP, L2 V1; no auto-merge, except Claude-opened PRs under §2.5) |
 | medium | independent reviewer (System-2 or fresh agent) + human sampling | spec fit, tests, scope, VSA/750L, security basics | verdict + sampling record |
 | low | fresh-agent reviewer (lightweight) + human sampling | docs/tests correctness, links/frontmatter, no behavior change | short verdict + sampling record |
 
@@ -155,6 +155,30 @@ Reviewer never shares the implementer's session; findings must name file/line/is
 and a concrete fix. No pedantic style noise when a deterministic check already covers
 it. Review metrics: findings accepted/rejected, false-positive review rate, review
 turnaround, defect escape rate by class, human review load and override rate.
+
+### 2.5 Owner decision (2026-12-22): merge of Claude-opened PRs
+
+On 2026-12-22 the owner decided that PRs opened by Claude (routines and tasks) merge
+without waiting for him when all of these hold on the PR's current head:
+
+1. It was reviewed with the rubric ([`docs/review/RUBRIC.md`](../../../review/RUBRIC.md)),
+   the review comment is on the PR for that head SHA, and its verdict is not
+   `Bloqueado`.
+2. It is not a draft.
+3. No check fails, except a check that also fails on `main`.
+
+PRs the owner opens get review and a comment only; he merges them.
+
+**Why:** the owner reviews work while it moves and steers it through
+[`docs/intent.md`](../../../intent.md) instead of approving each PR; the PR comment and the
+copy in `docs/review/` keep the audit trail. The risk class still sets review depth and
+appears in every review comment; for Claude-opened PRs it no longer blocks the merge.
+This replaces "never auto-merge" for `critical`/`high` in §2.1 and §2.4 for that case
+only.
+
+**Opened by Claude** means the PR's commits are authored or co-authored by Claude and
+its description carries the Claude Code mark. Every PR shows the owner's GitHub account
+as author, so the account alone cannot tell them apart.
 
 ## 3. Specialized Elixir agents by lifecycle stage
 

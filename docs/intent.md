@@ -49,14 +49,26 @@
   preset congelado. *(texto anterior deste arquivo)*
 - Bronze só leitura, nenhum segredo vaza, verificação falha fechada, `.storage/` fora do
   git. *([AGENTS.md](../AGENTS.md), INTENT-V2 §10)*
-- Sem merge ou push automático. *(texto anterior deste arquivo; INTENT-V2 §10 diz "No push
-  without owner approval")*
+- Nada vai direto para o `main` sem PR. *(INTENT-V2 §10: "No push without owner approval")*
+
+## Merge (decisão do owner, 2026-12-22)
+
+- **PR aberto por Claude** (rotina ou tarefa) entra sozinho quando, no SHA atual: foi
+  revisado com a [rubrica](review/RUBRIC.md), com o comentário no PR, e o veredito não é
+  "Bloqueado"; não é rascunho; e nenhum check falha, a não ser um que também falhe no
+  `main`. Vale para qualquer classe de risco.
+- **PR aberto pelo owner** recebe só revisão e comentário; quem mergeia é ele.
+- "Aberto por Claude" = commits com autoria ou coautoria de Claude e descrição com a marca
+  do Claude Code (todo PR aparece com a conta do owner no GitHub).
+- Substitui o "sem merge automático" anterior. Registrado também na
+  [SPEC-H65 §2.5](apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
 
 ## Em aberto para o owner decidir aqui
 
-1. **Merge automático.** A linha acima proíbe; o VISION_AND_MVP permite um piloto só para
-   risco `low`, depois do W2 e com aprovação; a SPEC-H65 proíbe para `critical` e `high`. A
-   rotina de revisar, corrigir e mergear combinada em 2026-12-22 precisa de uma linha aqui
-   dizendo o que pode entrar sozinho.
+1. **Docs que ainda dizem "sem merge automático".** O ADR-H11 (Accepted) diz que `high` e
+   `critical` nunca entram sozinhos e pede kill switch e auditoria humana de 10% dos merges
+   automáticos; a regra do repo pede um ADR novo com `Supersedes` para mudar isso. O
+   VISION_AND_MVP e a SPEC-H64 também falam só do piloto `low`. Este arquivo e a SPEC-H65
+   valem; os outros precisam ser alinhados.
 2. **V1 antes do V2?** A auditoria de 2026-12-22 notou o V2 começando com o V1 aberto.
 3. **O que mais você quer que toda rotina saiba antes de agir.**

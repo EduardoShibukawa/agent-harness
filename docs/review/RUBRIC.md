@@ -123,8 +123,9 @@ como regra local.
 A classe vem do piso determinístico da
 [SPEC-H65 §2.1](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md),
 calculado por `hkit risk --diff --base <base> --json` (`crates/hkit-core/src/risk.rs`), e
-decide quem aprova. Esta rubrica não a altera: PR `critical` ou `high` nunca entra por
-merge automático, qualquer que seja a nota.
+define a profundidade da revisão. Vai sempre no comentário. Quem entra sem o owner é o
+[`docs/intent.md`](../intent.md) que diz (seção Merge) e a SPEC-H65 §2.5: desde 2026-12-22,
+PR aberto por Claude, revisado com esta rubrica e sem veredito "Bloqueado".
 
 ### 3.2 Critérios
 
@@ -188,7 +189,7 @@ barata de compensar.
 - Repo sem CI: PT4 vale pelo comando que o revisor ou o autor rodou, citado.
 - **Pronto para merge**: nota geral ≥ 8, nenhuma dimensão abaixo de 6, CI verde no SHA (ou
   vermelho só por falha que já existe na base, com o teste citado), e
-  a classe de risco permite o caminho de merge pedido.
+  o intent permite o caminho de merge pedido.
 - **Ajustar antes**: o resto.
 
 Correção de refatoração feita por agente só entra com teste que prova o comportamento
@@ -250,17 +251,13 @@ um arquivo novo com outra data, para o histórico ficar no git.
 
 ### 6.3 O que sugiro mudar no que existe
 
-1. **Merge automático versus SPEC-H65.** O plano de "revisar, corrigir e mergear com CI
-   verde" bate na SPEC-H65 §2.1: `AGENTS.md`, `CONVENTIONS.md`, `docs/adr/**`,
-   `docs/specs/**`, `schemas/**`, `mise.toml` e workflows de CI são `critical`, e
-   `critical`/`high` nunca entram por merge automático. Os PRs abertos hoje (#62, #63) são
-   `critical` por esse piso, e o [`docs/intent.md`](../intent.md) diz "sem merge ou push
-   automático". Ou a rotina só mergeia `low`/`medium`, ou o owner muda o intent e a SPEC-H65. Motivo: [OWASP LLM06](https://genai.owasp.org/llmrisk/llm06:2025-excessive-agency/)
-   recomenda aprovação humana para ação de alto impacto.
-2. **A tabela da SPEC-H65 §2.1 ainda lista `docs/specs/**`**, mas as specs moram em
-   `docs/apps/<app>/specs/` desde a SPEC-H79. O código já cobre os dois caminhos
-   (`crates/hkit-core/src/risk.rs:54-55`); só o texto da spec ficou para trás. Sugiro
-   corrigir a tabela, para o doc não contradizer o gate.
+1. **Merge automático (decidido em 2026-12-22).** O owner decidiu que PR aberto por Claude
+   entra sozinho depois da revisão com esta rubrica (`docs/intent.md`, seção Merge; SPEC-H65
+   §2.5). Falta alinhar o ADR-H11 (Accepted), que ainda diz que `critical`/`high` nunca
+   entram sozinhos e pede kill switch e auditoria humana de 10%; pela regra do validator
+   rubric (Gate 1, "ADR drift"), isso pede um ADR novo com `Supersedes`.
+2. **A tabela da SPEC-H65 §2.1 listava só `docs/specs/**`**; o código já cobria também
+   `docs/apps/*/specs/**` (`crates/hkit-core/src/risk.rs:54-55`). Corrigido neste PR.
 3. **`skills/review/SKILL.md`** emite só o veredito JSON. Sugiro um passo final: publicar o
    comentário no formato da seção 4 quando a revisão é de PR.
 4. **`docs/best-practices/elixir.md`** não liga para o guia oficial de anti-patterns do
