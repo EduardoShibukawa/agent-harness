@@ -317,6 +317,12 @@ pub struct LanguagePack {
     /// Manifest filenames that select this stack under `hkit verify --diff`.
     #[serde(default)]
     pub manifests: Vec<String>,
+    /// Path to the per-stack craft/best-practices doc (optional, default empty).
+    #[serde(default)]
+    pub best_practices: String,
+    /// Checkable craft rules for the stack (optional, default empty).
+    #[serde(default)]
+    pub craft_rules: Vec<String>,
 }
 
 #[cfg(test)]
@@ -663,6 +669,8 @@ mod tests {
             format_commands: vec!["cargo fmt --all -- --check".to_string()],
             work_dir_manifests: Vec::new(),
             manifests: vec!["Cargo.toml".to_string()],
+            best_practices: String::new(),
+            craft_rules: Vec::new(),
         };
         assert_eq!(validate_language_pack(&good).rule_id, "HG-PACK-OK");
         let bad = LanguagePack {
