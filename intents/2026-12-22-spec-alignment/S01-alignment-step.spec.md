@@ -4,18 +4,26 @@ id: AH-I006-S01
 intent: AH-I006
 milestone: L1
 title: "Formal alignment step before a SPEC can be approved"
-state: aligned
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S01-alignment-step.draft.md
 source: null
-approval:              # the 2026-12-22T17:29:31Z approval (hash 080aad8…, chat:cmsg_01UxSukBWj4nVfUtqr2oC2zENFVMk5juoGiYTBzWUHNjxM) covered the text before the judge model changed
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+approval:
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-22T21:56:01Z
+  spec_hash: c330e21f677813001a44a8e3cf9f82326f92b01db6d197d0d176c3ccd4d37de8
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge. A primeira deve ser a AH-I006-S01 (c330e21…)" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: c330e21f677813001a44a8e3cf9f82326f92b01db6d197d0d176c3ccd4d37de8
+  at: 2026-12-22T21:56:01Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51179902944
 pr: https://github.com/EduardoShibukawa/agent-harness/pull/101
 updated: 2026-12-22
 ---
