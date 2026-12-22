@@ -1,0 +1,18 @@
+---
+kind: draft
+spec: AH-I002-S03
+updated: 2026-12-22
+---
+
+# DRAFT of AH-I002-S03
+
+> **Draft, awaiting owner approval.** One slice is one worker brief and one or more commits.
+
+| # | Task | Acceptance | Size (diff lines) | Where | Depends on |
+|---|---|---|---|---|---|
+| 1 | Status capture, classification, state and tests | AC-1 to AC-3 | ~280 | cloud | — |
+| 2 | Run the boundary check and record the result in the PR | BC passes | 0 | cloud | 1 |
+
+## Touch files per task
+
+- **1:** `projects/orchestrator/lib/workshop/agent.ex`, `projects/orchestrator/lib/workshop/goal.ex`, `projects/orchestrator/lib/mix/tasks/workshop.goal.ex`, `projects/orchestrator/test/workshop/agent_test.exs`, `projects/orchestrator/test/workshop/goal_errors_test.exs`
