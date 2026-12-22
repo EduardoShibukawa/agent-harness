@@ -22,7 +22,7 @@ defmodule Workshop.AgentTest do
 
     File.chmod!(fake, 0o755)
 
-    assert {:ok, out} = Workshop.Agent.run_task(dir, curl: fake)
+    assert {:ok, out} = Workshop.Agent.run_task(dir, curl: fake, key: "test-key")
     assert File.read!(out) == "Hello from agent"
   end
 
@@ -30,6 +30,8 @@ defmodule Workshop.AgentTest do
     fake = Path.join(System.tmp_dir!(), "fake_curl_bad.sh")
     File.write!(fake, "#!/bin/sh\necho '{\"error\":{\"message\":\"nope\"}}'")
     File.chmod!(fake, 0o755)
-    assert {:error, "nope"} = Workshop.Agent.chat([%{role: "user", content: "hi"}], curl: fake)
+
+    assert {:error, "nope"} =
+             Workshop.Agent.chat([%{role: "user", content: "hi"}], curl: fake, key: "test-key")
   end
 end
