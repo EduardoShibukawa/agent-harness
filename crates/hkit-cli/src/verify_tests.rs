@@ -644,7 +644,7 @@ fn test_empty_config_values_fail_validation() {
 fn test_verify_span_carries_real_verify_duration() {
     let dir = temp_dir("verify-duration");
     let trace = dir.join("trace.otlp.json");
-    let traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
+    let traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
     let _guard = crate::tests::ENV_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -829,5 +829,78 @@ fn test_nested_verify_skips_verify_rules_to_prevent_recursion() {
         receipt["command"]
     );
     let _ = fs::remove_file(&marker);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H75:AC-2 — a baseline regression must record a FAIL span verdict,
+// not a stale PASS verdict computed before the baseline gate.
+#[test]
+fn test_baseline_regression_yields_fail_span_verdict() {
+    let dir = temp_dir("baseline-regression-span");
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "test@example.com"]);
+    git(&dir, &["config", "user.name", "Test"]);
+
+    let pack = r##"{"language":"python","extensions":[".py"],"verify_commands":["echo verify ok"],"symbol_prefixes":["def "],"suppression_markers":["# noqa"]}"##;
+    let _ = fs::create_dir_all(dir.join("packs"));
+    let _ = fs::write(dir.join("packs/python.json"), pack);
+    write_file(
+        &dir,
+        "pyproject.toml",
+        "[project]\nname='fixture'\nversion='0.1.0'\n",
+    );
+    write_file(&dir, "bfx.py", "def add(a, b):\n    return a + b\n");
+    write_file(&dir, "VISION_AND_MVP.md", "# Vision\n\nplaceholder\n");
+
+    let opts = VerifyOptions {
+        diff: false,
+        force: true,
+        ratchet: false,
+        update_ratchet: false,
+        update_baseline: false,
+        layer: LayerArg::Contract,
+        layers: LayerInputs::default(),
+    };
+
+    let trace = dir.join("trace.otlp.json");
+    let traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("HKIT_OTEL_JSONL", &trace);
+    std::env::set_var("TRACEPARENT", traceparent);
+
+    // First run: PASS and seed baseline.
+    assert_eq!(
+        run_verify_with_mode(opts.clone(), &dir, OutputMode::Normal),
+        0,
+        "first run must pass and seed baseline"
+    );
+
+    // Add slop so the baseline gate regresses on the next run.
+    write_file(
+        &dir,
+        "bfx.py",
+        "def add(a, b):\n    return a + b\n\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n# TODO: fix this\n",
+    );
+
+    // Second run: expect baseline regression -> exit 1.
+    let code = run_verify_with_mode(opts, &dir, OutputMode::Normal);
+    std::env::remove_var("HKIT_OTEL_JSONL");
+    std::env::remove_var("TRACEPARENT");
+    drop(_guard);
+
+    assert_eq!(code, 1, "baseline regression must fail verify");
+
+    // Check span shows FAIL verdict (the last span, from the regression run).
+    let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
+    assert!(spans.len() >= 2, "expected at least 2 spans: {spans:?}");
+    let last = &spans[spans.len() - 1];
+    assert_eq!(
+        hkit_core::otel::attr(last, "hkit.verdict"),
+        Some("FAIL"),
+        "last span verdict must be FAIL for baseline regression"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }

@@ -655,7 +655,6 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         features_profile: Some(crate::loop_guard_state::shadow_state::profile(&repo_abs)),
     };
     receipt.receipt_hash = compute_canonical_receipt_hash(&receipt);
-    let receipt_hash = receipt.receipt_hash.clone();
     let receipts_dir = repo_abs.join(".storage/receipts");
     if let Err(e) = fs::create_dir_all(&receipts_dir) {
         eprintln!("failed to create receipts dir: {e}");
@@ -692,15 +691,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         passed,
         update_baseline,
     ) {
-        contract_findings.push(hkit_core::contract::ContractFinding {
-            rule_id: failure.rule_id,
-            path: String::new(),
-            line: None,
-            hint: failure.hint,
-            suggested_command: failure.suggested_command,
-            skipped: false,
-            message: failure.message,
-        });
+        contract_findings.push(failure.to_contract_finding());
         passed = false;
         receipt.verdict = "FAIL".to_string();
         let _ = fs::write(
@@ -709,6 +700,16 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         );
         baseline_exit_code = Some(failure.exit_code);
     }
+    // Recompute the final verdict after the baseline gate so the span,
+    // receipt, JSON, and exit code all agree.
+    let verdict = if passed { "PASS" } else { "FAIL" };
+    receipt.verdict = verdict.to_string();
+    receipt.receipt_hash = compute_canonical_receipt_hash(&receipt);
+    let receipt_hash = receipt.receipt_hash.clone();
+    let _ = fs::write(
+        &receipt_path,
+        serde_json::to_string_pretty(&receipt).unwrap_or_default(),
+    );
     emit_verify_span(
         verdict,
         tests_run as i64,

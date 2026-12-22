@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hkit_core::{EvidenceReceipt, SlopMetrics, SLOP_METRICS_VERSION};
+use hkit_core::{contract::ContractFinding, EvidenceReceipt, SlopMetrics, SLOP_METRICS_VERSION};
 
 /// Key uniquely identifies a baseline entry: repo path + command + target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +250,21 @@ pub struct BaselineGateFailure {
     pub message: String,
     pub hint: Option<String>,
     pub suggested_command: Option<String>,
+}
+
+impl BaselineGateFailure {
+    /// Convert to a `ContractFinding` for emission in the verify JSON.
+    pub fn to_contract_finding(&self) -> ContractFinding {
+        ContractFinding {
+            rule_id: self.rule_id.clone(),
+            path: String::new(),
+            line: None,
+            hint: self.hint.clone(),
+            suggested_command: self.suggested_command.clone(),
+            skipped: false,
+            message: self.message.clone(),
+        }
+    }
 }
 
 /// Check the baseline gate. Returns None on success, Some(failure) on failure.
