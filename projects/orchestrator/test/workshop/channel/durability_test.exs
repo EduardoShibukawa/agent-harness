@@ -37,6 +37,22 @@ defmodule Workshop.Channel.DurabilityTest do
     %{broker: broker, log: log, token_dir: tok, broker_opts: opts}
   end
 
+  defp await_result!(log, msg_id, attempts \\ 100) do
+    {:ok, events} = EventLog.read_all(0, log)
+
+    cond do
+      Enum.any?(events, &(&1.type == "channel.result" and &1.payload["msg_id"] == msg_id)) ->
+        :ok
+
+      attempts > 0 ->
+        Process.sleep(20)
+        await_result!(log, msg_id, attempts - 1)
+
+      true ->
+        flunk("no channel.result for #{msg_id}")
+    end
+  end
+
   defp token!(dir) do
     {:ok, token} = Token.mint(@claims, dir: dir)
     token
@@ -83,6 +99,10 @@ defmodule Workshop.Channel.DurabilityTest do
     stop_supervised(Broker)
     start_supervised!({Broker, stack.broker_opts})
     assert_receive :executed, 2_000
+    # :executed fires inside the job, before the broker appends channel.result.
+    # Restarting in that gap is a mid-job kill, which replays the job again;
+    # this test is about a restart after the result is durable.
+    await_result!(stack.log, msg_id)
     stop_supervised(Broker)
     start_supervised!({Broker, stack.broker_opts})
     refute_receive :executed, 300
