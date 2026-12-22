@@ -150,6 +150,14 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
   mkdirSync(join(root, dir), { recursive: true });
   for (const f of ["S01-alignment-step.spec.md", "S01-alignment-step.draft.md"]) copyFileSync(join(ROOT, dir, f), join(root, dir, f));
   const rel = `${dir}/S01-alignment-step.spec.md`;
+  // Whatever state the repo copy is in now (running, blocked, done), rebuild the approved text:
+  // state approved, and done criteria unticked (closing ticks them, which changes the hash).
+  writeFileSync(
+    join(root, rel),
+    readFileSync(join(root, rel), "utf8")
+      .replace(/^state: \w+/m, "state: approved")
+      .replaceAll("- [x] **", "- [ ] **"),
+  );
   const doc = loadSpec(root, rel);
   expect(doc.hash).toBe(GRANDFATHERED["AH-I006-S01"]);
   expect(stateRules(doc)).toEqual([]);
