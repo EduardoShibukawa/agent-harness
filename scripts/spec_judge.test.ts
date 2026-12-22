@@ -76,6 +76,10 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
   expect(computeVerdict({ ...Object.fromEntries(Object.keys(scores()).map((k) => [k, 1])) })).toBe("adjust");
   expect(computeVerdict({ ...Object.fromEntries(Object.keys(scores()).map((k) => [k, 2])), SC3: 1, SC4: 1 })).toBe("ready_with_caveats");
 
+  // Prose, a code fence or a brace inside a string around the JSON do not hide it.
+  const wrapped = `Here is my review {draft}:\n\`\`\`json\n${JSON.stringify({ scores: scores({ SC1: 0 }), findings: ["a } in text"], verdict: "blocked" })}\n\`\`\`\nDone {ok}.`;
+  expect(judge(setup(), wrapped).result.verdict).toBe("blocked");
+
   // Missing score, bad JSON and a timeout give a non-zero exit and no verdict.
   const missing = scores();
   delete missing.SC7;
