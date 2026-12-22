@@ -157,7 +157,7 @@ jobs:
           elixir --version
       # A benchmark measures the whole Mac (CPU, memory bandwidth, swap), so a
       # compile next to it skews its numbers. Same rule and pattern as
-      # llm-homelab .github/scripts/machine_state.sh bench-idle.
+      # llm-homelab docs/ci-self-hosted-runner.md ("Light runner", bench guard).
       - name: Wait while a benchmark runs on the Mac (light Mac runner)
         if: runner.environment == 'self-hosted'
         env:
