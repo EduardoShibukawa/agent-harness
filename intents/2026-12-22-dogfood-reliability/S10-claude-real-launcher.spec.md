@@ -152,6 +152,6 @@ Touch files:
 
 | # | Question | Options | Recommendation | Answer | Evidence |
 |---|---|---|---|---|---|
-| Q1 | When Claude's updater puts its own `claude` symlink over our shim, `install-user` refuses because `claude.real` exists. Fix it here? | (a) No, separate SPEC: today it fails closed and `doctor` already reports `overwritten`; (b) yes, replace `claude` when it is only a symlink into the versions folder | (a), not blocking | | |
+| Q1 | When Claude's updater puts its own `claude` symlink over our shim, `install-user` refuses because `claude.real` exists. Fix it here? | (a) No, separate SPEC: today it fails closed and `doctor` already reports `overwritten`; (b) yes, replace `claude` when it is only a symlink into the versions folder | (a), not blocking | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |
 
 The SPEC still needs the owner's approval.

@@ -145,4 +145,4 @@ Touch files:
 
 | # | Question | Options | Recommendation | Answer | Evidence |
 |---|---|---|---|---|---|
-| Q1 | Not blocking: which fallback list may the executor use? | (a) free models only, in an order you give; (b) free models, then a paid one with a limit; (c) no default list | (c) now: the caller passes the list, and you add a default once S04 has data | | |
+| Q1 | Not blocking: which fallback list may the executor use? | (a) free models only, in an order you give; (b) free models, then a paid one with a limit; (c) no default list | (c) now: the caller passes the list, and you add a default once S04 has data | (c) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |

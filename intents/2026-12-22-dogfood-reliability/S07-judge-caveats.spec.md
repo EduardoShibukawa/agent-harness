@@ -155,4 +155,4 @@ Touch files:
 
 | # | Question | Options | Recommendation | Answer | Evidence |
 |---|---|---|---|---|---|
-| Q1 | The old draft promised a check with the documented judge command, but that command cannot judge a design packet. When does a real model judge first run through `Pipeline.Judge`? | (a) in S08, which adds the first committed judge adapter; (b) here, with a small extra adapter and a live check on your Mac | (a): one adapter instead of two, and S07 stays free of keys and cost | | |
+| Q1 | The old draft promised a check with the documented judge command, but that command cannot judge a design packet. When does a real model judge first run through `Pipeline.Judge`? | (a) in S08, which adds the first committed judge adapter; (b) here, with a small extra adapter and a live check on your Mac | (a): one adapter instead of two, and S07 stays free of keys and cost | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |

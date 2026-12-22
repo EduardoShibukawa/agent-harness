@@ -167,6 +167,6 @@ Touch files:
 
 | # | Question | Options | Recommendation | Answer | Evidence |
 |---|---|---|---|---|---|
-| Q1 | How is an intended increase of a relative metric accepted? Removing the local baseline no longer works. | (a) the owner merges that PR by hand over the red check; (b) a committed exception file that names the metric and the new value, in a later SPEC | (a), not blocking: it needs no new code and keeps the decision with the owner | | |
+| Q1 | How is an intended increase of a relative metric accepted? Removing the local baseline no longer works. | (a) the owner merges that PR by hand over the red check; (b) a committed exception file that names the metric and the new value, in a later SPEC | (a), not blocking: it needs no new code and keeps the decision with the owner | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |
 
 The SPEC still needs the owner's approval.
