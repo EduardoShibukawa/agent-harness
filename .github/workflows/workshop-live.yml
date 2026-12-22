@@ -1,5 +1,5 @@
-# Live Workshop test against the real OpenAI API. Every run spends OpenAI
-# credits (one short gpt-4o-mini call), so it runs only:
+# Live Workshop test against a real OpenAI-compatible API (NVIDIA's, where the
+# owner's key lives). Every run spends one short model call, so it runs only:
 #   - after a push to main that changes the Workshop or the cavaco provider
 #     code it calls (it reports after the merge; it cannot block it), and
 #   - when started by hand (Actions > "Workshop live (OpenAI)" > Run workflow).
@@ -49,7 +49,8 @@ jobs:
         working-directory: projects/orchestrator
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_API_BASE: https://api.openai.com/v1
+          # The key is NVIDIA's (OpenAI-compatible API), like the owner's local config.
+          OPENAI_API_BASE: https://integrate.api.nvidia.com/v1
         run: |
           mix deps.get
           mix test --only openai_live

@@ -103,6 +103,9 @@ approval:
 
   Se o texto mudar depois da aprovação, o hash não bate e a aprovação cai: a SPEC volta para
   `aligned` e Claude pede a aprovação de novo, mostrando o que mudou.
+- The executor checks `spec_hash` only before it starts a SPEC. Closing a SPEC (`state: done`
+  with its done criteria checked) changes the text and therefore the hash; that is expected
+  and does not reopen the approval.
 - Aprovar uma SPEC não aprova a seguinte, nem um passo que o intent geral ou o AGENTS.md
   deixa para o owner (dado de fora do repo, gasto, mudança de configuração do repo ou do
   Mac).

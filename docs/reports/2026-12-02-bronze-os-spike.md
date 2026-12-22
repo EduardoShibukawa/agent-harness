@@ -2,7 +2,7 @@
 
 - Date: 2026-12-02
 - `sw_vers`: `ProductName: macOS`, `ProductVersion: 27.2.1`, `BuildVersion: 26B131`
-- `uname -a`: `Darwin Eduardos-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:32 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6031 arm64`
+- `uname -a`: `Darwin <hostname> 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:32 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6031 arm64`
 - `which sandbox-exec`: `/usr/bin/sandbox-exec`
 - Repo HEAD when probed: `6bcdb8bfe1e2556596bb007a0828d07b1d9b35fd`
 - Scope: all eight AC-1 questions. T01a (Seatbelt mechanics) answered Q1, Q3, Q6, Q7 and the Seatbelt halves of Q4 and Q5. T01b (hosts) answered Q2, Q8 and the host halves of Q4 and Q5. The sub-orchestrator wrote the go/no-go section.
