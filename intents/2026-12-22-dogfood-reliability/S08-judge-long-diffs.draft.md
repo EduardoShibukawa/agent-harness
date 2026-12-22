@@ -10,9 +10,13 @@ updated: 2026-12-22
 
 | # | Task | Acceptance | Size (diff lines) | Where | Depends on |
 |---|---|---|---|---|---|
-| 1 | Chunking, combination, adapter and task | AC-1 to AC-3 | ~290 | cloud | — |
-| 2 | Run the boundary check and record the result in the PR | BC passes | 0 | mac | 1 |
+| 1 | Chunking, combination, free-model allowlist, key handling and the `judge:cascade` task | AC-1 to AC-4 | ~260 | cloud | — |
+| 2 | Live test and the manual `Judge cascade live` workflow | BC-1 test exists and is skipped only without `JUDGE_LIVE` | ~80 | cloud | 1 |
+| 3 | After slices 1 and 2 merge: dispatch the workflow from `main` three times and record the runs in the PR | BC-1 passes | 0 | cloud | 2 |
 
 ## Touch files per task
 
-- **1:** `scripts/judge_cascade.ts`, `scripts/judge_cascade.test.ts`, `scripts/judge_cascade.live.test.ts`, `mise.toml`
+- **1:** `scripts/judge_cascade.ts`, `scripts/judge_cascade.test.ts`, `mise.toml`
+- **2:** `scripts/judge_cascade.live.test.ts`, `.github/workflows/judge-cascade-live.yml`
+
+Task 3 is a check, not a slice.
