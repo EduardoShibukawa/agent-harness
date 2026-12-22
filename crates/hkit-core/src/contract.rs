@@ -162,7 +162,7 @@ pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
         })
 }
 
-fn is_legacy_path(path: &str, legacy: &[String]) -> bool {
+pub(crate) fn is_legacy_path(path: &str, legacy: &[String]) -> bool {
     legacy.iter().any(|entry| {
         if entry.contains('*') {
             glob_match(entry.as_str(), path)

@@ -240,7 +240,7 @@
       "id": "design_gate",
       "group": "sdlc_discipline",
       "job": "Prevents specs, contracts and docs from drifting so requirements stop matching the code.",
-      "rule_ids": ["HG-DESIGN-MISSING", "HG-DOC-CONTRACT-MISSING", "HG-DOC-DANGLING", "HG-DOC-SKIPPED", "HG-CONTRACT-IO"],
+      "rule_ids": ["HG-DESIGN-MISSING", "HG-DOC-CONTRACT-MISSING", "HG-DOC-DANGLING", "HG-DOC-LINK", "HG-DOC-SKIPPED", "HG-CONTRACT-IO"],
       "surface": "verify",
       "code": ["crates/hkit-core/src/contract.rs:416", "crates/hkit-core/src/contract.rs:288", "crates/hkit-core/src/contract.rs:371", "crates/hkit-cli/src/hook_state.rs:443", "crates/hkit-cli/src/contract.rs:94"],
       "current_toggle": "none",

@@ -9,6 +9,7 @@ use hkit_core::contract::{
     classify_red, evaluate_docs, evaluate_task_diff, get_str, parse_frontmatter, red_subject_task,
     string_values, ContractFinding, ContractInputs,
 };
+use hkit_core::doc_links::dead_links;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,6 +77,8 @@ pub(crate) fn collect_contract_findings(
         legacy,
     };
     findings.extend(evaluate_docs(&inputs));
+    let markdown = markdown_docs(repo, &inputs.repo_files, &mut findings);
+    findings.extend(dead_links(&markdown, &inputs.repo_files, &inputs.legacy));
 
     if let Some(task) = &opts.task {
         if let Some(text) = read(repo, &task.to_string_lossy(), &mut findings) {
@@ -126,6 +129,19 @@ fn io_error(path: &str, message: impl Into<String>) -> ContractFinding {
         suggested_command: None,
         line: None,
     }
+}
+
+/// Tracked Markdown files present in the worktree, for the relative link check.
+fn markdown_docs(
+    repo: &Path,
+    repo_files: &BTreeSet<String>,
+    findings: &mut Vec<ContractFinding>,
+) -> Vec<(String, String)> {
+    repo_files
+        .iter()
+        .filter(|file| file.ends_with(".md") && repo.join(file).is_file())
+        .filter_map(|file| read(repo, file, findings).map(|text| (file.clone(), text)))
+        .collect()
 }
 
 fn repo_files(repo: &Path, findings: &mut Vec<ContractFinding>) -> BTreeSet<String> {
