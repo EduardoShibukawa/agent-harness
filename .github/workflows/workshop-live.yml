@@ -1,0 +1,55 @@
+# Live Workshop test against the real OpenAI API. Every run spends OpenAI
+# credits (one short gpt-4o-mini call), so it runs only:
+#   - after a push to main that changes the Workshop or the cavaco provider
+#     code it calls (it reports after the merge; it cannot block it), and
+#   - when started by hand (Actions > "Workshop live (OpenAI)" > Run workflow).
+# Never on pull_request: the key lives in the `openai-integration`
+# environment, which is limited to main.
+name: Workshop live (OpenAI)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "projects/orchestrator/**"
+      - "apps/cavaco/**"
+      - ".github/workflows/workshop-live.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workshop-live
+  cancel-in-progress: false
+
+jobs:
+  openai-live:
+    name: Workshop live test (OpenAI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: openai-integration
+    steps:
+      - name: Check that the OpenAI key is set
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::OPENAI_API_KEY is empty. Add it as a secret of the openai-integration environment (Settings > Environments)."
+            exit 1
+          fi
+          echo "OPENAI_API_KEY is set."
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Run the live Workshop test
+        working-directory: projects/orchestrator
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_BASE: https://api.openai.com/v1
+        run: |
+          mix deps.get
+          mix test --only openai_live

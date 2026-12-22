@@ -149,6 +149,7 @@ A repo adopts the layer into `all` by having a `docs/tasks/` directory; without 
 | Rule | Fails when |
 |---|---|
 | `HG-DOC-DANGLING` | A referenced ID resolves to zero or several files. |
+| `HG-DOC-LINK` | A relative Markdown link in a tracked `.md` file points to a file that does not exist or leaves the repo root (`crates/hkit-core/src/doc_links.rs`). |
 | `HG-DOC-CONTRACT-MISSING` | A spec outside `harness.yaml` `contract.legacy` lacks contract frontmatter. |
 | `HG-DESIGN-MISSING` | `surfaces` is non-empty and the spec has no `## Design` section. |
 | `HG-AC-UNCOVERED` / `HG-AC-ORPHAN` | A spec AC is cited by no test or covered by no task / a test cites an undeclared AC. |
