@@ -62,6 +62,8 @@ hkit doctor --repo .                         # environment sanity check
 hkit attach <REPO_PATH>                      # install host adapters + .storage/
 hkit mise sync --repo .                      # idempotently sync hkit tasks into mise.toml
 hkit install-user                            # install the hkit binary and global shims
+  # Cold-start path: ~/.local/bin/hkit — usable from any repo, no checkout
+  # assumptions needed
 hkit verify --diff --ratchet --layer all --repo .   # fail-closed verification
 hkit intel --diff --jit --repo .             # changed-file intelligence
 hkit hook stop --repo .                      # stop hook (continuation / telemetry check)

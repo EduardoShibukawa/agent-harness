@@ -58,6 +58,7 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
         "test-catalogs",
         "test-adapters",
         "workshop:check",
+        "agent:check",
     ]
 
     assert tasks["judge"]["run"] == "uv run --project data-ml hkit-judge pr --repo ."
@@ -83,7 +84,7 @@ def test_alti_product_snapshot_truly_deleted() -> None:
 # SPEC-H61:AC-1
 def test_layer_boundary_is_documented() -> None:
     """The harness/orchestrator/ADLC ownership boundary is recorded in SPEC-H61."""
-    spec = ROOT / "docs" / "specs" / "SPEC-H61-orchestrator-adlc.md"
+    spec = ROOT / "docs" / "apps" / "orchestrator" / "specs" / "SPEC-H61-orchestrator-adlc.md"
     text = spec.read_text(encoding="utf-8")
     for marker in ("## 2. Layer ownership", "Harness (`hkit`)", "Orchestrator / agents", "ADLC / SDLC"):
         assert marker in text, f"SPEC-H61 boundary missing {marker!r}"

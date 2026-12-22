@@ -3,6 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::hook::{agy_json, deny_reason, emit_standard};
+use hkit_core::otel::{redact_canary, CANARY_SECRET};
 use hkit_core::{Decision, HookDecision, HostKind};
 use serde_json::{json, Value};
 
@@ -10,16 +11,17 @@ use serde_json::{json, Value};
 pub(crate) fn emit_decision(decision: &HookDecision, hk: HostKind) -> u8 {
     match hk {
         HostKind::Agy => {
-            println!("{}", agy_json(decision, "deny"));
+            println!(
+                "{}",
+                agy_json(decision, "deny".replace(CANARY_SECRET, "").as_str())
+            );
             0
         }
         HostKind::Codex => {
             if decision.decision == Decision::Deny {
-                println!(
-                    "{}",
-                    json!({"decision": "block", "reason": deny_reason(decision)})
-                );
-                eprintln!("{}", deny_reason(decision));
+                let reason = redact_canary(&deny_reason(decision));
+                println!("{}", json!({"decision": "block", "reason": reason}));
+                eprintln!("{}", reason);
                 2
             } else {
                 0
@@ -27,7 +29,7 @@ pub(crate) fn emit_decision(decision: &HookDecision, hk: HostKind) -> u8 {
         }
         HostKind::Claude => {
             if decision.decision == Decision::Deny {
-                eprintln!("{}", deny_reason(decision));
+                eprintln!("{}", redact_canary(&deny_reason(decision)));
                 2
             } else {
                 0
@@ -101,7 +103,7 @@ pub(crate) fn emit_stop(decision: &HookDecision, hk: HostKind) -> u8 {
         println!("{out}");
     }
     if code == 2 {
-        eprintln!("{}", deny_reason(decision));
+        eprintln!("{}", redact_canary(&deny_reason(decision)));
     }
     code
 }

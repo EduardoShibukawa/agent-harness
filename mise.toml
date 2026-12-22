@@ -31,9 +31,17 @@ run = "bun test adapters/"
 description = "Active harness eval, self-improvement and efficiency-ratchet contract tests"
 run = "uv run pytest -q"
 
+[tasks.guardrails]
+description = "Deterministic repo guardrails: mise task surface, no new bash, docs budget, file sizes, rust pack (# SPEC-H75:AC-5)"
+run = "bun scripts/guardrails.ts"
+
+[tasks.test-guardrails]
+description = "Guardrails contract tests (bun test)"
+run = "bun test harness/guardrails.test.ts"
+
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check", "agent:check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
@@ -119,6 +127,36 @@ run = "mix test"
 [tasks."workshop:check"]
 description = "Full workshop app check (deps, format, compile, test)"
 dir = "projects/orchestrator"
+run = [
+  "mix deps.get",
+  "mix format --check-formatted",
+  "mix compile --warnings-as-errors",
+  "mix test",
+]
+
+[tasks."agent:deps"]
+description = "Fetch Elixir dependencies for agent app"
+dir = "projects/agent"
+run = "mix deps.get"
+
+[tasks."agent:format"]
+description = "Check Elixir formatting for agent app"
+dir = "projects/agent"
+run = "mix format --check-formatted"
+
+[tasks."agent:compile"]
+description = "Compile agent app with warnings as errors"
+dir = "projects/agent"
+run = "mix compile --warnings-as-errors"
+
+[tasks."agent:test"]
+description = "Run agent app tests"
+dir = "projects/agent"
+run = "mix test"
+
+[tasks."agent:check"]
+description = "Full agent app check (deps, format, compile, test)"
+dir = "projects/agent"
 run = [
   "mix deps.get",
   "mix format --check-formatted",

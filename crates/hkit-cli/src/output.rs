@@ -245,7 +245,9 @@ mod tests {
 
     #[test]
     fn dispatch_resolves_sibling_plugin_and_propagates_env() {
-        let _guard = crate::tests::ENV_LOCK.lock().ok();
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         std::env::remove_var("HKIT_DISPATCH_DEPTH");
         let dir = std::env::temp_dir().join(format!("hkit-dispatch-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -313,7 +315,9 @@ mod tests {
 
     #[test]
     fn dispatch_blocks_recursion_when_depth_is_one() {
-        let _guard = crate::tests::ENV_LOCK.lock().ok();
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         std::env::set_var("HKIT_DISPATCH_DEPTH", "1");
         let result = crate::dispatch(
             Path::new("."),
@@ -327,7 +331,9 @@ mod tests {
 
     #[test]
     fn dispatch_missing_plugin_returns_127() {
-        let _guard = crate::tests::ENV_LOCK.lock().ok();
+        let _guard = crate::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         std::env::remove_var("HKIT_DISPATCH_DEPTH");
         let dir = std::env::temp_dir().join(format!("hkit-missing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

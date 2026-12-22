@@ -48,6 +48,11 @@
       "additionalProperties": false,
       "required": ["spec", "task", "acs", "touch", "tests_frozen", "done_when"],
       "properties": {
+        "app": {
+          "type": "string",
+          "enum": ["agent", "orchestrator", "workshop", "hkit", "data-ml"]
+        },
+        "epic": { "type": "string", "minLength": 1, "default": "misc" },
         "spec": { "type": "string", "minLength": 1 },
         "task": { "type": "string", "minLength": 1 },
         "acs": {

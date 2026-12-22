@@ -64,3 +64,25 @@ Sources:
 11. **Agent tooling.** Prefer compiler errors/warnings plus code intelligence
     (ElixirLS MCP, docs pinned to `mix.lock`, runtime introspection) over long prose.
     Treat `project_eval` as privileged. Evaluate Elixir agent quality on our own tasks.
+
+<!-- # SPEC-H75:AC-5 -->
+## Checkable guardrails (mise/bun)
+
+Idiomatic-OTP rules that are deterministic and reviewable:
+
+- **Supervision over rescue:** every long-lived process sits under a supervision tree
+  with a restart strategy; no `rescue`/`catch` hiding failures (rules 2, 5).
+- **Pure decisions at the core:** state transitions and policy decisions are pure
+  functions; IO, time, randomness and messaging stay at explicit edges (rule 2).
+- **Never `Code.eval_string`/`Code.eval_quoted`/`Code.compile_string` on model input**
+  in the main BEAM; agent code runs in a separate OS process with limits, no network
+  by default and no secrets (rule 6). Dynamic atom creation from untrusted input is
+  forbidden (`String.to_existing_atom` only).
+- **Bounded waits:** every `GenServer.call`, `Task.async_stream` and retry has an
+  explicit timeout (rule 5).
+- **Gates:** `mix format --check-formatted`, `mix compile --warnings-as-errors` and
+  `mix test` pass per app (`mise run workshop:check`, `mise run agent:check`).
+
+Repo-level guardrails (`bun scripts/guardrails.ts`, `mise run guardrails`) enforce
+the mise/bun surface for all stacks: files `<= 750` lines, no new bash scripts,
+docs budget, required mise tasks.

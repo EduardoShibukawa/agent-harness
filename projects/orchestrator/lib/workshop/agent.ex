@@ -382,7 +382,7 @@ defmodule Workshop.Agent do
     model = Keyword.get(opts, :model, "openai/gpt-4o-mini")
     curl = Keyword.get(opts, :curl, "curl")
 
-    body = %{"model" => model, "messages" => messages}
+    body = %{"model" => model, "messages" => messages, "max_tokens" => 16384}
 
     body =
       if tools != [] do
@@ -397,6 +397,12 @@ defmodule Workshop.Agent do
 
     args = [
       "-sS",
+      "--max-time",
+      "580",
+      "--retry",
+      "0",
+      "--retry-delay",
+      "5",
       "-X",
       "POST",
       base <> "/chat/completions",

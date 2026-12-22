@@ -101,7 +101,14 @@ def test_roles_contain_expected_pools() -> None:
 
 
 CONTRACT_SCHEMA_PATH = REPO_ROOT / "schemas" / "spec_contract.schema.json"
-SPEC_PATH = REPO_ROOT / "docs" / "specs" / "SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md"
+SPEC_PATH = (
+    REPO_ROOT
+    / "docs"
+    / "apps"
+    / "hkit"
+    / "specs"
+    / "SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md"
+)
 SAMPLE_TASK = {
     "spec": "SPEC-H06",
     "task": "T02",
@@ -235,7 +242,7 @@ def test_spec_accepts_either_acceptance_source(payload: dict[str, Any]) -> None:
 @pytest.mark.parametrize("filename", REAL_SPECS)
 # SPEC-H08:AC-10
 def test_real_spec_frontmatters_validate(filename: str) -> None:
-    path = REPO_ROOT / "docs" / "specs" / filename
+    path = REPO_ROOT / "docs" / "apps" / "hkit" / "specs" / filename
     errors = list(_contract_validator("spec").iter_errors(_frontmatter(path)))
     assert not errors, [error.message for error in errors]
 

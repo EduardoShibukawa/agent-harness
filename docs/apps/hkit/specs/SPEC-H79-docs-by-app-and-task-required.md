@@ -1,0 +1,32 @@
+# SPEC-H79 — Docs by app, flexible epic/spec, required task
+
+## Vision
+Keep one global vision/roadmap, and move specs/tasks under each app.
+
+## Hierarchy
+- Vision: required, global.
+- Epic: optional, default "misc".
+- Spec: optional but recommended.
+- Task: required for all agent work.
+
+## Scope
+- Create `docs/apps/<app>/specs/` and `docs/apps/<app>/tasks/`.
+- Move existing specs/tasks by app.
+- Update templates to require task and app field.
+- Update worker_done to require task id.
+
+## Apps
+- agent
+- orchestrator
+- workshop
+- hkit
+- data-ml
+
+## Non-goals
+- No code logic changes.
+- No migration of old history beyond move.
+
+## Done when
+- Each app has specs/tasks folders.
+- Template and worker_done enforce task.
+- Roadmap links to app folders.

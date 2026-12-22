@@ -102,7 +102,7 @@ fn must_deny_heredoc_suffix_and_sink_bypasses() {
 #[test]
 fn spec_h43_fixtures_appendix_and_files_are_complete() -> Result<(), String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let appendix = std::fs::read_to_string(root.join("docs/specs/SPEC-H43-fixtures.md"))
+    let appendix = std::fs::read_to_string(root.join("docs/apps/hkit/specs/SPEC-H43-fixtures.md"))
         .map_err(|e| e.to_string())?;
     for n in 1..=16 {
         let heading = format!("## F{n:02} —");

@@ -18,7 +18,9 @@ defmodule Mix.Tasks.Workshop.Agent do
           prompt: :string,
           model: :string,
           agent: :string,
-          command: :string
+          command: :string,
+          base: :string,
+          key: :string
         ]
       )
 
@@ -48,6 +50,18 @@ defmodule Mix.Tasks.Workshop.Agent do
         model = Keyword.get(opts, :model, "openai/gpt-4o-mini")
         extra = if prompt, do: [prompt: prompt], else: []
         extra = extra ++ [model: model]
+
+        extra =
+          case Keyword.get(opts, :base) do
+            nil -> extra
+            b -> extra ++ [base: b]
+          end
+
+        extra =
+          case Keyword.get(opts, :key) do
+            nil -> extra
+            k -> extra ++ [key: k]
+          end
 
         case Workshop.Agent.run(workdir, extra) do
           {:ok, res} ->

@@ -214,6 +214,13 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: RunAction,
     },
+    /// Emit recomputable hkit context metrics (SPEC-H75 T04).
+    Metrics {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Unknown subcommands dispatch to `hkit-<name>` plugins.
     #[command(external_subcommand)]
     External(Vec<String>),
@@ -395,6 +402,14 @@ pub(crate) enum MiseAction {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum BaselineAction {
+    /// Seed the baseline from the current state.
+    Seed,
+    /// Check the baseline against current metrics; fail if regression detected.
+    Check,
 }
 
 pub(crate) use crate::run::RunAgent;

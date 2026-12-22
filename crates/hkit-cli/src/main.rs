@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod baseline;
 mod bots;
 mod bronze_os;
 mod claude_llm;
@@ -21,13 +22,15 @@ mod injected_budget_tests;
 mod intel;
 mod layers;
 mod loop_guard_state;
+mod metrics_report;
 mod mise;
 mod mutation;
+#[cfg(test)]
+mod otel_tests;
 mod output;
 mod post_quality;
 mod scoped_receipts;
 mod slop_scope;
-#[allow(dead_code)] // wired by SPEC-H53 T02
 mod stop_quality;
 
 mod agent_shim;
@@ -87,12 +90,8 @@ pub(crate) fn derive_span_id(parent_span_id: &str, discriminator: &str) -> Strin
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let mode = output::resolve_output_mode(cli.output_mode, cli.compact);
-    let graph_mode = match cli.output_mode {
-        cli::OutputModeArg::Json => 2,
-        cli::OutputModeArg::Compact => 1,
-        _ => 0,
-    };
     let code = match cli.command {
+        Commands::Metrics { repo, json } => metrics_report::run_metrics(&repo, json),
         Commands::Hook { phase } => hook::run_hook(phase),
         Commands::Verify {
             diff,
@@ -251,7 +250,11 @@ fn main() -> ExitCode {
                 incremental,
                 max_files,
             },
-            graph_mode,
+            match cli.output_mode {
+                cli::OutputModeArg::Json => 2,
+                cli::OutputModeArg::Compact => 1,
+                _ => 0,
+            },
         ),
         Commands::Mise { action } => match action {
             MiseAction::Sync { repo } => mise::run_mise_sync(&repo),

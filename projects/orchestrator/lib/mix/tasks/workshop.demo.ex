@@ -18,15 +18,17 @@ defmodule Mix.Tasks.Workshop.Demo do
   alias Workshop.Tasks.Runner
   alias Workshop.Trace.{Context, Span}
   alias Workshop.Verify.AcVerifier
+  alias Agent.Loop, as: AgentLoop
 
   @intent_id "demo-intent"
   @demo_edit "lib/demo_edit.ex"
 
   @impl Mix.Task
   def run(args) do
-    {opts, _rest, _invalid} = OptionParser.parse(args, strict: [fixture: :string])
+    {opts, _rest, _invalid} =
+      OptionParser.parse(args, strict: [fixture: :string, model: :string, real: :boolean])
 
-    case run(Keyword.get(opts, :fixture, File.cwd!()), []) do
+    case run(Keyword.get(opts, :fixture, File.cwd!()), Keyword.take(opts, [:model, :real])) do
       {:ok, report} -> IO.puts(JSON.encode!(Map.drop(report, [:escalation_packet])))
       {:error, reason} -> Mix.raise("workshop.demo failed: #{inspect(reason)}")
     end
@@ -39,6 +41,17 @@ defmodule Mix.Tasks.Workshop.Demo do
   """
   @spec run(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def run(fixture, opts) do
+    _model = Keyword.get(opts, :model, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
+    real = Keyword.get(opts, :real, false)
+
+    if real do
+      key = System.get_env("OPENAI_API_KEY")
+
+      if is_nil(key) or key == "" do
+        Mix.raise("workshop.demo --real requires OPENAI_API_KEY (or run agent login)")
+      end
+    end
+
     log = Keyword.get(opts, :event_log, EventLog)
     meta = %{actor: "demo", human_approved: true}
 
@@ -73,11 +86,13 @@ defmodule Mix.Tasks.Workshop.Demo do
         }
       )
 
+    packet = if real, do: generate_design_packet(), else: design_packet()
+
     with {:ok, _} <- Workflow.record_intent(@intent_id, intent_params(), meta, log),
-         {:ok, _} <- Workflow.submit_design(@intent_id, design_packet(), meta, log),
-         {:ok, _} <- Workflow.judge(@intent_id, design_packet(), [verdict()], meta, log),
+         {:ok, _} <- Workflow.submit_design(@intent_id, packet, meta, log),
+         {:ok, _} <- Workflow.judge(@intent_id, packet, [verdict()], meta, log),
          {:ok, [primary, secondary]} <-
-           Workflow.materialize(@intent_id, design_packet(), meta, log),
+           Workflow.materialize(@intent_id, packet, meta, log),
          :ok <- create_task_streams([primary, secondary], log) do
       ctx = %{worktree: fixture, actor: "demo", task_id: primary.id, event_log: log}
 
@@ -317,7 +332,7 @@ defmodule Mix.Tasks.Workshop.Demo do
       context: "fixture git repository",
       constraints: ["no push", "no auto-merge"],
       success: ["PR contract written with bound evidence"],
-      non_goals: ["real model calls"],
+      non_goals: ["real model calls (stub demo)"],
       assumptions: [],
       open_questions: []
     }
@@ -339,20 +354,6 @@ defmodule Mix.Tasks.Workshop.Demo do
     }
   end
 
-  defp verdict do
-    %{
-      "schema_version" => "validation_verdict/1",
-      "task_id" => "demo",
-      "gate" => "G1",
-      "validator_model" => "google/judge",
-      "verdict" => "PASS",
-      "findings" => [],
-      "scope_ok" => true,
-      "slop_budget_ok" => true,
-      "evidence_refs" => ["fixture"]
-    }
-  end
-
   defp ac(id) do
     %{
       "id" => id,
@@ -367,6 +368,49 @@ defmodule Mix.Tasks.Workshop.Demo do
       "risk_class" => "high",
       "milestone" => "MVP",
       "independent_verifier" => "verifier"
+    }
+  end
+
+  defp generate_design_packet do
+    key = System.get_env("OPENAI_API_KEY")
+
+    if is_nil(key) or key == "" do
+      Mix.raise("no API key: set OPENAI_API_KEY or run agent login")
+    end
+
+    messages = [
+      %{
+        "role" => "system",
+        "content" =>
+          "You output only valid JSON for an Elixir design packet. Keys: design, fr, nfr, stack, milestones, draft_tasks, open_question_answers, design_agent_model. draft_tasks is a list of maps with id, title, acs, risk_class, depends."
+      },
+      %{
+        "role" => "user",
+        "content" =>
+          "Produce a design packet for a vertical slice that adds lib/demo_edit.ex. Return JSON only."
+      }
+    ]
+
+    {:ok, text, _steps, _tools, _msgs, _usage} =
+      AgentLoop.run(messages, [], %{}, model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
+
+    case JSON.decode(text) do
+      {:ok, parsed} when is_map(parsed) -> parsed
+      _ -> Mix.raise("model did not return valid JSON: #{text}")
+    end
+  end
+
+  defp verdict do
+    %{
+      "schema_version" => "validation_verdict/1",
+      "task_id" => "demo",
+      "gate" => "G1",
+      "validator_model" => "google/judge",
+      "verdict" => "PASS",
+      "findings" => [],
+      "scope_ok" => true,
+      "slop_budget_ok" => true,
+      "evidence_refs" => ["fixture"]
     }
   end
 end
