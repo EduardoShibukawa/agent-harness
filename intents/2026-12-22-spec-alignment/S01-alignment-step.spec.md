@@ -16,7 +16,7 @@ approval:
   spec_hash: 080aad8184a8e14703201760b83f4aa1fbcdc18efd71ec26a9145c0c991bdc12
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zENFVMk5juoGiYTBzWUHNjxM
   quote: "Aprovo AH-I006-S01"
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/101
 updated: 2026-12-22
 ---
 
