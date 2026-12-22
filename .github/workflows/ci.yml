@@ -89,6 +89,42 @@ jobs:
         if: steps.filter.outputs.orchestrator == 'true'
         run: mise run workshop:check
 
+  durability-stress:
+    # TEMPORARY evidence for the DurabilityTest flake fix. Removed before merge.
+    name: TEMP durability stress (before vs after)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Run old and new test 120 times each under CPU load
+        shell: bash
+        run: |
+          cd projects/orchestrator
+          mix deps.get
+          MIX_ENV=test mix compile
+          git show origin/main:projects/orchestrator/test/workshop/channel/durability_test.exs \
+            | sed 's/Workshop.Channel.DurabilityTest/Workshop.Channel.DurabilityBeforeTest/' \
+            > test/workshop/channel/durability_before_test.exs
+          for _ in $(seq "$(nproc)"); do timeout 2400 sh -c 'while :; do :; done' & done
+          before=0; after=0
+          for i in $(seq 120); do
+            if ! mix test test/workshop/channel/durability_before_test.exs --no-color > "$RUNNER_TEMP/b.log" 2>&1; then
+              before=$((before+1)); grep -m1 "Unexpectedly\|failure" "$RUNNER_TEMP/b.log" || true
+            fi
+            if ! mix test test/workshop/channel/durability_test.exs --no-color > "$RUNNER_TEMP/a.log" 2>&1; then
+              after=$((after+1)); cat "$RUNNER_TEMP/a.log"
+            fi
+          done
+          echo "before (origin/main): $before/120 runs failed"
+          echo "after (this branch): $after/120 runs failed"
+          test "$after" -eq 0
+
   secret-scan:
     name: Secret Scan (gitleaks)
     runs-on: ubuntu-latest
