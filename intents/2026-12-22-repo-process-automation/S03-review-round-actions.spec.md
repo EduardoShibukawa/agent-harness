@@ -218,8 +218,18 @@ until the coordinator switches it off after BC-3.
 | Q1 | Which credential do Claude runs in Actions use? | (a) a subscription token from `claude setup-token`, saved as `CLAUDE_CODE_OAUTH_TOKEN` in both repos; (b) an API key, billed per token; (c) another agent CLI on NVIDIA's API, the provider chosen in Q6 | (a): no per-token bill; the cost is plan usage shared with the chat. Blocking | (a) subscription token from `claude setup-token`, saved as `CLAUDE_CODE_OAUTH_TOKEN`; generating it is the owner's step | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zENSwafcfQ8waLEaKq1YDXLR, "ok" (reply to chat:cmsg_01UxSukBWj4nVfUtqr2oC2zERqQV86r2ArktHsQ9Qn5bha, which explained option (a): `claude setup-token` once, stored as `CLAUDE_CODE_OAUTH_TOKEN`) | Scope 3, Dependencies, Cost |
 | Q2 | The Actions token is not an admin, so it cannot merge past a red required check, even one red on `main` too. What then? | (a) merge only when required checks are green; a check red on `main` makes the round comment and ask you; (b) add the Claude app to the branch protection bypass list, keeping today's rule; (c) drop the protection | (a): stricter than today and needs no setting; a red `main` should be fixed, not merged past. Blocking: (a) narrows the merge rule in `docs/intent.md`, which is yours to edit | (a) merge only with every check green; a check also red on `main` makes the round ask the owner | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE6in1AaWhy53q9adFo11YhR, "2 a 5 sim. a 1 me explique nao entendi" (yes to items 2 to 5 of the list in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8RCKHS88f6jLVTRzt3AEg3) | Scope 6, Scope 8, AC-5 |
 | Q3 | SPEC-H80 §9 says no workflow gets `pull-requests: write`. The round needs it to comment, publish artifacts and merge | (a) allow it for `Review round` only, triggered only by schedule, dispatch or call from `main`; (b) keep §9 and leave publishing and merging to the chat | (a): without it the round cannot replace the relay. Blocking: it changes an approved SPEC | (a) exception to SPEC-H80 §9 for `Review round` only, started from `main` | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE6in1AaWhy53q9adFo11YhR, "2 a 5 sim. a 1 me explique nao entendi" (yes to items 2 to 5 of the list in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8RCKHS88f6jLVTRzt3AEg3) | Scope 1, touch files |
-| Q8 | Which model reviews? | (a) the one you name, pinned in `.github/models.yaml`; (b) the action's default, which can change without notice | (a): a score means the same model every round. Non-blocking: you name it at setup | | | |
-| Q9 | Do the audit and daily-improvement routines move too? | (a) later, after this round runs a week; (b) now, in this INTENT | (a): one pattern proven first. Non-blocking | | | |
-| Q10 | How often? | (a) hourly at minute 17, plus dispatch; (b) every 30 minutes | (a): same cadence as today; minute 17 avoids the top-of-hour queue | | | |
-| Q11 | One workflow for both repos or a copy each? | (a) agent-harness holds it, llm-homelab calls it pinned by SHA; (b) a copy in each repo | (a): one copy to fix; the pin keeps llm-homelab stable | | | |
-| Q12 | Fixes and records in Actions | (a) one fix commit per round on Claude PRs only; records in one daily PR per repo; (b) no fixes in Actions; (c) no records in git | (a): keeps "review and merge with automatic fixes" and SPEC-H80 §11.2 | | | |
+
+## Decisions taken by default
+
+These were non-blocking questions. The owner was told on 2026-12-22 that they follow the
+recommendation unless the owner says otherwise, so they are design decisions of this SPEC, not open
+questions. The owner can change any of them before approving; a change edits the text and
+the hash.
+
+| # | Topic | Decision |
+|---|---|---|
+| Q8 | Which model reviews | the model the owner names at setup, pinned in `.github/models.yaml`, so a score means the same model every round |
+| Q9 | Audit and daily-improvement routines | they stay chat routines until this round has run a week; then a new SPEC moves them |
+| Q10 | Cadence | hourly at minute 17, plus dispatch; same cadence as today, off the top-of-hour queue |
+| Q11 | One workflow or a copy per repo | agent-harness holds it; llm-homelab calls it pinned by SHA |
+| Q12 | Fixes and records in Actions | one fix commit per round, on Claude PRs only; short records in one daily PR per repo (SPEC-H80 §11.2) |

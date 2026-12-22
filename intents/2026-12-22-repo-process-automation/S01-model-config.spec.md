@@ -172,5 +172,15 @@ Rollback: revert the wiring commit; workflows go back to inline values.
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
 | Q6 | The judge of #78 expects an OpenAI key in an `openai-integration` environment of llm-homelab. Do we create one with an OpenAI key? | (a) yes, a real OpenAI key for the judge; (b) no OpenAI: NVIDIA for every hosted model call, the judge included, with the environment that already holds the NVIDIA key | (a) at the time (the judge was planned on OpenAI) | (b) no OpenAI; NVIDIA for every hosted model call, the judge included, using the existing environment | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "Ja fiz isso lembra? mas nao vamos usar openai, e sim nvidia" (answer to: create the `openai-integration` environment in llm-homelab with an OpenAI key) | Current state, Scope 1, Scope 2, Scope 3, AC-1, Dependencies |
-| Q13 | The NVIDIA key is named `OPENAI_API_KEY` in an environment called `openai-integration`. Rename? | (a) `NVIDIA_API_KEY` in `nvidia-integration`, limited to `main`, in both repos; (b) keep the names | (a): the name then says which provider holds the key. Non-blocking: if you rename, only `models.yaml` changes | | | |
-| Q7 | Where does the config live? | (a) `.github/models.yaml` per repo, one script in agent-harness; (b) a new section of `.harness/config.yaml` | (a): it is CI configuration, and llm-homelab has no `.harness/config.yaml`. Non-blocking | | | |
+
+## Decisions taken by default
+
+These were non-blocking questions. The owner was told on 2026-12-22 that they follow the
+recommendation unless the owner says otherwise, so they are design decisions of this SPEC, not open
+questions. The owner can change any of them before approving; a change edits the text and
+the hash.
+
+| # | Topic | Decision |
+|---|---|---|
+| Q7 | Where the config lives | `.github/models.yaml` in each repo, one script in agent-harness; it is CI configuration and llm-homelab has no `.harness/config.yaml` |
+| Q13 | Secret name | suggested, not required: the owner may rename the NVIDIA key to `NVIDIA_API_KEY` in a `nvidia-integration` environment limited to `main`; until then the file names `OPENAI_API_KEY` in `openai-integration`, and a rename changes only `models.yaml` |

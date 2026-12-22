@@ -138,8 +138,8 @@ Each question lives in the SPEC it blocks, because the executor reads only the S
 | Q5 | Dispatching llm-homelab's Mac workflows from agent-harness needs a token | S04, S05 | **answered 2026-12-22:** fine-grained token, llm-homelab Actions only, `mac-dispatch` environment limited to `main` |
 | Q6 | Do we add an OpenAI key for the judge? | S01 | **answered 2026-12-22:** no OpenAI; NVIDIA for every hosted model call, with the existing environment |
 
-Non-blocking questions (Q7 to Q13) carry a recommendation in their SPEC and are taken as
-recommended unless the owner says otherwise.
+All six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
+taken by default" in S01 and S03; the owner can change any of them before approving.
 
 ## SPECs
 
