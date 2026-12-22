@@ -79,7 +79,7 @@ auto-merge without owner policy; no push without owner approval.
 ## 5. Verification
 
 Per-task `done_when` (`mise run workshop:check`); spec closes with
-`mise run workshop:check`, `mise run agent:check`, and
+`mise run workshop:check`, `mise run cavaco:check`, and
 `hkit verify --diff --ratchet --layer all --repo .`; JUDGE runs after implementation
 on the final tree. The first real run uses this repo's own SPEC/TASKS and records
 evidence under `.storage/`.

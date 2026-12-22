@@ -146,7 +146,7 @@ confidence and route; errors or low confidence fail closed and fall through:
   top of the agent** (tools, INTENT/SPEC/TASKS/JUDGE/VERIFIER/BASELINE, sandbox, state,
   escalation, metrics). Workshop adapts the agent through extension points and never
   patches its core. **Physical split (owner decision): separate Mix apps** — the agent
-  in `projects/agent/`, Workshop in `projects/orchestrator/`, depending on it by path.
+  in `apps/cavaco/`, Workshop in `projects/orchestrator/`, depending on it by path.
 - **Agent-first (owner decision):** the agent is designed to be used by other agents.
   API/RPC/CLI with JSON, events and exit codes is the primary surface; human TUI and
   web UI are clients among others. Needs a non-interactive/bare mode, addressable
@@ -241,7 +241,7 @@ hkit never calls Workshop or Agent; Agent never calls hkit or Workshop.
 
 | Layer | What it is | What it adds | Depends on | Does not do |
 | --- | --- | --- | --- | --- |
-| **Agent** (`projects/agent/`) | Minimal extensible runtime product | Model loop, providers, sessions, tool registry, extension/mods bus, local server/RPC, config scope + trust, permissions/modes, tracing hooks; parity features as extensions (skills, subagents, MCP, hooks/mods, packages, memory, sandbox tools, scheduling) | Nothing (no hkit, no Workshop) | Owner workflow, pipeline, repo craft, deterministic verify/floor |
+| **Agent** (`apps/cavaco/`, Cavaco) | Minimal extensible runtime product | Model loop, providers, sessions, tool registry, extension/mods bus, local server/RPC, config scope + trust, permissions/modes, tracing hooks; parity features as extensions (skills, subagents, MCP, hooks/mods, packages, memory, sandbox tools, scheduling) | Nothing (no hkit, no Workshop) | Owner workflow, pipeline, repo craft, deterministic verify/floor |
 | **Workshop** (`projects/orchestrator/`) | Owner layer over Agent: factory process + local OTP server | Process stages INTENT/SPEC/TASKS/JUDGE/VERIFIER + BASELINE, workflow tools (hkit bridge, verify, sandbox), state (SQLite event log), escalation, evals, metrics/traces store, clients/UI | Agent (path); hkit optional CLI/JSON (skip/fallback if absent) | Agent core internals, portable harness core, repo-agnostic floor |
 | **hkit** (repo root paths) | Portable harness/toolkit for any repo and any agent | Deterministic floor (hooks, verify, receipts, redaction, context budget, quota, route), portable craft (per-stack architecture/patterns/best practices, AGENTS.md/rules/skills composition), judge/verify/baseline CLIs and policies, model capability catalog + profiles | Nothing | Agent loop, tool dispatch, process orchestration, owner workflow |
 
@@ -399,7 +399,7 @@ Resolved (owner decisions, 2026-12-21; details in
 2. Server API shape: Unix socket first (most efficient locally); other transports
    later when needed. Start with JSON; compare protobuf/binary format in SPEC.
 3. Rustler gate: accepted — Port default, NIF only with a profiled bottleneck.
-4. Agent split: separate Mix apps (`projects/agent/` and `projects/orchestrator/`).
+4. Agent split: separate Mix apps (`apps/cavaco/` and `projects/orchestrator/`).
 
 Still open as a separate INTENT:
 
@@ -476,8 +476,8 @@ Owner priority added (2026-12-21):
   `Code.eval_file/1` in the main BEAM and must be aligned with
   `projects/orchestrator/AGENTS.md` (no `Code.eval_*` of model input; per-scope trust);
   define where a Rustler NIF crate lives relative to the AGENTS.md invariant "Strictly 2
-  Rust crates"; add `.harness/projects/agent/config.yaml` plus a mise task for
-  `projects/agent/` (root `.harness/config.yaml` lists stacks `[rust, python]`; Elixir
+  Rust crates"; add `.harness/apps/cavaco/config.yaml` plus a mise task for
+  `apps/cavaco/` (root `.harness/config.yaml` lists stacks `[rust, python]`; Elixir
   uses verify rules + per-app config).
 
 ## 10. Non-goals / invariants

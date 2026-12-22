@@ -81,7 +81,7 @@ Idiomatic-OTP rules that are deterministic and reviewable:
 - **Bounded waits:** every `GenServer.call`, `Task.async_stream` and retry has an
   explicit timeout (rule 5).
 - **Gates:** `mix format --check-formatted`, `mix compile --warnings-as-errors` and
-  `mix test` pass per app (`mise run workshop:check`, `mise run agent:check`).
+  `mix test` pass per app (`mise run workshop:check`, `mise run cavaco:check`).
 
 Repo-level guardrails (`bun scripts/guardrails.ts`, `mise run guardrails`) enforce
 the mise/bun surface for all stacks: files `<= 750` lines, no new bash scripts,

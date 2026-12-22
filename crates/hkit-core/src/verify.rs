@@ -18,6 +18,11 @@ pub(crate) fn detect_cli_secret_exposure(cmd: &str) -> Option<String> {
             "blocked potential GitHub token literal ('ghp_...') in CLI command".to_string(),
         );
     }
+    if contains_prefixed_secret(cmd, "nvapi-", 10) {
+        return Some(
+            "blocked potential NVIDIA API key literal ('nvapi-...') in CLI command".to_string(),
+        );
+    }
     if contains_bearer_token(cmd) {
         return Some("blocked literal 'Bearer <token>' in CLI command".to_string());
     }
@@ -719,5 +724,24 @@ mod tests {
         assert_eq!(d.decision, Decision::Deny);
         assert_eq!(d.exit_code, 2);
         assert_eq!(d.rule_id, "HG-STOP-INVALID-STRUCT");
+    }
+
+    #[test]
+    fn test_detect_nvapi_secret_exposure() {
+        // nvapi- with >=10 alphanum/underscore/hyphen chars after prefix is blocked
+        assert!(detect_cli_secret_exposure(
+            "curl -H \"Authorization: Bearer nvapi-AAAAAAAAAAAAAAAA\" x"
+        )
+        .is_some());
+        assert!(detect_cli_secret_exposure("nvapi-ABCDEFGHIJ").is_some());
+        assert!(detect_cli_secret_exposure("nvapi-abcdefghij-klmnop").is_some());
+        // Less than 10 chars after prefix is allowed
+        assert!(detect_cli_secret_exposure("nvapi-ABCDEFGH").is_none());
+        // Environment variable reference is allowed
+        assert!(detect_cli_secret_exposure("$NVIDIA_API_KEY").is_none());
+        assert!(detect_cli_secret_exposure("export NVIDIA_API_KEY=nvapi-FAKE").is_none());
+        // sk- and ghp_ still work
+        assert!(detect_cli_secret_exposure("sk-ABCDEFGHIJKLMNO").is_some());
+        assert!(detect_cli_secret_exposure("ghp_ABCDEFGHIJKLMNO").is_some());
     }
 }

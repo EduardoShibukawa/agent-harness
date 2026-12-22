@@ -52,6 +52,7 @@ const FLOOR: &[(&str, RiskClass, &str)] = floor![
     "schemas/**" => Critical: "critical-path",
     "crates/hkit-core/**" => Critical: "critical-path",
     "docs/specs/**" => Critical: "critical-path",
+    "docs/apps/*/specs/**" => Critical: "critical-path",
     "docs/adr/**" => Critical: "critical-path",
     "VISION_AND_MVP.md" => Critical: "critical-path",
     "AGENTS.md" => Critical: "critical-path",
@@ -81,6 +82,7 @@ const FLOOR: &[(&str, RiskClass, &str)] = floor![
     "docs/reports/**" => Low: "low-docs",
     "docs/best-practices/**" => Low: "low-docs",
     "docs/tasks/**" => Low: "low-docs",
+    "docs/apps/*/tasks/**" => Low: "low-docs",
     "docs/INDEX.md" => Low: "low-docs",
     "**/README.md" => Low: "low-docs",
 ];

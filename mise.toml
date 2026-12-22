@@ -41,7 +41,7 @@ run = "bun test harness/guardrails.test.ts"
 
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check", "agent:check"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check", "cavaco:check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
@@ -124,6 +124,11 @@ description = "Run workshop app tests"
 dir = "projects/orchestrator"
 run = "mix test"
 
+[tasks."workshop:scenarios"]
+description = "Run real-run workshop.goal scenarios against a fake model"
+dir = "projects/orchestrator"
+run = "mix test --only scenario"
+
 [tasks."workshop:check"]
 description = "Full workshop app check (deps, format, compile, test)"
 dir = "projects/orchestrator"
@@ -134,29 +139,29 @@ run = [
   "mix test",
 ]
 
-[tasks."agent:deps"]
-description = "Fetch Elixir dependencies for agent app"
-dir = "projects/agent"
+[tasks."cavaco:deps"]
+description = "Fetch Elixir dependencies for cavaco app"
+dir = "apps/cavaco"
 run = "mix deps.get"
 
-[tasks."agent:format"]
-description = "Check Elixir formatting for agent app"
-dir = "projects/agent"
+[tasks."cavaco:format"]
+description = "Check Elixir formatting for cavaco app"
+dir = "apps/cavaco"
 run = "mix format --check-formatted"
 
-[tasks."agent:compile"]
-description = "Compile agent app with warnings as errors"
-dir = "projects/agent"
+[tasks."cavaco:compile"]
+description = "Compile cavaco app with warnings as errors"
+dir = "apps/cavaco"
 run = "mix compile --warnings-as-errors"
 
-[tasks."agent:test"]
-description = "Run agent app tests"
-dir = "projects/agent"
+[tasks."cavaco:test"]
+description = "Run cavaco app tests"
+dir = "apps/cavaco"
 run = "mix test"
 
-[tasks."agent:check"]
-description = "Full agent app check (deps, format, compile, test)"
-dir = "projects/agent"
+[tasks."cavaco:check"]
+description = "Full cavaco app check (deps, format, compile, test)"
+dir = "apps/cavaco"
 run = [
   "mix deps.get",
   "mix format --check-formatted",

@@ -59,7 +59,7 @@ implementing LoRA training (tracked separately).
 
 ## 3. Design constraints
 
-- Vertical slices under `projects/agent/lib/agent/memory/` and
+- Vertical slices under `apps/cavaco/lib/agent/memory/` and
   `projects/orchestrator/lib/workshop/memory/`; tests mirrored; files `<= 750` lines;
   `@spec` on public functions.
 - Pure decision logic (promotion, retention, compact selection) separate from I/O;
@@ -83,8 +83,8 @@ implementing LoRA training (tracked separately).
 
 ## 5. Verification
 
-Per-task `done_when` (`mise run agent:check` / `mise run workshop:check`); spec closes
-with `mise run workshop:check`, `mise run agent:check`, and
+Per-task `done_when` (`mise run cavaco:check` / `mise run workshop:check`); spec closes
+with `mise run workshop:check`, `mise run cavaco:check`, and
 `hkit verify --diff --ratchet --layer all --repo .`; JUDGE runs after implementation
 on the final tree. The first real run uses this repo's own SPEC/TASKS and records
 evidence under `.storage/`.
