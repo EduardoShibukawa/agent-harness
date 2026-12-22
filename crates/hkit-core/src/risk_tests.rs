@@ -155,6 +155,27 @@ fn risk_floor_table() {
     }
 }
 
+// SPEC-H79 — docs/apps/<app>/specs/** is critical, docs/apps/<app>/tasks/** is low.
+#[test]
+fn docs_apps_specs_tasks_globs() {
+    for (p, exp) in [
+        (
+            "docs/apps/hkit/specs/SPEC-H79-docs-by-app-and-task-required.md",
+            RiskClass::Critical,
+        ),
+        ("docs/apps/hkit/specs/anything.md", RiskClass::Critical),
+        ("docs/apps/foo/specs/SPEC-XXX.md", RiskClass::Critical),
+        ("docs/apps/hkit/tasks/T01.md", RiskClass::Low),
+        ("docs/apps/foo/tasks/T02.md", RiskClass::Low),
+        // Old patterns still work
+        ("docs/specs/SPEC-H65-risk.md", RiskClass::Critical),
+        ("docs/tasks/T01.md", RiskClass::Low),
+    ] {
+        let r = classify(&[fc(p, ChangeStatus::Modified, 1, 1)], &[]);
+        assert_eq!(r.class, exp, "{p}");
+    }
+}
+
 // SPEC-H65:AC-1 — channel trust-boundary guardrail paths are critical-path.
 #[test]
 fn channel_trust_boundary_is_critical() {

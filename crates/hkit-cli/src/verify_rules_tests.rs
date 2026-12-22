@@ -97,6 +97,7 @@ fn js_only_diff_runs_matching_python_rule_and_passes() {
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };
@@ -209,6 +210,7 @@ fn rules_only_diff_with_counterless_pass_command_yields_pass_receipt() -> Result
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };
@@ -769,6 +771,7 @@ fn h51_stackless_rules_pass_commands_yield_pass_receipt() -> Result<(), String> 
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };
@@ -828,6 +831,7 @@ fn h51_stackless_rules_fail_command_yields_fail_receipt() -> Result<(), String> 
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };

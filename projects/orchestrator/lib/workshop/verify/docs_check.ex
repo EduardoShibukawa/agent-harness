@@ -11,9 +11,14 @@ defmodule Workshop.Verify.DocsCheck do
   @type file :: %{path: String.t(), content: String.t()}
   @type finding :: %{rule: String.t(), path: String.t(), message: String.t()}
 
-  @frontmatter_prefixes ["docs/specs/", "docs/adr/"]
-  @indexed_prefixes ["docs/specs/", "docs/adr/", "docs/reports/"]
-  @low_risk_prefixes ["docs/reports/", "docs/best-practices/", "docs/tasks/"]
+  @frontmatter_prefixes ["docs/specs/", "docs/apps/*/specs/", "docs/adr/"]
+  @indexed_prefixes ["docs/specs/", "docs/apps/*/specs/", "docs/adr/", "docs/reports/"]
+  @low_risk_prefixes [
+    "docs/reports/",
+    "docs/best-practices/",
+    "docs/tasks/",
+    "docs/apps/*/tasks/"
+  ]
   @frontmatter_keys ~w(type id title)
   @link_regex ~r/\[[^\]]*\]\(([^)]+)\)/
 
@@ -35,7 +40,7 @@ defmodule Workshop.Verify.DocsCheck do
 
   defp low_risk_path?(%{path: path}) do
     path == "docs/INDEX.md" or
-      Enum.any?(@low_risk_prefixes, &String.starts_with?(path, &1)) or
+      Enum.any?(@low_risk_prefixes, &prefixed_match?(path, &1)) or
       String.ends_with?(path, "README.md")
   end
 
@@ -123,6 +128,22 @@ defmodule Workshop.Verify.DocsCheck do
     content |> String.split("```") |> Enum.take_every(2) |> Enum.join("\n")
   end
 
-  defp prefixed?(path, prefixes), do: Enum.any?(prefixes, &String.starts_with?(path, &1))
+  defp prefixed?(path, prefixes), do: Enum.any?(prefixes, &prefixed_match?(path, &1))
+
+  defp prefixed_match?(path, prefix) do
+    if String.contains?(prefix, "*") do
+      # Convert glob prefix to regex: * matches a single path segment; literals are escaped
+      regex_str =
+        prefix
+        |> String.split("*")
+        |> Enum.map_join("[^/]+", &Regex.escape/1)
+        |> Kernel.<>("(.*)?$")
+
+      Regex.match?(~r{^#{regex_str}}, path)
+    else
+      String.starts_with?(path, prefix)
+    end
+  end
+
   defp finding(rule, path, message), do: %{rule: rule, path: path, message: message}
 end

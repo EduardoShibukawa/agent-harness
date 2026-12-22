@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/spec_diagram.schema.json",
+  "title": "SpecDiagram",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "title", "mermaid", "source", "trace_id"],
+  "properties": {
+    "kind": { "type": "string", "enum": ["macro", "flow", "architecture"] },
+    "title": { "type": "string", "minLength": 1 },
+    "mermaid": { "type": "string", "minLength": 1 },
+    "why": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+  }
+}

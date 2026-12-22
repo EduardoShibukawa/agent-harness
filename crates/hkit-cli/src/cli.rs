@@ -68,6 +68,8 @@ pub(crate) enum Commands {
         #[arg(long)]
         update_ratchet: bool,
         #[arg(long)]
+        update_baseline: bool,
+        #[arg(long)]
         tier3: bool,
         /// Emit machine-readable JSON, including structured contract findings.
         #[arg(long)]
@@ -213,6 +215,20 @@ pub(crate) enum Commands {
     Run {
         #[command(subcommand)]
         action: RunAction,
+    },
+    /// Emit recomputable hkit context metrics (SPEC-H75 T04).
+    Metrics {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Baseline management subcommand (SPEC-H75).
+    Baseline {
+        #[command(subcommand)]
+        action: BaselineAction,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
     },
     /// Unknown subcommands dispatch to `hkit-<name>` plugins.
     #[command(external_subcommand)]
@@ -395,6 +411,14 @@ pub(crate) enum MiseAction {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum BaselineAction {
+    /// Seed the baseline from the current state (requires PASS).
+    Seed,
+    /// Check the baseline against current metrics; fail if regression detected.
+    Check,
 }
 
 pub(crate) use crate::run::RunAgent;

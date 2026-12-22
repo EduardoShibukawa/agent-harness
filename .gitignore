@@ -9,6 +9,7 @@ __pycache__/
 .env
 .env.*
 /target/
+projects/orchestrator/target/
 .claude/
 .opencode/
 .pi/

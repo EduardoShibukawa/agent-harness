@@ -6,5 +6,15 @@
   "verify_commands": ["cargo fmt --all -- --check", "cargo clippy --all-targets -- -D warnings", "cargo test"],
   "symbol_prefixes": ["pub fn", "pub struct", "pub enum", "pub trait", "impl"],
   "suppression_markers": ["#[allow("],
-  "red_assertion_markers": ["assertion", "not yet implemented"]
+  "red_assertion_markers": ["assertion", "not yet implemented"],
+  "best_practices": "docs/best-practices/rust.md",
+  "craft_rules": [
+    "no unwrap/expect in library paths; typed errors with ?",
+    "parse and validate at the boundary; typed values inward",
+    "borrow before clone; no premature Arc/Mutex or global mutable state",
+    "no unsafe without an isolated, documented safety invariant",
+    "unit tests beside behavior; integration tests in crates/*/tests",
+    "cargo fmt --all -- --check and clippy -D warnings are gates",
+    "files <= 750 lines formatted; two-crate invariant (core Sans-IO)"
+  ]
 }

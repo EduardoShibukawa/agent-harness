@@ -178,11 +178,24 @@ fn is_atr(path: &str) -> bool {
 }
 
 fn is_spec(path: &str) -> bool {
-    md_below(path, "docs/specs/") || md_below(path, "specs/")
+    if md_below(path, "docs/specs/") || md_below(path, "specs/") {
+        return true;
+    }
+    path.strip_prefix("docs/apps/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, after_app)| md_below(after_app, "specs/"))
 }
 
 fn is_task(path: &str) -> bool {
-    path.strip_prefix("docs/tasks/")
+    if path
+        .strip_prefix("docs/tasks/")
+        .is_some_and(|rest| rest.ends_with(".md") && rest.contains('/'))
+    {
+        return true;
+    }
+    path.strip_prefix("docs/apps/")
+        .and_then(|rest| rest.split_once('/'))
+        .and_then(|(_, after_app)| after_app.strip_prefix("tasks/"))
         .is_some_and(|rest| rest.ends_with(".md") && rest.contains('/'))
 }
 
@@ -436,19 +449,33 @@ fn commit_subject(repo: &Path, args: &[String]) -> Option<String> {
 
 /// A bare task reads every spec directory; a scoped key reads only its own spec.
 fn task_texts_for(repo: &Path, key: &str) -> Vec<String> {
-    let base = repo.join("docs/tasks");
+    let mut bases = vec![repo.join("docs/tasks")];
+    if let Ok(entries) = fs::read_dir(repo.join("docs/apps")) {
+        let mut app_bases: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path().join("tasks"))
+            .filter(|p| p.is_dir())
+            .collect();
+        app_bases.sort();
+        bases.extend(app_bases);
+    }
     if let Some((spec, task)) = key.split_once('/') {
-        return fs::read_to_string(base.join(spec).join(format!("{task}.md")))
+        return bases
             .into_iter()
+            .filter_map(|base| fs::read_to_string(base.join(spec).join(format!("{task}.md"))).ok())
             .collect();
     }
-    let mut dirs: Vec<PathBuf> = fs::read_dir(&base)
-        .ok()
+    let mut dirs: Vec<PathBuf> = bases
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
+        .flat_map(|base| {
+            fs::read_dir(&base)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+        })
         .collect();
     dirs.sort();
     dirs.into_iter()

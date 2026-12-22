@@ -23,7 +23,8 @@ defmodule Workshop.MixProject do
     [
       {:exqlite, "~> 0.43.0"},
       {:muontrap, "~> 2.1"},
-      {:stream_data, "~> 0.6", only: :test}
+      {:stream_data, "~> 0.6", only: :test},
+      {:cavaco, path: "../../apps/cavaco", override: true}
     ]
   end
 end

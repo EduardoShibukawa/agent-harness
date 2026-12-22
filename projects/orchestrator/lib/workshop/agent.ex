@@ -377,54 +377,114 @@ defmodule Workshop.Agent do
   end
 
   defp call_model(messages, tools, opts) do
-    base = Keyword.get(opts, :base, System.get_env("OPENAI_API_BASE") || @default_base)
-    key = Keyword.get(opts, :key, default_key())
     model = Keyword.get(opts, :model, "openai/gpt-4o-mini")
-    curl = Keyword.get(opts, :curl, "curl")
+    curl = Keyword.get(opts, :curl, System.get_env("WORKSHOP_CURL") || "curl")
+    body = request_body(model, messages, tools, opts)
 
-    body = %{"model" => model, "messages" => messages}
+    case resolve_credentials(Map.get(body, "model"), opts) do
+      {:ok, {key, base}} ->
+        with {:ok, curl_args, headers_path} <- curl_args(curl, body, base, key) do
+          try do
+            case System.cmd(Enum.at(curl_args, 0), Enum.slice(curl_args, 1..-1//1),
+                   stderr_to_stdout: true
+                 ) do
+              {out, 0} ->
+                case JSON.decode(out) do
+                  {:ok, %{"choices" => [%{"message" => msg} = choice | _]} = decoded} ->
+                    usage = Map.get(decoded, "usage", %{})
+                    {:ok, Map.put(msg, "_finish_reason", Map.get(choice, "finish_reason")), usage}
 
-    body =
-      if tools != [] do
-        body
-        |> Map.put("tools", tools)
-        |> Map.put("tool_choice", Keyword.get(opts, :tool_choice, "auto"))
-      else
-        body
-      end
+                  {:ok, %{"error" => %{"message" => msg}}} ->
+                    {:error, Cavaco.Secrets.redact(msg, key)}
 
-    json_body = JSON.encode!(body)
+                  _ ->
+                    {:error, "unexpected response"}
+                end
 
-    args = [
-      "-sS",
-      "-X",
-      "POST",
-      base <> "/chat/completions",
-      "-H",
-      "Content-Type: application/json",
-      "-H",
-      "Authorization: Bearer " <> (key || ""),
-      "-d",
-      json_body
-    ]
-
-    case System.cmd(curl, args, stderr_to_stdout: true) do
-      {out, 0} ->
-        case JSON.decode(out) do
-          {:ok, %{"choices" => [%{"message" => msg} = choice | _]} = decoded} ->
-            usage = Map.get(decoded, "usage", %{})
-            {:ok, Map.put(msg, "_finish_reason", Map.get(choice, "finish_reason")), usage}
-
-          {:ok, %{"error" => %{"message" => msg}}} ->
-            {:error, msg}
-
-          _ ->
-            {:error, "unexpected response"}
+              {out, code} ->
+                {:error,
+                 "curl exited #{code}: " <> Cavaco.Secrets.redact(String.slice(out, 0, 200), key)}
+            end
+          after
+            File.rm(headers_path)
+          end
         end
 
-      {out, code} ->
-        {:error, "curl exited #{code}: #{String.slice(out, 0, 200)}"}
+      error ->
+        error
     end
+  end
+
+  defp request_body(model, messages, tools, opts) do
+    api_model = model |> Cavaco.Secrets.split_model() |> elem(1)
+
+    body = %{"model" => api_model, "messages" => messages, "max_tokens" => 16384}
+
+    if tools != [] do
+      body
+      |> Map.put("tools", tools)
+      |> Map.put("tool_choice", Keyword.get(opts, :tool_choice, "auto"))
+    else
+      body
+    end
+  end
+
+  # P0-6: the Authorization header never goes into argv (it shows up in `ps`).
+  # It is written to a 0600 temp file and passed as `-H @<file>`; the file is
+  # deleted right after the call, including on error.
+  defp curl_args(curl, body, base, key) do
+    headers_path = write_header_file(key)
+
+    args =
+      List.wrap(curl) ++
+        [
+          "-sS",
+          "--max-time",
+          "580",
+          "--retry",
+          "0",
+          "--retry-delay",
+          "5",
+          "-X",
+          "POST",
+          base <> "/chat/completions",
+          "-H",
+          "Content-Type: application/json",
+          "-H",
+          "@" <> headers_path,
+          "-d",
+          JSON.encode!(body)
+        ]
+
+    {:ok, args, headers_path}
+  end
+
+  defp resolve_credentials(model, opts) do
+    case Keyword.get(opts, :key) do
+      key when is_binary(key) ->
+        {:ok, {key, Keyword.get(opts, :base, System.get_env("OPENAI_API_BASE") || @default_base)}}
+
+      _ ->
+        case Cavaco.Secrets.resolve_model(model) do
+          {:ok, %{key: key, base_url: base}} ->
+            {:ok, {key, base}}
+
+          {:error, {:unsupported_provider, name}} ->
+            {:error, "unsupported provider \"#{name}\": no base URL configured; no request made"}
+
+          {:error, :no_key} ->
+            Cavaco.Secrets.no_key_error(model |> Cavaco.Secrets.split_model() |> elem(0))
+        end
+    end
+  end
+
+  defp write_header_file(key) do
+    path =
+      Path.join(System.tmp_dir!(), "workshop_auth_header_#{System.unique_integer([:positive])}")
+
+    :ok = File.write(path, Cavaco.Secrets.bearer_header(key))
+    :ok = File.chmod(path, 0o600)
+    path
   end
 
   defp final_text(content) when is_binary(content) and content != "", do: content
@@ -449,24 +509,7 @@ defmodule Workshop.Agent do
 
   defp preview(value) do
     s = if is_binary(value), do: value, else: inspect(value)
-    s = Regex.replace(~r/nvapi-[A-Za-z0-9_\-]+/, s, "<redacted>")
-    s = Regex.replace(~r/sk-[A-Za-z0-9_\-]+/, s, "<redacted>")
-    String.slice(s, 0, 200)
-  end
-
-  defp default_key do
-    System.get_env("OPENAI_API_KEY") || keychain_key()
-  end
-
-  defp keychain_key do
-    case System.cmd("security", ["find-generic-password", "-s", "openrouter_api_key", "-w"],
-           stderr_to_stdout: true
-         ) do
-      {out, 0} -> String.trim(out)
-      _ -> nil
-    end
-  rescue
-    _ -> nil
+    s |> Cavaco.Secrets.redact() |> String.slice(0, 200)
   end
 
   @doc "Returns recent run records from a JSONL file."

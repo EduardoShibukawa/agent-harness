@@ -367,10 +367,12 @@ fn evaluate_task_diff_rules_and_clean_case() {
 #[test]
 fn real_spec_h06_self_contract_resolves() {
     // SPEC-H06:AC-1, SPEC-H06:AC-7 — the spec dogfoods its own contract.
-    let text = include_str!("../../../docs/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md");
+    let text = include_str!(
+        "../../../docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md"
+    );
     let inputs = ContractInputs {
         specs: vec![(
-            "docs/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md".to_string(),
+            "docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md".to_string(),
             text.to_string(),
         )],
         repo_files: BTreeSet::from([String::from(

@@ -22,6 +22,7 @@ fn verify_options(layer: LayerArg) -> verify::VerifyOptions {
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer,
         layers: crate::layers::LayerInputs::default(),
     }
@@ -42,6 +43,8 @@ fn valid_ts_pack() -> LanguagePack {
         format_commands: Vec::new(),
         work_dir_manifests: vec!["tsconfig.json".to_string()],
         manifests: Vec::new(),
+        best_practices: String::new(),
+        craft_rules: Vec::new(),
     }
 }
 
@@ -105,6 +108,8 @@ fn test_typescript_pack_detection_slop_markers_and_invalid_pack_fail_closed() {
         format_commands: Vec::new(),
         work_dir_manifests: Vec::new(),
         manifests: Vec::new(),
+        best_practices: String::new(),
+        craft_rules: Vec::new(),
     };
     assert_eq!(validate_language_pack(&invalid).decision, Decision::Deny);
     let _ = fs::write(
@@ -222,6 +227,8 @@ fn test_verify_appends_receipt_history_and_one_level_pyproject_detection() {
         format_commands: Vec::new(),
         work_dir_manifests: vec!["pyproject.toml".to_string()],
         manifests: vec!["pyproject.toml".to_string()],
+        best_practices: String::new(),
+        craft_rules: Vec::new(),
     };
     let _ = fs::write(
         dir.join("packs/python.json"),

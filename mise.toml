@@ -31,9 +31,17 @@ run = "bun test adapters/"
 description = "Active harness eval, self-improvement and efficiency-ratchet contract tests"
 run = "uv run pytest -q"
 
+[tasks.guardrails]
+description = "Deterministic repo guardrails: mise task surface, no new bash, docs budget, file sizes, rust pack (# SPEC-H75:AC-5)"
+run = "bun scripts/guardrails.ts"
+
+[tasks.test-guardrails]
+description = "Guardrails contract tests (bun test)"
+run = "bun test harness/guardrails.test.ts"
+
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check", "cavaco:check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
@@ -116,9 +124,44 @@ description = "Run workshop app tests"
 dir = "projects/orchestrator"
 run = "mix test"
 
+[tasks."workshop:scenarios"]
+description = "Run real-run workshop.goal scenarios against a fake model"
+dir = "projects/orchestrator"
+run = "mix test --only scenario"
+
 [tasks."workshop:check"]
 description = "Full workshop app check (deps, format, compile, test)"
 dir = "projects/orchestrator"
+run = [
+  "mix deps.get",
+  "mix format --check-formatted",
+  "mix compile --warnings-as-errors",
+  "mix test",
+]
+
+[tasks."cavaco:deps"]
+description = "Fetch Elixir dependencies for cavaco app"
+dir = "apps/cavaco"
+run = "mix deps.get"
+
+[tasks."cavaco:format"]
+description = "Check Elixir formatting for cavaco app"
+dir = "apps/cavaco"
+run = "mix format --check-formatted"
+
+[tasks."cavaco:compile"]
+description = "Compile cavaco app with warnings as errors"
+dir = "apps/cavaco"
+run = "mix compile --warnings-as-errors"
+
+[tasks."cavaco:test"]
+description = "Run cavaco app tests"
+dir = "apps/cavaco"
+run = "mix test"
+
+[tasks."cavaco:check"]
+description = "Full cavaco app check (deps, format, compile, test)"
+dir = "apps/cavaco"
 run = [
   "mix deps.get",
   "mix format --check-formatted",

@@ -74,6 +74,7 @@ fn opts() -> VerifyOptions {
         diff: true,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         force: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),

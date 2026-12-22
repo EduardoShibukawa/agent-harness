@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/telemetry_event.schema.json",
+  "title": "Telemetry Event / Span Envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "trace_id",
+    "span_id",
+    "parent_span_id",
+    "status",
+    "attributes",
+    "start_time_unix_nano",
+    "end_time_unix_nano"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "32 hex character trace ID per W3C traceparent"
+    },
+    "span_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "16 hex character span ID per W3C traceparent"
+    },
+    "parent_span_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "16 hex character parent span ID; empty string if root"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "error",
+        "cancelled"
+      ],
+      "description": "Span status code"
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {"type": "string"},
+          {"type": "number"},
+          {"type": "integer"},
+          {"type": "boolean"},
+          {"type": "null"}
+        ]
+      },
+      "description": "Allowlisted attributes; see SPEC-H63 §2.3 for permitted keys"
+    },
+    "start_time_unix_nano": {
+      "type": "integer",
+      "description": "Start time in nanoseconds since epoch"
+    },
+    "end_time_unix_nano": {
+      "type": "integer",
+      "description": "End time in nanoseconds since epoch"
+    },
+    "duration_unix_nano": {
+      "type": "integer",
+      "description": "Computed duration in nanoseconds; end - start"
+    }
+  }
+}

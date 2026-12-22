@@ -46,3 +46,22 @@ Sources:
    `<= 750` lines formatted.
 8. **Comments say why.** Do not restate the code; explain an invariant, tradeoff or
    source.
+
+<!-- # SPEC-H75:AC-5 -->
+## Checkable guardrails (mise/bun)
+
+Deterministic rules enforced by `bun scripts/guardrails.ts` (`mise run guardrails`),
+fail-closed with exit 1:
+
+- source files `<= 750` lines formatted (test files excluded);
+- no new `.sh` scripts — new tooling is TypeScript on bun, one mise task surface;
+- required mise tasks exist (`test`, `test-all`, `lint`, `guardrails`, …);
+- `AGENTS.md` `<= 80` lines; no new root-level `.md` files (convention rule 10);
+- `packs/rust.json` keeps its required fields plus `best_practices` and `craft_rules`.
+
+The machine-readable craft rules live in `packs/rust.json` (`craft_rules`): no
+`unwrap`/`expect` in library paths, parse at the boundary, borrow before clone, no
+`unsafe` without a documented invariant, tests beside behavior, fmt/clippy as gates.
+Google Rust practices (Comprehensive Rust) are the source for error handling,
+ownership and module-size guidance above; project conventions (two-crate invariant,
+`<= 750` lines) take precedence on conflicts.
