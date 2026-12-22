@@ -99,6 +99,40 @@ Out:
       after it opens with `Intent`, and `success` after the review round publishes `Review` and
       `Fixes and decisions` and posts the comment, without a manual re-run.
 
+## Verifier
+
+Run from the repo root in bash (agent-harness, then llm-homelab for the lines marked LH). Every
+command must exit 0; a missing test file, a skipped test or an AC without a named test that ran
+is a failure.
+
+```sh
+# check <test file> <AC ids>: the file passes and each AC has a named test that really ran
+check() {
+  f=$1; shift; d=$(mktemp -d)
+  TMPDIR=$d bun test "./$f" --reporter=junit --reporter-outfile="$d/r.xml" || return 1
+  if grep -q '<skipped' "$d/r.xml"; then return 1; fi
+  for ac in "$@"; do grep -q "name=\"AH-I010-S01:$ac " "$d/r.xml" || return 1; done
+}
+# AC-1 AC-2 AC-3
+check scripts/pr_artifacts_check.test.ts AC-1 AC-2 AC-3 || exit 1
+# AC-4
+grep -q 'pr-artifacts' docs/intent.md || exit 1
+grep -q 'pr-artifacts' docs/review/RUBRIC.md || exit 1
+grep -q 'pr-artifacts' intents/EXECUTOR.md || exit 1
+grep -q 'bench' intents/EXECUTOR.md || exit 1
+# AC-4 (LH): same lines in llm-homelab, run from its root
+#   grep -q 'pr-artifacts' docs/INTENT.md && grep -q 'pr-artifacts' docs/review/RUBRIC.md
+# BC-1: AH_PR and LH_PR are the two PRs recorded in the Verification artifact
+for r in "EduardoShibukawa/agent-harness $AH_PR" "EduardoShibukawa/llm-homelab $LH_PR"; do
+  set -- $r
+  sha=$(gh api "repos/$1/pulls/$2" --jq .head.sha)
+  gh api "repos/$1/commits/$sha/statuses" --jq '[.[]|select(.context=="pr-artifacts")|.state]' \
+    | grep -q '"pending"' || exit 1
+  gh api "repos/$1/commits/$sha/status" \
+    --jq '.statuses[]|select(.context=="pr-artifacts")|.state' | grep -qx success || exit 1
+done
+```
+
 ## Gates
 
 | Gate | Command or job | Where | Passes when |
@@ -111,6 +145,30 @@ Out:
 
 None: no measurement.
 
+## Dependencies and order
+
+Front matter: depends_on: none; needs_mac: false; priority: 1.
+
+- Independent of AH-I007-S02 (publishing script): this SPEC only reads artifacts.
+- Slices 1 to 4 land in agent-harness first; the llm-homelab PR (slice 5) checks out
+  agent-harness `main`, so it starts after they merge. BC-1 runs last, on one new PR per repo.
+
+## Size and risk
+
+- Risk class: **critical (adds a workflow under `.github/` in both repos)**.
+- 6 slices, the largest about 200 diff lines (limit 300, tests included).
+
+Touch files:
+
+- `scripts/pr_artifacts_check.ts`
+- `scripts/pr_artifacts_check.test.ts`
+- `tests/fixtures/pr_artifacts/` (recorded API responses)
+- `.github/workflows/pr-artifacts.yml`
+- `docs/intent.md`
+- `docs/review/RUBRIC.md`
+- `intents/EXECUTOR.md`
+- llm-homelab: `.github/workflows/pr-artifacts.yml`, `docs/INTENT.md`, `docs/review/RUBRIC.md`
+
 ## Risks and rollback
 
 - `issue_comment` runs on any PR comment; the job only reads and sets one status, and runs the
@@ -121,6 +179,6 @@ None: no measurement.
 
 ## Questions for the owner
 
-| # | Question | Blocking | Answer |
-|---|---|---|---|
-| 1 | Turn `pr-artifacts` on as a required status in branch protection, both repos? | no | Recommended once BC-1 holds; it is a repo setting, so it stays with the owner. |
+None. Turning `pr-artifacts` on as a required status in branch protection is a repository
+setting, so it stays the owner's step after BC-1 holds; until then the merge round reads the
+status.
