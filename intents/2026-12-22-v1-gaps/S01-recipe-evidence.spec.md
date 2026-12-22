@@ -111,7 +111,7 @@ jq -e '.recipes[0].reason == "no_tool"' "$TMPDIR/perf.json"
 
 ## Size and risk
 
-- Risk class: **high**.
+- Risk class: **critical (`docs/apps/*/specs/**`)**.
 - 1 slice(s), the largest about 290 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed.
 
 Touch files:
