@@ -30,47 +30,60 @@ updated: 2026-12-22
 
 ## Current state (evidence)
 
-- `apps/cavaco/lib/cavaco/loop.ex` turns every provider error into a nil text inside `:ok`, so the reason is lost.
-- A message with null content (possible with reasoning models) also passes as a final answer.
+- `apps/cavaco/lib/cavaco/loop.ex` always returns `{:ok, ...}`. In both places where it calls the provider, `{:error, _reason}` becomes a nil text, so the reason is lost. Its `@spec` already promises `{:error, String.t()}`.
+- A message with null or empty content passes as the final answer. A message without a `content` key becomes the invented text `Done (model returned no final text).`
+- The provider keeps the reason: `Cavaco.Provider.chat_completion/2` returns `request failed (HTTP 401)` for a rejected key. No change is needed there.
+- Checked on 2026-12-22 on `main` with an invalid key: the loop returns `{:ok, nil, ...}`, and `workshop.demo --real` says `model returned no text`.
 - Which of the two happened with the free models is not confirmed; the fix must tell them apart.
+- `workshop.demo` is the only caller in `lib/`. It already has a branch for `{:error, reason}`, which is never reached.
 
 ## Scope
 
 In:
-- Return `{:error, reason}` for a provider error and for an empty final answer.
-- Keep `reasoning_content` presence as a diagnostic flag, never as the answer.
-- Update the caller in `workshop.demo`.
+- `Cavaco.Loop.run/4` returns `{:error, reason}` with the provider's text for a provider error, in a normal step and in the last call after the step limit.
+- It returns `{:error, {:empty_answer, %{reasoning: true | false}}}` when the final message has a missing, null, empty or blank `content`. `reasoning` is true when the message has a non-empty `reasoning_content` or `reasoning`. That text itself is never returned or logged.
+- `workshop.demo` passes both on as `{:design_model_failed, reason}`; the branch for a nil text goes away.
+- Existing tests that expect the old result change with it: two in `loop_test.exs` whose fake never gives a final text (`returns final answer when model cooperates`, `tool execution dispatches`), and `model returns no text` in `demo_test.exs`.
 
 Out:
-- Tool calling (AH-I004-S01).
+- Tool calling (AH-I004-S01), retries and `Workshop.Agent` (S03).
 
 ## Done when
 
-- [ ] **AC-1** A provider error comes back as `{:error, reason}`.
-- [ ] **AC-2** Null or empty content is `{:error, :empty_answer}`, with a flag when only reasoning was returned.
-- [ ] **AC-3** `workshop.demo` reports the reason and stays fail-closed.
-- [ ] **BC** Boundary check: a real call with an invalid key returns the HTTP status instead of nil.
+- [ ] **AC-1** A provider error in the first step, and one in the last call after the step limit, come back as `{:error, reason}` with the provider's text.
+- [ ] **AC-2** Missing, null, empty and blank content each give `:empty_answer`, with the right `reasoning` flag, and the reasoning text is not in the result. A normal answer still gives `{:ok, ...}`.
+- [ ] **AC-3** `workshop.demo --real` returns the reason for both cases, and the judge command never starts.
+- [ ] **BC** Boundary check: real calls with an invalid key report HTTP 401, from the loop and from the demo.
 
 ## Verifier
 
-Run from the repo root. Every command must exit 0; a missing test file or zero executed
-tests is a failure.
+Run from the repo root in bash. Every command must exit 0. A missing file, a test that did not
+run, a skipped test or a failed command hidden by a pipe is a failure.
 
 ```sh
-# AC-1
-(cd apps/cavaco && TMPDIR=$(mktemp -d) mix test test/cavaco/loop_test.exs)
-# AC-2
-(cd apps/cavaco && TMPDIR=$(mktemp -d) mix test test/cavaco/loop_test.exs test/cavaco/provider_test.exs)
-# AC-3
-(cd projects/orchestrator && TMPDIR=$(mktemp -d) mix test test/workshop/demo_test.exs)
-# Every AC is cited by a test (L1)
-for n in 1 2 3; do git grep --untracked -q "AH-I002-S06:AC-$n" -- \
-  apps/cavaco/test/cavaco/loop_test.exs \
-  apps/cavaco/test/cavaco/provider_test.exs \
-  apps/cavaco/test/cavaco/live_auth_test.exs \
-  projects/orchestrator/test/workshop/demo_test.exs || exit 1; done
-# BC
-(cd apps/cavaco && CAVACO_LIVE=1 mix test --only live_auth)
+set -euo pipefail
+export TMPDIR; TMPDIR=$(mktemp -d /tmp/ah.XXXXXX)   # private and short
+# ran <AC> <app dir> <mix test args>: exits 0, and a test named "AH-I002-S06:<AC> ..." ran and passed
+ran() { ac=$1; app=$2; shift 2
+  (cd "$app" && mix test --trace "$@") 2>&1 | tee "$TMPDIR/$ac.log"
+  grep -Eq "AH-I002-S06:$ac .*\([0-9.]+ms\)" "$TMPDIR/$ac.log"; }
+
+O=projects/orchestrator
+C=apps/cavaco
+ran AC-1 $C test/cavaco/loop_test.exs
+ran AC-2 $C test/cavaco/loop_test.exs
+ran AC-3 $O test/workshop/demo_test.exs
+(cd $C && mix test)
+# BC: real provider, invalid key, first the loop and then the demo
+(cd $C && OPENAI_API_KEY=invalid mix run -e '
+  {:error, reason} = Cavaco.Loop.run([%{"role" => "user", "content" => "hi"}], [], %{},
+    model: "openrouter/openai/gpt-4o-mini")
+  true = reason =~ "HTTP 401"')
+mkdir "$TMPDIR/fixture"
+rc=0; (cd $O && OPENAI_API_KEY=invalid mix workshop.demo --real --model openrouter/openai/gpt-4o-mini --fixture "$TMPDIR/fixture") \
+  > "$TMPDIR/demo.log" 2>&1 || rc=$?
+test "$rc" -ne 0
+grep -q 'design_model_failed.*HTTP 401' "$TMPDIR/demo.log"
 ```
 
 ## Gates
@@ -78,7 +91,7 @@ for n in 1 2 3; do git grep --untracked -q "AH-I002-S06:AC-$n" -- \
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | the result is an error that contains 401 |
+| Boundary check | block above, `BC` line | cloud | the loop and the demo both name HTTP 401; no real key is needed |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
 
@@ -90,19 +103,16 @@ for n in 1 2 3; do git grep --untracked -q "AH-I002-S06:AC-$n" -- \
 Touch files:
 
 - `apps/cavaco/lib/cavaco/loop.ex`
-- `apps/cavaco/lib/cavaco/provider.ex`
-- `projects/orchestrator/lib/mix/tasks/workshop.demo.ex`
 - `apps/cavaco/test/cavaco/loop_test.exs`
-- `apps/cavaco/test/cavaco/provider_test.exs`
-- `apps/cavaco/test/cavaco/live_auth_test.exs`
+- `projects/orchestrator/lib/mix/tasks/workshop.demo.ex`
 - `projects/orchestrator/test/workshop/demo_test.exs`
 
-## Verifier requirements (lessons L1-L9)
+## Verifier requirements (lessons L1-L15)
 
 | Lesson | Requirement in this SPEC |
 |---|---|
-| L1 test names | The verifier runs the named test files and checks that each AC is cited as `AH-I002-S06:AC-n`. |
-| L2 parallel runs | Suite commands set their own short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
+| L1, L12 test names | Each AC has a test named `AH-I002-S06:AC-n ...`, and the verifier proves that it ran and passed. A name in a comment, a skipped test or zero matches does not count. |
+| L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
 | L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
@@ -110,10 +120,13 @@ Touch files:
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
 | L8 hooks | Write files with the file tool; keep shell commands simple; never bypass a hook. |
 | L9 timeouts | Before a local model takes a slice, time one small real slice and size the runner timeout from it. |
+| L11 exit codes | `pipefail` is on; no gate is piped into `tail`. |
+| L15 judge runs | The judge runs with the hkit stop gate off, in a checkout where it cannot overwrite verdicts or baselines. |
 
 ## Risks and rollback
 
-- `Cavaco.Loop.run/4` changes its error contract; its only production caller is updated in the same slice.
+- `Cavaco.Loop.run/4` changes its error contract; its only production caller changes in the same slice.
+- S07 also edits `workshop.demo.ex` and starts after this SPEC.
 - Revert to roll back.
 
 ## Questions for the owner
