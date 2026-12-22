@@ -90,7 +90,15 @@ pub(crate) fn derive_span_id(parent_span_id: &str, discriminator: &str) -> Strin
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let mode = output::resolve_output_mode(cli.output_mode, cli.compact);
-    let code = match cli.command {
+    let code = run_command(cli, mode);
+    ExitCode::from(code)
+}
+
+/// Dispatch a parsed CLI command to the appropriate subcommand handler.
+/// Kept out of `main()` so the top-level function stays within the
+/// slop-ratchet line budget.
+fn run_command(cli: Cli, mode: hkit_core::OutputMode) -> u8 {
+    match cli.command {
         Commands::Metrics { repo, json } => metrics_report::run_metrics(&repo, json),
         Commands::Hook { phase } => hook::run_hook(phase),
         Commands::Verify {
@@ -269,72 +277,7 @@ fn main() -> ExitCode {
             layers,
         } => config::run_init(&repo, force, layers.as_deref()),
         Commands::Setup(args) => setup::run_setup(&args),
-        Commands::Run { action } => match action {
-            RunAction::Start {
-                spec,
-                agent,
-                worktree,
-                model,
-                budget_cents,
-                output,
-                dispatch_id,
-            } => run::run_start(
-                spec.as_deref(),
-                agent,
-                &worktree,
-                &model,
-                budget_cents,
-                output.as_deref(),
-                &dispatch_id,
-            ),
-            RunAction::End {
-                run_id,
-                runs_root,
-                receipt_repo,
-                single_slot_max_gb,
-                no_resource_profile,
-                ptop_seconds,
-                worker_run,
-            } => run::run_end(
-                &run_id,
-                &runs_root,
-                receipt_repo.as_deref(),
-                single_slot_max_gb,
-                no_resource_profile,
-                ptop_seconds,
-                worker_run,
-            ),
-            RunAction::Wrap {
-                command,
-                output,
-                agent,
-                worktree,
-                model,
-            } => run_wrap::run_wrap(
-                &command,
-                output.as_deref(),
-                agent.as_deref(),
-                worktree.as_deref(),
-                model.as_deref(),
-            ),
-            RunAction::WorkerEnv {
-                spec,
-                agent,
-                worktree,
-                model,
-                budget_cents,
-                output,
-                dispatch_id,
-            } => run::run_worker_env(
-                spec.as_deref(),
-                agent,
-                &worktree,
-                &model,
-                budget_cents,
-                output.as_deref(),
-                &dispatch_id,
-            ),
-        },
+        Commands::Run { action } => run_action(action),
         Commands::Baseline { action, repo } => baseline::run_baseline(action, &repo),
         Commands::External(args) => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -344,8 +287,7 @@ fn main() -> ExitCode {
                 Err(code) => code,
             }
         }
-    };
-    ExitCode::from(code)
+    }
 }
 
 /// Return true when tier3 should run: only when the flag is set AND verify passed.
@@ -369,6 +311,75 @@ fn run_verify(
     }
 }
 
+/// Dispatch a `Run` subcommand action to the appropriate handler.
+fn run_action(action: RunAction) -> u8 {
+    match action {
+        RunAction::Start {
+            spec,
+            agent,
+            worktree,
+            model,
+            budget_cents,
+            output,
+            dispatch_id,
+        } => run::run_start(
+            spec.as_deref(),
+            agent,
+            &worktree,
+            &model,
+            budget_cents,
+            output.as_deref(),
+            &dispatch_id,
+        ),
+        RunAction::End {
+            run_id,
+            runs_root,
+            receipt_repo,
+            single_slot_max_gb,
+            no_resource_profile,
+            ptop_seconds,
+            worker_run,
+        } => run::run_end(
+            &run_id,
+            &runs_root,
+            receipt_repo.as_deref(),
+            single_slot_max_gb,
+            no_resource_profile,
+            ptop_seconds,
+            worker_run,
+        ),
+        RunAction::Wrap {
+            command,
+            output,
+            agent,
+            worktree,
+            model,
+        } => run_wrap::run_wrap(
+            &command,
+            output.as_deref(),
+            agent.as_deref(),
+            worktree.as_deref(),
+            model.as_deref(),
+        ),
+        RunAction::WorkerEnv {
+            spec,
+            agent,
+            worktree,
+            model,
+            budget_cents,
+            output,
+            dispatch_id,
+        } => run::run_worker_env(
+            spec.as_deref(),
+            agent,
+            &worktree,
+            &model,
+            budget_cents,
+            output.as_deref(),
+            &dispatch_id,
+        ),
+    }
+}
 /// Pure `dream_plugin` doctor report from a resolved source and its
 /// `--contract-version`. No source means the plugin is absent, which never
 /// fails `doctor` (spec §6.5).
