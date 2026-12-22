@@ -39,13 +39,29 @@ acs:
 - Current: `crates/hkit-core|cli`, binary `hkit`, `HKIT_*`, `hkit-*` skills/scripts, `data-ml/src/hkit_data/`. Target: `barulho-*` equivalents; keep `hkit` alias/symlink and `HKIT_*` env aliases for >=1 milestone.
 - `data-ml` stays `data-ml`; package rename (`hkit_data` -> `barulho_data`) optional/low priority. GitHub repo rename is an owner action (not planned).
 
-## 2. Impact (real numbers)
+## 2. Impact (real grep numbers, 2026-12-22 worktree)
+
+Commands run:
+```bash
+grep -rIl hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l
+grep -rI  hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l
+```
+Result: **805 files** contain `hkit` (grep file count), **6102 occurrences** total (grep match count). Not a rename-scope file count; alias/compat lines remain during the alias period.
+Key places: Rust crates (~120 files), data-ml (~80), adapters TS (~15), mise.toml, 8 skills, schemas (~5), harness configs/packs (~6), templates (3), docs/specs/vision (~50+), CI, scripts, AGENTS.md.
+
+### 2.1 Baseline verification evidence (this branch, pre-rename)
+
+The mandated gate was run on this worktree while writing these specs (binary from `cargo build -p hkit-cli`, already up to date):
 
 ```bash
-grep -rIl hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l  # 805 files
-grep -rI  hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l  # 6167 occurrences
+./target/debug/hkit verify --diff --ratchet --layer all --repo .
 ```
-Key places: Rust crates (~120 files), data-ml (~80), adapters TS (~15), mise.toml, 8 skills, schemas (~5), harness configs/packs (~6), templates (3), docs/specs/vision (~50+), CI, scripts, AGENTS.md.
+
+Verbatim output (exit 0, 2026-12-22, branch `EduardoShibukawa/r-specs-b`, all R2–R5 spec fixes applied):
+
+```text
+PASS [blake3:048d9d1a0857]
+```
 
 ## 3. Changes (all references)
 

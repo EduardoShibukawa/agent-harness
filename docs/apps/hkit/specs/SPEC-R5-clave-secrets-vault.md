@@ -44,7 +44,7 @@ acs:
 
 | Threat | Vector | Mitigation |
 |--------|--------|------------|
-| Argv leakage | secrets in CLI args -> `ps`/history | never in argv; `clave inject -- <cmd>` sets env via execve |
+| Argv leakage | secrets in CLI args -> `ps`/history | never in argv; `clave inject -- <cmd>` sets env via execve; `get --reveal` is TTY-only/manual and forbidden in automation |
 | Repo file leakage | `.env`/config committed | no `.env`; vault outside repo; Bronze read-only gate |
 | Vault file leakage | vault copied unencrypted | encrypted at rest (age + Argon2id passphrase) or Keychain; `0600/0700` |
 | Log/span/receipt leakage | hooks/OTLP/receipts capture secrets | redaction before persistence; `HG-LAYER-API-SECRET-LEAK` deny |
@@ -58,8 +58,9 @@ Non-goals: HSM/TPM/Secure Enclave, auto-rotation, multi-user sharing.
 ## 3. Architecture / MVP
 
 - **Backends:** file default `~/.clave/vault.enc` (age v1, Argon2id key, 0600/0700); macOS Keychain option (`service=clave`, account=`<key>`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
-- **Commands:** `clave init [--backend file|keychain]`, `import --source pi|opencode|codex [--dry-run]` (read-only), `inject [--only/--except <provider>] -- <cmd>`, `list` (names only), `get <key>`, `rotate`, `doctor`.
+- **Commands:** `clave init [--backend file|keychain]`, `import --source pi|opencode|codex [--dry-run]` (read-only), `inject [--only/--except <provider>] -- <cmd>`, `list` (names only), `get <key>` (redacted by default; `--reveal` only to a TTY with explicit confirmation, never in argv/logs/CI; prefer `inject`), `rotate`, `doctor`.
 - **Key naming/mapping:** `<provider>_api_key` -> `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, etc.
+- **Passphrase handling:** interactive TTY prompt, `--passphrase-file <path>`, or `CLAVE_PASSPHRASE_FILE` (or a stdin fd); never passphrase in argv or piped literals (shell history/scrollback). Argon2id derives the file-backend key from passphrase+salt; Keychain backend uses OS-protected item access.
 - **Redaction (barulho-core):** `redact(text)`, `redact_json(value)`; patterns `sk-*`, `sk-ant-*`, `ghp_*`, `glpat-*`, `xoxb-*`, generic `api_key=...`, `Bearer ...`; applied to hook payloads, spans, receipts, logs, verify output.
 
 ## 4. Integration
@@ -77,11 +78,11 @@ Non-goals: HSM/TPM/Secure Enclave, auto-rotation, multi-user sharing.
   ```
 - **REAL verification (after implementation):**
   ```bash
-  echo "test-passphrase" | clave init --backend file --passphrase
+  clave init --backend file                 # interactive TTY prompt (or --passphrase-file <path>)
   clave import --source pi --dry-run && clave import --source pi
-  clave list
-  clave inject -- barulho doctor --repo .
-  ./target/debug/barulho verify --diff --ratchet --layer all --repo .      # secret layer passes
+  clave list                                 # names only
+  clave inject -- barulho doctor --repo .   # keys injected via env, not argv
+  ./target/debug/barulho verify --diff --ratchet --layer all --repo .
   ```
 
 ## 6. Dependencies / Tasks

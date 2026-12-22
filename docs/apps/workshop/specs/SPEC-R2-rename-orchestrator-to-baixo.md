@@ -10,7 +10,7 @@ related:
   - docs/vision/workshop-revamp.md
   - docs/adr/ADR-H08-elixir-workshop-runtime.md
   - docs/adr/ADR-H09-vertical-slice-architecture.md
-  - docs/apps/agent/specs/SPEC-H73-minimal-agent-product.md
+  - docs/apps/agent/specs/SPEC-H73-minimal-agent-product.md # R1 cavaco (in progress, reference only; do not write R1)
   - docs/apps/workshop/specs/SPEC-H74-workshop-v2-owner-layer.md
   - docs/apps/hkit/specs/SPEC-R3-rename-hkit-to-barulho.md
   - docs/apps/hkit/specs/SPEC-R5-clave-secrets-vault.md
@@ -29,7 +29,7 @@ acs:
 
 # SPEC-R2 — Rename Orchestrator/Workshop to Baixo
 
-> **Status:** draft. R1 (cavaco) is in progress by another worker — reference only.
+> **Status:** draft. R1 (cavaco) is tracked in SPEC-H73 (`docs/apps/agent/specs/SPEC-H73-minimal-agent-product.md`) and is in progress by another worker; this spec references R1 as a dependency and does not write it.
 
 ## 1. Context
 
@@ -56,7 +56,7 @@ Out of scope: R1/R3/R4/R5 implementation, GitHub repo rename.
 - **Config:** `config/runtime.exs` keys `baixo`; Unix socket `~/.baixo/baixo.sock` (`0600`); `.harness/baixo/config.yaml`.
 - **Mise:** `baixo:{deps,format,compile,test,check}` (`dir: apps/baixo`); `workshop:*` thin wrappers that warn + delegate.
 - **Adapters/bridge:** `adapters/{opencode_plugin,pi_extension,agent_shim}.ts` refs `workshop` -> `baixo`; `Baixo.Extensions.HkitBridge` calls baixo CLI/JSON, passes `TRACEPARENT`.
-- **Docs/skills:** `docs/apps/workshop/` -> `docs/apps/baixo/`, update `docs/INDEX.md`, `VISION_AND_MVP.md`, vision, README; skill refs `mix workshop.*`/`Workshop.*` -> `mix baixo.*`/`Baixo.*`.
+- **Docs/skills:** `docs/apps/workshop/` -> `docs/apps/baixo/` (actual move during R2 impl; this spec is placed under `docs/apps/workshop/specs/` as a deliberate transition location until the move). Update `docs/INDEX.md`, `VISION_AND_MVP.md`, vision, README; skill refs `mix workshop.*`/`Workshop.*` -> `mix baixo.*`/`Baixo.*`.
 
 ## 4. Compatibility & Verification
 
