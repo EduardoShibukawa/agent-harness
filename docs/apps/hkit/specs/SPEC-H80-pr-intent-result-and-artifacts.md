@@ -31,7 +31,7 @@ GitHub Pull Request Artifacts (public preview, enabled by the owner) give a PR a
 
 1. Everything committed to the repos or published on GitHub is **English**: code, comments, docs, specs, ADRs, commit messages, branch names, PR titles and bodies, review comments, review records, PR artifacts, workflow logs.
 2. The conversation with the owner stays in whatever language the owner writes in (pt-BR today). Quotes of the owner used as evidence (for example the `quote` in a SPEC approval block) stay verbatim.
-3. No big-bang translation. A file is translated in English when a PR rewrites it, and these go first, in the rollout PRs (§7): both `AGENTS.md`, both intent files, the review rubric, `CONTRIBUTING.md`, the `intents/` README, EXECUTOR and templates.
+3. All existing docs are translated to English (owner decision, §11), in rollout PRs by area so each stays reviewable (§7). The owner checks the wording of the intent files in their PR. Owner quotes used as evidence stay verbatim.
 4. The rubric gains one check (§5): new or rewritten text that is not English is a finding.
 
 ## 3. PR format
@@ -88,7 +88,7 @@ Fixed English names, so the tab looks the same on every PR and a re-publish upda
 3. **Static HTML only:** inline CSS and inline SVG, no `<script>`, no external fonts, images or requests. The publishing path used by Claude sessions refuses scripts.
 4. **Public repos:** nothing in an artifact that is not allowed in the repo (`AGENTS.md` invariant 8): no secrets, no homelab hostnames, IPs or ports of real machines, no user names or home paths. The machine state goes in summarized: power source, memory pressure level, swap used %, GPU lock free or held, verdict. No raw command output.
 5. **Artifacts inform, check runs gate.** Merge rules (ADR-H13) are unchanged: they read check runs and the rubric comment on the head SHA, never an artifact.
-6. **Lasting record stays in git.** Artifacts can be deleted and have no stated retention, so the review record in `docs/review/` (`docs/reviews/` in `llm-homelab`) stays, shortened to frontmatter plus the scorecard table, with a link to the `Review` artifact.
+6. **Lasting record stays in git** (owner decision, §11). Artifacts can be deleted and have no stated retention, so the review record in `docs/review/` (`docs/reviews/` in `llm-homelab`) stays, shortened to frontmatter plus the scorecard table, with a link to the `Review` artifact.
 7. **A reviewer reads the pin first.** Before using an evidence artifact, compare its `commit_oid` with the PR head; an artifact pinned to an older commit is history, not evidence for the head.
 
 ## 5. Review changes (rubric v3)
@@ -108,9 +108,10 @@ Both files keep their size limits and gain three lines: the language rule (§2),
 
 1. This SPEC (agent-harness).
 2. Per repo: PR template, `AGENTS.md` lines, rubric v3 in English, `CONTRIBUTING.md` pointer. Intent files translated to English in a PR of their own, for the owner to check the wording.
-3. `llm-homelab`: `scripts/bench_report.py` renders `summary.json` to the static HTML of `Bench A-B`, with a test; stacked on the bench runner PR.
-4. `intents/` README, EXECUTOR and templates translated, with a step that publishes `Intent` when a SPEC PR opens and `Verification`/`Bench A-B` after the gates. After the `intents/` PRs merge.
-5. Routine prompt changes, which the owner's coordinator applies:
+3. Per repo: the remaining docs translated to English, one PR per area (for example `docs/ADRs`, `docs/specs`, `docs/reviews`, `docs/status`), text only, no content change.
+4. `llm-homelab`: `scripts/bench_report.py` renders `summary.json` to the static HTML of `Bench A-B`, with a test; stacked on the bench runner PR.
+5. `intents/` README, EXECUTOR and templates translated, with a step that publishes `Intent` when a SPEC PR opens and `Verification`/`Bench A-B` after the gates. After the `intents/` PRs merge.
+6. Routine prompt changes, which the owner's coordinator applies:
    - **Review routine:** publish `Review` and `Fixes and decisions` pinned to the reviewed SHA; post the short comment; keep the short record in git.
    - **SPEC executor routine:** publish `Intent` when opening the PR; `Verification` after cloud and Mac gates; `Bench A-B` for bench SPECs; write repo text in English.
    - **Every routine:** repo text in English; replies to the owner in the owner's language.
@@ -129,15 +130,16 @@ Both files keep their size limits and gain three lines: the language rule (§2),
 
 - No change to merge rules, risk classes or gates.
 - No workflow gets `pull-requests: write`; sessions publish artifacts, CI stays read-only.
-- No bulk translation of history (old reviews, reports, ADRs stay as they are until rewritten).
+- No change to the meaning of any translated doc; translation PRs are text only.
 
 ## 10. Done when
 
 - Both repos have the PR template, the `AGENTS.md` lines and rubric v3 in English.
 - One review round and one SPEC PR show `Intent`, `Verification` and `Review` artifacts pinned as in §4.2, and one bench PR shows `Bench A-B`.
-- The routine prompts carry §7.5.
+- All docs in both repos are in English.
+- The routine prompts carry §7.6.
 
-## 11. Questions for the owner
+## 11. Owner decisions (2026-12-22)
 
-1. Translate the intent files to English now (your words, translated by me, you check them in the PR), or keep them pt-BR as your own text?
-2. Keep the short review record in git (recommended, artifacts have no retention guarantee), or rely on the `Review` artifact only?
+1. All docs, the intent files included, are translated to English; the owner checks the intent files in their PR.
+2. A short review record stays in git next to the `Review` artifact.
