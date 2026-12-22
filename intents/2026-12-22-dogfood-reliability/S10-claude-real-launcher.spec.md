@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -55,7 +63,7 @@ Out:
 - [ ] **AC-3** `doctor` reports `pinned` and warns for a `claude.real` symlink into the versions folder; for a launcher it reports `ok` and does not warn.
 - [ ] **AC-4** With no version in the folder, the launcher exits 127 and names the folder on stderr.
 - [ ] **AC-5** An install over an older install (our shim plus a versioned symlink) succeeds, writes the launcher and prints the old link target. The test covers a live and a dangling link, each in its own HOME.
-- [ ] **BC** Boundary check: the built `hkit` binary installs in a temporary HOME with fake versions 2.1.9 and 2.1.10. `claude.real` starts 2.1.10, then 2.1.11 once it is added. `doctor` names a frozen symlink, and a new install repairs it.
+- [ ] **BC-1** Boundary check: the built `hkit` binary installs in a temporary HOME with fake versions 2.1.9 and 2.1.10. `claude.real` starts 2.1.10, then 2.1.11 once it is added. `doctor` names a frozen symlink, and a new install repairs it.
 
 ## Verifier
 
@@ -79,7 +87,7 @@ ran_rs hkit-cli doctor_reports_pinned_claude_real
 ran_rs hkit-cli claude_launcher_without_versions_fails
 # AC-5
 ran_rs hkit-cli old_install_gets_the_launcher
-# BC: no fake installer; the built binary installs into a temporary HOME
+# BC-1: no fake installer; the built binary installs into a temporary HOME
 cargo build -q -p hkit-cli
 H="$TMPDIR/home"; B="$H/.local/bin"; V="$H/.local/share/claude/versions"; mkdir -p "$V" "$B" "$TMPDIR/brew"
 fake() { printf '#!/bin/sh\necho "fake-claude %s $*"\n' "$1" > "$V/$1"; chmod +x "$V/$1"; }
@@ -107,9 +115,15 @@ if grep -q 'shim claude: pinned' "$TMPDIR/doctor2.log"; then exit 1; fi
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | the newest fake version answers after each step; only the temporary HOME and brew folder are written |
+| Boundary check | block above, `BC-1` line | cloud | the newest fake version answers after each step; only the temporary HOME and brew folder are written |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I002-S02; needs_mac: false; priority: 3.
+
+- S02 must be `done` first, so the new tests are isolated.
 
 ## Size and risk
 
@@ -131,7 +145,7 @@ Touch files:
 | L1, L12 test names | Each AC has a named Rust test, and the verifier proves that this exact test ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -150,8 +164,8 @@ Touch files:
 
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence |
-|---|---|---|---|---|---|
-| Q1 | When Claude's updater puts its own `claude` symlink over our shim, `install-user` refuses because `claude.real` exists. Fix it here? | (a) No, separate SPEC: today it fails closed and `doctor` already reports `overwritten`; (b) yes, replace `claude` when it is only a symlink into the versions folder | (a), not blocking | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
+| Q1 | When Claude's updater puts its own `claude` symlink over our shim, `install-user` refuses because `claude.real` exists. Fix it here? | (a) No, separate SPEC: today it fails closed and `doctor` already reports `overwritten`; (b) yes, replace `claude` when it is only a symlink into the versions folder | (a), not blocking | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre" | Scope Out (Q1) |
 
 The SPEC still needs the owner's approval.

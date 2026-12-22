@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -58,7 +66,7 @@ Out:
 - [ ] **AC-2** With every model down, the run ends as `error` without a turn and names each model and kind. A server on loopback that accepts and never answers is given up at the check's time limit, with the real curl (the test starts that server and passes a short limit to `probe/2`).
 - [ ] **AC-3** The record lists each switch. Without `--fallback` there is no check request, no `switches` field, and the S03 rules hold.
 - [ ] **AC-4** The key from `OPENAI_API_KEY` never reaches a second provider.
-- [ ] **BC** Boundary check: a real run in which OpenRouter and NVIDIA both reject an invalid key names both.
+- [ ] **BC-1** Boundary check: a real run in which OpenRouter and NVIDIA both reject an invalid key names both.
 
 ## Verifier
 
@@ -80,7 +88,7 @@ for ac in AC-1 AC-3; do ran "$ac" $O test/workshop/goal/fallback_run_test.exs; d
 # Runs without --fallback behave as before
 (cd $O && mix test --only scenario test/workshop/goal_scenarios_test.exs)
 (cd $O && mix test test/workshop/goal_errors_test.exs test/workshop/goal/run_record_test.exs)
-# BC: real curl, two real providers. The keychain command is a stub that prints an invalid key.
+# BC-1: real curl, two real providers. The keychain command is a stub that prints an invalid key.
 D="$TMPDIR/goal"; mkdir "$D"
 rc=0; (cd $O && env -u WORKSHOP_CURL -u OPENAI_API_BASE OPENAI_API_KEY=invalid CAVACO_KEYCHAIN_CMD="echo invalid" \
   mix workshop.goal --workdir "$D" --model openrouter/openai/gpt-4o-mini \
@@ -98,9 +106,15 @@ jq -es 'length == 1 and (.[0].switches | length) == 1 and .[0].switches[0].kind 
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | both providers answer 401, both are named, one switch is recorded; no real key is needed |
+| Boundary check | block above, `BC-1` line | cloud | both providers answer 401, both are named, one switch is recorded; no real key is needed |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I002-S03, AH-I002-S04; needs_mac: false; priority: 2.
+
+- S03 and S04 must be `done` first; all three edit `workshop.goal.ex`.
 
 ## Size and risk
 
@@ -124,7 +138,7 @@ Touch files:
 | L1, L12 test names | Each AC has a test named `AH-I002-S05:AC-n ...`, and the verifier proves that it ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -137,12 +151,12 @@ Touch files:
 
 - A weaker fallback model can undo progress: the verify command still decides, and the switch is recorded.
 - The check costs one small request per model, only with `--fallback`.
-- `agent.ex` has 598 lines today and grows in S03: `probe/2` must keep it under 750, or the model call moves to its own module in a separate slice.
+- `agent.ex` has 637 lines on `main` (after PRs #79 and #87) and grows in S03: `probe/2` must keep it under 750, or the model call moves to its own module in a separate slice.
 - S03 and S04 must be `done` first; all three edit `workshop.goal.ex`.
 - Leave out `--fallback` to turn it off.
 
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence |
-|---|---|---|---|---|---|
-| Q1 | Not blocking: which fallback list may the executor use? | (a) free models only, in an order you give; (b) free models, then a paid one with a limit; (c) no default list | (c) now: the caller passes the list, and you add a default once S04 has data | (c) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
+| Q1 | Not blocking: which fallback list may the executor use? | (a) free models only, in an order you give; (b) free models, then a paid one with a limit; (c) no default list | (c) now: the caller passes the list, and you add a default once S04 has data | (c) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre" | Scope Out (no default list) |

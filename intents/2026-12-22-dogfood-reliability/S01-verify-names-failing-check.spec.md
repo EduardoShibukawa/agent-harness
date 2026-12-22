@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -30,7 +38,7 @@ A FAIL without a name cannot be fixed by a worker or a person. Seen several time
 
 ## Current state (evidence)
 
-- Reproduced on 2026-12-22 with the `BC` below on today's binary: `hkit verify` exits 1 and prints `failing checks:` with nothing under it, although the log above names the failing test. A command that fails without output is not named at all.
+- Reproduced on 2026-12-22 with the `BC-1` below on today's binary: `hkit verify` exits 1 and prints `failing checks:` with nothing under it, although the log above names the failing test. A command that fails without output is not named at all.
 - `crates/hkit-core/src/output.rs` picks high-signal log lines for the summary; it does not extract test ids. The new parser does only that, and `output.rs` prints its result.
 - `crates/hkit-cli/src/end_gate.rs` answers a cached FAIL without naming the test.
 - Unreviewed work exists on branch `dogfood/a8-failing-names` (pushed, about 520 added lines in 15 files, no receipt). It is a starting point, not evidence: the worker may reuse it, slice by slice, and it must pass this verifier like new code.
@@ -55,7 +63,7 @@ Out:
 - [ ] **AC-3** With a cached FAIL receipt and no `last-fail.log`, the stop gate still names the failing test.
 - [ ] **AC-4** A receipt without the new field (older binary) is still accepted, and the field does not change the receipt hash.
 - [ ] **AC-5** A planted secret in a failure line does not reach the receipt or the stop message.
-- [ ] **BC** Boundary check: the built `hkit` binary runs on a temporary repo with one red test, one green test and one silent failing command. It exits 1 and lists the red test and the command, not the green test.
+- [ ] **BC-1** Boundary check: the built `hkit` binary runs on a temporary repo with one red test, one green test and one silent failing command. It exits 1 and lists the red test and the command, not the green test.
 
 ## Verifier
 
@@ -79,7 +87,7 @@ ran_rs hkit-cli cached_fail_names_the_test
 ran_rs hkit-core receipt_without_failing_checks_is_accepted
 # AC-5
 ran_rs hkit-core failing_names_mask_secrets
-# BC: no fake; the binary built from this tree on a real repo
+# BC-1: no fake; the binary built from this tree on a real repo
 cargo build -q -p hkit-cli
 R="$TMPDIR/repo"; mkdir -p "$R/.harness"; git -C "$R" init -q; echo '{}' > "$R/tsconfig.json"
 printf '%s\n' 'import { test, expect } from "bun:test";' \
@@ -99,9 +107,16 @@ if grep -q 'planted green' "$TMPDIR/list"; then exit 1; fi
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | the real binary exits 1 and lists the red test and the silent command, not the green test |
+| Boundary check | block above, `BC-1` line | cloud | the real binary exits 1 and lists the red test and the silent command, not the green test |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: none; needs_mac: false; priority: 1.
+
+- No other SPEC comes first. S09 edits `verify.rs` after this one.
+- PR #77 (merged on 2026-12-22) edited `hooks.rs`; slice 1 starts from a `main` that has it.
 
 ## Size and risk
 
@@ -133,7 +148,7 @@ Touch files:
 | L1, L12 test names | Each AC has a named Rust test, and the verifier proves that this exact test ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -146,10 +161,9 @@ Touch files:
 
 - Failure text can hold secrets: only names are kept, bounded and masked (AC-5).
 - `verify.rs` has 710 lines (limit 750): the logic stays in `failing_checks.rs` and `verify_stacks.rs`.
-- PR #77 edited `crates/hkit-core/src/hooks.rs` and merged on 2026-12-22; slice 1 starts from a `main` that has it.
 - This SPEC depends on no other SPEC. S09 edits `verify.rs` after this one.
 - `lib.rs` and `hooks.rs` are shared by every hook; revert the PR to roll back. Receipts with the extra field stay readable.
 
 ## Questions for the owner
 
-No open question. Reusing the A8 branch is left to the worker, because the verifier judges the result either way. The SPEC still needs the owner's approval.
+None. No open question. Reusing the A8 branch is left to the worker, because the verifier judges the result either way. The SPEC still needs the owner's approval.

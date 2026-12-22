@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -60,7 +68,7 @@ Out:
 - [ ] **AC-3** A valid verdict survives noise on stderr. When the judge exits non-zero, times out or prints garbage, the reason has the last stderr line, is at most 500 characters and holds no planted key.
 - [ ] **AC-4** A demo run records the judge's real model as `validator_model`, and a packet that lies about its own model does not pass a judge of the same family.
 - [ ] **AC-5** `docs/INDEX.md` and `docs/apps/` no longer say that the judge always passes (dated reports keep their text), and the status index is up to date.
-- [ ] **BC** Boundary check: a real judge process that also writes to stderr passes for another family and escalates for the same one.
+- [ ] **BC-1** Boundary check: a real judge process that also writes to stderr passes for another family and escalates for the same one.
 
 ## Verifier
 
@@ -87,7 +95,7 @@ if grep -rnE 'Judge.? always passes' docs/INDEX.md docs/apps; then exit 1; fi
 if grep -nE 'hkit-judge|codex exec' $O/lib/workshop/pipeline/judge.ex; then exit 1; fi
 if grep -n 'cavaco_raw' $O/lib/mix/tasks/workshop.demo.ex; then exit 1; fi
 bun scripts/spec_status.ts
-# BC: a real process, outside the test suite
+# BC-1: a real process, outside the test suite
 J="$TMPDIR/judge"
 cat > "$J" <<'EOF'
 #!/bin/sh
@@ -106,9 +114,16 @@ chmod +x "$J"
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | `pass` with the judge's model for another family, `escalate` for the same family |
+| Boundary check | block above, `BC-1` line | cloud | `pass` with the judge's model for another family, `escalate` for the same family |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I002-S06; needs_mac: false; priority: 3.
+
+- S06 must be `done` first: both edit `workshop.demo.ex`.
+- S08 starts after this SPEC.
 
 ## Size and risk
 
@@ -134,7 +149,7 @@ Touch files:
 | L1, L12 test names | Each AC has a test named `AH-I002-S07:AC-n ...`, and the verifier proves that it ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -153,6 +168,6 @@ Touch files:
 
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence |
-|---|---|---|---|---|---|
-| Q1 | The old draft promised a check with the documented judge command, but that command cannot judge a design packet. When does a real model judge first run through `Pipeline.Judge`? | (a) in S08, which adds the first committed judge adapter; (b) here, with a small extra adapter and a live check on your Mac | (a): one adapter instead of two, and S07 stays free of keys and cost | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
+| Q1 | The old draft promised a check with the documented judge command, but that command cannot judge a design packet. When does a real model judge first run through `Pipeline.Judge`? | (a) in S08, which adds the first committed judge adapter; (b) here, with a small extra adapter and a live check on your Mac | (a): one adapter instead of two, and S07 stays free of keys and cost | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre" | Scope Out (the model judge is S08) |

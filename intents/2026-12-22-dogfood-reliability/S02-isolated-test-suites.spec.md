@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -54,7 +62,7 @@ Out:
 - [ ] **AC-1** In both apps, two runs that inherit the same `TMPDIR` use different temp dirs, and a key planted in the environment, the keychain command or the auth files is not resolved. There is one test per case: `temp-dir` (starts two child runs and compares their dirs), `env`, `keychain`, `auth-files`.
 - [ ] **AC-2** The orchestrator and Cavaco suites each pass twice with the same seed and the same inherited `TMPDIR`.
 - [ ] **AC-3** A panic while holding the environment lock does not fail the next test that takes it, and no test takes the lock with `.unwrap()`.
-- [ ] **BC** Boundary check: two full orchestrator suites run at the same time with the same seed and the same inherited `TMPDIR`.
+- [ ] **BC-1** Boundary check: two full orchestrator suites run at the same time with the same seed and the same inherited `TMPDIR`.
 
 ## Verifier
 
@@ -89,7 +97,7 @@ done; done
 # AC-3
 ran_rs hkit-cli env_guard_survives_panic
 if grep -rnE 'ENV_LOCK\.lock\(\)\.unwrap\(\)' crates/hkit-cli/src; then exit 1; fi
-# BC
+# BC-1
 (cd projects/orchestrator && MIX_ENV=test mix compile)
 (cd projects/orchestrator && exec mix test --no-compile --seed 1) > "$TMPDIR/a.log" 2>&1 & a=$!
 (cd projects/orchestrator && exec mix test --no-compile --seed 1) > "$TMPDIR/b.log" 2>&1 & b=$!
@@ -103,9 +111,16 @@ for l in a b; do suite_ok "$TMPDIR/$l.log"; done
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | both runs exit 0 and executed tests |
+| Boundary check | block above, `BC-1` line | cloud | both runs exit 0 and executed tests |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: none; needs_mac: false; priority: 1.
+
+- No other SPEC comes first. S03 and S10 start after this one.
+- PR #80 (merged on 2026-12-22) edited `agent_live_test.exs`; task 1 starts from a `main` that has it.
 
 ## Size and risk
 
@@ -131,7 +146,7 @@ Touch files:
 | L1, L12 test names | Each ExUnit AC has a test named `AH-I002-S02:AC-n ...`, AC-3 has a named Rust test, and the verifier proves that they ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -144,10 +159,9 @@ Touch files:
 
 - Unix socket paths have a length limit, so the temp dir stays short.
 - Removing the key too early breaks the live OpenAI workflow. After the merge, check its next run on `main` (L6).
-- PR #80 also edits `agent_live_test.exs`: merge it first, or rebase.
-- `stop_quality_tests.rs` already has 761 lines: the change replaces lines and adds none.
+- `stop_quality_tests.rs` has 781 lines on `main` (over the limit since PR #99): the change replaces lines and adds none.
 - Test-only change; revert to roll back.
 
 ## Questions for the owner
 
-No open question. The SPEC still needs the owner's approval.
+None. No open question. The SPEC still needs the owner's approval.

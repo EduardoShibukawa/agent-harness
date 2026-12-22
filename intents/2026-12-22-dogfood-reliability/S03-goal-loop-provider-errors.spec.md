@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -69,7 +77,7 @@ Out:
 - [ ] **AC-1** Each row of the table gives its `kind` and `status`. The refused connection uses the real curl on a closed loopback port; the fakes print the body first and the status last.
 - [ ] **AC-2** `goal.json` keeps kind, status, turn and reason for each error, and a planted key that the provider echoes is nowhere in the file, `verify_tail` included.
 - [ ] **AC-3** An auth error stops the goal after one turn; a `rate_limit` error does not. The existing goal scenarios still pass, unchanged.
-- [ ] **BC** Boundary check: a real request to the provider with an invalid key, with three turns allowed, stops after one.
+- [ ] **BC-1** Boundary check: a real request to the provider with an invalid key, with three turns allowed, stops after one.
 
 ## Verifier
 
@@ -96,7 +104,7 @@ git diff --exit-code "$(git merge-base HEAD origin/main)" -- $O/test/workshop/go
 for s in a b c d; do grep -Eq "test $s\) .*\([0-9.]+ms\)" "$TMPDIR/scenario.log"; done
 # Existing callers keep the string message
 (cd $O && mix test test/workshop/agent_test.exs test/workshop/agent_secrets_test.exs test/workshop/agent_usage_test.exs)
-# BC: real curl, real provider, invalid key
+# BC-1: real curl, real provider, invalid key
 D="$TMPDIR/goal"; mkdir "$D"
 rc=0; (cd $O && env -u WORKSHOP_CURL -u OPENAI_API_BASE OPENAI_API_KEY=invalid \
   mix workshop.goal --workdir "$D" --model openai/gpt-4o-mini --max-turns 3 --goal hi) || rc=$?
@@ -110,9 +118,17 @@ jq -e '.status == "error" and .turn == 1 and (.metrics.errors | length) == 1
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | `goal.json` says `auth`, 401, one turn; no real key is needed |
+| Boundary check | block above, `BC-1` line | cloud | `goal.json` says `auth`, 401, one turn; no real key is needed |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I002-S02, AH-I001-S01; needs_mac: false; priority: 1.
+
+- S02 lands first, so the new tests are isolated.
+- AH-I001-S01 must be `done` first: its pilot (PR #79, merged on 2026-12-22) edited `agent.ex`. The owner chose to wait for it (INTENT Q1).
+- S04 and S05 start after this SPEC.
 
 ## Size and risk
 
@@ -133,7 +149,7 @@ Touch files:
 | L1, L12 test names | Each AC has a test named `AH-I002-S03:AC-n ...`, and the verifier proves that it ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -151,4 +167,4 @@ Touch files:
 
 ## Questions for the owner
 
-No open question. The SPEC still needs the owner's approval.
+None. No open question. The SPEC still needs the owner's approval.

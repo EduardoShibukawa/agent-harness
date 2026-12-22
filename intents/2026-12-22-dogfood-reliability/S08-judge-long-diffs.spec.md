@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -49,7 +57,7 @@ Out:
 - [ ] **AC-1** Chunks never exceed 300 lines and lose no diff line.
 - [ ] **AC-2** One failing chunk fails the whole; one unparsable chunk escalates.
 - [ ] **AC-3** The key never appears in argv, output or errors.
-- [ ] **BC** Boundary check: a planted defect in a diff of at least 900 lines, judged by the real model.
+- [ ] **BC-1** Boundary check: a planted defect in a diff of at least 900 lines, judged by the real model.
 
 ## Verifier
 
@@ -67,7 +75,7 @@ bun test scripts/judge_cascade.test.ts
 for n in 1 2 3; do git grep --untracked -q "AH-I002-S08:AC-$n" -- \
   scripts/judge_cascade.test.ts \
   scripts/judge_cascade.live.test.ts || exit 1; done
-# BC
+# BC-1
 JUDGE_LIVE=1 bun test scripts/judge_cascade.live.test.ts
 ```
 
@@ -76,9 +84,15 @@ JUDGE_LIVE=1 bun test scripts/judge_cascade.live.test.ts
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | mac | verdict is `fail` with the planted file named, in 3 of 3 runs |
+| Boundary check | block above, `BC-1` line | mac | verdict is `fail` with the planted file named, in 3 of 3 runs |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I002-S07; needs_mac: true; priority: 3.
+
+- S07 must be `done` first.
 
 ## Size and risk
 
@@ -99,7 +113,7 @@ Touch files:
 | L1 test names | The verifier runs the named test files and checks that each AC is cited as `AH-I002-S08:AC-n`. |
 | L2 parallel runs | Suite commands set their own short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -113,7 +127,7 @@ Touch files:
 
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence |
-|---|---|---|---|---|---|
-| Q1 | Blocking: the judge model costs money per call. What is the limit? | (a) a monthly cap you name; (b) a cap per PR; (c) no paid judge | (b): it is easy to enforce in the adapter and bounds each change | | |
-| Q2 | Blocking: where does the live check get its key? | (a) you run it on your Mac; (b) a CI secret, `main` and manual runs only | (a): no new secret in CI | | |
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
+| Q1 | Blocking: the judge model costs money per call. What is the limit? | (a) a monthly cap you name; (b) a cap per PR; (c) no paid judge | (b): it is easy to enforce in the adapter and bounds each change | | | |
+| Q2 | Blocking: where does the live check get its key? | (a) you run it on your Mac; (b) a CI secret, `main` and manual runs only | (a): no new secret in CI | | | |

@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -53,7 +61,7 @@ Out:
 - [ ] **AC-1** A provider error in the first step, and one in the last call after the step limit, come back as `{:error, reason}` with the provider's text.
 - [ ] **AC-2** Missing, null, empty and blank content each give `:empty_answer`, with the right `reasoning` flag, and the reasoning text is not in the result. A normal answer still gives `{:ok, ...}`.
 - [ ] **AC-3** `workshop.demo --real` returns the reason for both cases, and the judge command never starts.
-- [ ] **BC** Boundary check: real calls with an invalid key report HTTP 401, from the loop and from the demo.
+- [ ] **BC-1** Boundary check: real calls with an invalid key report HTTP 401, from the loop and from the demo.
 
 ## Verifier
 
@@ -74,7 +82,7 @@ ran AC-1 $C test/cavaco/loop_test.exs
 ran AC-2 $C test/cavaco/loop_test.exs
 ran AC-3 $O test/workshop/demo_test.exs
 (cd $C && mix test)
-# BC: real provider, invalid key, first the loop and then the demo
+# BC-1: real provider, invalid key, first the loop and then the demo
 (cd $C && OPENAI_API_KEY=invalid mix run -e '
   {:error, reason} = Cavaco.Loop.run([%{"role" => "user", "content" => "hi"}], [], %{},
     model: "openrouter/openai/gpt-4o-mini")
@@ -91,9 +99,15 @@ grep -q 'design_model_failed.*HTTP 401' "$TMPDIR/demo.log"
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | the loop and the demo both name HTTP 401; no real key is needed |
+| Boundary check | block above, `BC-1` line | cloud | the loop and the demo both name HTTP 401; no real key is needed |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: none; needs_mac: false; priority: 2.
+
+- No other SPEC comes first. S07 starts after this one; both edit `workshop.demo.ex`.
 
 ## Size and risk
 
@@ -114,7 +128,7 @@ Touch files:
 | L1, L12 test names | Each AC has a test named `AH-I002-S06:AC-n ...`, and the verifier proves that it ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -131,4 +145,4 @@ Touch files:
 
 ## Questions for the owner
 
-No open question. The SPEC still needs the owner's approval.
+None. No open question. The SPEC still needs the owner's approval.

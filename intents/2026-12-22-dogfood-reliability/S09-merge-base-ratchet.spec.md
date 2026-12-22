@@ -16,6 +16,14 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
 updated: 2026-12-22
 ---
@@ -61,7 +69,7 @@ Out:
 - [ ] **AC-5** A change of the scan roots on the branch does not let a regression pass, and old debt in a newly scanned folder is not counted as new.
 - [ ] **AC-6** When the merge-base tree cannot be read, `--ratchet` fails instead of using the stored baseline.
 - [ ] **AC-7** No ratchet hint tells the user to remove the baseline file.
-- [ ] **BC** Boundary check: the built `hkit` binary on a temporary git repo with two worktrees. The same new suppression is denied with an honest baseline, with a baseline that already accepts it, and with none.
+- [ ] **BC-1** Boundary check: the built `hkit` binary on a temporary git repo with two worktrees. The same new suppression is denied with an honest baseline, with a baseline that already accepts it, and with none.
 
 ## Verifier
 
@@ -89,7 +97,7 @@ ran_rs hkit-cli ratchet_scope_change_keeps_the_reference
 ran_rs hkit-cli ratchet_unreadable_base_fails
 # AC-7
 ran_rs hkit-core ratchet_hints_keep_the_baseline
-# BC: no fake; the binary built from this tree on a real repo with two worktrees
+# BC-1: no fake; the binary built from this tree on a real repo with two worktrees
 cargo build -q -p hkit-cli
 R="$TMPDIR/repo"; T="$TMPDIR/two"; mkdir -p "$R/.harness" "$R/src"; git -C "$R" init -q -b main
 g() { git -C "$R" -c user.name=bc -c user.email=bc@localhost "$@"; }
@@ -119,9 +127,15 @@ grep -q 'ratchet reference: merge-base' "$TMPDIR/out"
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | old debt passes; the planted suppression is denied in all three states |
+| Boundary check | block above, `BC-1` line | cloud | old debt passes; the planted suppression is denied in all three states |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I002-S01; needs_mac: false; priority: 2.
+
+- S01 must be `done` first: both edit `verify.rs`.
 
 ## Size and risk
 
@@ -144,7 +158,7 @@ Touch files:
 | L1, L12 test names | Each AC has a named Rust test, and the verifier proves that this exact test ran and passed. A name in a comment, a skipped test or zero matches does not count. |
 | L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
-| L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
+| L4 real boundary | The `BC-1` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
 | L6 after merge | Check CI and the tree of `main` after the merge, not only the PR. |
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
@@ -165,8 +179,8 @@ Touch files:
 
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence |
-|---|---|---|---|---|---|
-| Q1 | How is an intended increase of a relative metric accepted? Removing the local baseline no longer works. | (a) the owner merges that PR by hand over the red check; (b) a committed exception file that names the metric and the new value, in a later SPEC | (a), not blocking: it needs no new code and keeps the decision with the owner | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner rule "Vamos com suas sugestõe sempre" |
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
+| Q1 | How is an intended increase of a relative metric accepted? Removing the local baseline no longer works. | (a) the owner merges that PR by hand over the red check; (b) a committed exception file that names the metric and the new value, in a later SPEC | (a), not blocking: it needs no new code and keeps the decision with the owner | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre" | Scope Out (Q1) |
 
 The SPEC still needs the owner's approval.

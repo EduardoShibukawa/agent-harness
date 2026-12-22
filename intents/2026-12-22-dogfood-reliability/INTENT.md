@@ -75,7 +75,7 @@ The executor and the workers that run approved SPECs, and the owner who reads th
 
 | # | Question | Options | Recommendation | Answer | Evidence |
 |---|---|---|---|---|---|
-| Q1 | When may S03 to S05 start? | (a) when AH-I001-S01 is `done`, pilot included; (b) now that PR #72 is merged | (a), as written: the pilot slice edits the same files | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, owner answer "Vamos com suas sugestõe sempre" to the question "a S03 começa depois do merge do #79 ou já?" |
+| Q1 | When may S03 to S05 start? | (a) when AH-I001-S01 is `done`, pilot included; (b) now that PR #72 is merged | (a), as written: the pilot slice edits the same files | (a) | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre" |
 
 ## SPECs
 
