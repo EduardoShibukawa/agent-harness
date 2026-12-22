@@ -410,21 +410,33 @@ fn h44_diff_narrows_foreign_stacks_by_pack() {
     ] {
         let _ = fs::write(dir.join(path), text);
     }
-    let _ = crate::run_cmd_in(&dir, "git", &["init", "-q"]);
-    let _ = crate::run_cmd_in(&dir, "git", &["add", "-A"]);
-    let _ = crate::run_cmd_in(
-        &dir,
-        "git",
-        &[
-            "-c",
-            "user.email=a@b.c",
-            "-c",
-            "user.name=t",
-            "commit",
-            "-qm",
-            "base",
-        ],
-    );
+    // Other tests swap the process-wide PATH for a git-only temp dir under
+    // ENV_LOCK (`HermeticGitPath`). Unlocked, `git add` can hit that PATH after
+    // its dir is gone, fail to spawn, and leave every file untracked, so both
+    // stacks look changed. `run_verify_with` takes the lock itself, so release
+    // it before verifying.
+    {
+        let _guard = match crate::tests::ENV_LOCK.lock() {
+            Ok(guard) => guard,
+            Err(err) => err.into_inner(),
+        };
+        let _ = crate::run_cmd_in(&dir, "git", &["init", "-q"]);
+        let _ = crate::run_cmd_in(&dir, "git", &["add", "-A"]);
+        let (committed, out) = crate::run_cmd_in(
+            &dir,
+            "git",
+            &[
+                "-c",
+                "user.email=a@b.c",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-qm",
+                "base",
+            ],
+        );
+        assert!(committed, "fixture commit failed: {out}");
+    }
     let _ = fs::write(dir.join("main.go"), "package x\n// changed\n");
     let mut options = verify_options(LayerArg::Ui);
     options.force = true;

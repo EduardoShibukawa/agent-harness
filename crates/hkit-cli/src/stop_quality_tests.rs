@@ -209,6 +209,9 @@ fn spec_h53_ac1_real_deny_wins() {
 // SPEC-H53:AC-2
 #[test]
 fn spec_h53_ac2_fake_ruff_on_path() {
+    // Hold ENV_LOCK from the start: the setup runs git and reads PATH, which
+    // `HermeticGitPath` tests swap process-wide.
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac2-fake-ruff");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -249,8 +252,7 @@ fn spec_h53_ac2_fake_ruff_on_path() {
         .output()
         .unwrap();
 
-    // Take ENV_LOCK and put fake bin dir first on PATH
-    let _lock = ENV_LOCK.lock().unwrap();
+    // Put the fake bin dir first on PATH
     let old_path = std::env::var("PATH").unwrap_or_default();
     let new_path = format!("{}:{}", bin_dir.display(), old_path);
     std::env::set_var("PATH", &new_path);
@@ -278,6 +280,9 @@ fn spec_h53_ac2_fake_ruff_on_path() {
 
 #[test]
 fn spec_h53_ac2_no_ruff_clean_file_unchanged() {
+    // Hold ENV_LOCK from the start: the setup runs git and reads PATH, which
+    // `HermeticGitPath` tests swap process-wide.
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac2-no-ruff");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -315,8 +320,7 @@ fn spec_h53_ac2_no_ruff_clean_file_unchanged() {
         fs::copy(&git_path, bin_dir.join("git.exe")).unwrap();
     }
 
-    // Take ENV_LOCK and set PATH to only this bin dir
-    let _lock = ENV_LOCK.lock().unwrap();
+    // Set PATH to only this bin dir
     let old_path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", bin_dir.display().to_string());
 
@@ -394,6 +398,9 @@ fn spec_h53_ac1_parse_porcelain_z_empty_and_short_entries() {
 #[cfg(unix)]
 #[test]
 fn spec_h55_ac4_non_executable_ruff_ignored() {
+    // Hold ENV_LOCK from the start: the setup runs git and reads PATH, which
+    // `HermeticGitPath` tests swap process-wide.
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac4-non-exec-ruff");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -432,7 +439,6 @@ fn spec_h55_ac4_non_executable_ruff_ignored() {
     std::os::unix::fs::symlink(&git_path, bin_dir2.join("git")).unwrap();
 
     // Hermetic PATH: only our non-executable ruff bin dir + git bin dir
-    let _lock = ENV_LOCK.lock().unwrap();
     let old_path = std::env::var("PATH").unwrap_or_default();
     let new_path = format!("{}:{}", bin_dir.display(), bin_dir2.display());
     std::env::set_var("PATH", &new_path);
@@ -470,6 +476,9 @@ fn spec_h55_ac4_parse_porcelain_z_short_entries_skipped() {
 #[cfg(unix)]
 #[test]
 fn spec_h55_ac4_fake_ruff_real_findings_deny() {
+    // Hold ENV_LOCK from the start: the setup runs git and reads PATH, which
+    // `HermeticGitPath` tests swap process-wide.
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac4-fake-ruff-findings");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -507,7 +516,6 @@ fn spec_h55_ac4_fake_ruff_real_findings_deny() {
     std::os::unix::fs::symlink(&git_path, bin_dir2.join("git")).unwrap();
 
     // Hermetic PATH: fake ruff bin dir + git bin dir
-    let _lock = ENV_LOCK.lock().unwrap();
     let old_path = std::env::var("PATH").unwrap_or_default();
     let new_path = format!("{}:{}", bin_dir.display(), bin_dir2.display());
     std::env::set_var("PATH", &new_path);
