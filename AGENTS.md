@@ -35,6 +35,7 @@
 5. **Fail-Closed Verification:** Invalid `.harness/config.yaml`/`harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
 6. **Bots are owner-governed:** `~/.orca/bots/*` is READ-ONLY; `hkit curate --bots` only reports drift vs `.storage/bots_baseline.json`, and only the owner runs `--approve-bots`.
 7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `.harness/config.yaml` or legacy `harness.yaml`).
+8. **No secrets or homelab infrastructure in git or CI logs (owner rule, every repo, private ones too):** no keys, tokens or passwords in code or history; no homelab IPs, hostnames or ports in files or job logs. A leaked secret is revoked first; see `docs/intent.md`.
 
 ## Verification Commands (`Wave 8`)
 ```bash
