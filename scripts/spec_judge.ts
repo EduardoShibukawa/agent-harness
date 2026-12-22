@@ -278,9 +278,18 @@ export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: ob
   const root = join(TOOLS_ROOT, "tests/fixtures/intents");
   let blocked = 0;
   const planted: string[] = [];
+  const seconds: number[] = [];
+  const timed = async <T>(f: () => Promise<T>): Promise<T> => {
+    const t0 = performance.now();
+    try {
+      return await f();
+    } finally {
+      seconds.push(Math.round((performance.now() - t0) / 100) / 10);
+    }
+  };
   for (let i = 0; i < 3; i++) {
     try {
-      const r = await judgeSpec(root, "planted.spec.md", { ...opts, force: true });
+      const r = await timed(() => judgeSpec(root, "planted.spec.md", { ...opts, force: true }));
       planted.push(r.verdict);
       if (r.verdict === "blocked") blocked++;
     } catch (e) {
@@ -290,13 +299,13 @@ export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: ob
   let goodParsed = 0;
   let good = "";
   try {
-    const r = await judgeSpec(root, "good.spec.md", { ...opts, force: true });
+    const r = await timed(() => judgeSpec(root, "good.spec.md", { ...opts, force: true }));
     goodParsed = 1;
     good = r.verdict;
   } catch (e) {
     good = `error: ${(e as Error).message}`;
   }
-  const line = { planted_blocked: blocked, planted_runs: 3, good_parsed: goodParsed, good_verdict: good, planted_verdicts: planted, model: opts.model };
+  const line = { planted_blocked: blocked, planted_runs: 3, good_parsed: goodParsed, good_verdict: good, planted_verdicts: planted, model: opts.model, seconds };
   return { ok: blocked === 3 && goodParsed === 1, line };
 }
 
