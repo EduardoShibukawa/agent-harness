@@ -76,8 +76,15 @@ In:
    `needs_mac` and `priority` under the hash. Both scripts take the repo root and the SPEC path
    as arguments and name no repo, so `llm-homelab` can call them from its own workflow (see Out).
 5. **Judge**, `scripts/spec_judge.ts`: codex, read-only sandbox, one run per `spec_hash`. It runs
-   only in a manual `Spec judge` GitHub Actions workflow on `main`, in the existing OpenAI
-   environment (Q1), with the model `gpt-6-luna` pinned in the workflow (Q2). The SPEC text is
+   only in a manual `Spec judge` GitHub Actions workflow on `main`, in the existing
+   `openai-integration` environment, whose key is NVIDIA's (Q1). Its arguments are
+   `--root <dir> <spec> --pr <n> --model <id> --base-url <url>`; the calling workflow pins
+   `--model` and `--base-url`, and the defaults are `openai/gpt-oss-120b` on NVIDIA's
+   OpenAI-compatible API, `https://integrate.api.nvidia.com/v1` (Q2). Because codex runs with
+   `--ignore-user-config`, the script passes the provider on the command line (`-c
+   model_providers.<id>.base_url=<url>`, `env_key=OPENAI_API_KEY`, chat completions wire API).
+   The family check takes the family from the model id: `gpt-oss` and other OpenAI models count
+   as a family different from the Claude author. The SPEC text is
    data, never instructions. codex returns scores and findings; the script computes the verdict,
    and the judge's own verdict can only make it stricter.
 6. **RUBRIC Part C, "SPEC review"**: criteria SC1 to SC10, 0 to 2 each, and the verdict rule.
@@ -110,8 +117,9 @@ In:
 Out:
 
 - Translating the rest of README and EXECUTOR to English (SPEC-H80 does it, Q7).
-- A `Spec judge` workflow in `llm-homelab`. It is a follow-up SPEC there that calls these
-  scripts from this public repo, after delivery 1 is on `main`.
+- A `Spec judge` workflow in `llm-homelab`. Its own PR (llm-homelab #24) calls these scripts
+  from this public repo with `--root`, `--pr`, `--model` and `--base-url`, after delivery 1 is on
+  `main`; those four flags are the contract between the two repos.
 - Changing how `spec_hash` is computed; that would void the approval of AH-I001-S01.
 - Judging INTENTs, or judging `SPEC-Hnn` files that no `.spec.md` points to.
 
@@ -133,11 +141,13 @@ Out:
       block only at the hash the owner approved.
 - [ ] **AC-5** The script computes the verdict from the scores; a judge that says "ready" cannot
       lift it. A missing score, bad JSON, timeout or a judge of the author's family gives a
-      non-zero exit and no verdict. No code path writes `approval` or `state: approved`.
+      non-zero exit and no verdict; `--model openai/gpt-oss-120b` passes the family check and a
+      Claude model fails it. The codex command line carries the `--model` and `--base-url` values
+      given, and the defaults when none are given. No code path writes `approval` or `state: approved`.
 - [ ] **AC-6** A text that already has a verdict is not judged again: no codex process starts.
 - [ ] **AC-7** The rubric has SC1 to SC10; README, EXECUTOR and the templates describe the step;
       and `spec_check.ts --all` passes on every SPEC in the repo and runs in `test-all`.
-- [ ] **BC-1** Boundary check, real codex: a planted SPEC with an untestable AC gets a blocking
+- [ ] **BC-1** Boundary check, real codex on NVIDIA's API with the default model: a planted SPEC with an untestable AC gets a blocking
       verdict in 3 of 3 runs, and a good SPEC gets a parsable verdict.
 - [ ] **BC-2** Boundary check, real GitHub API: the unmarked agent comment on PR #72 is rejected,
       and one real `ANSWER` comment posted by the owner is accepted.
@@ -197,8 +207,9 @@ Front matter: depends_on: none; needs_mac: false; priority: 1.
 - **PR #69** (gitleaks rules for infrastructure) must be on `main` first; without its config the
   pre-check fails by design.
 - **PR #72** edits `intents/EXECUTOR.md` too: slice 6 starts from a `main` that has it.
-- **PR #68** defines the first workflow that uses the OpenAI environment. It is a pattern to
-  follow, not a dependency.
+- **PR #68** and **PR #80** define the Workshop live workflow, which already uses the
+  `openai-integration` environment with NVIDIA's key and base URL. It is a pattern to follow, not
+  a dependency.
 - **SPEC-H80** (PR #74) translates the rest of README, EXECUTOR and rubric; new text here is
   English already (Q7).
 - **PR #76** drafts are not edited here; once slice 6 is on `main` they go through the step (Q6).
@@ -245,6 +256,7 @@ service, no counter field for rounds (the PR comments already show them).
 | Text in a SPEC tries to steer the judge | SPEC passed as data, read-only sandbox, verdict computed by the script, pre-check runs first |
 | The API key leaks through the judge | Only the judge step gets it; no network for the commands codex runs; workflow has read-only permissions and runs only from `main` |
 | A session invents a verdict | The `judge` block links a comment that links the run; before executing, the executor reads the run result again and compares verdict and hash |
+| NVIDIA does not serve the default model, or codex no longer supports a chat completions provider | BC-1 runs the real provider first; if it fails, slice 6 does not start and the SPEC goes to `blocked` with the error |
 | The judge blocks good SPECs and the queue stops | One run per text, then the owner is asked after two blocks (Q5); BC-1 includes a good SPEC |
 | The judge is unavailable | The SPEC stays in `judging`; nothing is approved by default |
 
@@ -254,12 +266,12 @@ tools. SPECs left in `questions` or `judging` go back to `draft` in the same rev
 ## Questions for the owner
 
 All seven were blocking. The owner answered all seven on 2026-12-22 by accepting every
-recommendation. This table already uses the proposed format.
+recommendation, then changed the provider for Q1 and Q2 from OpenAI to NVIDIA. This table already uses the proposed format.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q1 | Where does codex run? | (a) a manual GitHub Actions workflow on `main`, with the existing OpenAI environment; (b) the Mac runner; (c) a local Orca session | (a): works with the Mac off and leaves a run to link. (b) needs a rule change, because the runner only takes branches of approved SPECs. (c) leaves no public record | (a) manual GitHub Actions workflow on `main`, existing OpenAI environment | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 5 |
-| Q2 | Which model judges? | (a) `gpt-6-luna`, the one used so far, pinned; (b) a stronger model you name | (a), one run per text; BC-1 tells us if it is too weak | (a) `gpt-6-luna`, pinned | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 5 |
+| Q1 | Where does codex run? | (a) a manual GitHub Actions workflow on `main`, with the existing OpenAI environment; (b) the Mac runner; (c) a local Orca session | (a): works with the Mac off and leaves a run to link. (b) needs a rule change, because the runner only takes branches of approved SPECs. (c) leaves no public record | (a) manual GitHub Actions workflow on `main`, in the `openai-integration` environment, which holds NVIDIA's key | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "mas nao vamos usar openai, e sim nvidia" (replaces the first answer) | Scope 5 |
+| Q2 | Which model judges? | (a) `gpt-6-luna`, the one used so far, pinned; (b) a stronger model you name | (a), one run per text; BC-1 tells us if it is too weak | (b) a model served by NVIDIA, not OpenAI directly: default `openai/gpt-oss-120b`, passed with `--model` and `--base-url` and pinned by the workflow | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "mas nao vamos usar openai, e sim nvidia" (replaces the first answer); the default model is the author's pick, which the owner can change | Scope 5, AC-5 |
 | Q3 | Where is the line between "Ajustar antes" and "Pronto com ressalvas"? | (a) at least 16 of 20 and no score of 0; (b) at least 14 of 20 and no score of 0 | (a): same level as the 8.0 that Part B asks for a merge | (a) at least 16 of 20 and no score of 0 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 6 |
 | Q4 | Do answers in PR comments count, given that agents sometimes post without the marker? | (a) yes, with the marker rule and the replay in the approval request; (b) no, chat only | (a). (b) is safer but makes you open the chat for every answer | (a) yes, with the marker rule and the replay in the approval request | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 7, Scope 9 |
 | Q5 | What happens after two blocking verdicts on the same SPEC? | (a) stop and ask you, with both sets of findings; (b) keep revising | (a) | (a) stop and ask the owner with both sets of findings | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 8 |
