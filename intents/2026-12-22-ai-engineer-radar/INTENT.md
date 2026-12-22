@@ -50,8 +50,9 @@ and the week goes into a Gemini Notebook the owner reads, questions and listens 
 
 ## Verdict (Claude, 2026-12-22)
 
-**Worth doing as designed, with two corrections.** Each claim is *verified* (read at the
-source on 2026-12-22) or *inferred*.
+**Worth doing as designed, with two corrections.** Each claim is *live* (called from the
+owner's light Mac runner on 2026-12-22, run 51137908030), *verified* (read at the source on
+2026-12-22) or *inferred*.
 
 1. **Gemini Notebook cannot be the RAG for an automated model today.** *Verified:* NotebookLM
    became Gemini Notebook on 2026-07-16. Its public API (`notebook.googleapis.com/v1`, Public
@@ -62,27 +63,40 @@ source on 2026-12-22) or *inferred*.
    model can call. The stage-2 model gets its context from the week's collected items and from
    the AI Engineer MCP's own `search`, which already retrieves timestamped transcript passages
    with citations.
-2. **Collection is code, not a model.** *Verified from the owner's paste:* filter-only `search`
-   returns a complete paginated inventory, and the status endpoint gives a `corpusVersion`.
-   Finding what is new is a deterministic diff; the free model only tags relevance, writes the
-   one-line why and picks the passages to quote. That keeps stage 1 cheap and testable.
-3. **"Last day only" works if it means "since the last successful run".** *Verified:* talk
-   records carry no publish date and `search` has no "since" filter; the corpus was last
-   published 2026-12-21. *Inferred:* talks arrive in bursts after each conference, so most
-   daily runs find nothing new there. That is fine: a no-change run is one status call plus
-   the feeds, and a missed day (Mac asleep) is caught up by the next run.
+2. **Collection is code, not a model.** *Live:* the server (`ai-engineer` 1.0.0, protocol
+   `2025-06-18`) answers over Streamable HTTP with no key. The `aie://data/catalog` resource
+   carries the status (`corpusVersion`, counts) and links to bulk JSON collections: talks
+   (1,569), speakers (1,440), topics (87), organizations (759), chapters (9,548) and
+   transcripts (1,567), about 36.8 million tokens in all, 21 million of them transcripts.
+   Filter-only `search` returns a complete paginated inventory. Finding what is new is a
+   deterministic diff of talk ids; the free model only tags relevance, writes the one-line why
+   and picks the passages to quote. That keeps stage 1 cheap and testable.
+3. **"Last day only" works if it means "since the last successful run".** *Live:* search
+   results carry `id`, `title`, `url`, `event`, `speakers` and a `recordVersion`, but no
+   publish date, and `search` has no "since" filter; the corpus was last published
+   2026-12-21. The catalog says archive pointers refresh within five minutes. *Inferred:*
+   talks arrive in bursts after each conference, so most daily runs find nothing new there.
+   That is fine: a no-change run is one catalog read (12.5 s in the live check) plus the
+   feeds, and a missed day (Mac asleep) is caught up by the next run.
 4. **Gemini Notebook limits shape the design.** *Verified:* personal Google accounts only
    (Workspace accounts are refused); user OAuth only, no API keys; 20 `CreateSource` calls a
    minute per user; 500,000 words or 1 MB inline text per source; 50 sources per notebook on
    the free tier (100 Plus, 300 Pro, 600 Ultra); the account must have opened Gemini Notebook
    once. Since sources cannot be deleted, the radar packs items: one source per week and a few
-   per topic for the big bang, and a new notebook when one is full.
-5. **The AI Engineer MCP also has write tools.** *Verified from the owner's paste:* besides
-   `search`, `fetch`, `list_conferences` and `get_schedule` it exposes the CODE 2027
-   application tools, including `code_2027_submit_application`. The script calls only the
-   four read tools.
-6. **Not verified live:** `tools/list` and `aie://data/catalog` were not called; this cloud
-   session's network blocks `ai.engineer`. S01's first step calls them from the Mac.
+   per topic for the big bang, and a new notebook when one is full. *Inferred from the live
+   counts:* the transcripts average about 13,000 tokens (about 10,000 words) a talk, so one
+   500,000-word source holds about 50 talks.
+5. **The AI Engineer MCP also has a write tool.** *Live:* `tools/list` returns 7 tools.
+   `search`, `fetch`, `list_conferences`, `get_schedule`, `code_2027_get_application` and
+   `code_2027_validate_application` are marked `readOnlyHint: true`;
+   `code_2027_submit_application` is marked `readOnlyHint: false`. The script calls only
+   `search`, `fetch`, `list_conferences` and `get_schedule`.
+6. **Where it was checked:** this cloud session's network refuses `ai.engineer` (an MCP
+   `initialize` POST to `https://ai.engineer/mcp` got HTTP 403 from the session's proxy), and
+   `claude mcp add` here would go through the same proxy. So the live check ran as a one-off
+   read-only probe job on the light Mac runner: `initialize`, `tools/list`, `resources/list`,
+   `resources/read aie://data/catalog`, `list_conferences` and one ranked `search` (6.5 s).
+   The probe workflow was removed from this PR after the run.
 7. **Fit:** neither repo's intent lists a radar, so it stays at priority 4. It uses no GPU and
    only the light runner, so it does not slow M2b or the dogfood.
 
@@ -109,6 +123,11 @@ found instead of searching again.
                                                                         into topic sources
 ```
 
+- **An MCP client, like any agent.** The script connects to `https://ai.engineer/mcp` over
+  Streamable HTTP with no key, the same endpoint the AI Engineer guide gives to Claude Code
+  (`claude mcp add --transport http ai-engineer https://ai.engineer/mcp`) and Codex, and
+  refuses any tool outside its four. Bulk collections from the catalog are used only by the
+  big bang, if at all.
 - **One script, two places.** A small package `projects/radar/` in agent-harness, run as
   `uv run radar <daily|weekly|bigbang|eval>`. The scheduled workflow runs the same command on
   the light Mac runner (`self-hosted, macOS, ARM64, mac-light`), which is the default; running
@@ -117,9 +136,20 @@ found instead of searching again.
 - **State** (seen ids, last `corpusVersion`, the archive, notebook ids) lives on the Mac under
   `~/.local/state/radar/`, never in git; each run also uploads the day's items as a workflow
   artifact.
-- **The Google credential stays on the Mac.** The push uses Application Default Credentials
-  created by the owner on the Mac with the `auth/notebook` scope, readable by the runner's
-  user. It never goes into GitHub secrets, so a public repo's Actions never hold it.
+- **OAuth is local, once, and stays in the Keychain** (owner, 2026-12-22: "como é local
+  podemos fazer oauth"). The script uses the installed-app OAuth flow: `uv run radar login`
+  opens the browser on the Mac, the owner consents to the `auth/notebook` scope, and the
+  script stores the refresh token in the macOS Keychain (`security add-generic-password`,
+  service `radar-gemini-notebook`). Every run, by hand or on the runner, reads it with
+  `security find-generic-password -w` and trades it for a one-hour access token. The token
+  never enters GitHub secrets, the repo, the logs or the state folder. If the Keychain cannot
+  be read from the runner (*inferred* risk: the runner service has no unlocked login
+  Keychain, or runs as another macOS user), the fallback is a `0600` file in that user's
+  `~/.config/radar/`, still outside git.
+- **The OAuth app must be "In production", not "Testing".** *Verified (Google Cloud help):*
+  an app in Testing loses each consent after seven days, refresh token included. In
+  production, a personal app with one user shows Google's "unverified app" screen once at
+  consent, which the owner accepts for his own app.
 - **Stage 2 and the big bang use Claude without a new bill** (default, Q2): the coordinator's
   Duet routine downloads the week's artifact, Claude writes the analysis, and the script's
   `weekly` step pushes it. The big bang ranking runs once in a Duet session the same way.
@@ -199,28 +229,41 @@ Every run checks its own output and fails closed; the numbers are proposals for 
 
 ## Assumptions
 
-- The `mac-light` runner reaches `ai.engineer` and `notebook.googleapis.com`.
-- The owner's Google account is personal and has opened Gemini Notebook once.
+- The `mac-light` runner reaches `notebook.googleapis.com` (it reached `ai.engineer` in the
+  live check).
+- The owner's Google account is personal.
 - The Gemini Notebook API stays free while in preview; pricing after GA is unknown.
-- The light runner is turned on (`MAC_LIGHT_RUNNER=self`) with the safety settings its review
-  asked for; until then the job runs by hand on the Mac.
+- The runner's macOS user can read its own login Keychain from the runner service.
 
 ## Owner's steps (not Claude's)
 
-- Create a Google Cloud project, enable the Gemini Notebook API, set up the OAuth consent
-  screen and client, and log in once on the Mac (`gcloud auth application-default login` with
-  the `auth/notebook` scope) as the runner's user.
-- Turn on the light runner if it is still off.
-- Any new model key (only if Q3 picks one other than NVIDIA).
+Once, in this order, all on the owner's personal Google account (Workspace accounts are
+refused) and his Mac:
+
+1. Open Gemini Notebook once in the browser (the API refuses an account that never did).
+2. In the Google Cloud console, create a project (no billing needed for a free preview API).
+3. Enable the Gemini Notebook API (`notebook.googleapis.com`) in that project.
+4. Set up the OAuth consent screen: user type External, app name of his choice, his address
+   as support and developer contact, scope `https://www.googleapis.com/auth/notebook`.
+5. Set the publishing status to **In production** (Testing expires the login every 7 days).
+6. Create an OAuth client of type **Desktop app**; keep its client id and secret on the Mac
+   only (the script reads them from the Keychain too; nothing goes to GitHub).
+7. When S03 lands: run `uv run radar login` on the Mac as the runner's macOS user, accept
+   the unverified-app screen for his own app, and consent. Run it again only if he revokes
+   access or the token stops working.
+8. Light runner: already on (the probe ran on it). Any new model key only if Q3 picks one
+   other than NVIDIA.
 
 ## Open questions
 
 Architecture only; each has a recommendation. The owner's 18:30 message answered the earlier
-Q1 (local script) and Q3 (feed Gemini Notebook).
+Q1 (local script) and Q3 (feed Gemini Notebook); his 18:34 message settled the AI Engineer
+MCP as the talk source and local OAuth for the notebook (Design).
 
 | # | Question | Blocking | Recommendation |
 |---|---|---|---|
 | Q1 | The notebook cannot be queried by a model (Verdict 1). Is that acceptable: the notebook is for you, and stage 2 retrieves from the week's items plus the AI Engineer MCP's own search? | yes | **Yes.** Revisit if Google adds a query method; nothing else gives a model the notebook's answers today. |
+| Q6 | Big bang size: Claude picks the best 100 to 200 talks into about 10 topic sources, or the whole archive goes in (about 15.7 million words fit in roughly 32 of the 50 free sources)? | no | **The curated pick**, as you asked for "as melhores talks"; the whole archive is a later option, since a notebook full of everything answers worse (*inferred*). |
 | Q2 | Which stronger model runs stage 2 and the big bang: Claude through the Duet routine and a Duet session (no new bill, but not inside the script), a Claude API key (money, yours), or a large free NVIDIA model inside the script (repeatable, weaker)? | yes | **Claude through Duet.** It is what you suggested and costs nothing new; the script stays model-agnostic so S03 can switch. |
 | Q3 | Free model for stage 1? | no | **NVIDIA hosted**, already wired; Gemini free tier as the fallback if NVIDIA limits bite. |
 | Q4 | Sources besides AI Engineer? | no | Latent Space, Simon Willison's blog and GitHub releases of the tools both repos use; arXiv only if four weeks show gaps. |
