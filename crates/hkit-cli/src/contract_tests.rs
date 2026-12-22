@@ -95,6 +95,30 @@ fn dangling_adr_fails_closed() {
 }
 
 #[test]
+fn dead_relative_doc_link_fails_closed() {
+    // HG-DOC-LINK — a tracked doc linking to a file that moved fails; the fixed link passes.
+    let dir = temp_repo("doclink");
+    valid_chain(&dir, "ADR-T");
+    write(
+        &dir,
+        "docs/INDEX.md",
+        "[T](specs/SPEC-T.md) [gone](tasks/T09.md)\n",
+    );
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(!ok, "dead link must fail");
+    assert!(
+        log.contains("HG-DOC-LINK") && log.contains("docs/tasks/T09.md") && log.contains("line 1"),
+        "got: {log}"
+    );
+    write(&dir, "docs/INDEX.md", "[T](specs/SPEC-T.md)\n");
+    commit_all(&dir);
+    let (ok, log) = check_contract(&dir, &LayerInputs::default());
+    assert!(ok && log.is_empty(), "fixed link must pass, got: {log}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn legacy_spec_without_frontmatter_is_skipped() {
     // SPEC-H06:AC-5 — harness.yaml legacy globs report SKIPPED and never fail.
     let dir = temp_repo("legacy");
