@@ -13,7 +13,7 @@ source: null           # caminho da SPEC-Hnn quando ela mora em docs/.../specs/
 approval:              # só o owner preenche, ou uma sessão copia a mensagem dele
   by: null
   at: null
-  spec_commit: null
+  spec_hash: null      # sha256 do texto da SPEC e do DRAFT (comando no README)
   evidence: null       # chat:<id da mensagem> | commit:<sha>
   quote: null
 pr: null               # link do PR quando running
