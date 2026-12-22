@@ -19,4 +19,4 @@ holds the evidence.
 | Date | Audited SHA | Rubric | Architecture | Code | Tests | Vision | Docs | AI readiness | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-22 | `7e5721a` | 1 | 7 | 8 | 7 | 6 | 5 | 8 | [first round](../reports/2026-12-22-repo-audit.md) |
-| 2026-12-22 | `7c597dd` | 2 | 8 | 8 | 8 | 8 | 7 | 8 | [second round](2026-12-22.md) |
+| 2026-12-22 | `7c597dd` | 2 | 8 | 8 | 7 | 8 | 7 | 8 | [second round](2026-12-22.md) |
