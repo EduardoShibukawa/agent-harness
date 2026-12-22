@@ -266,9 +266,13 @@ um arquivo novo com outra data, para o histórico ficar no git.
 4. **`docs/best-practices/elixir.md`** não liga para o guia oficial de anti-patterns do
    Elixir ([what-anti-patterns](https://elixir.hexdocs.pm/what-anti-patterns.html)), que
    cobre exatamente PD3/PD4.
-5. **Branch protection.** O `ci.yml` registra que o plano GitHub Free não tem branch
-   protection; T4 fica em 1 até o merge esperar o verde de verdade. É configuração do
-   repositório, decisão do owner.
+5. **Branch protection.** O comentário no topo do `ci.yml` diz que o plano GitHub Free não
+   tem branch protection, mas a API do GitHub mostrou em 2026-12-22 o `main` protegido, com
+   os checks `Test`, `Workshop`, `Verify`, `Lint` e `Sandbox` obrigatórios e
+   `enforcement_level: non_admins`. Como todo PR de Claude usa a conta do owner, que é
+   admin, o merge com um check vermelho que também falha no `main` passa por cima da
+   proteção. Sugiro corrigir o comentário do `ci.yml` e decidir se a proteção vale também
+   para admins. É configuração do repositório, decisão do owner.
 
 ## 7. Domínio: agentes e juízes LLM
 
