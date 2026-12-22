@@ -64,7 +64,8 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
   llm-homelab #23 and is not installed yet.
 - Model endpoints are written into each workflow. `Workshop live (OpenAI)` called the OpenAI API
   with a key that is NVIDIA's (fixed in #80), and the SPEC judge of AH-I006 (#78, llm-homelab
-  #24) expects a real OpenAI key in the same `openai-integration` environment.
+  #24) was planned on OpenAI. The owner decided on 2026-12-22 that CI uses NVIDIA's API, not
+  OpenAI, the judge included (Q6).
 - SPEC-H80 (#74, approved) defines the `Review` and `Fixes and decisions` PR artifacts. They are
   published by hand today; on 2026-12-22 PRs merged without them and a one-off script back-filled
   28 PRs. Its §9 says no workflow gets `pull-requests: write`, which S03 needs (Q3 below).
@@ -133,16 +134,16 @@ Each question lives in the SPEC it blocks, because the executor reads only the S
 | Q3 | SPEC-H80 §9 says no workflow gets `pull-requests: write` | S03 | allow it for `Review round` only, never on `pull_request` events |
 | Q4 | Actions cannot read the chat to check a `chat:` approval | S04 | the chat session that hears "aprovo" checks it and dispatches the start |
 | Q5 | Dispatching llm-homelab's Mac workflows from agent-harness needs a token | S04, S05 | a fine-grained token for llm-homelab Actions only, in a `main`-only environment |
-| Q6 | The `openai-integration` secret holds an NVIDIA key | S01 | split: `NVIDIA_API_KEY` for Workshop live, a real OpenAI key for the judge |
+| Q6 | Do we add an OpenAI key for the judge? | S01 | **answered 2026-12-22:** no OpenAI; NVIDIA for every hosted model call, with the existing environment |
 
-Non-blocking questions (Q7 to Q12) carry a recommendation in their SPEC and are taken as
+Non-blocking questions (Q7 to Q13) carry a recommendation in their SPEC and are taken as
 recommended unless the owner says otherwise.
 
 ## SPECs
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I007-S01](S01-model-config.spec.md) | One model config per repo, checked in CI | critical | draft | — |
+| [AH-I007-S01](S01-model-config.spec.md) | One model config per repo, checked in CI (NVIDIA only) | critical | draft | — |
 | [AH-I007-S02](S02-review-artifacts.spec.md) | Review artifacts from a repo script | high | draft | — |
 | [AH-I007-S03](S03-review-round-actions.spec.md) | Review and merge round as a scheduled workflow | critical | draft | S01, S02 |
 | [AH-I007-S04](S04-executor-round-actions.spec.md) | SPEC executor round as a scheduled workflow | critical | draft | S03, S05 |

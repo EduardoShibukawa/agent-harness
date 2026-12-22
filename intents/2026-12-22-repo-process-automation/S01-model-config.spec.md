@@ -22,7 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S01 — One model config per repo, checked in CI
 
-> **Draft.** Q6 is blocking. Nothing here runs until the owner approves this SPEC by id and hash.
+> **Draft.** The owner answered Q6 on 2026-12-22 (NVIDIA only, no OpenAI) and the answer is in the
+> text. No question blocks. Nothing here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -40,6 +41,10 @@ model in its own workflow too. Each new workflow adds one more place to get this
 - `.harness/config.yaml` `routing_overrides.pool_models` maps hkit roles to models for local agent
   routing. It has no endpoint or secret name and `llm-homelab` has no `.harness/config.yaml`.
 - `llm-homelab` `agent-harness (Mac)` takes the dogfood model name as an input (default `llmh`).
+- Owner decision (Q6, 2026-12-22): CI does not use OpenAI. Every hosted model call goes to NVIDIA's
+  OpenAI-compatible API, the SPEC judge included. The NVIDIA key already lives in the
+  `openai-integration` environment as `OPENAI_API_KEY`; the owner set the same environment up in
+  `llm-homelab`.
 
 ## Scope
 
@@ -47,40 +52,49 @@ In:
 
 1. **`.github/models.yaml`** in each repo, one entry per use: `provider`, `base_url`, `model`,
    `secret` (the secret's name, never its value), `environment`, and a one-line `why`. Uses
-   today: `workshop_live`, `spec_judge`, `dogfood_local` (llm-homelab), and placeholders
-   `review` and `executor` for S03 and S04, whose model the owner names at setup (Q8).
-2. **`schemas/models_config.json`** (Draft 2020-12), the schema of that file.
+   today: `workshop_live` and `spec_judge` (provider `nvidia`, NVIDIA's OpenAI-compatible
+   endpoint, secret `OPENAI_API_KEY` in `openai-integration`, Q6), `dogfood_local` (provider
+   `local`, llm-homelab), and placeholders `review` and `executor` for S03 and S04, whose
+   provider and model follow Q1 and Q8. The `spec_judge` model is the one AH-I006 picks among
+   NVIDIA's models; this SPEC only gives it a place.
+2. **`schemas/models_config.json`** (Draft 2020-12), the schema of that file. `provider` is one of
+   `nvidia`, `local` and `anthropic` (the last only for `review` and `executor`, if Q1 keeps
+   Claude); `openai` is not allowed (Q6).
 3. **`scripts/model_config.ts`** in agent-harness, taking the repo root as an argument:
    - `get <use> <field>` prints one value, so a workflow step can export it;
    - `check` validates the file against the schema and scans `.github/workflows/*.yml` for a
      model endpoint (any `https://` URL with `/v1` or a known provider host), a `--model` or
      `model:` literal, or an `*_API_KEY` secret not named in the file; each hit fails with file
-     and line. `localhost` and `127.0.0.1` are allowed only for a `local` provider.
+     and line. `localhost` and `127.0.0.1` are allowed only for a `local` provider, and an
+     `api.openai.com` endpoint fails anywhere, in the file or in a workflow (Q6).
 4. **Wiring:** `workshop-live.yml` reads `base_url`, `model` and `secret` through `get`; the CI
    `Lint` job runs `check`. In llm-homelab a step of `bench-scripts.yml` (GitHub-hosted, already
    runs on PRs) checks out agent-harness at a pinned SHA and runs `check` on this repo; #24, once
    rebased, reads its model from `get`.
-5. **Secret names (Q6).** The file names the split secrets; until the owner creates them, the
-   live workflow fails early with a message naming the missing secret, never with a provider call.
+5. **Secret names (Q6, Q13).** The file names the secrets as they exist today. If the owner renames
+   them (Q13), only `models.yaml` changes. A workflow whose secret is empty fails early with a
+   message naming the missing secret, never with a provider call.
 
 Out:
 
 - Cavaco's provider table and the local Workshop config (they serve local runs, not CI).
 - hkit role routing in `.harness/config.yaml`.
-- Creating or renaming secrets and environments (owner, Q6).
+- Creating or renaming secrets and environments (owner, Q13).
+- Making codex or any other judge tool talk to NVIDIA's API (AH-I006, #78).
 
 ## Done when
 
 - [ ] **AC-1** `model_config.ts check` passes on a good fixture repo and fails, naming file and
       line, for each planted defect: inline endpoint, inline model, unnamed `*_API_KEY` secret,
-      loopback URL on a non-local provider, file that breaks the schema.
+      loopback URL on a non-local provider, provider `openai` or an `api.openai.com` endpoint,
+      file that breaks the schema.
 - [ ] **AC-2** `model_config.ts get` prints the field for a known use and exits 2 for an unknown
       use or field.
 - [ ] **AC-3** `check` passes on both repos' `main` after the wiring PRs, and runs in agent-harness
       `Lint` and llm-homelab `bench-scripts`.
 - [ ] **BC-1** Boundary check: one real `Workshop live` run on `main` after the merge reads its
       endpoint and model from the file and passes, or fails only at the step that names a missing
-      secret (Q6 not done yet), with no provider call.
+      secret, with no provider call.
 
 ## Verifier
 
@@ -119,6 +133,10 @@ Front matter: depends_on: none; needs_mac: false; priority: 2.
 
 - **#80** must be on `main` first: S01 moves its endpoint and model into the file.
 - **llm-homelab #24** is rebased on top once S01 is on `main` (its model line moves to `get`).
+- **AH-I006 (#78) and llm-homelab #24** pin the judge to an OpenAI model today. Under Q6 the judge
+  runs on NVIDIA's API; those SPECs pick the NVIDIA model (a family other than Claude) and check
+  that their judge tool works with that endpoint. This SPEC does not wait for them: `spec_judge`
+  starts with the model #78 names, or with `TBD-AH-I006`, which `check` accepts only for that use.
 - Two PRs: agent-harness (file, schema, script, tests, wiring), then llm-homelab (file and the
   `bench-scripts` step), both from branch `spec/ah-i007-s01`.
 
@@ -153,5 +171,6 @@ Rollback: revert the wiring commit; workflows go back to inline values.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q6 | The `openai-integration` environment holds an NVIDIA key named `OPENAI_API_KEY`, and the judge of #78 needs a real OpenAI key there. How do we name them? | (a) you create `NVIDIA_API_KEY` in a new `nvidia-integration` environment (limited to `main`) for Workshop live, and put a real OpenAI key in `openai-integration` for the judge; (b) keep one environment and add `NVIDIA_API_KEY` beside `OPENAI_API_KEY`; (c) leave it as is | (a): one secret per provider, and the name says which provider it is. Blocking: the file must name the secrets you will create | | | |
+| Q6 | The judge of #78 expects an OpenAI key in an `openai-integration` environment of llm-homelab. Do we create one with an OpenAI key? | (a) yes, a real OpenAI key for the judge; (b) no OpenAI: NVIDIA for every hosted model call, the judge included, with the environment that already holds the NVIDIA key | (a) at the time (the judge was planned on OpenAI) | (b) no OpenAI; NVIDIA for every hosted model call, the judge included, using the existing environment | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "Ja fiz isso lembra? mas nao vamos usar openai, e sim nvidia" (answer to: create the `openai-integration` environment in llm-homelab with an OpenAI key) | Current state, Scope 1, Scope 2, Scope 3, AC-1, Dependencies |
+| Q13 | The NVIDIA key is named `OPENAI_API_KEY` in an environment called `openai-integration`. Rename? | (a) `NVIDIA_API_KEY` in `nvidia-integration`, limited to `main`, in both repos; (b) keep the names | (a): the name then says which provider holds the key. Non-blocking: if you rename, only `models.yaml` changes | | | |
 | Q7 | Where does the config live? | (a) `.github/models.yaml` per repo, one script in agent-harness; (b) a new section of `.harness/config.yaml` | (a): it is CI configuration, and llm-homelab has no `.harness/config.yaml`. Non-blocking | | | |
