@@ -69,13 +69,13 @@ The executor and the workers that run approved SPECs, and the owner who reads th
 
 ## Assumptions
 
-- AH-I001-S01 lands before S03; if it is dropped, S03 needs a new look at its base.
+- AH-I001-S01 lands before S03; if it is dropped, S03 needs a new look at its base. S02 also lands first, so that the new tests are isolated.
 
 ## Open questions
 
 | # | Question | Options | Recommendation | Answer | Evidence |
 |---|---|---|---|---|---|
-| Q1 | When may S03 to S05 start? | (a) when AH-I001-S01 is `done`, pilot included; (b) when PR #72 is merged | (a), as written: the pilot slice edits the same files | | |
+| Q1 | When may S03 to S05 start? | (a) when AH-I001-S01 is `done`, pilot included; (b) now that PR #72 is merged | (a), as written: the pilot slice edits the same files | | |
 
 ## SPECs
 

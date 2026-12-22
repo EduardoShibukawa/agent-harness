@@ -30,50 +30,68 @@ A FAIL without a name cannot be fixed by a worker or a person. Seen several time
 
 ## Current state (evidence)
 
-- `hkit verify` reported FAIL with an empty `failing checks:` list; the cause was on the first log line (malformed baseline).
+- Reproduced on 2026-12-22 with the `BC` below on today's binary: `hkit verify` exits 1 and prints `failing checks:` with nothing under it, although the log above names the failing test. A command that fails without output is not named at all.
+- `crates/hkit-core/src/output.rs` picks high-signal log lines for the summary; it does not extract test ids. The new parser does only that, and `output.rs` prints its result.
 - `crates/hkit-cli/src/end_gate.rs` answers a cached FAIL without naming the test.
-- Unmerged work exists in a local worktree on branch `dogfood/a8-failing-names` (about 390 changed lines, not pushed on 2026-12-22, no receipt). It is input, not evidence.
+- Unreviewed work exists on branch `dogfood/a8-failing-names` (pushed, about 520 added lines in 15 files, no receipt). It is a starting point, not evidence: the worker may reuse it, slice by slice, and it must pass this verifier like new code.
 
 ## Scope
 
 In:
 - One pure `failing_checks` parser for cargo, pytest, ExUnit, bun, hkit and compiler output.
 - Names stored in the receipt as an optional, unhashed field and shown by verify and by the stop gate, cached or not.
-- A failing command with unrecognized output is still named.
+- A failing command with unrecognized output is named by its configured command text.
+- Each entry is one line of at most 200 characters, at most 100 entries, with secret-looking values masked. Assertion text is never stored.
 
 Out:
 - Changing what passes or fails.
 - The ratchet baseline (S09).
+- Which log lines the summary shows.
 
 ## Done when
 
-- [ ] **AC-1** The parser returns the failing names for each supported runner and never a passing line.
-- [ ] **AC-2** A failing command with unrecognized output is reported by name.
-- [ ] **AC-3** With a cached FAIL receipt and no fail log, the stop gate still names the failing test.
-- [ ] **AC-4** A receipt written by an older binary is still accepted.
-- [ ] **BC** Boundary check: the built `hkit` binary runs on a temporary repo with one failing test and prints its name.
+- [ ] **AC-1** For cargo, pytest, ExUnit, bun, hkit rule lines and compiler errors, sample output copied from a real run, with one failure and one pass, gives a list equal to the failing name alone. There is one test per format.
+- [ ] **AC-2** A failing command with unrecognized output is reported by its command text.
+- [ ] **AC-3** With a cached FAIL receipt and no `last-fail.log`, the stop gate still names the failing test.
+- [ ] **AC-4** A receipt without the new field (older binary) is still accepted, and the field does not change the receipt hash.
+- [ ] **AC-5** A planted secret in a failure line does not reach the receipt or the stop message.
+- [ ] **BC** Boundary check: the built `hkit` binary runs on a temporary repo with one red test, one green test and one silent failing command. It exits 1 and lists the red test and the command, not the green test.
 
 ## Verifier
 
-Run from the repo root. Every command must exit 0; a missing test file or zero executed
-tests is a failure.
+Run from the repo root in bash. Every command must exit 0. A missing file, a test that did not
+run, a skipped test or a failed command hidden by a pipe is a failure.
 
 ```sh
+set -euo pipefail
+export TMPDIR; TMPDIR=$(mktemp -d /tmp/ah.XXXXXX)   # private and short
+# ran_rs <crate> <test name>: cargo exits 0, and exactly one test with this name ran and passed
+ran_rs() { cargo test -p "$1" "$2" 2>&1 | tee "$TMPDIR/$2.log"
+  test "$(grep -Ec "^test ([a-z_0-9]+::)*$2 \.\.\. ok$" "$TMPDIR/$2.log")" -eq 1; }
+
 # AC-1
-cargo test -p hkit-core failing_checks 2>&1 | grep -E '^test .*failing_checks.* ok$'
+for r in cargo pytest exunit bun hkit compiler; do ran_rs hkit-core "failing_names_from_$r"; done
 # AC-2
-cargo test -p hkit-cli failed_command_is_named 2>&1 | grep -E '^test .*failed_command_is_named.* ok$'
+ran_rs hkit-cli failed_command_is_named
 # AC-3
-cargo test -p hkit-cli cached_fail_names_the_test 2>&1 | grep -E '^test .*cached_fail_names_the_test.* ok$'
+ran_rs hkit-cli cached_fail_names_the_test
 # AC-4
-cargo test -p hkit-core receipt_without_failing_checks 2>&1 | grep -E '^test .*receipt_without_failing_checks.* ok$'
-# Every AC is cited by a test (L1)
-for n in 1 2 3 4; do git grep --untracked -q "AH-I002-S01:AC-$n" -- \
-  crates/hkit-core/src/hooks_tests.rs \
-  crates/hkit-cli/src/end_gate_tests.rs \
-  scripts/verify_failing_names.test.ts || exit 1; done
-# BC
-bun test scripts/verify_failing_names.test.ts
+ran_rs hkit-core receipt_without_failing_checks_is_accepted
+# AC-5
+ran_rs hkit-core failing_names_mask_secrets
+# BC: no fake; the binary built from this tree on a real repo
+cargo build -q -p hkit-cli
+R="$TMPDIR/repo"; mkdir -p "$R/.harness"; git -C "$R" init -q; echo '{}' > "$R/tsconfig.json"
+printf '%s\n' 'import { test, expect } from "bun:test";' \
+  'test("planted red", () => expect(1).toBe(2));' 'test("planted green", () => {});' > "$R/a.test.ts"
+printf '%s\n' 'version: 1' 'project_name: bc' 'verify_commands:' '  typescript: ["bun test", "false"]' \
+  > "$R/.harness/config.yaml"
+rc=0; target/debug/hkit verify --repo "$R" > "$TMPDIR/out" 2>&1 || rc=$?
+test "$rc" -eq 1
+sed -n '/^failing checks:/,/^full log:/p' "$TMPDIR/out" > "$TMPDIR/list"
+grep -q 'planted red' "$TMPDIR/list"
+grep -qw 'false' "$TMPDIR/list"
+if grep -q 'planted green' "$TMPDIR/list"; then exit 1; fi
 ```
 
 ## Gates
@@ -81,7 +99,7 @@ bun test scripts/verify_failing_names.test.ts
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | the real binary exits non-zero and prints the test name |
+| Boundary check | block above, `BC` line | cloud | the real binary exits 1 and lists the red test and the silent command, not the green test |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
 
@@ -104,14 +122,16 @@ Touch files:
 - `crates/hkit-cli/src/baseline.rs`
 - `crates/hkit-cli/src/end_gate.rs`
 - `crates/hkit-cli/src/end_gate_tests.rs`
-- `scripts/verify_failing_names.test.ts`
+- `crates/hkit-cli/src/baseline_tests.rs` (new receipt field in fixtures)
+- `crates/hkit-cli/src/run_tests.rs` (new receipt field in fixtures)
+- `crates/hkit-core/src/feature_catalog.json` (generated)
 
-## Verifier requirements (lessons L1-L9)
+## Verifier requirements (lessons L1-L15)
 
 | Lesson | Requirement in this SPEC |
 |---|---|
-| L1 test names | The verifier runs the named test files and checks that each AC is cited as `AH-I002-S01:AC-n`. |
-| L2 parallel runs | Suite commands set their own short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
+| L1, L12 test names | Each AC has a named Rust test, and the verifier proves that this exact test ran and passed. A name in a comment, a skipped test or zero matches does not count. |
+| L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
 | L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
@@ -119,14 +139,17 @@ Touch files:
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
 | L8 hooks | Write files with the file tool; keep shell commands simple; never bypass a hook. |
 | L9 timeouts | Before a local model takes a slice, time one small real slice and size the runner timeout from it. |
+| L11 exit codes | `pipefail` is on; no gate is piped into `tail`. |
+| L15 judge runs | The judge runs with the hkit stop gate off, in a checkout where it cannot overwrite verdicts or baselines. |
 
 ## Risks and rollback
 
-- Failure text can hold secrets: only test ids are kept, never assertion text.
-- `crates/hkit-core/src/lib.rs` and `hooks.rs` are shared by every hook; revert the PR to roll back.
+- Failure text can hold secrets: only names are kept, bounded and masked (AC-5).
+- `verify.rs` has 710 lines (limit 750): the logic stays in `failing_checks.rs` and `verify_stacks.rs`.
+- PR #77 (open on 2026-12-22) also edits `crates/hkit-core/src/hooks.rs`. Check it before slice 1 and rebase if it merged.
+- This SPEC depends on no other SPEC. S09 edits `verify.rs` after this one.
+- `lib.rs` and `hooks.rs` are shared by every hook; revert the PR to roll back. Receipts with the extra field stay readable.
 
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence |
-|---|---|---|---|---|---|
-| Q1 | What happens to the unmerged A8 work? | (a) adopt it after review, split in the two slices; (b) reimplement from this SPEC | (a): the work follows the same plan and only lacks review and a receipt | | |
+No open question. Reusing the A8 branch is left to the worker, because the verifier judges the result either way. The SPEC still needs the owner's approval.

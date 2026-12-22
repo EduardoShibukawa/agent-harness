@@ -30,53 +30,72 @@ Two suites running together must not break each other, otherwise no later verifi
 
 ## Current state (evidence)
 
-- Many ExUnit files name temporary databases with `:rand.uniform()`. ExUnit seeds `:rand`, so rerunning a seed reuses old files: seed 1 gave 19 failures with a shared temp dir and none with a fresh one.
-- `test/workshop/intent/workflow_test.exs:10` hardcodes a `/tmp` path; tests also read the developer's keychain, so CI behaves differently.
-- Rust tests under `crates/` call `set_var` in about 100 places; under load this caused flaky failures and poisoned locks.
+- 45 lines in the ExUnit suites use `:rand.uniform` for temporary names. ExUnit seeds `:rand`, so rerunning a seed reuses old files: seed 1 gave 19 failures with a shared temp dir and none with a fresh one.
+- `projects/orchestrator/test/workshop/intent/workflow_test.exs:10` hardcodes a `/tmp` path.
+- `apps/cavaco/lib/cavaco/secrets.ex` falls back from the environment to the keychain and to two auth files in the home folder, so tests see real keys on a developer machine and none in CI.
+- `crates/hkit-cli/src/main_tests.rs:10` already has a shared `ENV_LOCK` for tests that change the environment. Five calls still use `.lock().unwrap()` (four in `stop_quality_tests.rs`, one in `mutation_tests.rs`), so one panic makes them fail too. The gap is these calls, not a missing lock.
 
 ## Scope
 
 In:
-- A private, short temp dir and no keychain or provider key for each ExUnit run, set in `test_helper.exs`.
-- Unique temp names where a fixed path is used today.
-- `hkit-cli` tests that change the environment share one poison-tolerant guard.
+- In both `test_helper.exs` files: a new temp dir for each run, created under the inherited `TMPDIR`, short and removed at the end.
+- In the same files: no real key. Provider key variables are removed, `CAVACO_KEYCHAIN_CMD` points to a command that finds nothing, and `CAVACO_PI_AUTH_PATH` and `CAVACO_OPENCODE_AUTH_PATH` point to missing files.
+- The `:openai_live` test keeps working: the helper saves `OPENAI_API_KEY` in the application environment before removing it, and `agent_live_test.exs` changes from `System.get_env` to that saved value. No other test reads it.
+- A unique temp name in `workflow_test.exs`.
+- One `env_guard()` helper next to `ENV_LOCK` that recovers from a poisoned lock; the five calls use it.
 
 Out:
 - `agent_test.exs` (S03 owns it).
-- Rewriting production code to avoid environment variables.
+- Rewriting all 45 names: the private dir per run already separates them.
+- Production code, including `set_var` in `run.rs`.
 
 ## Done when
 
-- [ ] **AC-1** Each ExUnit run uses its own temp dir and sees no real key.
-- [ ] **AC-2** The orchestrator suite passes twice with the same seed.
-- [ ] **AC-3** A panic in one environment test does not fail the others.
-- [ ] **BC** Boundary check: two full orchestrator suites run at the same time.
+- [ ] **AC-1** In both apps, two runs that inherit the same `TMPDIR` use different temp dirs, and a key planted in the environment, the keychain command or the auth files is not resolved. There is one test per case: `temp-dir` (starts two child runs and compares their dirs), `env`, `keychain`, `auth-files`.
+- [ ] **AC-2** The orchestrator and Cavaco suites each pass twice with the same seed and the same inherited `TMPDIR`.
+- [ ] **AC-3** A panic while holding the environment lock does not fail the next test that takes it, and no test takes the lock with `.unwrap()`.
+- [ ] **BC** Boundary check: two full orchestrator suites run at the same time with the same seed and the same inherited `TMPDIR`.
 
 ## Verifier
 
-Run from the repo root. Every command must exit 0; a missing test file or zero executed
-tests is a failure.
+Run from the repo root in bash. Every command must exit 0. A missing file, a test that did not
+run, a skipped test or a failed command hidden by a pipe is a failure.
 
 ```sh
+set -euo pipefail
+export TMPDIR; TMPDIR=$(mktemp -d /tmp/ah.XXXXXX)   # private and short
+# ran <AC> <app dir> <mix test args>: exits 0, and a test named "AH-I002-S02:<AC> ..." ran and passed
+ran() { ac=$1; app=$2; shift 2
+  (cd "$app" && mix test --trace "$@") 2>&1 | tee "$TMPDIR/$ac.log"
+  grep -Eq "AH-I002-S02:$ac .*\([0-9.]+ms\)" "$TMPDIR/$ac.log"; }
+# suite_ok <log>: the ExUnit summary shows executed tests and no failure
+suite_ok() { grep -E '^(Result: )?[1-9][0-9]* (passed|tests?)' "$1" | grep -vq '[1-9][0-9]* fail'; }
+# ran_rs <crate> <test name>: cargo exits 0, and exactly one test with this name ran and passed
+ran_rs() { cargo test -p "$1" "$2" 2>&1 | tee "$TMPDIR/$2.log"
+  test "$(grep -Ec "^test ([a-z_0-9]+::)*$2 \.\.\. ok$" "$TMPDIR/$2.log")" -eq 1; }
+
 # AC-1
-(cd projects/orchestrator && TMPDIR=$(mktemp -d) mix test test/workshop/isolation_test.exs) && (cd apps/cavaco && TMPDIR=$(mktemp -d) mix test test/cavaco/isolation_test.exs)
-# AC-2
-(cd projects/orchestrator && mix test --seed 1 && mix test --seed 1)
+export OPENAI_API_KEY=planted
+for s in temp-dir env keychain auth-files; do
+  ran "AC-1 $s" projects/orchestrator test/workshop/isolation_test.exs
+  ran "AC-1 $s" apps/cavaco test/cavaco/isolation_test.exs
+done
+unset OPENAI_API_KEY
+# AC-2: the shared TMPDIR is on purpose; it is what fails today
+for app in projects/orchestrator apps/cavaco; do for i in 1 2; do
+  (cd "$app" && mix test --seed 1) 2>&1 | tee "$TMPDIR/suite.log"
+  suite_ok "$TMPDIR/suite.log"
+done; done
 # AC-3
-cargo test -p hkit-cli env_guard_survives_panic 2>&1 | grep -E '^test .*env_guard_survives_panic.* ok$'
-# Every AC is cited by a test (L1)
-for n in 1 2 3; do git grep --untracked -q "AH-I002-S02:AC-$n" -- \
-  projects/orchestrator/test/test_helper.exs \
-  projects/orchestrator/test/workshop/isolation_test.exs \
-  projects/orchestrator/test/workshop/intent/workflow_test.exs \
-  projects/orchestrator/test/workshop/harness/hkit_test.exs \
-  apps/cavaco/test/test_helper.exs \
-  apps/cavaco/test/cavaco/isolation_test.exs \
-  crates/hkit-cli/src/test_env.rs \
-  crates/hkit-cli/src/end_gate_tests.rs \
-  crates/hkit-cli/src/stop_quality_tests.rs || exit 1; done
+ran_rs hkit-cli env_guard_survives_panic
+if grep -rnE 'ENV_LOCK\.lock\(\)\.unwrap\(\)' crates/hkit-cli/src; then exit 1; fi
 # BC
-(cd projects/orchestrator && MIX_ENV=test mix compile && (mix test --no-compile --seed 1 & a=$!; mix test --no-compile --seed 1 & b=$!; wait $a && wait $b))
+(cd projects/orchestrator && MIX_ENV=test mix compile)
+(cd projects/orchestrator && exec mix test --no-compile --seed 1) > "$TMPDIR/a.log" 2>&1 & a=$!
+(cd projects/orchestrator && exec mix test --no-compile --seed 1) > "$TMPDIR/b.log" 2>&1 & b=$!
+ra=0; wait "$a" || ra=$?; rb=0; wait "$b" || rb=$?
+test "$ra" -eq 0; test "$rb" -eq 0
+for l in a b; do suite_ok "$TMPDIR/$l.log"; done
 ```
 
 ## Gates
@@ -84,34 +103,33 @@ for n in 1 2 3; do git grep --untracked -q "AH-I002-S02:AC-$n" -- \
 | Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 | AC verifier | block above, AC lines | cloud | every command exits 0 |
-| Boundary check | block above, `BC` line | cloud | both runs exit 0 |
+| Boundary check | block above, `BC` line | cloud | both runs exit 0 and executed tests |
 | Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS, receipt bound to the final tree |
 | PR CI | all PR checks on the head SHA | cloud | green, or the same check also fails on `main` |
 
 ## Size and risk
 
 - Risk class: **high (`crates/hkit-cli/`)**.
-- 2 slice(s), the largest about 220 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed.
+- 2 slice(s), the largest about 200 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed.
 
 Touch files:
 
 - `projects/orchestrator/test/test_helper.exs`
 - `projects/orchestrator/test/workshop/isolation_test.exs`
 - `projects/orchestrator/test/workshop/intent/workflow_test.exs`
-- `projects/orchestrator/test/workshop/harness/hkit_test.exs`
+- `projects/orchestrator/test/workshop/agent_live_test.exs`
 - `apps/cavaco/test/test_helper.exs`
 - `apps/cavaco/test/cavaco/isolation_test.exs`
-- `crates/hkit-cli/src/test_env.rs`
-- `crates/hkit-cli/src/main.rs`
-- `crates/hkit-cli/src/end_gate_tests.rs`
+- `crates/hkit-cli/src/main_tests.rs`
 - `crates/hkit-cli/src/stop_quality_tests.rs`
+- `crates/hkit-cli/src/mutation_tests.rs`
 
-## Verifier requirements (lessons L1-L9)
+## Verifier requirements (lessons L1-L15)
 
 | Lesson | Requirement in this SPEC |
 |---|---|
-| L1 test names | The verifier runs the named test files and checks that each AC is cited as `AH-I002-S02:AC-n`. |
-| L2 parallel runs | Suite commands set their own short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
+| L1, L12 test names | Each ExUnit AC has a test named `AH-I002-S02:AC-n ...`, AC-3 has a named Rust test, and the verifier proves that they ran and passed. A name in a comment, a skipped test or zero matches does not count. |
+| L2 parallel runs | The verifier exports one private, short `TMPDIR`; no fixed `/tmp` path in new code or tests. |
 | L3 judge limits | One judge call per slice, with the cumulative brief; no JEV verdict means escalate, never pass. |
 | L4 real boundary | The `BC` line is mandatory; green tests with fakes do not replace it. |
 | L5 retries | After two failed rounds with different causes: a fresh worker, a different free model, only the leftovers; then `blocked`. |
@@ -119,10 +137,15 @@ Touch files:
 | L7 delivery | Only the tracked worker or executor round delivers; no dependency on side sessions. |
 | L8 hooks | Write files with the file tool; keep shell commands simple; never bypass a hook. |
 | L9 timeouts | Before a local model takes a slice, time one small real slice and size the runner timeout from it. |
+| L11 exit codes | `pipefail` is on; no gate is piped into `tail`. |
+| L15 judge runs | The judge runs with the hkit stop gate off, in a checkout where it cannot overwrite verdicts or baselines. |
 
 ## Risks and rollback
 
 - Unix socket paths have a length limit, so the temp dir stays short.
+- Removing the key too early breaks the live OpenAI workflow. After the merge, check its next run on `main` (L6).
+- PR #80 also edits `agent_live_test.exs`: merge it first, or rebase.
+- `stop_quality_tests.rs` already has 761 lines: the change replaces lines and adds none.
 - Test-only change; revert to roll back.
 
 ## Questions for the owner

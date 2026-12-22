@@ -10,9 +10,13 @@ updated: 2026-12-22
 
 | # | Task | Acceptance | Size (diff lines) | Where | Depends on |
 |---|---|---|---|---|---|
-| 1 | Status capture, classification, state and tests | AC-1 to AC-3 | ~280 | cloud | — |
-| 2 | Run the boundary check and record the result in the PR | BC passes | 0 | cloud | 1 |
+| 1 | Status capture, classification and passing the error through the agent loop | AC-1 | ~230 | cloud | AH-I002-S02 and AH-I001-S01 `done` |
+| 2 | `goal.json` fields and stop on auth | AC-2, AC-3 | ~150 | cloud | 1 |
+| 3 | Run the boundary check and record the result in the PR | BC passes | 0 | cloud | 2 |
 
 ## Touch files per task
 
-- **1:** `projects/orchestrator/lib/workshop/agent.ex`, `projects/orchestrator/lib/workshop/goal.ex`, `projects/orchestrator/lib/mix/tasks/workshop.goal.ex`, `projects/orchestrator/test/workshop/agent_test.exs`, `projects/orchestrator/test/workshop/goal_errors_test.exs`
+- **1:** `projects/orchestrator/lib/workshop/agent.ex`, `projects/orchestrator/test/workshop/agent_errors_test.exs`
+- **2:** `projects/orchestrator/lib/mix/tasks/workshop.goal.ex`, `projects/orchestrator/test/workshop/goal_errors_test.exs`
+
+Task 3 is a check, not a slice. The SPEC itself starts after AH-I002-S02 and AH-I001-S01 are `done`.
