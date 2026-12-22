@@ -22,6 +22,7 @@
 - `roles.json` & `skills/` — Role→pool catalog + 8 skills (`orchestrate`, `reflect`, `review`, `verify`, `release`, `hook-hints` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
 - `data-ml/` — Medallion ETL, verifiers & `hkit-*` CLIs (`connectors`, `medallion`, `bronze_jail`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `verify_cli`, `vision_judge`, `verify_api`, `dream`; E1–E4: `judge`, `judge_cascade`, `surface`, `evidence`, `worktree_probe`, `recursion`, `library`, `calibrate`; `<= 750L` formatted)
 - `projects/` — Vertical-slice projects (ADR-H08, ADR-H09): `orchestrator/` (Elixir Mix app `workshop`) calls `hkit`/`hkit-redact` via CLI/JSON only
+- `apps/cavaco/` — Elixir Mix app `cavaco` (agent core); orchestrator depends on it by path
 - Retired: `harness/hooks/`, `harness/diagnose.py`, and the `.storage/harness/improvements/active_candidate.json` pointer; self-improvement is `--once` only (no daemon)
 
 ## Non-Negotiable Invariants

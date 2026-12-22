@@ -77,6 +77,6 @@ decisions without observable labels; changing hkit core (catalog read via CLI/JS
 ## 5. Verification
 
 Per-task `done_when` (`mise run workshop:check`); spec closes with
-`mise run workshop:check`, `mise run agent:check`, and
+`mise run workshop:check`, `mise run cavaco:check`, and
 `hkit verify --diff --ratchet --layer all --repo .`; JUDGE runs after implementation
 on the final tree. Classifier/judge decisions stay measurable against the baseline.
