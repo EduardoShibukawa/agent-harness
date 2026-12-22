@@ -181,4 +181,62 @@ defmodule Cavaco.SecretsTest do
       end
     end
   end
+
+  defp with_local_env(base, key, fun) do
+    saved = {System.get_env("CAVACO_LOCAL_BASE_URL"), System.get_env("CAVACO_LOCAL_API_KEY")}
+    put_or_delete("CAVACO_LOCAL_BASE_URL", base)
+    put_or_delete("CAVACO_LOCAL_API_KEY", key)
+
+    try do
+      fun.()
+    after
+      put_or_delete("CAVACO_LOCAL_BASE_URL", elem(saved, 0))
+      put_or_delete("CAVACO_LOCAL_API_KEY", elem(saved, 1))
+    end
+  end
+
+  defp put_or_delete(name, nil), do: System.delete_env(name)
+  defp put_or_delete(name, value), do: System.put_env(name, value)
+
+  describe "local provider" do
+    test "defaults to the llm-homelab serve on loopback with a placeholder key" do
+      with_local_env(nil, nil, fn ->
+        assert {:ok, %{key: "local", base_url: "http://127.0.0.1:8000/v1", model: "llmh"}} =
+                 Cavaco.Secrets.resolve_model("local/llmh")
+      end)
+    end
+
+    test "never reads OPENAI_API_KEY for the local provider" do
+      env = capture_env()
+      System.put_env("OPENAI_API_KEY", "not-a-real-key")
+
+      try do
+        with_local_env("http://localhost:11434/v1/", nil, fn ->
+          assert {:ok, %{key: "local", base_url: "http://localhost:11434/v1"}} =
+                   Cavaco.Secrets.resolve("local")
+        end)
+      after
+        restore_env(env)
+      end
+    end
+
+    test "uses CAVACO_LOCAL_API_KEY when set" do
+      with_local_env(nil, "local-key", fn ->
+        assert {:ok, %{key: "local-key"}} = Cavaco.Secrets.resolve("local")
+      end)
+    end
+
+    test "refuses a base URL that is not loopback" do
+      for url <- [
+            "http://192.0.2.10:8000/v1",
+            "https://127.0.0.1:8000/v1",
+            "http://user@127.0.0.1:8000/v1",
+            "http://example.com/v1"
+          ] do
+        with_local_env(url, nil, fn ->
+          assert {:error, {:unsupported_provider, "local"}} = Cavaco.Secrets.resolve("local")
+        end)
+      end
+    end
+  end
 end

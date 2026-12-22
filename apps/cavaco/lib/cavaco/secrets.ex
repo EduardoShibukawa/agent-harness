@@ -21,11 +21,17 @@ defmodule Cavaco.Secrets do
   The model prefix selects the provider (`nvidia/...` -> nvidia,
   `openrouter/...` -> openrouter). The prefix is stripped from the model name
   because the upstream APIs do not want it.
+
+  `local/...` is a server on this machine (the llm-homelab `serve`, or the
+  Ollama that Orca drives). Its base URL comes from `CAVACO_LOCAL_BASE_URL`
+  (default `http://127.0.0.1:8000/v1`) and must point at loopback, so no
+  credential ever leaves the machine. No key store is read for it: the key is
+  `CAVACO_LOCAL_API_KEY` when set, else the placeholder `local`.
   """
 
   @type provider :: atom() | String.t()
 
-  @known_providers ~w(nvidia openrouter opencode)
+  @known_providers ~w(nvidia openrouter opencode local)
 
   @base_urls %{
     "nvidia" => "https://integrate.api.nvidia.com/v1",
@@ -65,6 +71,9 @@ defmodule Cavaco.Secrets do
     cond do
       base_url(name) == nil ->
         {:error, {:unsupported_provider, name}}
+
+      name == "local" ->
+        resolve_ok("local", name, trim(System.get_env("CAVACO_LOCAL_API_KEY")) || "local")
 
       key = from_env(opts) ->
         resolve_ok("env", name, key)
@@ -207,7 +216,24 @@ defmodule Cavaco.Secrets do
     |> String.downcase()
   end
 
+  defp base_url("local"), do: local_base_url()
   defp base_url(name), do: Map.get(@base_urls, name)
+
+  @default_local_base_url "http://127.0.0.1:8000/v1"
+
+  # Only loopback: the local provider sends a placeholder key and must never
+  # reach another host by a mistyped or injected URL.
+  defp local_base_url do
+    url = trim(System.get_env("CAVACO_LOCAL_BASE_URL")) || @default_local_base_url
+
+    case URI.parse(url) do
+      %URI{scheme: "http", host: host, userinfo: nil} when host in ["127.0.0.1", "localhost"] ->
+        String.trim_trailing(url, "/")
+
+      _ ->
+        nil
+    end
+  end
 
   defp default_provider, do: "openrouter"
 
