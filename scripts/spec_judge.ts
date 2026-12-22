@@ -291,9 +291,15 @@ export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: ob
       seconds.push(Math.round((performance.now() - t0) / 100) / 10);
     }
   };
+  // One line per judge run, so a miss shows which scores caused it.
+  const show = (fixture: string, r: JudgeResult) =>
+    console.log(
+      `AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture, verdict: r.verdict, computed_verdict: r.computed_verdict, judge_verdict: r.judge_verdict, scores: r.scores, details: r.details, findings: r.findings?.slice(0, 5) })}`,
+    );
   for (let i = 0; i < 3; i++) {
     try {
       const r = await timed(() => judgeSpec(root, "planted.spec.md", { ...opts, force: true }));
+      show("planted", r);
       planted.push(r.verdict);
       if (r.verdict === "blocked") blocked++;
     } catch (e) {
@@ -304,6 +310,7 @@ export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: ob
   let good = "";
   try {
     const r = await timed(() => judgeSpec(root, "good.spec.md", { ...opts, force: true }));
+    show("good", r);
     goodParsed = 1;
     good = r.verdict;
   } catch (e) {
