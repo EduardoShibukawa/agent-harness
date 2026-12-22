@@ -4,7 +4,7 @@ id: AH-I001-S01
 intent: AH-I001
 milestone: D1
 title: "Piloto: uma fatia pelo runner, com patch, gates e medida"
-state: running
+state: done
 priority: 2
 depends_on: []
 needs_mac: true
@@ -16,7 +16,7 @@ approval:
   spec_hash: a1eafa207d07ba18d8f9f7a3b29b521898aa435573a1641bd39ebb0c744bdd7e
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEXnZUcvwRTcxeYS2SSZZRLR
   quote: "aprovo vanos"   # resposta à pergunta "você aprova a SPEC AH-I001-S01 com essas escolhas?" (cmsg_01UxSukBWj4nVfUtqr2oC2zE2wr16xjMQFFZu8QkTJtQ1K)
-pr: https://github.com/EduardoShibukawa/agent-harness/pull/72
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/79
 updated: 2026-12-22
 ---
 
@@ -48,10 +48,10 @@ padrão dos workers.
 
 ## Critérios de pronto
 
-- [ ] O job `dogfood` publica `worker_result` válido e o patch no log; teste do plano cobre.
-- [ ] Turnos, tempo e tokens não vazios no `result.json` de uma rodada real.
-- [ ] Com o LLM local fora do ar, o job termina em menos de 1 min com erro claro.
-- [ ] 3 rodadas do piloto: patch aplicado no PR da SPEC, CI verde ou falha explicada, tabela
+- [x] O job `dogfood` publica `worker_result` válido e o patch no log; teste do plano cobre.
+- [x] Turnos, tempo e tokens não vazios no `result.json` de uma rodada real.
+- [x] Com o LLM local fora do ar, o job termina em menos de 1 min com erro claro.
+- [x] 3 rodadas do piloto: patch aplicado no PR da SPEC, CI verde ou falha explicada, tabela
       de medidas no PR.
 
 ## Gates

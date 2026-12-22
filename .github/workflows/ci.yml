@@ -107,10 +107,26 @@ jobs:
 
   sandbox-real:
     name: Sandbox (real-branch denial suite + receipt)
-    # GitHub-hosted macOS is not under the hkit shim: Seatbelt applies for real.
-    runs-on: macos-latest
-    timeout-minutes: 20
+    # Seatbelt must apply for real (not nested under an agent's sandbox):
+    # GitHub-hosted macOS, or the owner's light Mac runner (label mac-light).
+    # The light runner is used only when the repo variable MAC_LIGHT_RUNNER is
+    # "self" and the run is not a fork PR (same rule as llm-homelab's GPU jobs:
+    # head branch in this repo, opened by EduardoShibukawa or claude[bot]).
+    # Everything else, and every run before the variable is set, stays on
+    # hosted macOS. The light runner never takes the GPU/bench label.
+    # Setup and machine rules: llm-homelab docs/ci-self-hosted-runner.md.
+    # The guard below only routes jobs: a fork PR can edit this file. The lock
+    # is Settings > Actions > General > "Require approval for all external
+    # contributors"; keep MAC_LIGHT_RUNNER unset until that is confirmed.
+    runs-on: ${{ (vars.MAC_LIGHT_RUNNER == 'self' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["EduardoShibukawa", "claude[bot]"]'), github.event.pull_request.user.login)))) && fromJSON('["self-hosted", "macOS", "ARM64", "mac-light"]') || 'macos-latest' }}
+    # 20 min of work plus up to 60 min waiting for a benchmark on the Mac.
+    timeout-minutes: ${{ vars.MAC_LIGHT_RUNNER == 'self' && 90 || 20 }}
     steps:
+      # The repo is public: on the owner's Mac, the runner's home path shows as
+      # *** in the rest of this job's log.
+      - name: Mask the home path in the log (light Mac runner)
+        if: runner.environment == 'self-hosted'
+        run: echo "::add-mask::$HOME"
       - name: Checkout PR head
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -118,7 +134,47 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup mise
+        if: runner.environment == 'github-hosted'
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # On the owner's Mac nothing is installed: the job uses the Erlang and
+      # Elixir that mise already has there and fails if one is missing.
+      - name: Toolchain on PATH (light Mac runner, no install)
+        if: runner.environment == 'self-hosted'
+        run: |
+          # GITHUB_PATH entries written later come first in PATH, so the mise
+          # shims (last) win over a Homebrew Elixir.
+          for d in /opt/homebrew/bin "$HOME/.local/share/mise/shims"; do
+            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+          done
+          {
+            echo "MISE_AUTO_INSTALL=false"
+            echo "MISE_EXEC_AUTO_INSTALL=false"
+            echo "MISE_NOT_FOUND_AUTO_INSTALL=false"
+            echo "MISE_TRUSTED_CONFIG_PATHS=$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+      - name: Check the toolchain is mise's (light Mac runner)
+        if: runner.environment == 'self-hosted'
+        run: |
+          case "$(command -v elixir)" in
+            "$HOME"/.local/share/mise/shims/*) ;;
+            *) echo "::error::elixir on PATH is not the mise shim"; exit 1 ;;
+          esac
+          elixir --version
+      # A benchmark measures the whole Mac (CPU, memory bandwidth, swap), so a
+      # compile next to it skews its numbers. Same rule and pattern as
+      # llm-homelab docs/ci-self-hosted-runner.md ("Light runner", bench guard).
+      - name: Wait while a benchmark runs on the Mac (light Mac runner)
+        if: runner.environment == 'self-hosted'
+        env:
+          BENCH_PATTERN: 'bench_[a-z0-9_]+[.]py|decode_bench'
+        run: |
+          for i in $(seq 1 120); do
+            pgrep -f "$BENCH_PATTERN" >/dev/null || exit 0
+            [ "$i" = 1 ] && echo "a benchmark is running on this Mac; waiting up to 60 min"
+            sleep 30
+          done
+          echo "::error::a benchmark was still running after 60 min; re-run this job when it ends"
+          exit 1
       - name: Build workshop deps
         run: |
           cd projects/orchestrator
