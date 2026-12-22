@@ -45,6 +45,10 @@ export function familyOf(model: string): string | null {
     [/mistral|mixtral/, "mistral"],
     [/deepseek/, "deepseek"],
     [/nemotron|^nvidia\//, "nvidia"],
+    [/kimi|^moonshotai\//, "moonshot"],
+    [/glm|^z-ai\//, "zhipu"],
+    [/minimax/, "minimax"],
+    [/^stepfun-ai\/|\bstep-\d/, "stepfun"],
   ];
   return table.find(([re]) => re.test(m))?.[1] ?? null;
 }

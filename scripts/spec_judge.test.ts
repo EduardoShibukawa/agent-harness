@@ -99,6 +99,9 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
   expect(familyOf("openai/gpt-oss-120b")).toBe("openai");
   expect(familyOf("anthropic/claude-sonnet")).toBe("anthropic");
   expect(familyOf("mystery-model")).toBeNull();
+  expect(familyOf("moonshotai/kimi-k3.1-pro")).toBe("moonshot");
+  expect(familyOf("z-ai/glm-5.3-flash")).toBe("zhipu");
+  expect(familyOf("nvidia/nemotron-3-ultra-550b-a55b")).toBe("nvidia");
 
   // Defaults on the command line, then the values given.
   const d = setup();
