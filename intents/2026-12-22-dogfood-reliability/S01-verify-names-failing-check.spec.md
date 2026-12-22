@@ -33,7 +33,28 @@ A FAIL without a name cannot be fixed by a worker or a person. Seen several time
 - Reproduced on 2026-12-22 with the `BC` below on today's binary: `hkit verify` exits 1 and prints `failing checks:` with nothing under it, although the log above names the failing test. A command that fails without output is not named at all.
 - `crates/hkit-core/src/output.rs` picks high-signal log lines for the summary; it does not extract test ids. The new parser does only that, and `output.rs` prints its result.
 - `crates/hkit-cli/src/end_gate.rs` answers a cached FAIL without naming the test.
-- Unreviewed work exists on branch `dogfood/a8-failing-names` (pushed, about 520 added lines in 15 files, no receipt). It is a starting point, not evidence: the worker may reuse it, slice by slice, and it must pass this verifier like new code.
+- Most of this SPEC already exists on branch `dogfood/a8-failing-names` (queue item A8, paused by the Orca orchestrator). See "Existing implementation" below.
+
+## Existing implementation
+
+Branch `dogfood/a8-failing-names`, head `db2810d0`, one commit (515 added, 43 removed lines in 15 files), 52 commits behind `main` at `229b1bd`. The executor starts from it: it brings the commit onto `spec/ah-i002-s01`, closes the gaps below and then runs the verifier like on new code. Passing tests on the branch are not evidence for this SPEC.
+
+Checked by Claude on 2026-12-22, merging `db2810d0` into `main` at `229b1bd` in a scratch worktree:
+
+| Check | Result |
+|---|---|
+| Merge | two conflicts, both mechanical: `lib.rs` (keep `doc_links` and `failing_checks`) and `hooks.rs` (`append_hook_event` moved to `hkit-cli` on `main`; keep only the new `format_names_part`) |
+| `cargo test -p hkit-core`, `cargo test -p hkit-cli` | pass (hkit-cli lib: 540 tests) |
+| `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` | pass |
+| `BC` block below, as it stood before this edit | passes: exit 1, `planted red` and `'false' failed` listed, `planted green` not |
+
+Gaps the executor closes (the verifier fails until each one is done):
+
+1. **Test names.** The branch has one combined test for several formats (`exunit_bun_hkit_compiler_format_are_recognized`) and other names than the verifier's. AC-1 needs one test per format named `failing_names_from_<format>`, and AC-2 to AC-5 need the names in the verifier.
+2. **No masking (AC-5).** Nothing masks a secret-looking value in a failure line.
+3. **Assertion text in the list.** The `BC` run listed `error: expect(received).toBe(expected)`: the compiler pattern (`error: ...`) catches bun's assertion header. The scope says assertion text is never stored; the `BC` now checks it.
+4. **Size.** The commit message says `run_baseline` is 103 lines, over the stop-quality target of 102.
+5. **Author.** The commit is authored `Test`; commits on `spec/ah-i002-s01` use the executor's real identity and name `db2810d0` as the source.
 
 ## Scope
 
@@ -92,6 +113,7 @@ sed -n '/^failing checks:/,/^full log:/p' "$TMPDIR/out" > "$TMPDIR/list"
 grep -q 'planted red' "$TMPDIR/list"
 grep -qw 'false' "$TMPDIR/list"
 if grep -q 'planted green' "$TMPDIR/list"; then exit 1; fi
+if grep -q 'expect(' "$TMPDIR/list"; then exit 1; fi   # assertion text is never listed
 ```
 
 ## Gates
@@ -106,7 +128,7 @@ if grep -q 'planted green' "$TMPDIR/list"; then exit 1; fi
 ## Size and risk
 
 - Risk class: **critical (touches `crates/hkit-core/` and `schemas/`)**.
-- 2 slice(s), the largest about 260 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed.
+- 2 slice(s), the largest about 260 diff lines (limit 300, tests included). A slice that grows past 300 is split, not squeezed. The A8 commit (about 560 diff lines) is split along the same two slices, one commit each, so each slice can be reviewed on its own.
 
 Touch files:
 
@@ -152,4 +174,4 @@ Touch files:
 
 ## Questions for the owner
 
-No open question. Reusing the A8 branch is left to the worker, because the verifier judges the result either way. The SPEC still needs the owner's approval.
+No open question. Claude's default, recorded under the owner's instruction to follow the recommendation on everything that is not a real blocker or an architecture call (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, 2026-12-22): the executor starts from the A8 branch instead of rewriting it, because it merges cleanly and its tests, fmt, clippy and boundary check already pass; the verifier judges the result either way. The SPEC still needs the owner's approval.
