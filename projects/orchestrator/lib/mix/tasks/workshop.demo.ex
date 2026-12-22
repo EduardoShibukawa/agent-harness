@@ -12,6 +12,7 @@ defmodule Mix.Tasks.Workshop.Demo do
   alias Mix.Tasks.Workshop.Answer
   alias Workshop.Capabilities.Registry
   alias Workshop.Intent.Workflow
+  alias Workshop.Pipeline.Judge
   alias Workshop.Review.PrContract
   alias Workshop.Sandbox.Host
   alias Workshop.State.EventLog
@@ -36,8 +37,11 @@ defmodule Mix.Tasks.Workshop.Demo do
 
   @doc """
   Runs the slice against `fixture`. Options: `:event_log` (name), `:host_opts` (passed to
-  `Host.run_script/3`; the sandboxed launcher is the default). Returns `stopped_at: :fast_check`
-  when the focused tests fail; no `harness.verify` call happens in that case.
+  `Host.run_script/3`; the sandboxed launcher is the default), `:real` (external design model
+  + external judge), `:command` (judge command for `Workshop.Pipeline.Judge`), `:http`
+  (injected model boundary). Returns `stopped_at: :fast_check` when the focused tests fail;
+  no `harness.verify` call happens in that case. Returns `stopped_at: :judge` when the
+  external judge does not return `:pass` (fail closed).
   """
   @spec run(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def run(fixture, opts) do
@@ -86,11 +90,13 @@ defmodule Mix.Tasks.Workshop.Demo do
         }
       )
 
-    packet = if real, do: generate_design_packet(), else: design_packet()
+    packet = if real, do: generate_design_packet(opts), else: design_packet()
 
     with {:ok, _} <- Workflow.record_intent(@intent_id, intent_params(), meta, log),
          {:ok, _} <- Workflow.submit_design(@intent_id, packet, meta, log),
-         {:ok, _} <- Workflow.judge(@intent_id, packet, [verdict()], meta, log),
+         {:ok, judge_result} <- judge_gate(packet, real, opts, log),
+         {:ok, _} <-
+           Workflow.judge(@intent_id, packet, [validation_verdict(judge_result)], meta, log),
          {:ok, [primary, secondary]} <-
            Workflow.materialize(@intent_id, packet, meta, log),
          :ok <- create_task_streams([primary, secondary], log) do
@@ -371,7 +377,7 @@ defmodule Mix.Tasks.Workshop.Demo do
     }
   end
 
-  defp generate_design_packet do
+  defp generate_design_packet(opts) do
     key = System.get_env("OPENAI_API_KEY")
 
     if is_nil(key) or key == "" do
@@ -392,25 +398,83 @@ defmodule Mix.Tasks.Workshop.Demo do
     ]
 
     {:ok, text, _steps, _tools, _msgs, _usage} =
-      AgentLoop.run(messages, [], %{}, model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
+      AgentLoop.run(
+        messages,
+        [],
+        %{},
+        Keyword.merge([model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"], opts)
+      )
 
     case JSON.decode(text) do
-      {:ok, parsed} when is_map(parsed) -> parsed
+      {:ok, parsed} when is_map(parsed) -> normalize_packet(parsed)
       _ -> Mix.raise("model did not return valid JSON: #{text}")
     end
   end
 
-  defp verdict do
+  # Model output is JSON (string keys); DesignPacket/JudgeGate work on atom keys.
+  @packet_fields ~w(design fr nfr stack milestones draft_tasks open_question_answers design_agent_model)a
+  @task_fields ~w(id title acs risk_class depends)a
+
+  defp normalize_packet(parsed) do
+    packet =
+      Enum.reduce(parsed, %{}, fn {key, value}, acc ->
+        case atom_key(key, @packet_fields) do
+          nil -> acc
+          field -> Map.put(acc, field, value)
+        end
+      end)
+
+    Map.update(packet, :draft_tasks, [], fn tasks -> Enum.map(tasks, &normalize_task/1) end)
+  end
+
+  defp normalize_task(task) when is_map(task) do
+    Enum.reduce(task, %{}, fn {key, value}, acc ->
+      case atom_key(key, @task_fields) do
+        nil -> acc
+        field -> Map.put(acc, field, value)
+      end
+    end)
+  end
+
+  defp normalize_task(other), do: other
+
+  defp atom_key(key, allowed) do
+    field = String.to_existing_atom(key)
+    if field in allowed, do: field
+  end
+
+  # Stub mode keeps a canned verdict (labelled :stub). --real runs the external judge and
+  # fails closed: anything but :pass stops the slice at the judge stage.
+  defp judge_gate(packet, real, opts, log) do
+    if real do
+      result = Judge.judge(packet, Keyword.take(opts, [:command, :timeout_ms, :model]))
+
+      if result.verdict == :pass do
+        {:ok, result}
+      else
+        {:error, report(log, :judge, %{judge: result, judge_reason: result.reason})}
+      end
+    else
+      {:ok, stub_verdict_result()}
+    end
+  end
+
+  defp stub_verdict_result do
+    %{verdict: :pass, confidence: 1.0, escalated: false, reason: "stub", source: :stub}
+  end
+
+  defp validation_verdict(%{verdict: verdict}) do
     %{
       "schema_version" => "validation_verdict/1",
       "task_id" => "demo",
       "gate" => "G1",
       "validator_model" => "google/judge",
-      "verdict" => "PASS",
+      "verdict" => if(verdict == :pass, do: "PASS", else: "FAIL"),
       "findings" => [],
-      "scope_ok" => true,
-      "slop_budget_ok" => true,
-      "evidence_refs" => ["fixture"]
+      "scope_ok" => verdict == :pass,
+      "slop_budget_ok" => verdict == :pass,
+      "evidence_refs" => ["fixture"],
+      "source" => :stub
     }
   end
 end
