@@ -55,8 +55,9 @@ supersedes: "ADR-H11 decision 3 (auto-merge eligibility), for PRs opened by Clau
 4. **The risk class stays.** `hkit risk` still classifies every PR, the class is stated in
    each review comment and it sets review depth ([SPEC-H65](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md)
    §2.1, §2.4). It no longer blocks the merge of a Claude-opened PR (SPEC-H65 §2.5).
-5. **Kill switch and audit.** The owner stops or narrows automatic merge by editing the
-   Merge section of `docs/intent.md`; routines read it before acting. The rubric comment
+5. **Kill switch and audit.** `pause: true` at the top of `docs/intent.md` stops every
+   automatic merge until the owner sets it back to `false`; he narrows the rule by editing
+   the intent's Merge section. Routines read the intent before acting. The rubric comment
    on every PR replaces the 10% sampled audit of ADR-H11.
 6. **Unchanged from ADR-H11:** PR-based delivery, required checks, the deterministic risk
    floor, revert-first or fix-forward after a failure, post-merge learning, and owner

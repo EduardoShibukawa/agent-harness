@@ -1,3 +1,7 @@
+---
+pause: false  # true = nenhuma rotina faz merge até o owner voltar para false
+---
+
 # Intent do projeto — agent-harness
 
 > **Este arquivo é do owner.** Toda rotina, tarefa e revisão lê este arquivo antes de agir
@@ -64,7 +68,8 @@
   [ADR-H13](adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md) (que substitui essa
   parte do ADR-H11), na [SPEC-H65 §2.5](apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md)
   e na SPEC-H64 §4.0.
-- Para parar ou estreitar o merge automático, edite esta seção.
+- **Pausa:** com `pause: true` no topo deste arquivo, nenhuma rotina faz merge até o owner
+  voltar para `pause: false`. Para estreitar a regra em vez de pausar, edite esta seção.
 
 ## Em aberto para o owner decidir aqui
 

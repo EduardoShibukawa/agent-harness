@@ -152,8 +152,8 @@ For PRs opened by Claude (routines and tasks), the owner's rule in
 [ADR-H13](../../../adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md) and
 [`docs/intent.md`](../../../intent.md) applies instead of §4.1: merge at any risk class once
 the PR was reviewed with the rubric (verdict not `Bloqueado`), is not a draft and has no
-failing check that does not also fail on `main`. The owner narrows or stops it by editing
-the intent. PRs the owner opens get review and a comment only. §4.1 and §4.2 remain the
+failing check that does not also fail on `main`, and only while `docs/intent.md` says
+`pause: false`. The owner stops it with `pause: true` or narrows it by editing the intent. PRs the owner opens get review and a comment only. §4.1 and §4.2 remain the
 design for the Workshop's own merge pipeline.
 
 ### 4.1 Eligibility (all must hold)
