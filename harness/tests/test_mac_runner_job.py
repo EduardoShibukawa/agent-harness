@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,7 +60,9 @@ def test_dogfood_runs_the_goal_loop_on_a_local_model_in_a_throwaway_worktree(tmp
     )
     assert run.returncode == 0, run.stderr
     steps = {s["name"]: s for s in json.loads(run.stdout)}
-    assert list(steps) == ["worktree", "deps", "dogfood", "diff", "cleanup"]
+    assert list(steps) == ["llm-health", "worktree", "deps", "dogfood", "stage", "numstat", "patch", "cleanup"]
+    assert steps["llm-health"]["cmd"][-1] == "http://127.0.0.1:8000/v1/models"
+    assert all(steps[name]["always"] for name in ("stage", "numstat", "patch", "cleanup"))
     cmd = steps["dogfood"]["cmd"]
     assert cmd[:2] == ["mix", "workshop.goal"]
     assert cmd[cmd.index("--model") + 1] == "local/llmh"
@@ -83,3 +86,68 @@ def test_dogfood_refuses_missing_goal_or_a_remote_model(tmp_path: Path, env: dic
 
 def test_unknown_job_is_refused(tmp_path: Path) -> None:
     assert plan("deploy", tmp_path).returncode == 2
+
+
+@pytest.mark.parametrize("base", ["http://192.0.2.10:8000/v1", "https://127.0.0.1:8000/v1", "http://example.com/v1"])
+def test_dogfood_refuses_a_non_loopback_llm(tmp_path: Path, base: str) -> None:
+    run = plan("dogfood", tmp_path, AH_GOAL="x", AH_MODEL="local/llmh", CAVACO_LOCAL_BASE_URL=base)
+    assert run.returncode == 2
+
+
+def worker_result(tmp_path: Path, **kwargs: object) -> dict:
+    args = {
+        "taskId": "ah-i001-s01-r1",
+        "model": "local/llmh",
+        "branch": "spec/ah-i001-s01",
+        "goal": None,
+        "dogfoodExit": None,
+        "numstat": "",
+        "linesAfter": {},
+        "verify": "",
+    }
+    args.update(kwargs)
+    (tmp_path / "args.json").write_text(json.dumps(args))
+    code = (
+        f"import {{ buildWorkerResult }} from {json.dumps(str(SCRIPT))};"
+        f"const a = JSON.parse(await Bun.file({json.dumps(str(tmp_path / 'args.json'))}).text());"
+        "console.log(JSON.stringify(buildWorkerResult(a)))"
+    )
+    run = subprocess.run(["bun", "-e", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    result = json.loads(run.stdout)
+    schema = json.loads((ROOT / "schemas" / "worker_result.schema.json").read_text())
+    jsonschema.validate(result, schema)
+    return result
+
+
+def test_worker_result_of_a_completed_goal_comes_from_measured_data(tmp_path: Path) -> None:
+    goal = {"status": "complete", "verify_exit": 0, "metrics": {"turns": 3, "total_tokens": 4200}}
+    result = worker_result(
+        tmp_path,
+        goal=goal,
+        dogfoodExit=0,
+        numstat="4\t1\tprojects/orchestrator/lib/workshop/agent.ex\n12\t0\tprojects/orchestrator/test/workshop/x_test.exs\n",
+        linesAfter={"projects/orchestrator/lib/workshop/agent.ex": 600},
+        verify="mix test test/workshop/x_test.exs",
+    )
+    assert result["status"] == "DONE"
+    assert [f["path"] for f in result["files_changed"]] == [
+        "projects/orchestrator/lib/workshop/agent.ex",
+        "projects/orchestrator/test/workshop/x_test.exs",
+    ]
+    assert result["files_changed"][0]["lines_after"] == 600
+    assert result["tests_added"] == 1
+    assert result["commands"][1] == {"cmd": "mix test test/workshop/x_test.exs", "exit_code": 0}
+    assert "3 turn(s), 4200 tokens" in result["summary"]
+    assert result["blockers"] == []
+
+
+def test_worker_result_when_the_local_llm_is_down(tmp_path: Path) -> None:
+    result = worker_result(tmp_path, llmHealthy=False)
+    assert result["status"] == "FAILED"
+    assert any("local LLM" in b for b in result["blockers"])
+
+
+def test_worker_result_of_an_incomplete_goal_is_partial(tmp_path: Path) -> None:
+    result = worker_result(tmp_path, goal={"status": "incomplete", "metrics": {"turns": 5}}, dogfoodExit=1)
+    assert result["status"] == "PARTIAL"

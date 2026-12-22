@@ -4,7 +4,7 @@ id: AH-I001-S01
 intent: AH-I001
 milestone: D1
 title: "Piloto: uma fatia pelo runner, com patch, gates e medida"
-state: approved
+state: running
 priority: 2
 depends_on: []
 needs_mac: true
