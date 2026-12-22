@@ -93,17 +93,18 @@ defmodule Workshop.Pipeline.Judge do
   # --- command execution ----------------------------------------------------------------
 
   # The judge command receives the path of a JSON input file as its last argument and prints
-  # a JSON verdict on stdout. A `System.cmd` call runs inside a `Task` so we can bound it with
-  # a timeout and kill a slow/hung judge instead of blocking the pipeline. The input JSON is
-  # written to a temp file whose path is passed as the judge command's last argument; the temp
-  # file is removed in an `after` block regardless of outcome.
+  # a JSON verdict on stdout. The input JSON is written to a temp file whose path is passed as
+  # the judge command's last argument; the temp file is removed in an `after` block regardless
+  # of outcome.
   defp run(argv, input, timeout_ms) do
     executable = System.find_executable(hd(argv))
 
     if is_nil(executable) do
       {:error, "judge command not found: #{hd(argv)}"}
     else
-      tmp = Path.join(System.tmp_dir!(), "judge_input_#{System.unique_integer([:positive])}.json")
+      # The VM pid keeps concurrent workshop runs from sharing an input file.
+      name = "judge_input_#{System.pid()}_#{System.unique_integer([:positive])}.json"
+      tmp = Path.join(System.tmp_dir!(), name)
       File.write!(tmp, input)
 
       result =
@@ -117,35 +118,76 @@ defmodule Workshop.Pipeline.Judge do
     end
   end
 
+  # The judge runs through a Port so its OS pid is known. Closing a port does not stop the
+  # external process, so on timeout the whole process group is killed (a port child leads its
+  # own group, which also covers processes the judge started).
   defp run_with_timeout(executable, argv, tmp_path, timeout_ms) do
-    task =
-      Task.async(fn ->
-        case System.cmd(executable, argv ++ [tmp_path], stderr_to_stdout: true) do
-          {output, 0} ->
-            {:ok, output}
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        :hide,
+        args: argv ++ [tmp_path]
+      ])
 
-          {output, code} ->
-            {:error, "judge command exited #{code}: #{String.slice(output, 0, 200)}"}
-        end
-      end)
+    os_pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        nil -> nil
+      end
 
-    # `Task.yield/2` returns nil on timeout while the Task (and its `System.cmd` OS
-    # process) keeps running. Shut the task down brutally first — killing the external
-    # judge process — and only then clean up. A `System.cmd` running inside a Task is
-    # killed when the Task is shut down, so no OS process is left behind.
-    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} ->
-        result
-
-      _ ->
-        {:error, "judge command timed out after #{timeout_ms}ms"}
-    end
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    collect(port, os_pid, deadline, timeout_ms, [])
   rescue
     error ->
       {:error, "judge command failed: #{Exception.message(error)}"}
-  catch
-    kind, reason ->
-      {:error, "judge command failed: #{inspect({kind, reason})}"}
+  end
+
+  defp collect(port, os_pid, deadline, timeout_ms, acc) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^port, {:data, data}} ->
+        collect(port, os_pid, deadline, timeout_ms, [acc, data])
+
+      {^port, {:exit_status, 0}} ->
+        {:ok, IO.iodata_to_binary(acc)}
+
+      {^port, {:exit_status, code}} ->
+        output = IO.iodata_to_binary(acc)
+        {:error, "judge command exited #{code}: #{String.slice(output, 0, 200)}"}
+    after
+      remaining ->
+        kill_group(os_pid)
+        close_port(port)
+        {:error, "judge command timed out after #{timeout_ms}ms"}
+    end
+  end
+
+  defp kill_group(nil), do: :ok
+
+  defp kill_group(os_pid) do
+    System.cmd("kill", ["-KILL", "-#{os_pid}"], stderr_to_stdout: true)
+    :ok
+  end
+
+  defp close_port(port) do
+    try do
+      Port.close(port)
+    rescue
+      ArgumentError -> :ok
+    end
+
+    flush(port)
+  end
+
+  defp flush(port) do
+    receive do
+      {^port, _message} -> flush(port)
+    after
+      0 -> :ok
+    end
   end
 
   # --- output parsing -------------------------------------------------------------------

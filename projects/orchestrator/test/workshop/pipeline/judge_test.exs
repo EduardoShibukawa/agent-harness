@@ -193,8 +193,32 @@ defmodule Workshop.Pipeline.JudgeTest do
       end)
 
     assert is_integer(os_pid)
-    {_output, code} = System.cmd("ps", ["-p", Integer.to_string(os_pid)])
-    assert code != 0
+    assert gone?(os_pid)
+  end
+
+  # `kill -0` works inside the sandbox, where `ps` is blocked and would always look like "gone".
+  defp gone?(os_pid) do
+    Enum.any?(1..40, fn _ ->
+      {_output, code} =
+        System.cmd("kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true)
+
+      if code == 0, do: Process.sleep(50)
+      code != 0
+    end)
+  end
+
+  test "a timeout also kills processes started by the judge", %{dir: dir} do
+    pid_file = Path.join(dir, "child_pid")
+    script = Path.join(dir, "judge_tree.sh")
+    File.write!(script, "#!/bin/sh\nsleep 30 &\necho $! > #{pid_file}\nwait\n")
+    File.chmod!(script, 0o755)
+
+    result = Judge.judge(%{"packet" => "design"}, command: script, timeout_ms: 1000)
+
+    assert result.verdict == :escalate
+    assert result.reason =~ "timed out"
+    child = pid_file |> File.read!() |> String.trim() |> String.to_integer()
+    assert gone?(child)
   end
 
   test "WORKSHOP_JUDGE_CMD is used when no command is passed", %{dir: dir} do
