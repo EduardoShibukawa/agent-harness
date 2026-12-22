@@ -61,6 +61,11 @@ fn modes_with(cq: Mode, cp: Mode) -> FeatureModes {
 // SPEC-H53:AC-1
 #[test]
 fn spec_h53_ac1_uncommitted_root_app_py_50_lines_deny() {
+    // Hold the env lock while git runs: a test holding `HermeticGitPath` can
+    // point PATH at a temp dir and remove it, and `git` then is not found.
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac1-root-app-py");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -98,6 +103,11 @@ fn spec_h53_ac1_uncommitted_root_app_py_50_lines_deny() {
 
 #[test]
 fn spec_h53_ac1_test_file_unchanged() {
+    // Hold the env lock while git runs: a test holding `HermeticGitPath` can
+    // point PATH at a temp dir and remove it, and `git` then is not found.
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac1-test-file");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -134,6 +144,11 @@ fn spec_h53_ac1_test_file_unchanged() {
 
 #[test]
 fn spec_h53_ac1_code_quality_off_unchanged() {
+    // Hold the env lock while git runs: a test holding `HermeticGitPath` can
+    // point PATH at a temp dir and remove it, and `git` then is not found.
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac1-cq-off");
     init_git_repo(&dir);
     write_harness_yaml(
@@ -167,6 +182,11 @@ fn spec_h53_ac1_code_quality_off_unchanged() {
 
 #[test]
 fn spec_h53_ac1_real_deny_wins() {
+    // Hold the env lock while git runs: a test holding `HermeticGitPath` can
+    // point PATH at a temp dir and remove it, and `git` then is not found.
+    let _env = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ac1-real-deny");
     init_git_repo(&dir);
     write_harness_yaml(
