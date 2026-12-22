@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::ast::count_comment_slop;
+use crate::baseline;
 use crate::hook::compute_working_tree_hash;
 pub(crate) use crate::layers::{check_layers, find_manifest_dir, LayerInputs};
 use crate::{
@@ -386,28 +387,31 @@ fn emit_verify_json(
     repo: &Path,
     passed: bool,
     logs: &str,
-    receipt_hash: &str,
+    receipt: &EvidenceReceipt,
     findings: &[ContractFinding],
 ) {
-    let persisted = if passed {
-        None
-    } else {
-        crate::output::persist_fail_log(repo, logs)
-    };
-    let rendered = hkit_core::format_verify_output_with_mode(
-        OutputMode::Json,
-        passed,
-        logs,
-        receipt_hash,
-        persisted.as_deref(),
-    );
-    let mut payload = serde_json::from_str::<serde_json::Value>(&rendered)
-        .unwrap_or_else(|_| serde_json::json!({ "verdict": if passed { "PASS" } else { "FAIL" } }));
     let findings_value =
         serde_json::from_str::<serde_json::Value>(&hkit_core::contract::findings_json(findings))
             .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()));
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("findings".to_string(), findings_value);
+    let mut payload = serde_json::json!({
+        "verdict": if passed { "PASS" } else { "FAIL" },
+        "receipt_hash": receipt.receipt_hash,
+        "working_tree_hash": receipt.working_tree_hash,
+        "git_sha": receipt.git_sha,
+        "tests_run": receipt.tests_run,
+        "findings": findings_value,
+    });
+    if !passed {
+        let log_ref = crate::output::persist_fail_log(repo, logs);
+        let essential = if logs.trim().is_empty() {
+            "verification failed"
+        } else {
+            logs.trim()
+        };
+        payload["log"] = serde_json::json!(
+            log_ref.unwrap_or_else(|| ".storage/receipts/last-fail.log".to_string())
+        );
+        payload["essential"] = serde_json::json!(essential);
     }
     match serde_json::to_string(&payload) {
         Ok(line) => println!("{line}"),
@@ -673,6 +677,17 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     ) {
         let _ = writeln!(file, "{line}");
     }
+    // SPEC-H75:AC-2 — baseline gate: seed on first run, fail on regression, fail closed on tamper.
+    let current_metrics = collect_slop_metrics(&repo_abs, &packs);
+    if !baseline::gate_verify_baseline(
+        &repo_abs,
+        diff_only,
+        layer.as_str(),
+        &receipt,
+        &current_metrics,
+    ) {
+        return 1;
+    }
     emit_verify_span(
         verdict,
         tests_run as i64,
@@ -682,7 +697,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         started_unix_nano,
     );
     if mode == OutputMode::Json {
-        emit_verify_json(&repo_abs, passed, &logs, &receipt_hash, &contract_findings);
+        emit_verify_json(&repo_abs, passed, &logs, &receipt, &contract_findings);
     } else {
         crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
     }

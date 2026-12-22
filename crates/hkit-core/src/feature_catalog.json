@@ -273,9 +273,9 @@
       "id": "ratchet_drift",
       "group": "sdlc_discipline",
       "job": "Prevents baseline rebases and instruction edits from silently weakening established gates.",
-      "rule_ids": ["HG-RATCHET-REBASE", "HG-RATCHET-INSTRUCTIONS-DRIFT"],
+      "rule_ids": ["HG-RATCHET-REBASE", "HG-RATCHET-INSTRUCTIONS-DRIFT", "HG-BASELINE-REGRESSION"],
       "surface": "verify",
-      "code": ["crates/hkit-cli/src/verify.rs:199", "crates/hkit-core/src/verify.rs:182"],
+      "code": ["crates/hkit-cli/src/verify.rs:199", "crates/hkit-core/src/verify.rs:182", "crates/hkit-cli/src/verify.rs:709"],
       "current_toggle": "none",
       "metric": "Deny counts when a ratchet baseline or AGENTS.md instruction line drifts.",
       "toggleable": true

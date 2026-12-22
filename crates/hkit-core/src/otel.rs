@@ -29,6 +29,12 @@ use std::path::{Path, PathBuf};
 pub const TRACEPARENT: &str = "traceparent";
 /// W3C `tracestate` header name.
 pub const TRACESTATE: &str = "tracestate";
+/// Secret canary key that must never appear in span/event/receipt output.
+pub const CANARY_SECRET: &str = "__hkit_canary__";
+/// Redaction pattern for the canary secret - removes it from attribute values.
+pub fn redact_canary(val: &str) -> String {
+    val.replace(CANARY_SECRET, "")
+}
 
 /// Attributes for the `agent.task` root span, keyed by the spec's semantic conventions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,7 +387,7 @@ pub fn key_values_to_json(attrs: &[KeyValue]) -> Vec<Value> {
                     json!({"key": key, "value": {"doubleValue": n}})
                 }
                 opentelemetry::Value::String(s) => {
-                    json!({"key": key, "value": {"stringValue": s.as_str()}})
+                    json!({"key": key, "value": {"stringValue": redact_canary(s.as_str())}})
                 }
                 opentelemetry::Value::Array(_) => {
                     json!({"key": key, "value": {"stringValue": kv.value.as_str()}})
