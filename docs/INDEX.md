@@ -129,7 +129,7 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 | **SPEC-H78** | V2 · Memory & OKF | [Memory and Open Knowledge (OKF) for Agent and Workshop](apps/agent/specs/SPEC-H78-memory-and-okf-knowledge.md) | Draft (planning only; V2-S7): OKF bundles, session/project/user memory, storage port, retention and promotion; tasks T01–T05 |
 | **SPEC-R1** | V2 · Rename: cavaco | [Minimal Agent Product (cavaco)](apps/agent/specs/SPEC-H73-minimal-agent-product.md) | In progress (another worker): `projects/agent`, `Agent.*`, separate Elixir agent app |
 | **SPEC-R2** | V2 · Rename: baixo | [Rename Orchestrator to Baixo](apps/workshop/specs/SPEC-R2-rename-orchestrator-to-baixo.md) | Draft: `projects/orchestrator` → `apps/baixo`, `Workshop.*` → `Baixo.*`, `mix baixo.*` |
-| **SPEC-R3** | V2 · Rename: barulho | [Rename hkit to Barulho](apps/hkit/specs/SPEC-R3-rename-hkit-to-barulho.md) | Draft: crates `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, 774 files |
+| **SPEC-R3** | V2 · Rename: barulho | [Rename hkit to Barulho](apps/hkit/specs/SPEC-R3-rename-hkit-to-barulho.md) | Draft: crates `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, 805 files |
 | **SPEC-R4** | V2 · Rename: afina | [Afina Subcommand](apps/hkit/specs/SPEC-R4-afina-subcommand.md) | Draft: `barulho afina` consolidates `init`/`attach`/`dream*`/`curate --bots`/`evolve` |
 | **SPEC-R5** | V2 · Rename: clave | [Clave Secrets Vault](apps/hkit/specs/SPEC-R5-clave-secrets-vault.md) | Draft: encrypted vault, runtime injection, no `.env`, import from Pi/OpenCode auth |
 

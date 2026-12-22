@@ -102,13 +102,13 @@ and REAL verification ACs. Priority order and dependencies:
 | **R1** | **cavaco** | Minimal extensible Elixir agent (`projects/agent`, `Agent.*`) | — | In progress (another worker) |
 | **R5** | **clave** | Secrets vault: encrypt + inject at runtime, no `.env`, import from Pi/OpenCode auth | R1 (agent exists) | Draft (P0 for dogfood) |
 | **R2** | **baixo** | Elixir orchestrator/runtime: `projects/orchestrator` → `apps/baixo`, `Workshop.*` → `Baixo.*`, `mix baixo.*` | R1, R5 | Draft |
-| **R3** | **barulho** | Rust core/CLI: `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, `hkit` alias | R2, R5 | Draft (774 files, 5915 occurrences) |
+| **R3** | **barulho** | Rust core/CLI: `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, `hkit` alias | R2, R5 | Draft (805 files, 6167 occurrences) |
 | **R4** | **afina** | Adaptive harness subcommand: `barulho afina` (bootstrap `init`/`attach` + evolution `dream`/`curate`/`evolve`) | R3, R5 | Draft |
 
 **Suggested execution order:** R1 → R5 → R2 → R3 → R4.
 R5 (clave) is P0 for dogfood — agents need provider keys at runtime without `.env` files.
 R2 (baixo) enables dogfood integration for R3 (barulho).
-R3 (barulho) is the most invasive rename (774 files).
+R3 (barulho) is the most invasive rename (805 files).
 R4 (afina) consolidates fragmented commands (`hkit init`, `hkit dream*`, `hkit curate --bots`).
 
 **Compatibility alias period:** at least one milestone (V2-S3 completion) for all renames.
