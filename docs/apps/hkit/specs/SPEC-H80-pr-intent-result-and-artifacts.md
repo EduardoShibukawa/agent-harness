@@ -3,7 +3,13 @@ type: Spec
 id: SPEC-H80
 title: "English-only repos, Intent + Verified Result PRs, PR artifacts"
 delivery: draft
-delivery_note: "proposal; waiting for the owner's approval"
+delivery_note: "approved; rollout in progress (§7)"
+approval:
+  by: owner
+  at: 2026-12-22T15:13:15Z
+  spec_hash: 27b8b71cc2c276b32d2679d7fb6580d9f08a71dc1ec58d12a0ce50669f9eb133  # sha256 of the text below this frontmatter
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEDqRvjWzSprzNRPRu3BHxFy
+  quote: "1. Sim"
 ---
 
 # SPEC-H80 — English-only repos, Intent + Verified Result PRs, PR artifacts
