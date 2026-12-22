@@ -23,7 +23,7 @@ related:
   - docs/reports/2026-12-16-lauren-tan-reference.md
   - docs/reports/2026-12-16-observability-and-metrics-research.md
 created: 2026-12-16T00:00:00Z
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-22T00:00:00Z
 status: Accepted
 deciders: [owner]
 ---
@@ -33,6 +33,9 @@ deciders: [owner]
 > **Status:** Accepted (2026-12-16, round 4). No implementation yet; details are in
 > [SPEC-H64](../apps/workshop/specs/SPEC-H64-ci-cd-auto-merge-and-setup.md) and
 > [SPEC-H65](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
+> **Partly superseded (2026-12-22):** for PRs opened by Claude, the auto-merge eligibility
+> in decision 3 is replaced by [ADR-H13](ADR-H13-claude-opened-prs-merge-after-rubric-review.md)
+> (merge after the rubric review, at any risk class). The rest of this ADR stands.
 
 ## Context
 
@@ -77,7 +80,8 @@ deciders: [owner]
    floor. Unknown or unclassified work is `high`. The owner can override any class with a
    recorded decision event. The class selects verification depth, review depth, autonomy
    level and auto-merge eligibility.
-3. **Auto-merge is policy-gated, not the default.** MVP/W1 has no auto-merge (human
+3. **Auto-merge is policy-gated, not the default.** *(Superseded for Claude-opened PRs by
+   [ADR-H13](ADR-H13-claude-opened-prs-merge-after-rubric-review.md), 2026-12-22.)* MVP/W1 has no auto-merge (human
    merge). V1 implements the policy engine, merge queue and post-merge loop; after the
    W2 supervised baseline targets are met and the owner explicitly enables it, auto-merge
    applies only to pre-approved `low`-risk changes at L3 (non-policy docs, additive

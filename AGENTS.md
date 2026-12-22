@@ -2,6 +2,8 @@
 
 > Judgment, not volume. Read `ARCHITECTURE.md` and `CONVENTIONS.md` before coding.
 
+**Read first: [`docs/intent.md`](docs/intent.md)** — the owner's direction. Every routine and task reads it before acting and stops to ask when the work contradicts it.
+
 ## Project harness
 - Root config: `.harness/config.yaml`; profile is `profile:` (`frontier` | `middle` | `local`).
 - Per-app config: `.harness/<app>/config.yaml`; legacy root `harness.yaml` is a fallback.
@@ -33,6 +35,7 @@
 5. **Fail-Closed Verification:** Invalid `.harness/config.yaml`/`harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
 6. **Bots are owner-governed:** `~/.orca/bots/*` is READ-ONLY; `hkit curate --bots` only reports drift vs `.storage/bots_baseline.json`, and only the owner runs `--approve-bots`.
 7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `.harness/config.yaml` or legacy `harness.yaml`).
+8. **No secrets or homelab infrastructure in git or CI logs (owner rule, every repo, private ones too):** no keys, tokens or passwords in code or history; no homelab IPs, hostnames or ports of real machines in files or job logs (`localhost`/`127.0.0.1` ports are fine). A leaked secret is revoked first; see `docs/intent.md`.
 
 ## Verification Commands (`Wave 8`)
 ```bash
