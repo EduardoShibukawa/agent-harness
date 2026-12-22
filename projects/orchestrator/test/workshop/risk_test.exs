@@ -27,4 +27,18 @@ defmodule Workshop.RiskTest do
   test "classify/1 returns :medium for other paths" do
     assert Risk.classify(["other/path"]) == :medium
   end
+
+  # SPEC-H79 — docs/apps/<app>/specs/ is critical, docs/apps/<app>/tasks/ is low (handled by classify logic)
+  test "classify/1 returns :critical for docs/apps/*/specs/ paths" do
+    assert Risk.classify(["docs/apps/hkit/specs/SPEC-H79.md"]) == :critical
+    assert Risk.classify(["docs/apps/foo/specs/any.md"]) == :critical
+  end
+
+  test "classify/1 returns :low for docs-only paths including docs/apps/*/tasks/" do
+    assert Risk.classify(["docs/apps/hkit/tasks/T01.md"]) == :low
+    assert Risk.classify(["docs/apps/foo/tasks/T02.md"]) == :low
+    assert Risk.classify(["docs/reports/x.md"]) == :low
+    assert Risk.classify(["docs/best-practices/y.md"]) == :low
+    assert Risk.classify(["docs/tasks/z.md"]) == :low
+  end
 end

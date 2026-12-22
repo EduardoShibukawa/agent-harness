@@ -50,8 +50,8 @@ defmodule Workshop.Verify.DocsCheckTest do
     refute DocsCheck.docs_only?([])
   end
 
-  @low ~w(docs/reports/a.md docs/best-practices/b.md docs/tasks/c.md docs/INDEX.md README.md)
-  @not_low ~w(docs/specs/s.md docs/adr/a.md AGENTS.md mise.toml schemas/x.json crates/a.rs)
+  @low ~w(docs/reports/a.md docs/best-practices/b.md docs/tasks/c.md docs/INDEX.md README.md docs/apps/hkit/tasks/T01.md docs/apps/foo/tasks/T02.md)
+  @not_low ~w(docs/specs/s.md docs/adr/a.md AGENTS.md mise.toml schemas/x.json crates/a.rs docs/apps/hkit/specs/SPEC-H79.md docs/apps/foo/specs/SPEC-XXX.md)
 
   property "docs_only matches the low-risk path table" do
     check all(
@@ -62,6 +62,25 @@ defmodule Workshop.Verify.DocsCheckTest do
       expected = paths != [] and Enum.all?(paths, &(&1 in @low))
       assert DocsCheck.docs_only?(Enum.map(paths, &doc(&1, ""))) == expected
     end
+  end
+
+  # SPEC-H79 — docs/apps/<app>/specs/ requires frontmatter and INDEX, docs/apps/<app>/tasks/ is low-risk
+  test "frontmatter and INDEX required for docs/apps/*/specs/" do
+    apps_spec = "docs/apps/hkit/specs/SPEC-H79-new.md"
+    # Missing frontmatter
+    assert {:error, findings} = verify([doc(apps_spec, "body\n")])
+    assert "HG-DOCS-FRONTMATTER" in Enum.map(findings, & &1.rule)
+    # Missing INDEX entry
+    assert {:error, findings} = verify([doc(apps_spec, @spec_doc)])
+    assert "HG-DOCS-INDEX" in Enum.map(findings, & &1.rule)
+    # Valid passes
+    index_with_apps = @index <> "\n| [SPEC-H79-new](apps/hkit/specs/SPEC-H79-new.md) |"
+    assert {:ok, %{docs_only: false}} = verify([doc(apps_spec, @spec_doc)], index_with_apps)
+  end
+
+  test "docs_only is true for docs/apps/*/tasks/ paths" do
+    assert {:ok, %{docs_only: true}} = verify([doc("docs/apps/hkit/tasks/T01.md", "")])
+    assert {:ok, %{docs_only: true}} = verify([doc("docs/apps/foo/tasks/T02.md", "")])
   end
 
   test "mix task exits 0 on PASS, 1 on FAIL and 2 on bad input (# SPEC-H65:AC-6)" do
