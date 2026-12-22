@@ -70,6 +70,10 @@ pause: false  # true = no routine merges until the owner sets it back to false
   it was reviewed with the [rubric](review/RUBRIC.md), with the comment on the PR, and the
   verdict is not "Blocked" ("Bloqueado" in rubric v2); it is not a draft; and no check
   fails, except one that also fails on `main`. This holds for any risk class.
+- **Every PR comes with its artifacts** (owner, 2026-12-22): before a merge, the PR has the
+  `Review` and `Fixes and decisions` artifacts pinned to the reviewed SHA, and a PR that
+  adds or changes a SPEC also has `Intent`. Names and content:
+  [SPEC-H80 §4](apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md).
 - **A PR opened by the owner** gets only a review and a comment; the owner merges it.
 - "Opened by Claude" = commits authored or co-authored by Claude and a description with
   the Claude Code mark (every PR shows the owner's account on GitHub).
