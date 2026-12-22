@@ -17,8 +17,8 @@ milestones:
     title: "Mac work only through the self-hosted runners"
     specs: [AH-I007-S05]
   - id: P3
-    title: "Local orchestration that keeps context small"
-    specs: [AH-I007-S06]
+    title: "Local orchestration that keeps context small, and what each PR costs"
+    specs: [AH-I007-S06, AH-I007-S07]
 updated: 2026-12-22
 ---
 
@@ -91,6 +91,8 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
 - [ ] Local orchestration costs at least 40% fewer input tokens per completed DRAFT task than the
       single long session it replaces, without fewer tasks done, and a measured comparison of
       Duet and local execution says where SPECs should run (S06).
+- [ ] Every PR merged by the review round has a `Metrics` artifact with its time to `main` and the
+      tokens and cost of each source, and a weekly report covers every merged PR (S07).
 
 ## Gates
 
@@ -145,7 +147,7 @@ Each question lives in the SPEC it blocks, because the executor reads only the S
 | Q6 | Do we add an OpenAI key for the judge? | S01 | **answered 2026-12-22:** no OpenAI; NVIDIA for every hosted model call, with the existing environment |
 
 S06 was added on 2026-12-22 from the owner's message on local orchestration; its blocking
-questions Q14 and Q15 are open. The first six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
+questions Q14 and Q15 are open. S07 (metrics per PR) was added the same day; Q18 and Q19 are open. The first six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
 taken by default" in S01 and S03; the owner can change any of them before approving.
 
 ## SPECs
@@ -158,5 +160,7 @@ taken by default" in S01 and S03; the owner can change any of them before approv
 | [AH-I007-S04](S04-executor-round-actions.spec.md) | SPEC executor round as a scheduled workflow | critical | draft | S03, S05 |
 | [AH-I007-S05](S05-mac-via-runners.spec.md) | Mac work only through the runners | critical | draft | — |
 | [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | draft | S05 |
+| [AH-I007-S07](S07-pr-metrics.spec.md) | Cost, tokens and time to main for every PR | medium | draft | S03, S06 |
 
-Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05.
+Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05;
+S07 after S03 and S06.
