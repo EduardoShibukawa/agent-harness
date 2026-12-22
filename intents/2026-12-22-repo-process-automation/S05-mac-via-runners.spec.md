@@ -52,9 +52,10 @@ In:
 
 1. **Rule, in the process docs:** EXECUTOR.md "Runner do Mac" and llm-homelab
    `docs/ci-self-hosted-runner.md` say that work on the owner's Mac runs only as a
-   `workflow_dispatch` job on `llmh-gpu` or `mac-light`; sessions and routines do not type into
-   local terminals or start local agent sessions to run repo work. The owner's own interactive
-   use of the Mac is outside the rule.
+   `workflow_dispatch` job on `llmh-gpu` or `mac-light`; chat sessions and routines do not type
+   into local terminals. Local orchestrator sessions (S06) run under their supervisor and send
+   every Mac job through the runners too. The owner's own interactive use of the Mac is outside
+   the rule.
 2. **Light jobs off the GPU queue:** `agent-harness (Mac)` gains a `runner` input (`gpu` default,
    `light`). `verify` and `doctor` may take `light` when `MAC_LIGHT_RUNNER` is `self`; `dogfood`
    is refused on `light` (it needs the local model on the GPU). On `light` the job uses the bench

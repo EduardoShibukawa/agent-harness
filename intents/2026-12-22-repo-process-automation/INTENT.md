@@ -16,6 +16,9 @@ milestones:
   - id: P2
     title: "Mac work only through the self-hosted runners"
     specs: [AH-I007-S05]
+  - id: P3
+    title: "Local orchestration that keeps context small"
+    specs: [AH-I007-S06]
 updated: 2026-12-22
 ---
 
@@ -85,6 +88,9 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
       round with no chat relay, until its PR is ready for the review round (S04).
 - [ ] For 7 days in a row, every job on the owner's Mac came from a `workflow_dispatch` run, and
       the process docs name no other way to run work there (S05).
+- [ ] Local orchestration costs at least 40% fewer input tokens per completed DRAFT task than the
+      single long session it replaces, without fewer tasks done, and a measured comparison of
+      Duet and local execution says where SPECs should run (S06).
 
 ## Gates
 
@@ -138,7 +144,8 @@ Each question lives in the SPEC it blocks, because the executor reads only the S
 | Q5 | Dispatching llm-homelab's Mac workflows from agent-harness needs a token | S04, S05 | **answered 2026-12-22:** fine-grained token, llm-homelab Actions only, `mac-dispatch` environment limited to `main` |
 | Q6 | Do we add an OpenAI key for the judge? | S01 | **answered 2026-12-22:** no OpenAI; NVIDIA for every hosted model call, with the existing environment |
 
-All six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
+S06 was added on 2026-12-22 from the owner's message on local orchestration; its blocking
+questions Q14 and Q15 are open. The first six blocking questions are answered. The non-blocking ones (Q7 to Q13) became "Decisions
 taken by default" in S01 and S03; the owner can change any of them before approving.
 
 ## SPECs
@@ -150,5 +157,6 @@ taken by default" in S01 and S03; the owner can change any of them before approv
 | [AH-I007-S03](S03-review-round-actions.spec.md) | Review and merge round as a scheduled workflow | critical | draft | S01, S02 |
 | [AH-I007-S04](S04-executor-round-actions.spec.md) | SPEC executor round as a scheduled workflow | critical | draft | S03, S05 |
 | [AH-I007-S05](S05-mac-via-runners.spec.md) | Mac work only through the runners | critical | draft | — |
+| [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | draft | S05 |
 
-Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 last.
+Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05.
