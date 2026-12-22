@@ -100,13 +100,13 @@ and REAL verification ACs. Priority order and dependencies:
 | Spec | Name | Scope | Depends On | Status |
 | ---- | ---- | ----- | ---------- | ------ |
 | **R1** | **cavaco** | Minimal extensible Elixir agent (`projects/agent`, `Agent.*`) | — | In progress (another worker) |
-| **R5** | **clave** | Secrets vault: encrypt + inject at runtime, no `.env`, import from Pi/OpenCode auth | R1 (agent exists) | Draft (P0 for dogfood) |
-| **R2** | **baixo** | Elixir orchestrator/runtime: `projects/orchestrator` → `apps/baixo`, `Workshop.*` → `Baixo.*`, `mix baixo.*` | R1, R5 | Draft |
-| **R3** | **barulho** | Rust core/CLI: `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, `hkit` alias | R2, R5 | Draft (grep 2026-12-22: 805 files contain `hkit` [grep file count], 6102 occurrences) |
-| **R4** | **afina** | Adaptive harness subcommand: `barulho afina` (bootstrap `init`/`attach` + evolution `dream`/`curate`/`evolve`) | R3, R5 | Draft |
+| **R5** | **clave** | Secrets, two phases: P1 (MVP, no R3 dep) Cavaco.Secrets resolver (env → macOS Keychain → read-only Pi/opencode auth) injected into the agent env only + hkit HG-SECRET-ARGV gate incl. `nvapi-`; P2 (post-R3) `clave` CLI/vault (age+Argon2id, init/inject/get) as barulho subcommand | R1 (agent exists); P2 after R3 | Draft (P1 P0 for dogfood) |
+| **R2** | **baixo** | Elixir orchestrator/runtime: `projects/orchestrator` → `apps/baixo`, `Workshop.*` → `Baixo.*`, `mix baixo.*` | R1, R5-P1 | Draft |
+| **R3** | **barulho** | Rust core/CLI: `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, `hkit` alias | R2, R5-P1 | Draft (grep 2026-12-22: 805 files contain `hkit` [grep -rIl], 7819 occurrences [grep -rIo]) |
+| **R4** | **afina** | Adaptive harness subcommand: `barulho afina` (bootstrap `init`/`attach` + evolution `dream`/`curate`/`evolve`) | R3, R5-P2 | Draft |
 
-**Suggested execution order:** R1 → R5 → R2 → R3 → R4.
-R5 (clave) is P0 for dogfood — agents need provider keys at runtime without `.env` files.
+**Suggested execution order:** R1 → R5 phase 1 → R2 → R3 → R5 phase 2 → R4.
+R5 phase 1 (Cavaco.Secrets + hkit secret-leak gate) is P0 for dogfood — agents need provider keys at runtime without `.env` files; R5 phase 2 (`clave` CLI/vault) lands after R3 as a barulho subcommand/app.
 R2 (baixo) enables dogfood integration for R3 (barulho).
 R3 (barulho) is the most invasive rename (grep: 805 files contain `hkit`; grep file count, not rename scope).
 R4 (afina) consolidates fragmented commands (`hkit init`, `hkit dream*`, `hkit curate --bots`).

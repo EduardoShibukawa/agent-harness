@@ -35,7 +35,7 @@ acs:
 
 - **Baixo** (bass) = the Elixir orchestrator/runtime: holds harmony and tempo, like OTP supervision.
 - Current: `projects/orchestrator/`, Mix app `:workshop`, `Workshop.*`. Target: `apps/baixo/`, `:baixo`, `Baixo.*`, `mix baixo.*`.
-- Depends on R1 (cavaco) and R5 (clave, secrets for dogfood). GitHub repo rename is an owner action (not planned here).
+- Depends on R1 (cavaco) and R5 phase 1 (Cavaco.Secrets resolver + hkit gate, secrets for dogfood). GitHub repo rename is an owner action (not planned here).
 
 ## 2. Scope (all references)
 
@@ -76,5 +76,5 @@ Out of scope: R1/R3/R4/R5 implementation, GitHub repo rename.
 
 ## 5. Dependencies / Tasks
 
-Order (per VISION_AND_MVP): R1 cavaco -> R5 clave MVP -> **R2 baixo** -> R3 barulho -> R4 afina. R2 depends on R1 and R5.
+Order (per VISION_AND_MVP): R1 cavaco -> R5 phase 1 (Cavaco.Secrets MVP) -> **R2 baixo** -> R3 barulho -> R5 phase 2 (clave CLI/vault) -> R4 afina. R2 depends on R1 and R5 phase 1.
 Tasks (impl phase): T01 move folder+mix, T02 module renames, T03 config/db/socket/env, T04 mise+aliases, T05 adapters/bridge, T06 docs/skills, T07 real verification.

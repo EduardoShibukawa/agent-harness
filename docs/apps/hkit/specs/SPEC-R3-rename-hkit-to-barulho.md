@@ -41,12 +41,12 @@ acs:
 
 ## 2. Impact (real grep numbers, 2026-12-22 worktree)
 
-Commands run:
+Commands run (each number labeled with its exact command):
 ```bash
-grep -rIl hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l
-grep -rI  hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l
+grep -rIl hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l   # files containing `hkit`
+grep -rIo hkit --exclude-dir={target,_build,deps,node_modules,.git,.storage} . | wc -l   # total occurrences (one line per match)
 ```
-Result: **805 files** contain `hkit` (grep file count), **6102 occurrences** total (grep match count). Not a rename-scope file count; alias/compat lines remain during the alias period.
+Result: **805 files** (first command: `grep -rIl` file count) contain `hkit`; **7819 occurrences** (second command: `grep -rIo` match count). Note: `grep -rI | wc -l` counts matching LINES, not occurrences, hence `-o` for the occurrence count. Neither number is a rename-scope file count; alias/compat lines remain during the alias period.
 Key places: Rust crates (~120 files), data-ml (~80), adapters TS (~15), mise.toml, 8 skills, schemas (~5), harness configs/packs (~6), templates (3), docs/specs/vision (~50+), CI, scripts, AGENTS.md.
 
 ### 2.1 Baseline verification evidence (this branch, pre-rename)
@@ -57,10 +57,10 @@ The mandated gate was run on this worktree while writing these specs (binary fro
 ./target/debug/hkit verify --diff --ratchet --layer all --repo .
 ```
 
-Verbatim output (exit 0, 2026-12-22, branch `EduardoShibukawa/r-specs-b`, all R2–R5 spec fixes applied):
+Verbatim output (exit 0, 2026-12-22, branch `EduardoShibukawa/r-specs-b`, all JEV judge fixes applied — R5 phase split + grep re-measurement):
 
 ```text
-PASS [blake3:048d9d1a0857]
+PASS [blake3:c94ebc47229f]
 ```
 
 ## 3. Changes (all references)
@@ -89,5 +89,5 @@ PASS [blake3:048d9d1a0857]
 
 ## 5. Dependencies / Tasks
 
-Order (VISION_AND_MVP): R1 -> R5 clave MVP -> R2 baixo -> **R3 barulho** -> R4 afina. Depends on R2 (dogfood integration) and R5 (secrets).
+Order (VISION_AND_MVP): R1 -> R5 phase 1 (Cavaco.Secrets + hkit gate MVP) -> R2 baixo -> **R3 barulho** -> R5 phase 2 (clave CLI/vault) -> R4 afina. Depends on R2 (dogfood integration) and R5 phase 1 (secrets MVP); R5 phase 2 (clave CLI/vault) in turn depends on R3 (barulho subcommand + barulho-core redaction), so R3 does not depend on the vault.
 Tasks (impl): T01 crates+workspace, T02 binary+symlink install-user, T03 env aliases, T04 data-ml entry points (+optional pkg rename), T05 adapters, T06 skills/roles, T07 mise, T08 schemas/docs/INDEX/VISION/README, T09 real verification.
