@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use crate::ast::count_comment_slop;
+use crate::baseline::{run_baseline_gate, BaselineFinding};
 use crate::hook::compute_working_tree_hash;
 pub(crate) use crate::layers::{check_layers, find_manifest_dir, LayerInputs};
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
 };
 use hkit_core::{
     analyze_source_complexity, compute_canonical_receipt_hash, count_duplicate_blocks,
-    evaluate_instruction_files, evaluate_slop_ratchet_with_budget, is_scope_changed, is_stale_tree,
+    is_scope_changed, is_stale_tree,
     is_test_path, validate_language_pack, Decision, EvidenceReceipt, HookState, LanguagePack,
     OutcomeCounting, OutputMode, SlopBudget, SlopMetrics, SLOP_METRICS_VERSION,
 };
@@ -129,107 +130,6 @@ pub(crate) fn detect_repo_stacks(repo: &Path) -> Vec<String> {
         stacks.push("typescript".to_string());
     }
     stacks
-}
-
-/// Check the slop ratchet; returns (ok, log). `enforce == false` never fails.
-fn check_slop_ratchet(
-    repo: &Path,
-    packs: &[ActivePack],
-    budget: &SlopBudget,
-    enforce: bool,
-    update_baseline: bool,
-) -> (bool, String) {
-    let metrics = collect_slop_metrics(repo, packs);
-    let agents_text = fs::read_to_string(repo.join("AGENTS.md")).ok();
-    let claude_text = fs::read_to_string(repo.join("CLAUDE.md")).ok();
-    let mut log = String::new();
-    // A symlinked CLAUDE.md is the same file, not a drifted copy.
-    let guard_claude = if fs::canonicalize(repo.join("AGENTS.md")).ok()
-        == fs::canonicalize(repo.join("CLAUDE.md")).ok()
-    {
-        None
-    } else {
-        claude_text.as_deref()
-    };
-    if let Some(drift) = evaluate_instruction_files(agents_text.as_deref(), guard_claude) {
-        log.push_str(&format!(
-            "\n[{}] {} (hint: {})\n",
-            drift.rule_id,
-            drift.reason,
-            drift.remediation.unwrap_or_default()
-        ));
-        if enforce {
-            return (false, log);
-        }
-    }
-    let baseline_path = repo.join(".storage/slop-baseline.json");
-    let baseline = baseline_path
-        .exists()
-        .then(|| fs::read_to_string(&baseline_path).ok())
-        .flatten()
-        .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok());
-    let decision = evaluate_slop_ratchet_with_budget(&metrics, baseline.as_ref(), budget);
-    let scope_changed = is_scope_changed(baseline.as_ref(), &metrics);
-    // A scope change re-ratifies only when no hard cap denied; a hard-cap deny
-    // still leaves the old baseline untouched.
-    let rebase = scope_changed && decision.decision == Decision::Allow;
-    // Stale-tree detection: the baseline's scanned sources changed. Regression
-    // dominates staleness — a deny is still a deny; a clean stale tree is
-    // re-ratified automatically so the baseline never silently ages out.
-    let stale_tree = baseline
-        .as_ref()
-        .is_some_and(|b| is_stale_tree(&b.tree_hash, &metrics.tree_hash));
-    let allowed = !enforce || decision.decision == Decision::Allow;
-    // Migrate a legacy (pre-v2) baseline once the current metrics pass, so the
-    // new structural metrics become the ratified floor going forward. Never
-    // rewrite on a deny decision.
-    let legacy_migration = decision.decision == Decision::Allow
-        && baseline
-            .as_ref()
-            .is_some_and(|b| b.metrics_version < SLOP_METRICS_VERSION);
-    let should_write = baseline.is_none()
-        || legacy_migration
-        || rebase
-        || (stale_tree && decision.decision == Decision::Allow)
-        || (update_baseline && (!enforce || decision.decision == Decision::Allow));
-    if should_write {
-        let _ = fs::create_dir_all(repo.join(".storage"));
-        if let Ok(json) = serde_json::to_string_pretty(&metrics) {
-            let _ = fs::write(&baseline_path, json);
-        }
-    }
-    if rebase {
-        log.push_str("\n[HG-RATCHET-REBASE] slop scan scope changed; baseline re-ratified\n");
-    } else if stale_tree && decision.decision == Decision::Allow {
-        log.push_str(&format!(
-            "\n[HG-RATCHET-REBASE] scanned sources changed (tree {}…); baseline re-ratified (no metric regressed).",
-            &metrics.tree_hash[..16.min(metrics.tree_hash.len())]
-        ));
-    }
-    if allowed {
-        return (true, log);
-    }
-    let suffix = if decision.rule_id == "HG-RATCHET-CLAUDE-MD" {
-        let a = agents_text.as_deref().map_or(0, |s| s.lines().count()) as u32;
-        format!(
-            " (largest: {})",
-            if a >= metrics.claude_md_lines {
-                "AGENTS.md"
-            } else {
-                "CLAUDE.md"
-            }
-        )
-    } else {
-        String::new()
-    };
-    log.push_str(&format!(
-        "\n[{}] {} (hint: {}){}\n",
-        decision.rule_id,
-        decision.reason,
-        decision.remediation.unwrap_or_default(),
-        suffix
-    ));
-    (false, log)
 }
 
 /// Slop ratchet scope: built-in product/harness sources or configured roots; tests are excluded.
@@ -575,13 +475,15 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         .as_ref()
         .map(|c| c.slop_budget.clone())
         .unwrap_or_default();
-    let (ratchet_ok, ratchet_log) = check_slop_ratchet(
+    let baseline_result = run_baseline_gate(
         &repo_abs,
         &packs,
         &slop_budget,
         ratchet || update_ratchet,
         update_ratchet,
     );
+    let ratchet_ok = baseline_result.passed;
+    let ratchet_log = baseline_result.log;
     if !ratchet_log.is_empty() {
         logs.push_str(&ratchet_log);
     }
@@ -593,13 +495,26 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     } else {
         "FAIL"
     };
-    let (layers_ok, layer_log, contract_findings) = if mode == OutputMode::Json {
+    // Attach baseline finding to contract_findings for JSON emission
+    let mut all_findings = Vec::new();
+    if let Some(finding) = baseline_result.finding {
+        all_findings.push(hkit_core::contract::ContractFinding {
+            rule_id: finding.rule_id,
+            severity: if ratchet_ok { "info" } else { "error" }.to_string(),
+            message: finding.reason,
+            file: None,
+            line: None,
+            suggestion: Some(finding.remediation),
+        });
+    }
+    let (layers_ok, layer_log, layer_findings) = if mode == OutputMode::Json {
         let outcome = crate::layers::check_layers_detailed(&repo_abs, layer, &layers);
         (outcome.ok, outcome.log, outcome.contract_findings)
     } else {
         let (ok, log) = check_layers(&repo_abs, layer, &layers);
         (ok, log, Vec::new())
     };
+    all_findings.extend(layer_findings);
     logs.push_str(&layer_log);
     all_ok &= layers_ok;
     let tests_run = total_passed + total_failed;
@@ -682,7 +597,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         started_unix_nano,
     );
     if mode == OutputMode::Json {
-        emit_verify_json(&repo_abs, passed, &logs, &receipt_hash, &contract_findings);
+        emit_verify_json(&repo_abs, passed, &logs, &receipt_hash, &all_findings);
     } else {
         crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
     }
