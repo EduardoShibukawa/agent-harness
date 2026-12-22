@@ -34,6 +34,7 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 - [ARQ-H03 — Adaptive Harness and Multi-Project Intent](architecture/ARQ-H03-adaptive-harness-intent.md): Adaptive per-project harness (setup interview, profiles `frontier`/`middle`/`local`, evolution loop, deferred LoRA) and the harness/orchestrator/ADLC split, with the external references and AI Engineer talks used as sources.
 - [ARQ-H04 — Workshop Interfaces and Local Server](architecture/ARQ-H04-workshop-interfaces-and-server.md): how owner, agents and CI use the Workshop today (`mix workshop.*`) and the proposed path: single `workshop` CLI, then a local Unix-socket daemon; keeps the fail-closed, local-only and no-auto-merge rules.
 - Stack best practices: [README](best-practices/README.md) — short source-based rules for [Rust](best-practices/rust.md), [Python](best-practices/python.md), [TypeScript](best-practices/typescript.md) and [Elixir](best-practices/elixir.md); vertical slices everywhere (ADR-H09); guidance for planning/setup, gates stay in packs and `verify`.
+- Review rubric: [RUBRIC](review/RUBRIC.md) — rubrica v2 da auditoria diária e da revisão de PR, com a referência de cada critério; registros por PR em `docs/review/`.
 
 ## 2. Decisions (`docs/adr/`)
 

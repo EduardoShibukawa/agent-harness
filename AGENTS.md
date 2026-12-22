@@ -2,6 +2,8 @@
 
 > Judgment, not volume. Read `ARCHITECTURE.md` and `CONVENTIONS.md` before coding.
 
+**Read first: [`docs/intent.md`](docs/intent.md)** — the owner's direction. Every routine and task reads it before acting and stops to ask when the work contradicts it.
+
 ## Project harness
 - Root config: `.harness/config.yaml`; profile is `profile:` (`frontier` | `middle` | `local`).
 - Per-app config: `.harness/<app>/config.yaml`; legacy root `harness.yaml` is a fallback.
