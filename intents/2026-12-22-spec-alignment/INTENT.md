@@ -78,4 +78,4 @@ the executor reads only the SPEC.
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I006-S01](S01-alignment-step.spec.md) | Formal alignment step before approval | critical | draft | — |
+| [AH-I006-S01](S01-alignment-step.spec.md) | Formal alignment step before approval | critical | aligned | — |

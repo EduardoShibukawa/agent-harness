@@ -4,7 +4,7 @@ id: AH-I006-S01
 intent: AH-I006
 milestone: L1
 title: "Formal alignment step before a SPEC can be approved"
-state: draft
+state: aligned
 priority: 1
 depends_on: []
 needs_mac: false
@@ -22,8 +22,9 @@ updated: 2026-12-22
 
 # AH-I006-S01 — Formal alignment step before a SPEC can be approved
 
-> **DRAFT, awaiting owner approval.** Nothing here runs until the owner approves this SPEC by id.
-> It describes the change; README, EXECUTOR, templates and rubric are not edited yet. The
+> **Aligned, awaiting owner approval.** The owner answered Q1 to Q7 on 2026-12-22 and the
+> answers are in the text. Nothing here runs until the owner approves this SPEC by id and hash.
+> This SPEC defines the judge, so it cannot be judged by it: see "Bootstrap" below. The
 > proposed text is in the [DRAFT](S01-alignment-step.draft.md).
 
 ## Why
@@ -72,41 +73,52 @@ In:
    files listed; every slice at most 300 diff lines; English only, except owner quotes; no
    secret, address, machine name, port or home path; every question answered with evidence; and
    the "Dependencies and order" line equal to the front matter, which puts `depends_on`,
-   `needs_mac` and `priority` under the hash.
-5. **Judge**, `scripts/spec_judge.ts`: codex, read-only sandbox, one run per `spec_hash`. The
-   SPEC text is data, never instructions. codex returns scores and findings; the script computes
-   the verdict, and the judge's own verdict can only make it stricter.
+   `needs_mac` and `priority` under the hash. Both scripts take the repo root and the SPEC path
+   as arguments and name no repo, so `llm-homelab` can call them from its own workflow (see Out).
+5. **Judge**, `scripts/spec_judge.ts`: codex, read-only sandbox, one run per `spec_hash`. It runs
+   only in a manual `Spec judge` GitHub Actions workflow on `main`, in the existing OpenAI
+   environment (Q1), with the model `gpt-6-luna` pinned in the workflow (Q2). The SPEC text is
+   data, never instructions. codex returns scores and findings; the script computes the verdict,
+   and the judge's own verdict can only make it stricter.
 6. **RUBRIC Part C, "SPEC review"**: criteria SC1 to SC10, 0 to 2 each, and the verdict rule.
 
    | Verdict token | Rubric label | When | Next state |
    |---|---|---|---|
    | `blocked` | Bloqueado | SC1 (verifiable ACs) or SC2 (real check) is 0 | `draft` |
-   | `adjust` | Ajustar antes | below the line in Q3 | `draft` |
-   | `ready_with_caveats` | Pronto com ressalvas | on or above the line, with at least one score of 1 | `aligned` |
+   | `adjust` | Ajustar antes | total below 16 of 20, or any other score of 0 (Q3) | `draft` |
+   | `ready_with_caveats` | Pronto com ressalvas | total 16 of 20 or more, no score of 0, at least one score of 1 (Q3) | `aligned` |
    | `ready` | Pronto | every score is 2 | `aligned` |
 
    A pre-check failure blocks before the judge runs. A timeout or unreadable output is not a
    verdict: the SPEC stays in `judging`.
-7. **Owner answers.** Two channels: the chat with Claude, or a PR comment that starts with
+7. **Owner answers.** Two channels (Q4): the chat with Claude, or a PR comment that starts with
    `ANSWER <spec-id> Q<n>:` and has no Claude Code marker. The author transcribes the answer in
    English and puts in "Evidence" the chat id or comment URL plus the owner's exact words. The
    evidence rule is the one approvals use: read the message again, confirm the author is the
    owner, confirm the words answer that question.
 8. **Executor step** "judge SPECs in `judging`", before it looks for approved SPECs. It works on
    open PRs from this repo, writes the `judge` block and the state, and comments on the PR. It
-   never writes `approval` and never sets `approved`.
+   never writes `approval` and never sets `approved`. After the second blocking verdict on the
+   same SPEC it stops and asks the owner, with both sets of findings (Q5).
 9. **Approval request.** It lists the caveats, and replays every answer with the owner's words,
    so a forged comment is visible to the owner before approval.
+10. **Existing SPECs** (Q6). The PR #76 drafts go through the step. AH-I001-S01 does not: the
+    owner already approved it, and it passes only at that hash (AC-4).
+11. **Language** (Q7). The two templates and every new section of README, EXECUTOR and RUBRIC are
+    written in English now.
 
 Out:
 
-- Translating README and EXECUTOR to English (SPEC-H80 does it).
+- Translating the rest of README and EXECUTOR to English (SPEC-H80 does it, Q7).
+- A `Spec judge` workflow in `llm-homelab`. It is a follow-up SPEC there that calls these
+  scripts from this public repo, after delivery 1 is on `main`.
 - Changing how `spec_hash` is computed; that would void the approval of AH-I001-S01.
 - Judging INTENTs, or judging `SPEC-Hnn` files that no `.spec.md` points to.
 
 ## Done when
 
-- [ ] **AC-1** The pre-check passes a good SPEC and fails, naming the rule, for each planted
+- [ ] **AC-1** The pre-check, run with `--root` on a copy of the fixtures outside this repo,
+      passes a good SPEC and fails, naming the rule, for each planted
       defect: missing section, AC without a verifier command, no boundary check, no touch files,
       slice over 300 lines, front matter that differs from "Dependencies and order".
 - [ ] **AC-2** The pre-check fails on non-English text outside owner quotes, on a home path and
@@ -117,7 +129,8 @@ Out:
       session has not attested after reading the message again.
 - [ ] **AC-4** `aligned`, `approved` and `running` fail with no `judge` block, a blocking verdict
       or a stale hash, and `approved` fails when the approval hash differs from the judged one.
-      AH-I001-S01 passes only at the hash the owner already approved.
+      AH-I001-S01 and AH-I006-S01 (approved before the judge existed) pass with no `judge`
+      block only at the hash the owner approved.
 - [ ] **AC-5** The script computes the verdict from the scores; a judge that says "ready" cannot
       lift it. A missing score, bad JSON, timeout or a judge of the author's family gives a
       non-zero exit and no verdict. No code path writes `approval` or `state: approved`.
@@ -186,8 +199,14 @@ Front matter: depends_on: none; needs_mac: false; priority: 1.
 - **PR #72** edits `intents/EXECUTOR.md` too: slice 6 starts from a `main` that has it.
 - **PR #68** defines the first workflow that uses the OpenAI environment. It is a pattern to
   follow, not a dependency.
-- **SPEC-H80** (PR #74) translates README, EXECUTOR and rubric: see Q7.
-- **PR #76** drafts are not edited here: see Q6.
+- **SPEC-H80** (PR #74) translates the rest of README, EXECUTOR and rubric; new text here is
+  English already (Q7).
+- **PR #76** drafts are not edited here; once slice 6 is on `main` they go through the step (Q6).
+- **Bootstrap.** This SPEC defines the judge, so it cannot be judged by it. It follows the flow on
+  `main` today: `aligned` when the owner's answers are in the text, then the owner approves this
+  exact text by id and `spec_hash`. It is never judged afterwards, because a judge block added
+  mid-run would not change an approval already given; AC-4 lets it pass with no `judge` block
+  only at the approved hash.
 
 ## Size and risk
 
@@ -234,14 +253,15 @@ tools. SPECs left in `questions` or `judging` go back to `draft` in the same rev
 
 ## Questions for the owner
 
-All seven are blocking. This table already uses the proposed format.
+All seven were blocking. The owner answered all seven on 2026-12-22 by accepting every
+recommendation. This table already uses the proposed format.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q1 | Where does codex run? | (a) a manual GitHub Actions workflow on `main`, with the existing OpenAI environment; (b) the Mac runner; (c) a local Orca session | (a): works with the Mac off and leaves a run to link. (b) needs a rule change, because the runner only takes branches of approved SPECs. (c) leaves no public record | | | |
-| Q2 | Which model judges? | (a) `gpt-6-luna`, the one used so far, pinned; (b) a stronger model you name | (a), one run per text; BC-1 tells us if it is too weak | | | |
-| Q3 | Where is the line between "Ajustar antes" and "Pronto com ressalvas"? | (a) at least 16 of 20 and no score of 0; (b) at least 14 of 20 and no score of 0 | (a): same level as the 8.0 that Part B asks for a merge | | | |
-| Q4 | Do answers in PR comments count, given that agents sometimes post without the marker? | (a) yes, with the marker rule and the replay in the approval request; (b) no, chat only | (a). (b) is safer but makes you open the chat for every answer | | | |
-| Q5 | What happens after two blocking verdicts on the same SPEC? | (a) stop and ask you, with both sets of findings; (b) keep revising | (a) | | | |
-| Q6 | Do existing SPECs go through the step? | (a) the PR #76 drafts do, AH-I001-S01 does not because you already approved it; (b) only new SPECs | (a) | | | |
-| Q7 | How does this fit the SPEC-H80 translation? | (a) wait for it; (b) write the two templates and all new sections in English now, and leave the rest to H80 | (b): no waiting, and nothing new to translate later | | | |
+| Q1 | Where does codex run? | (a) a manual GitHub Actions workflow on `main`, with the existing OpenAI environment; (b) the Mac runner; (c) a local Orca session | (a): works with the Mac off and leaves a run to link. (b) needs a rule change, because the runner only takes branches of approved SPECs. (c) leaves no public record | (a) manual GitHub Actions workflow on `main`, existing OpenAI environment | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 5 |
+| Q2 | Which model judges? | (a) `gpt-6-luna`, the one used so far, pinned; (b) a stronger model you name | (a), one run per text; BC-1 tells us if it is too weak | (a) `gpt-6-luna`, pinned | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 5 |
+| Q3 | Where is the line between "Ajustar antes" and "Pronto com ressalvas"? | (a) at least 16 of 20 and no score of 0; (b) at least 14 of 20 and no score of 0 | (a): same level as the 8.0 that Part B asks for a merge | (a) at least 16 of 20 and no score of 0 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 6 |
+| Q4 | Do answers in PR comments count, given that agents sometimes post without the marker? | (a) yes, with the marker rule and the replay in the approval request; (b) no, chat only | (a). (b) is safer but makes you open the chat for every answer | (a) yes, with the marker rule and the replay in the approval request | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 7, Scope 9 |
+| Q5 | What happens after two blocking verdicts on the same SPEC? | (a) stop and ask you, with both sets of findings; (b) keep revising | (a) | (a) stop and ask the owner with both sets of findings | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 8 |
+| Q6 | Do existing SPECs go through the step? | (a) the PR #76 drafts do, AH-I001-S01 does not because you already approved it; (b) only new SPECs | (a) | (a) PR #76 drafts go through the step; AH-I001-S01 is exempt | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 10, AC-4 |
+| Q7 | How does this fit the SPEC-H80 translation? | (a) wait for it; (b) write the two templates and all new sections in English now, and leave the rest to H80 | (b): no waiting, and nothing new to translate later | (b) templates and all new sections in English now; the rest to SPEC-H80 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 11, Out |

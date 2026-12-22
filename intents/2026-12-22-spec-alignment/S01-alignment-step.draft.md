@@ -6,7 +6,7 @@ updated: 2026-12-22
 
 # DRAFT of AH-I006-S01
 
-> **Draft, awaiting owner approval.** One slice is one worker brief and one or more commits.
+> **Aligned with the SPEC, awaiting owner approval.** One slice is one worker brief and one or more commits.
 
 | # | Task | Acceptance | Size (diff lines) | Where | Depends on |
 |---|---|---|---|---|---|
@@ -29,7 +29,7 @@ If BC-1 fails, slice 6 does not start: the SPEC goes to `blocked` with the score
 
 ## Proposed text
 
-The text below assumes the recommended answers. An answer that differs changes it before judging.
+The text below follows the owner's answers of 2026-12-22, which accepted every recommendation.
 
 ### `_templates/SPEC.md`: states and `judge` block
 
@@ -108,4 +108,4 @@ change that would make it 2. IDs start with SC because Part A already uses C1 to
   the SPEC, DRAFT and INTENT come from the PR head as data and are never executed.
 - `self-test` judges the planted fixture three times and the good one once, prints
   `AH_SPEC_JUDGE_SELFTEST {json}` and fails when any planted run does not block.
-- codex version pinned; `--sandbox read-only --ephemeral --ignore-user-config --output-schema`.
+- Model `gpt-6-luna` and the codex version pinned; `--sandbox read-only --ephemeral --ignore-user-config --output-schema`.
