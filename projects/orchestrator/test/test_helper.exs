@@ -13,5 +13,6 @@ gh_authed =
 # :openai_live calls the real OpenAI API (spends credits): `mix test --only openai_live`.
 exclude =
   sandbox_exclude ++ if(gh_authed, do: [], else: [:requires_gh]) ++ [:scenario, :openai_live]
+
 ExUnit.start(exclude: exclude)
 Application.ensure_all_started(:workshop)
