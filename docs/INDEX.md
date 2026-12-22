@@ -159,6 +159,7 @@ Status has one source: the `delivery` field in each spec's frontmatter, with the
 
 ## 5. Verification Reports (`docs/reports/`)
 
+- Daily repository audits (`docs/audit/`): one report per round, [HISTORY](audit/HISTORY.md) with the scores of every round; latest: [2026-12-22, second round](audit/2026-12-22.md).
 - Repository audit (2026-12-22): [scores 0–10 for architecture, code, tests, vision, docs and AI readiness, with rubric, evidence and prioritized suggestions](reports/2026-12-22-repo-audit.md).
 - Specs/tasks JUDGE (2026-12-21): [SPEC-H73..H75 + 21 tasks round 1 BLOCK, fixes and round 2 PASS](reports/2026-12-21-specs-tasks-judge.md).
 
