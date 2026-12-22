@@ -89,5 +89,5 @@ The executor and the workers that run approved SPECs, and the owner who reads th
 | [AH-I002-S06](S06-cavaco-nil-text.spec.md) | Cavaco never returns an empty answer as success | high | draft | — |
 | [AH-I002-S07](S07-judge-caveats.spec.md) | Close the open caveats of the fail-closed judge | critical | draft | AH-I002-S06 |
 | [AH-I002-S08](S08-judge-long-diffs.spec.md) | The cheap judge gives a verdict on long diffs | critical | draft | AH-I002-S07 |
-| [AH-I002-S09](S09-merge-base-ratchet.spec.md) | The ratchet compares with the merge-base | high | draft | AH-I002-S01 |
+| [AH-I002-S09](S09-merge-base-ratchet.spec.md) | The ratchet compares with the merge-base | critical | draft | AH-I002-S01 |
 | [AH-I002-S10](S10-claude-real-launcher.spec.md) | `install-user` keeps the newest Claude version | high | draft | AH-I002-S02 |
