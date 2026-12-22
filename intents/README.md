@@ -4,12 +4,15 @@ Esta pasta é a fila de trabalho do repo. O owner escreve (ou dita) um **INTENT*
 alinha com ele até a **SPEC** e o **DRAFT** estarem certos; o owner **aprova a SPEC**; só
 então o executor roda aquela SPEC sozinho, do código ao PR com evidência.
 
-O mesmo formato vale para `agent-harness` e `llm-homelab`. O fluxo do executor está em
-[EXECUTOR.md](EXECUTOR.md). Modelos para copiar: [`_templates/`](_templates/).
+Este arquivo, o [EXECUTOR.md](EXECUTOR.md) e os modelos em [`_templates/`](_templates/) são
+a cópia única do formato. O `intents/` do `llm-homelab` guarda os INTENTs de lá e aponta
+para cá; uma mudança no formato entra aqui.
 
 ## Leia junto
 
-- **Intent geral do repo:** [`docs/intent.md`](../docs/intent.md). Ele manda: direção,
+- **Intent geral do repo:** [`docs/intent.md`](../docs/intent.md) aqui;
+  [`docs/INTENT.md`](https://github.com/EduardoShibukawa/llm-homelab/blob/main/docs/INTENT.md)
+  no llm-homelab. Ele manda: direção,
   prioridades, a regra de merge, a chave `pause` e a regra de segredos. Um INTENT daqui que
   contradiga o intent geral para e vira pergunta ao owner.
 - **`pause: true`** no topo do intent geral: o executor não começa SPEC nova, não dispara o

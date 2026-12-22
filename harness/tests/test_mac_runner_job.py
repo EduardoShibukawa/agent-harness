@@ -83,3 +83,55 @@ def test_dogfood_refuses_missing_goal_or_a_remote_model(tmp_path: Path, env: dic
 
 def test_unknown_job_is_refused(tmp_path: Path) -> None:
     assert plan("deploy", tmp_path).returncode == 2
+
+
+def test_a_real_run_writes_logs_and_result_without_the_home_path(tmp_path: Path) -> None:
+    """main(): runs the steps, keeps going only while they pass, and scrubs $HOME everywhere."""
+    home = tmp_path / "home" / "someone"
+    home.mkdir(parents=True)
+    target = tmp_path / "target"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # fake cargo: "builds" an hkit that prints the home directory and exits 0
+    (bin_dir / "cargo").write_text(
+        "#!/bin/sh\n"
+        f"mkdir -p {target}/release\n"
+        f"printf '#!/bin/sh\\necho hkit ran in $HOME\\n' > {target}/release/hkit\n"
+        f"chmod +x {target}/release/hkit\n"
+        "echo built in $HOME\n"
+    )
+    (bin_dir / "cargo").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AH_")}
+    env.update(HOME=str(home), PATH=f"{bin_dir}:{env['PATH']}", CARGO_TARGET_DIR=str(target))
+    out = tmp_path / "out"
+    run = subprocess.run(
+        ["bun", str(SCRIPT), "doctor", str(out)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert str(home) not in run.stdout
+    for name in ("build-hkit.log", "doctor.log", "result.json"):
+        text = (out / name).read_text()
+        assert str(home) not in text, name
+    assert "hkit ran in ~" in (out / "doctor.log").read_text()
+    result = json.loads((out / "result.json").read_text())
+    assert result["ok"] is True
+    assert [s["name"] for s in result["steps"]] == ["build-hkit", "doctor"]
+    assert any(line.startswith("AH_MAC_RESULT {") for line in run.stdout.splitlines())
+
+
+def test_a_failing_step_stops_the_run(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "cargo").write_text("#!/bin/sh\necho build failed >&2\nexit 101\n")
+    (bin_dir / "cargo").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AH_")}
+    env.update(PATH=f"{bin_dir}:{env['PATH']}", CARGO_TARGET_DIR=str(tmp_path / "t"))
+    out = tmp_path / "out"
+    run = subprocess.run(
+        ["bun", str(SCRIPT), "verify", str(out)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert run.returncode == 1
+    result = json.loads((out / "result.json").read_text())
+    assert result["ok"] is False
+    assert [s["name"] for s in result["steps"]] == ["build-hkit"]
+    assert result["steps"][0]["exit"] == 101
