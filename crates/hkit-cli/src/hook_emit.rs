@@ -3,7 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::hook::{agy_json, deny_reason, emit_standard};
-use hkit_core::otel::{redact_canary, CANARY_SECRET};
+use hkit_core::otel::redact_canary;
 use hkit_core::{Decision, HookDecision, HostKind};
 use serde_json::{json, Value};
 
@@ -11,10 +11,7 @@ use serde_json::{json, Value};
 pub(crate) fn emit_decision(decision: &HookDecision, hk: HostKind) -> u8 {
     match hk {
         HostKind::Agy => {
-            println!(
-                "{}",
-                agy_json(decision, "deny".replace(CANARY_SECRET, "").as_str())
-            );
+            println!("{}", agy_json(decision, redact_canary("deny").as_str()));
             0
         }
         HostKind::Codex => {

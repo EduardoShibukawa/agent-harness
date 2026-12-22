@@ -599,7 +599,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     } else {
         "FAIL"
     };
-    let (layers_ok, layer_log, contract_findings) = if mode == OutputMode::Json {
+    let (layers_ok, layer_log, mut contract_findings) = if mode == OutputMode::Json {
         let outcome = crate::layers::check_layers_detailed(&repo_abs, layer, &layers);
         (outcome.ok, outcome.log, outcome.contract_findings)
     } else {
@@ -610,7 +610,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     all_ok &= layers_ok;
     let tests_run = total_passed + total_failed;
     // SPEC-H06:AC-6 — these layers have no stack tests to run, so zero is not a failure.
-    let passed = all_ok && (stackless_layer || tests_run > 0) && total_failed == 0;
+    let mut passed = all_ok && (stackless_layer || tests_run > 0) && total_failed == 0;
     let verdict = if passed { "PASS" } else { "FAIL" };
     let git_sha = git_head_sha(&repo_abs);
     let tree_hash = compute_working_tree_hash(&repo_abs);
@@ -682,22 +682,32 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     // SPEC-H75:AC-2 — baseline gate: seed on first PASS, fail on regression, fail closed on tamper.
     // update_baseline rewrites baseline only on PASS. Emit output before non-zero exit.
     let current_metrics = collect_slop_metrics(&repo_abs, &packs);
-    let baseline_code = baseline::gate_verify_baseline_or_emit(
+    let mut baseline_exit_code: Option<u8> = None;
+    if let Some(failure) = baseline::gate_verify_baseline_check(
         &repo_abs,
-        baseline::BaselineEmitConfig {
-            diff_only,
-            layer: layer.as_str(),
-            verify_passed: passed,
-            update_baseline,
-            mode,
-        },
+        diff_only,
+        layer.as_str(),
         &receipt,
         &current_metrics,
-        &logs,
-        &receipt_hash,
-    );
-    if let Some(code) = baseline_code {
-        return code;
+        passed,
+        update_baseline,
+    ) {
+        contract_findings.push(hkit_core::contract::ContractFinding {
+            rule_id: failure.rule_id,
+            path: String::new(),
+            line: None,
+            hint: failure.hint,
+            suggested_command: failure.suggested_command,
+            skipped: false,
+            message: failure.message,
+        });
+        passed = false;
+        receipt.verdict = "FAIL".to_string();
+        let _ = fs::write(
+            &receipt_path,
+            serde_json::to_string_pretty(&receipt).unwrap_or_default(),
+        );
+        baseline_exit_code = Some(failure.exit_code);
     }
     emit_verify_span(
         verdict,
@@ -711,6 +721,9 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         emit_verify_json(&repo_abs, passed, &logs, &receipt, &contract_findings);
     } else {
         crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
+    }
+    if let Some(code) = baseline_exit_code {
+        return code;
     }
     if passed {
         reset_hook_state_on_pass(&repo_abs);

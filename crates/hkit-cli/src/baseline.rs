@@ -243,32 +243,38 @@ pub fn gate_verify_baseline(
 #[path = "baseline_tests.rs"]
 mod tests;
 
-/// Configuration for `gate_verify_baseline_or_emit`.
-pub struct BaselineEmitConfig<'a> {
-    pub diff_only: bool,
-    pub layer: &'a str,
-    pub verify_passed: bool,
-    pub update_baseline: bool,
-    pub mode: hkit_core::OutputMode,
+/// Outcome of a baseline gate check that failed. verify.rs owns emission.
+pub struct BaselineGateFailure {
+    pub exit_code: u8,
+    pub rule_id: String,
+    pub message: String,
+    pub hint: Option<String>,
+    pub suggested_command: Option<String>,
 }
 
-/// Gate baseline and emit output on failure. Returns Some(exit_code) on failure.
-pub fn gate_verify_baseline_or_emit(
+/// Check the baseline gate. Returns None on success, Some(failure) on failure.
+/// verify.rs is responsible for emitting output and returning the exit code.
+pub fn gate_verify_baseline_check(
     repo_root: &Path,
-    config: BaselineEmitConfig<'_>,
-    receipt: &hkit_core::EvidenceReceipt,
-    current_metrics: &hkit_core::SlopMetrics,
-    logs: &str,
-    receipt_hash: &str,
-) -> Option<u8> {
-    let BaselineEmitConfig {
-        diff_only,
-        layer,
-        verify_passed,
-        update_baseline,
-        mode,
-    } = config;
-    let err = match gate_verify_baseline(
+    diff_only: bool,
+    layer: &str,
+    receipt: &EvidenceReceipt,
+    current_metrics: &SlopMetrics,
+    verify_passed: bool,
+    update_baseline: bool,
+) -> Option<BaselineGateFailure> {
+    let key = BaselineKey {
+        repo: repo_root.to_string_lossy().to_string(),
+        command: if diff_only {
+            "verify --diff".to_string()
+        } else {
+            "verify".to_string()
+        },
+        target: "all".to_string(),
+    };
+    let current_score = compute_score(current_metrics);
+
+    match gate_verify_baseline(
         repo_root,
         diff_only,
         layer,
@@ -277,90 +283,51 @@ pub fn gate_verify_baseline_or_emit(
         verify_passed,
         update_baseline,
     ) {
-        Ok(()) => return None,
-        Err(e) => e,
-    };
-    let (code, rule_id, hint, suggested_command, message) = match err {
-        BaselineError::ScoreRegression => {
-            let key = BaselineKey {
-                repo: repo_root.to_string_lossy().to_string(),
-                command: if diff_only {
-                    "verify --diff".to_string()
-                } else {
-                    "verify".to_string()
-                },
-                target: "all".to_string(),
+        Ok(()) => None,
+        Err(err) => {
+            let (code, rule_id, hint, suggested_command, message) = match err {
+                BaselineError::ScoreRegression => {
+                    let baseline_score =
+                        read_baseline(repo_root, &key).map(|b| b.score).unwrap_or(0);
+                    (
+                        1u8,
+                        "HG-BASELINE-REGRESSION".to_string(),
+                        Some(
+                            "Run with --update-baseline to accept new baseline, or fix the regression"
+                                .to_string(),
+                        ),
+                        Some("hkit verify --update-baseline".to_string()),
+                        format!(
+                            "Baseline regression: score {} > {} (worse)",
+                            current_score, baseline_score
+                        ),
+                    )
+                }
+                BaselineError::Malformed(msg) if msg.contains("tampered") => (
+                    2u8,
+                    "HG-BASELINE-TAMPER".to_string(),
+                    Some("Remove .storage/hkit/baseline/* to reset".to_string()),
+                    None,
+                    format!("Baseline tampered: {msg}"),
+                ),
+                other => (
+                    1u8,
+                    "HG-BASELINE-ERROR".to_string(),
+                    None,
+                    None,
+                    format!("Baseline error: {other}"),
+                ),
             };
-            let baseline_score = read_baseline(repo_root, &key).map(|b| b.score).unwrap_or(0);
-            let current_score = compute_score(current_metrics);
-            eprintln!(
-                "HG-BASELINE-REGRESSION: baseline score={}, current score={}; \
-                 use `--update-baseline` if justified, or remove .storage/hkit/baseline/* to reset",
-                baseline_score, current_score
-            );
-            (
-                1u8,
-                "HG-BASELINE-REGRESSION".to_string(),
-                Some(
-                    "Run with --update-baseline to accept new baseline, or fix the regression"
-                        .to_string(),
-                ),
-                Some("hkit verify --update-baseline".to_string()),
-                format!(
-                    "Baseline regression: score {} > {} (worse)",
-                    current_score, baseline_score
-                ),
-            )
+            eprintln!("{message}");
+            Some(BaselineGateFailure {
+                exit_code: code,
+                rule_id,
+                message,
+                hint,
+                suggested_command,
+            })
         }
-        BaselineError::Malformed(msg) if msg.contains("tampered") => {
-            eprintln!("HG-BASELINE-TAMPER: {msg}");
-            (
-                2u8,
-                "HG-BASELINE-TAMPER".to_string(),
-                Some("Remove .storage/hkit/baseline/* to reset".to_string()),
-                None,
-                format!("Baseline tampered: {msg}"),
-            )
-        }
-        other => {
-            eprintln!("baseline error: {other}");
-            (
-                1u8,
-                "HG-BASELINE-ERROR".to_string(),
-                None,
-                None,
-                format!("Baseline error: {other}"),
-            )
-        }
-    };
-    if mode == hkit_core::OutputMode::Json {
-        let payload = serde_json::json!({
-            "verdict": "FAIL",
-            "receipt_hash": receipt.receipt_hash,
-            "working_tree_hash": receipt.working_tree_hash,
-            "git_sha": receipt.git_sha,
-            "tests_run": receipt.tests_run,
-            "findings": [{
-                "rule_id": rule_id,
-                "path": "",
-                "line": null,
-                "hint": hint,
-                "suggested_command": suggested_command,
-                "skipped": false,
-                "message": message,
-            }],
-            "log": crate::output::persist_fail_log(repo_root, logs)
-                .unwrap_or_else(|| ".storage/receipts/last-fail.log".to_string()),
-            "essential": if logs.trim().is_empty() { "verification failed" } else { logs.trim() },
-        });
-        match serde_json::to_string(&payload) {
-            Ok(line) => println!("{line}"),
-            Err(_) => println!("{{\"verdict\":\"FAIL\"}}"),
-        }
-    } else {
-        crate::output::emit_verify_result(repo_root, mode, false, logs, receipt_hash);
     }
-    Some(code)
 }
 
 /// Run the baseline subcommand.
