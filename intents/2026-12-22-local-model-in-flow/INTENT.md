@@ -211,15 +211,14 @@ those recommendations; the owner can change any of them here.
 | D1 | Which INTENT gates entry | LH-I001 (M2b, the Mac `serve`) only. LH-I002 is the free Colab T4, which cannot run a server or anything scheduled, so it cannot serve this flow |
 | D2 | First use | executor slices in agent-harness whose gates run in the cloud, because the pilot already did one; llm-homelab slices of the same kind follow after 14 days live, in S03 |
 | D3 | Shadow sample | at least 10 pairs before the promotion question, so one lucky or unlucky slice does not decide |
-| D4 | When the owner's own `serve` is running | the local run does not share it; it exits `busy` and the slice goes to the cloud (Q1 is the alternative) |
+| D4 | When the owner's own `serve` is running | the local run does not share it; it exits `busy` and the slice goes to the cloud |
 | D5 | Where round numbers live | the run record (AH-I002-S04) per round, as a job annotation the cloud reads by API; a weekly digest in `LOG.md` |
 | D6 | Plumbing before the gate | S01 may run before the gate, with every local use at `mode: off`; only S02 on waits for the gate |
+| D7 | Joining the owner's running `serve` as one of its sessions once M2b runs 3 at once (an architecture change to llm-homelab's one-GPU-process rule) | decided later, with S03's numbers after 14 days live; until then D4 holds. The owner asked not to be asked this now (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEVWirjrccQakzw1VGoVdT2M, "sobre a outro pq ta me perguntando?"), so it follows this recommendation |
 
 ## Open questions
 
-| # | Question | Blocking | Recommendation | Answer |
-|---|---|---|---|---|
-| Q1 | Architecture: once M2b runs 3 sessions at once, should a local run join the owner's running `serve` as one of its sessions instead of starting its own? That would change the "one GPU process, own serve under the lock" rule of llm-homelab and let the flow use the Mac while the owner uses `pi`. | no (blocks only a later SPEC) | not now: keep D4 until S03 has run 14 days live, then decide with its numbers | — |
+None. Every choice so far is a default above (D1 to D7).
 
 ## SPECs
 
