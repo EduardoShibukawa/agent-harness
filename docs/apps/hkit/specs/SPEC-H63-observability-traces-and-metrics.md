@@ -25,6 +25,8 @@ updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: partial
+delivery_note: "T01-T02 only"
 acs:
   AC-1: "One linked evidence model: every workshop/harness event carries trace_id and span_id when available; W3C context propagates orchestrator -> worker -> hkit; one trace per task attempt with intent/task/attempt correlation; existing agent.task, llm.call, tool.call, hkit.verify spans are preserved and mapped to OTel GenAI."
   AC-2: "Span attributes use an allowlist of IDs, counts, timing, tokens, statuses, hashes and repo-relative paths; no prompts/outputs/secrets/PII/Bronze content in spans; content lives in redacted artifacts referenced by hash; local-first export with opt-in backend."

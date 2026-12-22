@@ -25,6 +25,8 @@ updated: 2026-12-17T00:00:00Z
 horizon: V2
 adrs: [ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: partial
+delivery_note: "T04-T08 missing"
 acs:
   AC-1: "Every acceptance criterion is observable, bounded and independently checkable; it names an oracle, a recipe, expected result and evidence artifact; vague criteria are rejected before tasks are materialized."
   AC-2: "A verification recipe exists per artifact type: API contract, CLI, UX, harness/judge, schema/migration, docs, observability/metrics, sandbox/security, CI/setup and performance."

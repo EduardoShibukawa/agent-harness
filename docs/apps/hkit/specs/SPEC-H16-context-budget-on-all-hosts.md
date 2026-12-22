@@ -15,6 +15,7 @@ updated: 2026-11-27T06:00:00Z
 horizon: V1
 adrs: [ADR-H05]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`latest_context_tokens(tail)` scans lines from the end and returns the first qualifying count: a Claude assistant line as in SPEC-H14 AC-2, or an Antigravity line with `type` `PLANNER_RESPONSE` and an integer `input_tokens`, counted as `input_tokens + cache_read_tokens` (missing `cache_read_tokens` is 0); a line whose count is 0 does not qualify, and other `type` values are skipped."
   AC-2: "`normalize_hook_payload` reads `transcript_path` from `transcript_path` or `transcriptPath`; reads `context_tokens` as `Some(n)` only for a positive integer at key `context_tokens`; and maps `hook_event_name`/`hookEventName` `PreInvocation` to `HookPhaseEvent::PreInvocation` (`as_str` `pre_invocation`)."

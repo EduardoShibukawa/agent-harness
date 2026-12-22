@@ -384,7 +384,7 @@ fn spawn_bounded_reports_exited() {
 // SPEC-H26:AC-4
 #[test]
 fn done_gate_remaps_and_commit_gate_is_unchanged() {
-    let guard = match crate::tests::ENV_LOCK.lock() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
         Ok(guard) => guard,
         Err(err) => err.into_inner(),
     };
@@ -410,7 +410,6 @@ fn done_gate_remaps_and_commit_gate_is_unchanged() {
         commit.remediation.as_deref(),
         Some("Run `hkit verify --diff`.")
     );
-    drop(guard);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -546,7 +545,7 @@ fn receipt_mode_passes_code_quality_deny_through_unchanged() {
 // Task 1: inline auto-verify defaults ON; only `HKIT_AUTO_VERIFY=0` opts out.
 #[test]
 fn auto_verify_defaults_on_unless_explicitly_disabled() {
-    let guard = match crate::tests::ENV_LOCK.lock() {
+    let _guard = match crate::tests::ENV_LOCK.lock() {
         Ok(guard) => guard,
         Err(err) => err.into_inner(),
     };
@@ -557,7 +556,6 @@ fn auto_verify_defaults_on_unless_explicitly_disabled() {
     assert!(auto_verify_enabled());
     std::env::set_var("HKIT_AUTO_VERIFY", "0");
     assert!(!auto_verify_enabled(), "explicit 0 is the kill switch");
-    drop(guard);
 }
 
 // Task 2: default (`always`) mode reuses a post-hook scoped receipt on the

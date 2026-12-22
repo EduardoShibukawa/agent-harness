@@ -12,6 +12,8 @@ updated: 2026-12-03T00:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
+delivery_note: "data appendix of SPEC-H43"
 acs: [AC-1]
 ---
 

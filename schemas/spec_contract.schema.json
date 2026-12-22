@@ -40,7 +40,13 @@
         "status": {
           "type": "string",
           "enum": ["draft", "active"]
-        }
+        },
+        "delivery": {
+          "description": "How far the spec is delivered, by the owner's definition of done (truthful spec audit 2026-12-22). The only source of spec status; docs/INDEX.md and ESTADO-ATUAL are generated from it.",
+          "type": "string",
+          "enum": ["draft", "stub", "partial", "implemented-unverified", "verified"]
+        },
+        "delivery_note": { "type": "string", "minLength": 1 }
       }
     },
     "task": {

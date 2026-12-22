@@ -1,5 +1,7 @@
 # Truthful spec audit — 2026-12-22
 
+> Since this audit, each spec's status lives in its frontmatter `delivery` field (values below); `docs/INDEX.md` §3 is generated from it. This report is the dated evidence, not the live status.
+
 Supersedes `2026-12-22-v2-reconciliation.md`, `2026-12-22-v2-capability-contract.md` and
 `2026-12-22-v2-judge-alignment.md`, which contradict each other and the code.
 

@@ -17,6 +17,7 @@ updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "Setup asks the user for intent, stack, verification commands, protected/read-only areas, secrets policy, model capability tier and desired autonomy; it writes nothing before showing a plan and getting confirmation."
   AC-2: "Generated project harness records profile, model tier, intent, non-goals and references in versioned repo files; invalid config fails closed under the existing harness config validation."

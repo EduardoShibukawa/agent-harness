@@ -17,6 +17,8 @@ updated: 2026-12-21T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H10]
 status: draft
+delivery: partial
+delivery_note: "buggy: baseline gate inverted, metrics hard-coded"
 acs:
   AC-1: "hkit is decoupled and locally installed (for example ~/.local/bin/hkit via install-user); a regression test runs the installed binary from a temp repo with no repo-relative paths, and cold-start usage is documented."
   AC-2: "The first baseline is hkit dogfood on this repo: verify/judge/intel evidence is stored as the baseline with a trace ID; the first real run seeds it and any later drop fails the gate."

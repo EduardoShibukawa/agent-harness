@@ -57,6 +57,7 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
         "test-data-ml",
         "test-catalogs",
         "test-adapters",
+        "spec-status",
         "workshop:check",
         "cavaco:check",
     ]

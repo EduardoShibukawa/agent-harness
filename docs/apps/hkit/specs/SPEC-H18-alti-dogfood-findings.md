@@ -16,6 +16,7 @@ updated: 2026-11-27T05:00:00Z
 horizon: V1
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`evaluate_pre_tool_use` allows, on a protected repo, `git -C <p> worktree list 2>&1`, `worktree list 2>/dev/null`, `worktree list --porcelain > /tmp/x`, `worktree list 2> /dev/null`, `branch`, `branch --list`, `branch -a`, `branch -r -v`, `branch --show-current`, `branch --list 'spec-*'`, `remote`, `remote -v`, `remote get-url origin`, `config --get remote.origin.url`, `config --get-all x`, `config --list`, `config --get --type=bool core.bare`, `count-objects -v`; and still denies with `HG-BRONZE-READONLY` `branch foo`, `branch -D foo`, `branch -m a b`, `branch -c a b`, `branch -a foo`, `branch --set-upstream-to=x`, `branch --edit-description`, `remote add x y`, `remote remove x`, `remote set-url x y`, `remote prune x`, `config user.name x`, `config --unset x`, `config --unse x`, `config --get x --add y`, `config --list --file=/tmp/x`, `config --list -zf /tmp/x`, `config --get x -f/tmp/y`, `worktree list > <p>/x`, `fetch`, `gc`."
   AC-2: "`hkit-judge pr` scores the `slop_and_budget_discipline` pillar 100 when the slop baseline is within the project's `harness.yaml` `slop_budget` (`max_file_lines`, `claude_md_max_lines`, new `max_suppressions`, defaults 750/80/0) and 0 otherwise; with `--base <sha>` the budget is read from `<sha>:harness.yaml`, so a PR cannot raise its own budget; with no `harness.yaml` the defaults apply and today's scores are unchanged."
