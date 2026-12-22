@@ -22,8 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S05 — Mac work only through the self-hosted runners
 
-> **Draft.** Q5 is blocking for BC-2 (it is shared with S04). Nothing here runs until the owner
-> approves this SPEC by id and hash.
+> **Draft.** The owner answered Q5 on 2026-12-22 (shared with S04) and no question blocks. Nothing
+> here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -173,4 +173,4 @@ Rollback: revert the workflow commit; every job goes back to `llmh-gpu`.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q5 | Shared with [S04](S04-executor-round-actions.spec.md#questions-for-the-owner): how does a workflow in agent-harness dispatch llm-homelab's Mac jobs? | (a) a fine-grained token for llm-homelab Actions only, in a `mac-dispatch` environment limited to `main`; (b) a llm-homelab workflow polls agent-harness | (a). Blocking only for S04's use; this SPEC's checks use the session's token | | | |
+| Q5 | Shared with [S04](S04-executor-round-actions.spec.md#questions-for-the-owner): how does a workflow in agent-harness dispatch llm-homelab's Mac jobs? | (a) a fine-grained token for llm-homelab Actions only, in a `mac-dispatch` environment limited to `main`; (b) a llm-homelab workflow polls agent-harness | (a). Blocking only for S04's use; this SPEC's checks use the session's token | (a) a fine-grained token with Actions access to llm-homelab only, in a `mac-dispatch` environment limited to `main` | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE6in1AaWhy53q9adFo11YhR, "2 a 5 sim. a 1 me explique nao entendi" (yes to items 2 to 5 of the list in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8RCKHS88f6jLVTRzt3AEg3) | Dependencies and order |

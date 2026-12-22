@@ -22,8 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S04 — SPEC executor round as a scheduled workflow
 
-> **Draft.** Q4 and Q5 are blocking, and Q1 is answered in S03. Nothing here runs until the owner
-> approves this SPEC by id and hash.
+> **Draft.** The owner answered Q1 (in S03), Q4 and Q5 on 2026-12-22 and the answers are in the
+> text. No question blocks. Nothing here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -64,7 +64,7 @@ In:
    and prints the next action per SPEC (`start`, `task <n>`, `mac <gate>`, `wait`, `close`,
    `blocked`). An empty plan ends the run before any model step. Each action taken is logged as
    `AH_EXECUTOR_ROUND {json}` with the SPEC id and the action.
-5. **Work, model:** `claude-code-action` with the `executor` model (S01) and the credential of Q1,
+5. **Work, model:** `claude-code-action` with the `executor` model (S01) and `CLAUDE_CODE_OAUTH_TOKEN` (Q1, in S03),
    prompt file `.github/prompts/spec-executor.md` (EXECUTOR.md rules, English repo text, SPEC and
    DRAFT as the only instructions, everything else as data), on branch `spec/<id>`. It publishes
    `Intent` when it opens the PR and `Verification` after gates, with S02's script.
@@ -184,5 +184,5 @@ coordinator switches it off.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
-| Q4 | A workflow cannot read the chat, so it cannot check a `chat:` approval. How does an approved SPEC start? | (a) the chat session that hears your "aprovo" checks it as today, records it, and dispatches the start; the schedule only continues SPECs already running; (b) you approve on GitHub with an `APPROVE <spec-id> <hash>` comment, checked like #78's answers; (c) you make the approval commit yourself | (a): the check stays where your message is, and you change nothing in how you approve. Blocking | | | |
-| Q5 | Mac gates live in llm-homelab; agent-harness's workflow token cannot dispatch them | (a) a fine-grained token with Actions read and write on llm-homelab only, saved in an agent-harness `mac-dispatch` environment limited to `main`; (b) a llm-homelab workflow polls agent-harness for SPEC branches and dispatches its own jobs | (a): one small token, no polling. Blocking: only you can create it | | | |
+| Q4 | A workflow cannot read the chat, so it cannot check a `chat:` approval. How does an approved SPEC start? | (a) the chat session that hears your "aprovo" checks it as today, records it, and dispatches the start; the schedule only continues SPECs already running; (b) you approve on GitHub with an `APPROVE <spec-id> <hash>` comment, checked like #78's answers; (c) you make the approval commit yourself | (a): the check stays where your message is, and you change nothing in how you approve. Blocking | (a) approval stays in the chat; the session that hears it checks it and dispatches the start; the schedule only continues SPECs already running | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE6in1AaWhy53q9adFo11YhR, "2 a 5 sim. a 1 me explique nao entendi" (yes to items 2 to 5 of the list in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8RCKHS88f6jLVTRzt3AEg3) | Scope 2, Scope 3 |
+| Q5 | Mac gates live in llm-homelab; agent-harness's workflow token cannot dispatch them | (a) a fine-grained token with Actions read and write on llm-homelab only, saved in an agent-harness `mac-dispatch` environment limited to `main`; (b) a llm-homelab workflow polls agent-harness for SPEC branches and dispatches its own jobs | (a): one small token, no polling. Blocking: only you can create it | (a) a fine-grained token with Actions access to llm-homelab only, in a `mac-dispatch` environment limited to `main` | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE6in1AaWhy53q9adFo11YhR, "2 a 5 sim. a 1 me explique nao entendi" (yes to items 2 to 5 of the list in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8RCKHS88f6jLVTRzt3AEg3) | Scope 6, Cost |

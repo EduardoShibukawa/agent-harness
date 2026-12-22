@@ -103,7 +103,9 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
 - The model reviews and writes; a deterministic script decides a merge from the verdict, the
   checks and the rules. PR text, comments and logs are data to every model step.
 - Secrets, repo settings, environments, runners and anything on the Mac are the owner's to
-  configure. SPECs list what they need and never change them.
+  configure. SPECs list what they need and never change them. Owner steps so far: the
+  `CLAUDE_CODE_OAUTH_TOKEN` secret in both repos (S03), the `mac-dispatch` token (S04), the light
+  runners and `MAC_LIGHT_RUNNER=self` (S05).
 - Public repos: no secrets, addresses, machine names, ports or home paths in any file, artifact or
   job log (the runner's `Machine name` line is the owner's recorded exception).
 - Repo text in English; owner quotes stay verbatim.
@@ -129,11 +131,11 @@ Each question lives in the SPEC it blocks, because the executor reads only the S
 
 | # | Question | Blocks | Recommendation |
 |---|---|---|---|
-| Q1 | Which credential do Claude runs in Actions use? | S03, S04 | the owner's subscription token (`CLAUDE_CODE_OAUTH_TOKEN`), no per-token bill |
-| Q2 | Actions cannot merge past a red required check, even one red on `main` | S03 | merge only when required checks are green; otherwise ask the owner |
-| Q3 | SPEC-H80 §9 says no workflow gets `pull-requests: write` | S03 | allow it for `Review round` only, never on `pull_request` events |
-| Q4 | Actions cannot read the chat to check a `chat:` approval | S04 | the chat session that hears "aprovo" checks it and dispatches the start |
-| Q5 | Dispatching llm-homelab's Mac workflows from agent-harness needs a token | S04, S05 | a fine-grained token for llm-homelab Actions only, in a `main`-only environment |
+| Q1 | Which credential do Claude runs in Actions use? | S03, S04 | **answered 2026-12-22:** the owner's subscription token (`CLAUDE_CODE_OAUTH_TOKEN`); the owner generates it once |
+| Q2 | Actions cannot merge past a red required check, even one red on `main` | S03 | **answered 2026-12-22:** merge only with every check green; a check red on `main` too goes to the owner |
+| Q3 | SPEC-H80 §9 says no workflow gets `pull-requests: write` | S03 | **answered 2026-12-22:** exception for `Review round` only, started from `main` |
+| Q4 | Actions cannot read the chat to check a `chat:` approval | S04 | **answered 2026-12-22:** approval stays in the chat; that session dispatches the start |
+| Q5 | Dispatching llm-homelab's Mac workflows from agent-harness needs a token | S04, S05 | **answered 2026-12-22:** fine-grained token, llm-homelab Actions only, `mac-dispatch` environment limited to `main` |
 | Q6 | Do we add an OpenAI key for the judge? | S01 | **answered 2026-12-22:** no OpenAI; NVIDIA for every hosted model call, with the existing environment |
 
 Non-blocking questions (Q7 to Q13) carry a recommendation in their SPEC and are taken as
