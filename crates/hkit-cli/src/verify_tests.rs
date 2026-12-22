@@ -1,4 +1,5 @@
 use super::*;
+use crate::verify_span::emit_verify_span;
 use crate::LayerArg;
 use hkit_core::is_test_path;
 

@@ -25,7 +25,6 @@ use crate::verify_rules::{
     changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, rule_outcome_counts,
     select_verify_rules,
 };
-use crate::verify_span::emit_verify_span;
 use crate::verify_stacks::run_stacks;
 use hkit_core::contract::ContractFinding;
 
@@ -363,7 +362,7 @@ fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
 pub(crate) use crate::verify_stacks::count_test_outcomes;
 
 /// Reset session hook-state fields on a PASS, preserving `total_denies`.
-fn reset_hook_state_on_pass(repo: &Path) {
+pub(crate) fn reset_hook_state_on_pass(repo: &Path) {
     let path = repo.join(".storage/hook_state.json");
     if !path.exists() {
         return;
@@ -384,7 +383,7 @@ fn reset_hook_state_on_pass(repo: &Path) {
 }
 
 /// Emit single-line verify JSON with structured contract findings attached.
-fn emit_verify_json(
+pub(crate) fn emit_verify_json(
     repo: &Path,
     passed: bool,
     logs: &str,
@@ -681,58 +680,25 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     // SPEC-H75:AC-2 — baseline gate: seed on first PASS, fail on regression, fail closed on tamper.
     // update_baseline rewrites baseline only on PASS. Emit output before non-zero exit.
     let current_metrics = collect_slop_metrics(&repo_abs, &packs);
-    let mut baseline_exit_code: Option<u8> = None;
-    if let Some(failure) = baseline::gate_verify_baseline_check(
-        &repo_abs,
-        diff_only,
-        layer.as_str(),
-        &receipt,
+    baseline::handle_baseline_gate_outcome(
+        baseline::BaselineGateConfig {
+            repo_root: &repo_abs,
+            receipt_path: &receipt_path,
+            mode,
+            logs: &logs,
+            tests_run,
+            total_passed,
+            total_failed,
+            started_unix_nano,
+            diff_only,
+            layer: layer.as_str(),
+            update_baseline,
+        },
+        &mut receipt,
+        &mut passed,
+        &mut contract_findings,
         &current_metrics,
-        passed,
-        update_baseline,
-    ) {
-        contract_findings.push(failure.to_contract_finding());
-        passed = false;
-        receipt.verdict = "FAIL".to_string();
-        let _ = fs::write(
-            &receipt_path,
-            serde_json::to_string_pretty(&receipt).unwrap_or_default(),
-        );
-        baseline_exit_code = Some(failure.exit_code);
-    }
-    // Recompute the final verdict after the baseline gate so the span,
-    // receipt, JSON, and exit code all agree.
-    let verdict = if passed { "PASS" } else { "FAIL" };
-    receipt.verdict = verdict.to_string();
-    receipt.receipt_hash = compute_canonical_receipt_hash(&receipt);
-    let receipt_hash = receipt.receipt_hash.clone();
-    let _ = fs::write(
-        &receipt_path,
-        serde_json::to_string_pretty(&receipt).unwrap_or_default(),
-    );
-    emit_verify_span(
-        verdict,
-        tests_run as i64,
-        total_passed as i64,
-        total_failed as i64,
-        &receipt_hash,
-        started_unix_nano,
-    );
-    if mode == OutputMode::Json {
-        emit_verify_json(&repo_abs, passed, &logs, &receipt, &contract_findings);
-    } else {
-        crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
-    }
-    if let Some(code) = baseline_exit_code {
-        return code;
-    }
-    if passed {
-        reset_hook_state_on_pass(&repo_abs);
-        crate::loop_guard_state::reset_all_write_thrash(&repo_abs);
-        0
-    } else {
-        1
-    }
+    )
 }
 
 #[cfg(test)]

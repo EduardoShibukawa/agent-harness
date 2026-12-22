@@ -12,7 +12,14 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hkit_core::{contract::ContractFinding, EvidenceReceipt, SlopMetrics, SLOP_METRICS_VERSION};
+use hkit_core::{
+    compute_canonical_receipt_hash, contract::ContractFinding, EvidenceReceipt, OutputMode,
+    SlopMetrics, SLOP_METRICS_VERSION,
+};
+
+use crate::verify::emit_verify_json;
+use crate::verify::reset_hook_state_on_pass;
+use crate::verify_span::emit_verify_span;
 
 /// Key uniquely identifies a baseline entry: repo path + command + target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -446,5 +453,97 @@ pub fn run_baseline(action: crate::cli::BaselineAction, repo: &Path) -> u8 {
                 }
             }
         }
+    }
+}
+
+/// Configuration for [`handle_baseline_gate_outcome`].
+pub struct BaselineGateConfig<'a> {
+    pub repo_root: &'a Path,
+    pub receipt_path: &'a Path,
+    pub mode: OutputMode,
+    pub logs: &'a str,
+    pub tests_run: u64,
+    pub total_passed: u64,
+    pub total_failed: u64,
+    pub started_unix_nano: u128,
+    pub diff_only: bool,
+    pub layer: &'a str,
+    pub update_baseline: bool,
+}
+
+/// Finalize verify output after the baseline gate check and receipt writing.
+/// Handles the baseline gate, recomputes the final verdict, emits span and output,
+/// and returns the exit code (0 on PASS, 1 on failure, 2 on tamper).
+pub fn handle_baseline_gate_outcome(
+    config: BaselineGateConfig<'_>,
+    receipt: &mut EvidenceReceipt,
+    passed: &mut bool,
+    contract_findings: &mut Vec<ContractFinding>,
+    current_metrics: &SlopMetrics,
+) -> u8 {
+    let BaselineGateConfig {
+        repo_root,
+        receipt_path,
+        mode,
+        logs,
+        tests_run,
+        total_passed,
+        total_failed,
+        started_unix_nano,
+        diff_only,
+        layer,
+        update_baseline,
+    } = config;
+    let mut baseline_exit_code: Option<u8> = None;
+    if let Some(failure) = gate_verify_baseline_check(
+        repo_root,
+        diff_only,
+        layer,
+        receipt,
+        current_metrics,
+        *passed,
+        update_baseline,
+    ) {
+        contract_findings.push(failure.to_contract_finding());
+        *passed = false;
+        receipt.verdict = "FAIL".to_string();
+        let _ = fs::write(
+            receipt_path,
+            serde_json::to_string_pretty(receipt).unwrap_or_default(),
+        );
+        baseline_exit_code = Some(failure.exit_code);
+    }
+    // Recompute the final verdict after the baseline gate so the span,
+    // receipt, JSON, and exit code all agree.
+    let verdict = if *passed { "PASS" } else { "FAIL" };
+    receipt.verdict = verdict.to_string();
+    receipt.receipt_hash = compute_canonical_receipt_hash(receipt);
+    let receipt_hash = receipt.receipt_hash.clone();
+    let _ = fs::write(
+        receipt_path,
+        serde_json::to_string_pretty(receipt).unwrap_or_default(),
+    );
+    emit_verify_span(
+        verdict,
+        tests_run as i64,
+        total_passed as i64,
+        total_failed as i64,
+        &receipt_hash,
+        started_unix_nano,
+    );
+    if mode == OutputMode::Json {
+        emit_verify_json(repo_root, *passed, logs, receipt, contract_findings);
+    } else {
+        crate::output::emit_verify_result(repo_root, mode, *passed, logs, &receipt_hash);
+    }
+    if let Some(code) = baseline_exit_code {
+        return code;
+    }
+    if *passed {
+        reset_hook_state_on_pass(repo_root);
+        crate::loop_guard_state::reset_all_write_thrash(repo_root);
+        0
+    } else {
+        1
     }
 }
