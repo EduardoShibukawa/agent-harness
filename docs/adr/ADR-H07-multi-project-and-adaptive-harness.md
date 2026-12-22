@@ -2,10 +2,10 @@
 
 - **Status:** Accepted (owner decision, 2026-12-16)
 - **Related:** [ARQ-H03](../architecture/ARQ-H03-adaptive-harness-intent.md),
-  [SPEC-H59](../specs/SPEC-H59-adaptive-project-harness.md),
-  [SPEC-H60](../specs/SPEC-H60-project-evolution-loop.md),
-  [SPEC-H61](../specs/SPEC-H61-orchestrator-adlc.md),
-  [SPEC-H62](../specs/SPEC-H62-workshop-runtime-and-tooling.md),
+  [SPEC-H59](../apps/hkit/specs/SPEC-H59-adaptive-project-harness.md),
+  [SPEC-H60](../apps/hkit/specs/SPEC-H60-project-evolution-loop.md),
+  [SPEC-H61](../apps/orchestrator/specs/SPEC-H61-orchestrator-adlc.md),
+  [SPEC-H62](../apps/workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md),
   [ADR-H08](ADR-H08-elixir-workshop-runtime.md),
   [ADR-H09](ADR-H09-vertical-slice-architecture.md),
   [Round 2 report](../reports/2026-12-16-open-questions-round2.md),

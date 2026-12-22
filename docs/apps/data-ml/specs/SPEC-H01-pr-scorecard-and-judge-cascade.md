@@ -19,15 +19,15 @@ updated: 2026-11-25T18:55:00Z
 
 # SPEC-H01 — PR Scorecard & Judge Cascade (`Degrau 1`)
 
-> **Stage:** `E1` of [ARQ-H01](../architecture/ARQ-H01-adaptive-harness-vision.md)  
+> **Stage:** `E1` of [ARQ-H01](../../../architecture/ARQ-H01-adaptive-harness-vision.md)  
 > **Location & Dispatch:** Lives in `data-ml/src/hkit_data/judge.py` (`<= 750L`), exposed as `hkit-judge` in `data-ml/pyproject.toml` and wired into `mise.toml` as `[tasks.judge] run = "uv run --project data-ml hkit-judge pr --repo ."` for local/`advisory` runs (note: `hkit <plugin>` `uv` fallback in `main.rs:380-398` applies only to `dream`, so `mise` invokes `uv run --project data-ml hkit-judge` directly; never an agent hook, never `harness/hooks/pre-merge.ts`). For CI and any repo with `enforcement: "blocking"`, `hkit-judge` MUST execute from a `<base_sha>` worktree (`uv run --project <base_wt>/data-ml hkit-judge pr --repo <head> --base <base_sha>`).
 
 ---
 
 ## 1. Problem & Motivation
 
-1. `Degrau 0` (`hkit hook` + `HG-COMMIT-NO-RECEIPT`/`HG-DONE-NO-RECEIPT` + `hkit verify --diff --ratchet`) enforces binary checks, while [reporting.py](../../data-ml/src/hkit_data/reporting.py) scores only `EpicReport`s. PRs lack a consistent per-PR scorecard.
-2. Calling a frontier cross-model System-2 reviewer ([validator_rubric.md](../../templates/validator_rubric.md) `G0/G1/G2`) on every slice is slow and expensive. A calibrated System-1 decision model (`JEV-as-a-Judge`, `Noul`/`Choice`/`Score`) screens routine scope/groundedness/slop signals cheaply (~`150ms`) and escalates to System-2 only when confidence `< τ` or mandatory risk paths are touched.
+1. `Degrau 0` (`hkit hook` + `HG-COMMIT-NO-RECEIPT`/`HG-DONE-NO-RECEIPT` + `hkit verify --diff --ratchet`) enforces binary checks, while [reporting.py](../../../../data-ml/src/hkit_data/reporting.py) scores only `EpicReport`s. PRs lack a consistent per-PR scorecard.
+2. Calling a frontier cross-model System-2 reviewer ([validator_rubric.md](../../../../templates/validator_rubric.md) `G0/G1/G2`) on every slice is slow and expensive. A calibrated System-1 decision model (`JEV-as-a-Judge`, `Noul`/`Choice`/`Score`) screens routine scope/groundedness/slop signals cheaply (~`150ms`) and escalates to System-2 only when confidence `< τ` or mandatory risk paths are touched.
 
 ---
 
@@ -107,7 +107,7 @@ To align with `reporting.py::score_report` (`evidence_coverage >= 0.80`):
 
 ### 4.3 Cascade Execution & Schema Reuse
 1. **Tier 1 (JEV System-1, if `jev.enabled`):** evaluates bounded, redacted `(brief, git diff, receipt summary)`. Escalates to Tier 2 if `min(confidence) < τ`, `anti_slop_risk` flags, diff hits `risk_paths` / `> diff_files_escalate_gt`, or `on_offline == "escalate"`.
-2. **Tier 2 (System-2 Validator, if `system2.enabled` and triggered):** accepts optional `--implementer-family`; if known, calls `hkit route --pool <pool> --exclude-family <family> --format json` (otherwise omits `--exclude-family`). Emits `ValidationVerdict` (`schemas/validation_verdict.schema.json`) using [validator_rubric.md](../../templates/validator_rubric.md).
+2. **Tier 2 (System-2 Validator, if `system2.enabled` and triggered):** accepts optional `--implementer-family`; if known, calls `hkit route --pool <pool> --exclude-family <family> --format json` (otherwise omits `--exclude-family`). Emits `ValidationVerdict` (`schemas/validation_verdict.schema.json`) using [validator_rubric.md](../../../../templates/validator_rubric.md).
 3. **Output Contract (`schemas/pr_scorecard.schema.json`):** `$ref`s `task_report.schema.json` for shared `verdict`/`effective_score`/`grade`/`score_interval`/`evidence_coverage`/`hard_gates`/`pillars` fields (CONVENTIONS B2), adds `judge_path` (`"disabled" | "deterministic_only" | "jev_confident" | "escalated_system2" | "skipped_offline"`), `enforcement`, `jev_summary`, and `validation_verdict`, and persists under `.storage/judge/<git_sha>_<base_sha>_<tree_hash_prefix>.json`.
 
 ---

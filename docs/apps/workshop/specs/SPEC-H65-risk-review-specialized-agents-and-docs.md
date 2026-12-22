@@ -42,9 +42,9 @@ acs:
 # SPEC-H65 — Risk-Tiered Review, Specialized Elixir Agents and Documentation Role
 
 > **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
-> [ADR-H11](../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md),
+> [ADR-H11](../../../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md),
 > [SPEC-H64](SPEC-H64-ci-cd-auto-merge-and-setup.md) and
-> [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
+> [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md).
 
 ## 1. Context and evidence
 
@@ -52,7 +52,7 @@ acs:
   harness/CI/CD, for example to classify a PR as critical/high/medium/low, with different
   verification, review and auto-merge configurations; and wants Elixir-stage agents as
   specialized as practical.
-- The repo already has the E1 [SPEC-H01](SPEC-H01-pr-scorecard-and-judge-cascade.md)
+- The repo already has the E1 [SPEC-H01](../../data-ml/specs/SPEC-H01-pr-scorecard-and-judge-cascade.md)
   cascade: deterministic `$0` PR scorecard, JEV System-1 (`Noul`/`Choice`/`Score`,
   ~150 ms claimed), confidence threshold and System-2 cross-model `G0/G1/G2` validator,
   risk paths, offline `skip`/`escalate`, base-commit config loading and `advisory`/
@@ -64,8 +64,8 @@ acs:
   to `mix.lock`). Counter-evidence: AutoCodeBench tasks are mostly translated pure
   functions, not OTP; Gauntlet reports cold OTP/framework generation is weaker and
   repair loops help; framework-specific private APIs need targeted context/tooling.
-  Sources: [elixir-and-llm-coding](../reports/2026-12-16-elixir-and-llm-coding.md) and
-  [best-practices/elixir.md](../best-practices/elixir.md).
+  Sources: [elixir-and-llm-coding](../../../reports/2026-12-16-elixir-and-llm-coding.md) and
+  [best-practices/elixir.md](../../../best-practices/elixir.md).
 - Documentation engine evidence: Tucupi (`/Users/shibuka/Projetos/tucupi`) is a
   local-first knowledge compiler: typed facts with provenance (`facts.jsonl` v1),
   semantic graph (`implements_rule`, `drift`), OKF v0.3 Markdown bundle with Diátaxis/
@@ -101,7 +101,7 @@ decision event with reason and actor. Protected/policy docs, schemas, CI/ruleset
   are touched, `anti_slop_risk` flags, the diff exceeds bounds, class disagreement occurs,
   or JEV is offline with `on_offline: escalate`. System-2 uses a distinct model family
   when practical and returns `ValidationVerdict` per
-  [validator_rubric.md](../../templates/validator_rubric.md).
+  [validator_rubric.md](../../../../templates/validator_rubric.md).
 - **Raise-only:** model output may move a PR up a class but never below the deterministic
   floor. If the model and floor disagree downward, the floor wins and the event records
   the disagreement for calibration.
@@ -223,7 +223,7 @@ documentation an ADLC *role*.
 
 ## 5. Metrics and targets
 
-All metrics are versioned in [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md)
+All metrics are versioned in [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md)
 and derived from events/receipts/evals; no self-reported success.
 
 | Area | Metric | Formula (source) | Target / guardrail |
@@ -288,7 +288,7 @@ Tucupi integration, each with hypothesis/baseline/target/guardrail.
 
 ## 8. Open questions
 
-> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. Which JEV endpoint/model is available in opencode today (local/remote), and what is
    its latency/cost/label calibration? Should JEV run in advisory mode for ≥ 20 PRs before

@@ -35,9 +35,9 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §4: Agent is a separate product/app; Workshop is the
+- [INTENT-V2](../../../INTENT-V2.md) §4: Agent is a separate product/app; Workshop is the
   owner's layer built as extensions over it; dependency direction is one way.
-- [agent feature matrix](../vision/agent-feature-matrix.md): parity features as
+- [agent feature matrix](../../../vision/agent-feature-matrix.md): parity features as
   extensions, no bloated core.
 - The current runtime lives in `projects/orchestrator/lib/workshop/agent.ex` and
   `agent/tools.ex` (hardcoded prompt, 8 tool names, `:tool_defs` hook). It must become

@@ -40,9 +40,9 @@ acs:
 # SPEC-H64 — CI/CD, Auto-Merge, Post-Merge Learning and Agent Setup
 
 > **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
-> [ADR-H11](../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed),
+> [ADR-H11](../../../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed),
 > [SPEC-H65](SPEC-H65-risk-review-specialized-agents-and-docs.md) and
-> [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
+> [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md).
 
 ## 1. Principles
 
@@ -70,7 +70,7 @@ acs:
 Deterministic rules set the minimum class from changed paths, protected areas, change
 kind, diff bounds and contract/schema impact. JEV/System-2 classification is specified in
 [SPEC-H65](SPEC-H65-risk-review-specialized-agents-and-docs.md) and reuses
-[SPEC-H01](SPEC-H01-pr-scorecard-and-judge-cascade.md); it may raise the class, never
+[SPEC-H01](../../data-ml/specs/SPEC-H01-pr-scorecard-and-judge-cascade.md); it may raise the class, never
 lower the floor. Unknown or missing classification is `high`.
 
 | Class | Deterministic examples (floor) | Verification | Review | Autonomy / auto-merge |
@@ -195,7 +195,7 @@ low risk when it changes test policy, fixtures or coverage gates.
   3. **Classify root cause:** spec gap, test gap, guardrail/harness gap, context/model
      issue, process/CI issue, flaky check or environment.
   4. **Fix the cause:** add a regression test or eval case; propose a guardrail, skill,
-     config or core issue draft via [SPEC-H60](SPEC-H60-project-evolution-loop.md) with
+     config or core issue draft via [SPEC-H60](../../hkit/specs/SPEC-H60-project-evolution-loop.md) with
      provenance. Changes to thresholds, core code or CI/guardrail rules require the
      critical path and human approval.
   5. **Teach the next session:** store a redacted learning with provenance and include
@@ -230,7 +230,7 @@ for the owner:
 
 ## 7. Metrics and milestone mapping
 
-Authoritative metric definitions live in [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md);
+Authoritative metric definitions live in [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md);
 CI/CD-specific additions:
 
 | Metric | Formula (source) | Target / guardrail |
@@ -293,7 +293,7 @@ Milestones:
 
 ## 10. Open questions
 
-> **Resolved 2026-12-16 (round 4):** questions 1-7 below (GitHub Free: no branch protection/merge queue, soft enforcement in MVP) — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** questions 1-7 below (GitHub Free: no branch protection/merge queue, soft enforcement in MVP) — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. GitHub plan/visibility: is merge queue available for this repo? If not, confirm the
    up-to-date fallback and whether rulesets or classic branch protection is used.

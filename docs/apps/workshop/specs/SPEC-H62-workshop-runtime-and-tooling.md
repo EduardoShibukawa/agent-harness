@@ -49,11 +49,11 @@ acs:
 
 ## 1. Context
 
-- [SPEC-H61](SPEC-H61-orchestrator-adlc.md) fixes the layers and trust rules.
-- [ADR-H08](../adr/ADR-H08-elixir-workshop-runtime.md) chooses Elixir directly for
+- [SPEC-H61](../../orchestrator/specs/SPEC-H61-orchestrator-adlc.md) fixes the layers and trust rules.
+- [ADR-H08](../../../adr/ADR-H08-elixir-workshop-runtime.md) chooses Elixir directly for
   `projects/orchestrator/` and Rust for the deterministic harness; integration is
   CLI/JSON via Port.
-- [ADR-H09](../adr/ADR-H09-vertical-slice-architecture.md) requires vertical slices and
+- [ADR-H09](../../../adr/ADR-H09-vertical-slice-architecture.md) requires vertical slices and
   makes deviations performance-only with a written reason.
 - Human-readable code matters: if a human cannot understand the code at the level needed
   to change it safely, it is slop even if agents wrote all of it. Comments explain why;
@@ -230,7 +230,7 @@ escalation rate, false escalations, attempts, reverts and time-to-human.
 
 One Mix application (`workshop`) in `projects/orchestrator/`, single app with vertical
 slices (no umbrella, no Phoenix first), Elixir 1.20.5 + OTP 29.2. Tasks are detailed in
-the [Round 2 report](../reports/2026-12-16-open-questions-round2.md) §4:
+the [Round 2 report](../../../reports/2026-12-16-open-questions-round2.md) §4:
 0. **T0 repo contract:** amend CONVENTIONS B9/B10 for `projects/<name>/AGENTS.md` and
    README, add `projects/` to `ARCHITECTURE.md` and `AGENTS.md`, update the ADR range
    and add Elixir/Erlang tools + test task to `mise.toml`; do before T1.
@@ -283,11 +283,11 @@ works and emits first-signal events; human merge is recorded; no auto-merge.
 
 ## 10. Open questions
 
-> **Resolved 2026-12-16 (round 4):** Q8, Q13, Q14, Q15 and the design packet/JUDGE rubric — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** Q8, Q13, Q14, Q15 and the design packet/JUDGE rubric — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 Answered (round 2): service shape, app shape, SQLite path/PRAGMAs, sandbox, escalation
 defaults, Elixir baseline/eval, dream ownership, first slice and creation trigger. See
-[Open Questions Round 2](../reports/2026-12-16-open-questions-round2.md).
+[Open Questions Round 2](../../../reports/2026-12-16-open-questions-round2.md).
 
 Round 3 additions: intent-first design/JUDGE gate (ADR-H12), trace/event fields and
 metrics (SPEC-H63), CI/CD/auto-merge/setup (SPEC-H64), risk/JEV/specialized agents/docs

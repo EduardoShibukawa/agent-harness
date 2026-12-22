@@ -31,11 +31,11 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §2.3: deterministic when sensible → classifier (free or
+- [INTENT-V2](../../../INTENT-V2.md) §2.3: deterministic when sensible → classifier (free or
   local-trained) → JEV/Cleff calibrated judge → pure LLM last. LLM is expensive but
   very good; guardrails, clear ACs and verifiers make it reliable.
-- [Workshop vision](../vision/workshop-revamp.md): cheapest sufficient intelligence;
-  [open-items](../vision/open-items.md) item 10.
+- [Workshop vision](../../../vision/workshop-revamp.md): cheapest sufficient intelligence;
+  [open-items](../../../vision/open-items.md) item 10.
 - Existing anchors: `Workshop.Risk`, `Workshop.Intent.JudgeGate`, model profiles and
   JEV cascade from SPEC-H74 T04, metrics from SPEC-H74 T05, `Workshop.Eval.*`, hkit
   model capability catalog/profiles (optional CLI/JSON). Reuse them; do not duplicate.

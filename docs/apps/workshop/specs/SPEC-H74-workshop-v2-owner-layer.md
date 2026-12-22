@@ -37,7 +37,7 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §2.1, §4.3 and [workshop vision](../vision/workshop-revamp.md):
+- [INTENT-V2](../../../INTENT-V2.md) §2.1, §4.3 and [workshop vision](../../../vision/workshop-revamp.md):
   Workshop is the owner's workflow layer, a local OTP server, with observability as the
   top requirement and evals as an extension.
 - Existing pieces to reuse: SQLite event log, `Workshop.Channel.Broker` + Unix socket

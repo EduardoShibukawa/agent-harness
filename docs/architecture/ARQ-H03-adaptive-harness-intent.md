@@ -170,21 +170,21 @@ AI Engineer talks (full list and reading notes in
 
 ## 5. Specs
 
-- [SPEC-H59](../specs/SPEC-H59-adaptive-project-harness.md): setup flow, profiles and
+- [SPEC-H59](../apps/hkit/specs/SPEC-H59-adaptive-project-harness.md): setup flow, profiles and
   metrics.
-- [SPEC-H60](../specs/SPEC-H60-project-evolution-loop.md): per-project evolution loop,
+- [SPEC-H60](../apps/hkit/specs/SPEC-H60-project-evolution-loop.md): per-project evolution loop,
   shadow/A-B proposals and core issue drafts.
-- [SPEC-H61](../specs/SPEC-H61-orchestrator-adlc.md): orchestrator/ADLC boundary, trust
+- [SPEC-H61](../apps/orchestrator/specs/SPEC-H61-orchestrator-adlc.md): orchestrator/ADLC boundary, trust
   verification loop and open questions.
-- [SPEC-H62](../specs/SPEC-H62-workshop-runtime-and-tooling.md): workshop runtime,
+- [SPEC-H62](../apps/workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md): workshop runtime,
   roles, durable state/memory, escalation, PR review contract and code-mode tooling.
-- [SPEC-H63](../specs/SPEC-H63-observability-traces-and-metrics.md): observability,
+- [SPEC-H63](../apps/hkit/specs/SPEC-H63-observability-traces-and-metrics.md): observability,
   traces, evaluations, metric dictionary and milestone success targets.
-- [SPEC-H64](../specs/SPEC-H64-ci-cd-auto-merge-and-setup.md): CI/CD with mise/bun,
+- [SPEC-H64](../apps/workshop/specs/SPEC-H64-ci-cd-auto-merge-and-setup.md): CI/CD with mise/bun,
   risk-tiered checks, auto-merge policy, post-merge learning and `workshop.setup`.
-- [SPEC-H65](../specs/SPEC-H65-risk-review-specialized-agents-and-docs.md): JEV
+- [SPEC-H65](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md): JEV
   risk/review cascade, specialized Elixir agents by stage, docs role vs Tucupi.
-- [SPEC-H66](../specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md):
+- [SPEC-H66](../apps/hkit/specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md):
   testable AC contract, verification recipes, UX screenshots/video/traces, Definition of
   Done and fast loop vs hot reload.
 - [ADR-H07](../adr/ADR-H07-multi-project-and-adaptive-harness.md): repository layout

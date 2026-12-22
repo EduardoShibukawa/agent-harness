@@ -17,14 +17,14 @@ updated: 2026-11-25T18:55:00Z
 
 # SPEC-H04 — Experience Library & Periodic Calibration Job (`Degrau 2`)
 
-> **Stage:** `E4` of [ARQ-H01](../architecture/ARQ-H01-adaptive-harness-vision.md)  
+> **Stage:** `E4` of [ARQ-H01](../../../architecture/ARQ-H01-adaptive-harness-vision.md)  
 > **Depends On:** `SPEC-H01` (Scorecard), `SPEC-H02` (Surface & Evidence), `SPEC-H03` (`hkit-harness2` recursion).
 
 ---
 
 ## 1. Problem & Motivation
 
-1. [harness/promote.py](../../harness/promote.py) writes `.storage/harness/improvements/active_candidate.json` (read by `crates/hkit-cli/src/intel.rs:112`), which never lands via reviewed git PRs or builds structured cross-task lessons.
+1. [harness/promote.py](../../../../harness/promote.py) writes `.storage/harness/improvements/active_candidate.json` (read by `crates/hkit-cli/src/intel.rs:112`), which never lands via reviewed git PRs or builds structured cross-task lessons.
 2. Running heavy Probes daily wastes tokens and induces bloat. Splitting `Degrau 2` into **daily `$0` pain queuing** plus **weekly calibration (`<= 1 Draft PR`)** keeps signal high and human review effortless.
 
 ---

@@ -31,8 +31,8 @@ deciders: [owner]
 # ADR-H11 — CI/CD, Auto-Merge, Risk-Tiered Review and Post-Merge Learning
 
 > **Status:** Accepted (2026-12-16, round 4). No implementation yet; details are in
-> [SPEC-H64](../specs/SPEC-H64-ci-cd-auto-merge-and-setup.md) and
-> [SPEC-H65](../specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
+> [SPEC-H64](../apps/workshop/specs/SPEC-H64-ci-cd-auto-merge-and-setup.md) and
+> [SPEC-H65](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
 
 ## Context
 

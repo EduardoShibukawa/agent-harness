@@ -56,7 +56,7 @@ Rules (owner decisions):
   baseline scenarios; evals validate prompt/skill/model/profile changes before
   promotion. Every stage reports one trace ID that links event log, eval record and
   baseline. Builds on [ADR-H10](adr/ADR-H10-observability-traces-and-metrics.md) and
-  [SPEC-H63](specs/SPEC-H63-observability-traces-and-metrics.md) (allowlisted spans,
+  [SPEC-H63](apps/hkit/specs/SPEC-H63-observability-traces-and-metrics.md) (allowlisted spans,
   OTLP contract, metric dictionary).
 - **Applies to hkit too, with a shared contract (owner decision):** hkit commands
   (verify, intel, judge, contracts) and Workshop both emit the same observability
@@ -335,11 +335,11 @@ shared code, imports or processes.
 4. **Then SPEC for this INTENT, JUDGE passes (local qwen4), implement in vertical slices.**
 5. Per-stack architecture, design patterns and best practices are part of hkit; they
    guide the agent and become deterministic checks where possible.
-6. **Implementation specs (draft, not implemented):** [SPEC-H73](specs/SPEC-H73-minimal-agent-product.md)
-   (Agent product/extensions), [SPEC-H74](specs/SPEC-H74-workshop-v2-owner-layer.md)
-   (Workshop server/pipeline/observability/evals), [SPEC-H75](specs/SPEC-H75-hkit-dogfood-and-observability.md)
-   (hkit dogfood/install/observability/craft), [SPEC-H76](specs/SPEC-H76-autonomous-intake-plan-review-and-diagrams.md)
-   (autonomous intake/inbox/plan review/diagram specs), [SPEC-H77](specs/SPEC-H77-decision-ladder-and-local-classifiers.md)
+6. **Implementation specs (draft, not implemented):** [SPEC-H73](apps/agent/specs/SPEC-H73-minimal-agent-product.md)
+   (Agent product/extensions), [SPEC-H74](apps/workshop/specs/SPEC-H74-workshop-v2-owner-layer.md)
+   (Workshop server/pipeline/observability/evals), [SPEC-H75](apps/hkit/specs/SPEC-H75-hkit-dogfood-and-observability.md)
+   (hkit dogfood/install/observability/craft), [SPEC-H76](apps/workshop/specs/SPEC-H76-autonomous-intake-plan-review-and-diagrams.md)
+   (autonomous intake/inbox/plan review/diagram specs), [SPEC-H77](apps/workshop/specs/SPEC-H77-decision-ladder-and-local-classifiers.md)
    (decision ladder and local classifiers). Tasks under `docs/tasks/SPEC-H73..H77/` are
    sized for local qwen4 or pi + NVIDIA workers; JUDGE runs on everything after
    implementation.

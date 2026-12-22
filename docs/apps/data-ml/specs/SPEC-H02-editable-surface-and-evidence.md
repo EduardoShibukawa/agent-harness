@@ -18,14 +18,14 @@ updated: 2026-11-25T18:55:00Z
 
 # SPEC-H02 — Versioned Candidate Surface & Evidence Workspace
 
-> **Stage:** `E2` of [ARQ-H01](../architecture/ARQ-H01-adaptive-harness-vision.md)  
+> **Stage:** `E2` of [ARQ-H01](../../../architecture/ARQ-H01-adaptive-harness-vision.md)  
 > **Location:** `data-ml/src/hkit_data/surface.py` & `data-ml/src/hkit_data/evidence.py` (`<= 750L` each), directly reusing `redact_text` from `medallion.py`.
 
 ---
 
 ## 1. Problem & Motivation
 
-1. [harness/diagnose.py](../../harness/diagnose.py) compresses runs into 6 scalar buckets, losing the exact trajectory divergence point; meanwhile [harness/propose.py](../../harness/propose.py) only outputs `<= 240`-char JSON snippets.
+1. [harness/diagnose.py](../../harness/diagnose.py) compresses runs into 6 scalar buckets, losing the exact trajectory divergence point; meanwhile [harness/propose.py](../../../../harness/propose.py) only outputs `<= 240`-char JSON snippets.
 2. Copying `Harness²`'s surface verbatim (`guardrails.md`, `scripts/`, `plugin/*.ts`, full config files) would violate `agent-harness`'s core guarantees:
    - **Dream Loop Isolation (`specs/dream-loop.md` / `dream.py`):** a proposer (`architect`) must **never** edit active repo files, `harness.yaml`, `.hkit/*.yaml`, verifier rules, or judges—it writes **only** versioned candidates (`versions/<id>/`).
    - **No Self-Grading Loophole:** proposers must not alter `scripts/`, active `verify_rules`/`post_checks`, grader skills (`review`, `verify`, `release`), or judge pools (`arch_reviewer`, `vision_judge`, `exclude_families`).
