@@ -231,6 +231,7 @@ fn test_harness_yaml_attach_preserve_doctor_and_protected_paths_hook() {
                 force: false,
                 ratchet: false,
                 update_ratchet: false,
+                update_baseline: false,
                 layer: crate::LayerArg::All,
                 layers: crate::layers::LayerInputs::default(),
             },

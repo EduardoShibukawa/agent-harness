@@ -81,6 +81,7 @@ fn h52_ac1_no_tests_ran_is_own_case() -> io::Result<()> {
         force: true,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };
@@ -120,6 +121,7 @@ fn h52_ac1_collected_zero_items_is_own_case() -> io::Result<()> {
         force: true,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };
@@ -157,6 +159,7 @@ fn h52_ac1_compile_error_still_counts_as_failure() -> io::Result<()> {
         force: true,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };

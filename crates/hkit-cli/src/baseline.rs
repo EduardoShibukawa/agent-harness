@@ -2,7 +2,7 @@
 //! Out of git under .storage/hkit/baseline/.
 //!
 //! Fail-closed: malformed/tampered baseline returns non-zero; never silently seeds.
-//! First real run seeds the baseline; later runs with lower score exit non-zero
+//! First real run seeds the baseline; later runs with worse score exit non-zero
 //! and report the drop.
 
 #![forbid(unsafe_code)]
@@ -50,9 +50,11 @@ pub struct BaselineEntry {
     pub schema_version: u32,
     /// Tree hash of the scanned sources at the time of baseline creation.
     pub tree_hash: String,
-    /// Score representing the "quality" or "state" at baseline time.
-    /// For verify: this is the slop metrics composite; for judge/intel: adapted.
-    pub score: String,
+    /// Score representing the slop level at baseline time.
+    /// Higher score = more slop (worse). Lower is better.
+    pub score: u64,
+    /// Blake3 hash of the canonical JSON (excluding this hash field) for tamper detection.
+    pub content_hash: String,
     /// Human-readable evidence summary (truncated receipt summary).
     pub evidence: String,
     /// Trace ID for correlating with OTLP traces / observability.
@@ -84,6 +86,7 @@ impl std::fmt::Display for BaselineError {
 }
 
 /// Read the baseline entry for a given key from the store.
+/// Verifies content_hash to detect tampering (fail-closed).
 pub fn read_baseline(repo_root: &Path, key: &BaselineKey) -> Result<BaselineEntry, BaselineError> {
     let path = key.path(repo_root);
     if !path.exists() {
@@ -93,21 +96,37 @@ pub fn read_baseline(repo_root: &Path, key: &BaselineKey) -> Result<BaselineEntr
         .map_err(|e| BaselineError::Malformed(format!("IO error: {e}")))?;
     let entry: BaselineEntry = serde_json::from_str(&raw)
         .map_err(|e| BaselineError::Malformed(format!("JSON parse error: {e}")))?;
-    // Verify the tree hash matches (fail-closed against tampering)
+    // Verify content_hash for tamper detection (fail-closed)
+    let computed_hash = compute_content_hash(&entry);
+    if computed_hash != entry.content_hash {
+        return Err(BaselineError::Malformed(
+            "content hash mismatch: baseline tampered".to_string(),
+        ));
+    }
     Ok(entry)
+}
+
+/// Compute the content hash for a baseline entry (excludes content_hash field).
+pub(crate) fn compute_content_hash(entry: &BaselineEntry) -> String {
+    // Serialize without content_hash for deterministic hashing
+    let mut clone = entry.clone();
+    clone.content_hash = String::new();
+    let json = serde_json::to_string(&clone).unwrap_or_default();
+    blake3::hash(json.as_bytes()).to_hex().to_string()
 }
 
 /// Write a baseline entry to the store.
 pub fn write_baseline(
     repo_root: &Path,
     key: &BaselineKey,
-    entry: &BaselineEntry,
+    entry: &mut BaselineEntry,
 ) -> Result<(), BaselineError> {
     let path = key.path(repo_root);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| BaselineError::Malformed(format!("create dir error: {e}")))?;
     }
+    entry.content_hash = compute_content_hash(entry);
     let json = serde_json::to_string_pretty(entry)
         .map_err(|e| BaselineError::Malformed(format!("serialize error: {e}")))?;
     fs::write(&path, json).map_err(|e| BaselineError::Malformed(format!("write error: {e}")))?;
@@ -115,14 +134,14 @@ pub fn write_baseline(
 }
 
 /// Compute a composite score from slop metrics for use as the baseline score.
-/// Lower score = more slop/regression; higher score = cleaner.
-pub fn compute_score(metrics: &SlopMetrics) -> String {
-    let w1 = metrics.suppression_count.saturating_mul(1);
-    let w2 = metrics.max_function_lines.saturating_mul(2);
-    let w3 = metrics.max_nesting_depth.saturating_mul(3);
-    let w4 = metrics.duplicate_blocks.saturating_mul(5);
-    let total = w1 + w2 + w3 + w4;
-    total.to_string()
+/// Higher score = more slop (worse). Lower is better.
+pub fn compute_score(metrics: &SlopMetrics) -> u64 {
+    let w1 = metrics.suppression_count.saturating_mul(1) as u64;
+    let w2 = metrics.max_function_lines.saturating_mul(2) as u64;
+    let w3 = metrics.max_nesting_depth.saturating_mul(3) as u64;
+    let w4 = metrics.duplicate_blocks.saturating_mul(5) as u64;
+    let w5 = metrics.comment_slop as u64;
+    w1 + w2 + w3 + w4 + w5
 }
 
 /// Create a baseline entry from an EvidenceReceipt and slop metrics.
@@ -132,21 +151,24 @@ pub fn make_entry(
     metrics: &SlopMetrics,
     trace_id: String,
 ) -> BaselineEntry {
-    BaselineEntry {
+    let mut entry = BaselineEntry {
         schema_version: SLOP_METRICS_VERSION,
         tree_hash: receipt.working_tree_hash.clone(),
         score: compute_score(metrics),
+        content_hash: String::new(), // will be set by write_baseline
         evidence: receipt.summary.clone(),
         trace_id,
         epoch_secs: receipt.epoch_secs,
         command: key.command.clone(),
         target: key.target.clone(),
-    }
+    };
+    entry.content_hash = compute_content_hash(&entry);
+    entry
 }
 
 /// Check the baseline against current metrics.
-/// Returns Ok(()) if no regression, or Err if the current score is lower (regression).
-/// Also returns the baseline entry if found.
+/// Returns Ok(()) if no regression (current <= baseline), or Err if current > baseline (worse).
+#[allow(dead_code)]
 pub fn check_baseline(
     repo_root: &Path,
     key: &BaselineKey,
@@ -158,23 +180,26 @@ pub fn check_baseline(
     })?;
 
     let current_score = compute_score(current_metrics);
-    // Fail closed: if baseline score is higher (cleaner), current is a regression
-    if current_score < entry.score {
+    // Fail closed: higher score = more slop (worse). Regression when current > baseline.
+    if current_score > entry.score {
         return Err(BaselineError::ScoreRegression);
     }
-    // If current score >= baseline, no regression; optionally re-ratify if scope changed
+    // current_score <= entry.score means no regression (same or better)
     Ok(())
 }
 
 /// SPEC-H75:AC-2 — gate a verify run against the stored baseline.
-/// Seeds on first run, fails closed on malformed baseline, reports regression.
+/// Seeds on first PASS run, fails closed on malformed/tampered baseline, reports regression.
+/// If update_baseline is true and verify passed, rewrites the baseline.
 pub fn gate_verify_baseline(
     repo_root: &Path,
     diff_only: bool,
-    layer: &str,
+    _layer: &str,
     receipt: &EvidenceReceipt,
     current_metrics: &SlopMetrics,
-) -> bool {
+    verify_passed: bool,
+    update_baseline: bool,
+) -> Result<(), BaselineError> {
     let key = BaselineKey {
         repo: repo_root.to_string_lossy().to_string(),
         command: if diff_only {
@@ -182,180 +207,262 @@ pub fn gate_verify_baseline(
         } else {
             "verify".to_string()
         },
-        target: layer.to_string(),
+        target: "all".to_string(),
     };
     let current_score = compute_score(current_metrics);
-    match read_baseline(repo_root, &key) {
-        Ok(entry) => match check_baseline(repo_root, &key, current_metrics) {
-            Ok(()) => true,
-            Err(BaselineError::ScoreRegression) => {
-                eprintln!(
-                    "HG-BASELINE-REGRESSION: baseline score={}, current score={}; \
-                     use `--update-ratchet` if justified, or remove .storage/hkit/baseline/* to reset",
-                    entry.score, current_score
-                );
-                false
-            }
-            Err(BaselineError::NotFound(_)) => {
-                seed_entry(repo_root, &key, receipt, current_metrics)
-            }
-            Err(other) => {
-                eprintln!("baseline error: {other}");
-                false
-            }
-        },
-        Err(BaselineError::NotFound(_)) => seed_entry(repo_root, &key, receipt, current_metrics),
-        Err(other) => {
-            eprintln!("baseline error: {other}");
-            false
-        }
-    }
-}
 
-fn seed_entry(
-    repo_root: &Path,
-    key: &BaselineKey,
-    receipt: &EvidenceReceipt,
-    current_metrics: &SlopMetrics,
-) -> bool {
-    let entry = make_entry(key, receipt, current_metrics, receipt.receipt_id.clone());
-    if let Err(e) = write_baseline(repo_root, key, &entry) {
-        eprintln!("baseline seed failed: {e}");
-        return false;
+    match read_baseline(repo_root, &key) {
+        Ok(entry) => {
+            // Owner-run explicit update: rewrite baseline after PASS.
+            if update_baseline && verify_passed {
+                let mut new_entry =
+                    make_entry(&key, receipt, current_metrics, receipt.receipt_id.clone());
+                write_baseline(repo_root, &key, &mut new_entry)?;
+                return Ok(());
+            }
+            // Check for regression: current_score > entry.score means worse (more slop)
+            if current_score > entry.score {
+                return Err(BaselineError::ScoreRegression);
+            }
+            Ok(())
+        }
+        Err(BaselineError::NotFound(_)) => {
+            // First run: seed only if verify passed
+            if verify_passed {
+                let mut entry =
+                    make_entry(&key, receipt, current_metrics, receipt.receipt_id.clone());
+                write_baseline(repo_root, &key, &mut entry)?;
+            }
+            Ok(())
+        }
+        Err(other) => Err(other),
     }
-    true
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
+#[path = "baseline_tests.rs"]
+mod tests;
 
-    fn temp_repo_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hkit-baseline-test-{:?}",
-            std::thread::current().id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+/// Configuration for `gate_verify_baseline_or_emit`.
+pub struct BaselineEmitConfig<'a> {
+    pub diff_only: bool,
+    pub layer: &'a str,
+    pub verify_passed: bool,
+    pub update_baseline: bool,
+    pub mode: hkit_core::OutputMode,
+}
+
+/// Gate baseline and emit output on failure. Returns Some(exit_code) on failure.
+pub fn gate_verify_baseline_or_emit(
+    repo_root: &Path,
+    config: BaselineEmitConfig<'_>,
+    receipt: &hkit_core::EvidenceReceipt,
+    current_metrics: &hkit_core::SlopMetrics,
+    logs: &str,
+    receipt_hash: &str,
+) -> Option<u8> {
+    let BaselineEmitConfig {
+        diff_only,
+        layer,
+        verify_passed,
+        update_baseline,
+        mode,
+    } = config;
+    let err = match gate_verify_baseline(
+        repo_root,
+        diff_only,
+        layer,
+        receipt,
+        current_metrics,
+        verify_passed,
+        update_baseline,
+    ) {
+        Ok(()) => return None,
+        Err(e) => e,
+    };
+    let (code, rule_id, hint, suggested_command, message) = match err {
+        BaselineError::ScoreRegression => {
+            let key = BaselineKey {
+                repo: repo_root.to_string_lossy().to_string(),
+                command: if diff_only {
+                    "verify --diff".to_string()
+                } else {
+                    "verify".to_string()
+                },
+                target: "all".to_string(),
+            };
+            let baseline_score = read_baseline(repo_root, &key).map(|b| b.score).unwrap_or(0);
+            let current_score = compute_score(current_metrics);
+            eprintln!(
+                "HG-BASELINE-REGRESSION: baseline score={}, current score={}; \
+                 use `--update-baseline` if justified, or remove .storage/hkit/baseline/* to reset",
+                baseline_score, current_score
+            );
+            (
+                1u8,
+                "HG-BASELINE-REGRESSION".to_string(),
+                Some(
+                    "Run with --update-baseline to accept new baseline, or fix the regression"
+                        .to_string(),
+                ),
+                Some("hkit verify --update-baseline".to_string()),
+                format!(
+                    "Baseline regression: score {} > {} (worse)",
+                    current_score, baseline_score
+                ),
+            )
+        }
+        BaselineError::Malformed(msg) if msg.contains("tampered") => {
+            eprintln!("HG-BASELINE-TAMPER: {msg}");
+            (
+                2u8,
+                "HG-BASELINE-TAMPER".to_string(),
+                Some("Remove .storage/hkit/baseline/* to reset".to_string()),
+                None,
+                format!("Baseline tampered: {msg}"),
+            )
+        }
+        other => {
+            eprintln!("baseline error: {other}");
+            (
+                1u8,
+                "HG-BASELINE-ERROR".to_string(),
+                None,
+                None,
+                format!("Baseline error: {other}"),
+            )
+        }
+    };
+    if mode == hkit_core::OutputMode::Json {
+        let payload = serde_json::json!({
+            "verdict": "FAIL",
+            "receipt_hash": receipt.receipt_hash,
+            "working_tree_hash": receipt.working_tree_hash,
+            "git_sha": receipt.git_sha,
+            "tests_run": receipt.tests_run,
+            "findings": [{
+                "rule_id": rule_id,
+                "path": "",
+                "line": null,
+                "hint": hint,
+                "suggested_command": suggested_command,
+                "skipped": false,
+                "message": message,
+            }],
+            "log": crate::output::persist_fail_log(repo_root, logs)
+                .unwrap_or_else(|| ".storage/receipts/last-fail.log".to_string()),
+            "essential": if logs.trim().is_empty() { "verification failed" } else { logs.trim() },
+        });
+        match serde_json::to_string(&payload) {
+            Ok(line) => println!("{line}"),
+            Err(_) => println!("{{\"verdict\":\"FAIL\"}}"),
+        }
+    } else {
+        crate::output::emit_verify_result(repo_root, mode, false, logs, receipt_hash);
     }
+    Some(code)
+}
 
-    #[test]
-    fn test_basic_baseline_create_and_read() {
-        let repo_root = temp_repo_dir();
-        let key = BaselineKey {
-            repo: "tmp_test_repo".to_string(),
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        let entry = BaselineEntry {
-            schema_version: 4,
-            tree_hash: "a".repeat(64),
-            score: "100".to_string(),
-            evidence: "test evidence".to_string(),
-            trace_id: "trace123".to_string(),
-            epoch_secs: 1000,
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        write_baseline(&repo_root, &key, &entry).expect("write baseline");
-        let read = read_baseline(&repo_root, &key).expect("read baseline");
-        assert_eq!(read.tree_hash, entry.tree_hash);
-        assert_eq!(read.score, entry.score);
-        let _ = fs::remove_dir_all(&repo_root);
-    }
+/// Run the baseline subcommand.
+pub fn run_baseline(action: crate::cli::BaselineAction, repo: &Path) -> u8 {
+    use crate::cli::LayerArg;
+    use crate::verify::{
+        collect_slop_metrics, load_active_packs, run_verify_with_mode, LayerInputs, VerifyOptions,
+    };
+    use hkit_core::{EvidenceReceipt, OutputMode};
 
-    #[test]
-    fn test_baseline_not_found() {
-        let repo_root = temp_repo_dir();
-        let key = BaselineKey {
-            repo: "/nonexistent/repo".to_string(),
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        let result = read_baseline(&repo_root, &key);
-        assert!(matches!(result, Err(BaselineError::NotFound(_))));
-        let _ = fs::remove_dir_all(&repo_root);
-    }
+    let packs = match load_active_packs(repo) {
+        Ok(p) => p,
+        Err(invalid) => {
+            eprintln!("invalid packs: {}", invalid.join(", "));
+            return 1;
+        }
+    };
 
-    #[test]
-    fn test_baseline_score_regression() {
-        let repo_root = temp_repo_dir();
-        let key = BaselineKey {
-            repo: "tmp_test_repo".to_string(),
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        let entry = BaselineEntry {
-            schema_version: 4,
-            tree_hash: "a".repeat(64),
-            score: "200".to_string(),
-            evidence: "test".to_string(),
-            trace_id: "t1".to_string(),
-            epoch_secs: 1000,
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        write_baseline(&repo_root, &key, &entry).expect("write baseline");
+    let current_metrics = collect_slop_metrics(repo, &packs);
 
-        use hkit_core::SlopMetrics;
-        let current = SlopMetrics {
-            claude_md_lines: 0,
-            suppression_count: 10,
-            max_file_lines: 100,
-            crate_count: 2,
-            max_function_lines: 50,
-            max_nesting_depth: 5,
-            duplicate_blocks: 5,
-            comment_slop: 20,
-            metrics_version: 4,
-            tree_hash: "b".repeat(64),
-            scope_hash: "".to_string(),
-        };
-        let result = check_baseline(&repo_root, &key, &current);
-        assert!(matches!(result, Err(BaselineError::ScoreRegression)));
-        let _ = fs::remove_dir_all(&repo_root);
-    }
+    // Create a minimal receipt for baseline operations
+    let receipt = EvidenceReceipt {
+        receipt_id: format!("rcpt-baseline-{}", crate::now_epoch_secs()),
+        git_sha: crate::git_head_sha(repo),
+        working_tree_hash: crate::hook::compute_working_tree_hash(repo),
+        receipt_hash: String::new(),
+        verdict: "PASS".to_string(),
+        tests_run: 0,
+        tests_passed: 0,
+        tests_failed: 0,
+        stacks_checked: packs.iter().map(|p| p.language.clone()).collect(),
+        layers_checked: vec!["all".to_string()],
+        ratchet_status: "SKIPPED".to_string(),
+        timestamp_utc: crate::format_utc_iso(crate::now_epoch_secs()),
+        epoch_secs: crate::now_epoch_secs(),
+        command: "hkit baseline seed".to_string(),
+        summary: "baseline seed".to_string(),
+        features_profile: None,
+    };
 
-    #[test]
-    fn test_baseline_no_regression() {
-        let repo_root = temp_repo_dir();
-        let key = BaselineKey {
-            repo: "tmp_test_repo".to_string(),
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        let entry = BaselineEntry {
-            schema_version: 4,
-            tree_hash: "a".repeat(64),
-            score: "100".to_string(),
-            evidence: "test".to_string(),
-            trace_id: "t1".to_string(),
-            epoch_secs: 1000,
-            command: "verify".to_string(),
-            target: "all".to_string(),
-        };
-        write_baseline(&repo_root, &key, &entry).expect("write baseline");
-
-        use hkit_core::SlopMetrics;
-        let current = SlopMetrics {
-            claude_md_lines: 0,
-            suppression_count: 30,
-            max_file_lines: 200,
-            crate_count: 2,
-            max_function_lines: 100,
-            max_nesting_depth: 10,
-            duplicate_blocks: 20,
-            comment_slop: 50,
-            metrics_version: 4,
-            tree_hash: "b".repeat(64),
-            scope_hash: "".to_string(),
-        };
-        let result = check_baseline(&repo_root, &key, &current);
-        // Should be Ok (no regression) since current score > baseline score
-        assert!(matches!(result, Ok(())));
-        let _ = fs::remove_dir_all(&repo_root);
+    match action {
+        crate::cli::BaselineAction::Seed => {
+            // Run verify to get a PASS, then seed
+            let opts = VerifyOptions {
+                diff: false,
+                force: true,
+                ratchet: false,
+                update_ratchet: false,
+                update_baseline: false,
+                layer: LayerArg::All,
+                layers: LayerInputs::default(),
+            };
+            let code = run_verify_with_mode(opts, repo, OutputMode::Normal);
+            if code != 0 {
+                eprintln!("baseline seed: verify must pass before seeding");
+                return 1;
+            }
+            let key = BaselineKey {
+                repo: repo.to_string_lossy().to_string(),
+                command: "verify".to_string(),
+                target: "all".to_string(),
+            };
+            let mut entry =
+                make_entry(&key, &receipt, &current_metrics, receipt.receipt_id.clone());
+            if let Err(e) = write_baseline(repo, &key, &mut entry) {
+                eprintln!("baseline seed failed: {e}");
+                return 1;
+            }
+            println!("Baseline seeded successfully");
+            0
+        }
+        crate::cli::BaselineAction::Check => {
+            let key = BaselineKey {
+                repo: repo.to_string_lossy().to_string(),
+                command: "verify".to_string(),
+                target: "all".to_string(),
+            };
+            match read_baseline(repo, &key) {
+                Ok(entry) => {
+                    let current_score = compute_score(&current_metrics);
+                    if current_score > entry.score {
+                        eprintln!(
+                            "HG-BASELINE-REGRESSION: baseline score={}, current score={}",
+                            entry.score, current_score
+                        );
+                        return 1;
+                    }
+                    println!(
+                        "Baseline check passed: current score {} <= baseline score {}",
+                        current_score, entry.score
+                    );
+                    0
+                }
+                Err(BaselineError::NotFound(_)) => {
+                    eprintln!("baseline not found");
+                    1
+                }
+                Err(e) => {
+                    eprintln!("baseline error: {e}");
+                    1
+                }
+            }
+        }
     }
 }

@@ -711,6 +711,7 @@ fn tree_hash_binds_content_not_commits() {
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };

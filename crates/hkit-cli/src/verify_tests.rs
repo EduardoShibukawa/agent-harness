@@ -15,6 +15,7 @@ fn ratchet_options() -> VerifyOptions {
         force: false,
         ratchet: true,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     }
@@ -378,6 +379,7 @@ fn contract_options(layer: LayerArg) -> VerifyOptions {
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer,
         layers: LayerInputs::default(),
     }
@@ -772,6 +774,7 @@ fn test_nested_verify_skips_verify_rules_to_prevent_recursion() {
         force: true,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer: LayerArg::All,
         layers: LayerInputs::default(),
     };

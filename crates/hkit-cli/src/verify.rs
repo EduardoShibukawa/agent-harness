@@ -36,6 +36,7 @@ pub(crate) struct VerifyOptions {
     pub force: bool,
     pub ratchet: bool,
     pub update_ratchet: bool,
+    pub update_baseline: bool,
     pub layer: LayerArg,
     pub layers: LayerInputs,
 }
@@ -435,6 +436,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         force,
         ratchet,
         update_ratchet,
+        update_baseline,
         layer,
         layers,
     } = options;
@@ -677,16 +679,25 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     ) {
         let _ = writeln!(file, "{line}");
     }
-    // SPEC-H75:AC-2 — baseline gate: seed on first run, fail on regression, fail closed on tamper.
+    // SPEC-H75:AC-2 — baseline gate: seed on first PASS, fail on regression, fail closed on tamper.
+    // update_baseline rewrites baseline only on PASS. Emit output before non-zero exit.
     let current_metrics = collect_slop_metrics(&repo_abs, &packs);
-    if !baseline::gate_verify_baseline(
+    let baseline_code = baseline::gate_verify_baseline_or_emit(
         &repo_abs,
-        diff_only,
-        layer.as_str(),
+        baseline::BaselineEmitConfig {
+            diff_only,
+            layer: layer.as_str(),
+            verify_passed: passed,
+            update_baseline,
+            mode,
+        },
         &receipt,
         &current_metrics,
-    ) {
-        return 1;
+        &logs,
+        &receipt_hash,
+    );
+    if let Some(code) = baseline_code {
+        return code;
     }
     emit_verify_span(
         verdict,

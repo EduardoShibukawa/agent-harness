@@ -98,6 +98,7 @@ fn main() -> ExitCode {
             force,
             ratchet,
             update_ratchet,
+            update_baseline,
             tier3,
             json,
             layer,
@@ -109,6 +110,7 @@ fn main() -> ExitCode {
                 force,
                 ratchet,
                 update_ratchet,
+                update_baseline,
                 layer,
                 layers: *layers,
             },
@@ -333,6 +335,7 @@ fn main() -> ExitCode {
                 &dispatch_id,
             ),
         },
+        Commands::Baseline { action, repo } => baseline::run_baseline(action, &repo),
         Commands::External(args) => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hkit"));

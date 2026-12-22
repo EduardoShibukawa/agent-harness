@@ -63,6 +63,7 @@ fn opts(force: bool, layer: LayerArg, diff: bool, ratchet: bool) -> VerifyOption
         diff,
         ratchet,
         update_ratchet: false,
+        update_baseline: false,
         force,
         layer,
         layers: crate::layers::LayerInputs::default(),
