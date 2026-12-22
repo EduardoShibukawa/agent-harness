@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I001
 title: "Dogfood: o agent-harness executa as próprias SPECs com modelo local no Mac"
-state: aligning        # open | aligning | active | done | dropped
+state: active          # open | aligning | active | done | dropped
 priority: 2
 requested_at: 2026-12-22
 source: "chat do owner, 2026-12-22"
@@ -58,11 +58,11 @@ Consulta às sessões ativas do Orca em 2026-12-22 (8 sessões, 5 responderam):
 
 | # | Pergunta | Bloqueante | Resposta |
 |---|---|---|---|
-| 1 | Qual LLM local o dogfood usa: o `serve` do llm-homelab (qwen4) ou o Ollama do Orca? | sim | — |
-| 2 | Qual fatia vira o piloto (de uma SPEC já aprovada, ou uma tarefa pequena escolhida por você)? | sim | — |
+| 1 | Qual LLM local o dogfood usa: o `serve` do llm-homelab (qwen4) ou o Ollama do Orca? | sim | **Padrão, não escolha do owner:** ele aprovou a S01 sem escolher (2026-12-22, chat). Fica o `serve` do llm-homelab (qwen4), um só modelo na GPU. O owner pode trocar aqui. |
+| 2 | Qual fatia vira o piloto (de uma SPEC já aprovada, ou uma tarefa pequena escolhida por você)? | sim | **Padrão, não escolha do owner:** uma parte pequena de SPEC aprovada, escolhida por Claude: o item 3 desta S01 na parte "timeout e `max_tokens` do goal por variável" (`projects/orchestrator`, 1–2 arquivos e teste). O resto da S01 é feito na nuvem antes do piloto. |
 
 ## SPECs
 
 | SPEC | Título | Estado | Depende de |
 |---|---|---|---|
-| [AH-I001-S01](S01-piloto-runner.spec.md) | Piloto: uma fatia pelo runner, com patch, gates e medida | aligned | — |
+| [AH-I001-S01](S01-piloto-runner.spec.md) | Piloto: uma fatia pelo runner, com patch, gates e medida | approved | — |

@@ -4,18 +4,18 @@ id: AH-I001-S01
 intent: AH-I001
 milestone: D1
 title: "Piloto: uma fatia pelo runner, com patch, gates e medida"
-state: aligned
+state: approved
 priority: 2
 depends_on: []
 needs_mac: true
 draft: S01-piloto-runner.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-22T14:06:29Z
+  spec_hash: a1eafa207d07ba18d8f9f7a3b29b521898aa435573a1641bd39ebb0c744bdd7e
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEXnZUcvwRTcxeYS2SSZZRLR
+  quote: "aprovo vanos"   # resposta à pergunta "você aprova a SPEC AH-I001-S01 com essas escolhas?" (cmsg_01UxSukBWj4nVfUtqr2oC2zE2wr16xjMQFFZu8QkTJtQ1K)
 pr: null
 updated: 2026-12-22
 ---
