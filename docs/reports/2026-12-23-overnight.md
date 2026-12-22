@@ -38,7 +38,7 @@ Orchestrator: Claude Opus 5.5 window. Branch: `EduardoShibukawa/basslet`, pushed
 | Rename specs R2–R5 + roadmap | workers | done (docs, 3 judge rounds) | 1ae7853f |
 | Dogfood analysis (Phase 3) | worker iceman | done | c2926cf0 |
 | Learnings → orchestrate skill + open-items #12 (Phase 4) | dogfood, 1 turn | done | e50defe5 |
-| P0-3: fail-closed judge | dogfood D6–D6e | **implemented, not merged**: see below | worktree `../dogfood-d6d` |
+| P0-3: fail-closed judge | dogfood D6–D6g | **verified** (2026-12-22): codex PASS-WITH-FIXES on cumulative brief, real JEV check, verify PASS 9d1140ad36a6 | `.storage/handoff/verdicts/D6g.md`, `D6g-evidence.txt` |
 | D9: goal-loop error surfacing (F2) | dogfood | **in progress**: compile type warning being fixed | worktree `../dogfood-d9` |
 | `self-improve --once` | coordinator | tested: exit 0 but **0 input runs** | /tmp/self-improve-once.log |
 | Medallion → Gold → `hkit dream` | worker | **blocked**: HG-BRONZE-JAIL refuses a nested sandbox | DECISIONS |
