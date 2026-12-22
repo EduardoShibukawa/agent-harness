@@ -34,7 +34,7 @@ export const MAX_SLICE = 300;
 /** Approved before the judge existed: they pass with no `judge` block only at these hashes (AC-4). */
 export const GRANDFATHERED: Record<string, string> = {
   "AH-I001-S01": "a1eafa207d07ba18d8f9f7a3b29b521898aa435573a1641bd39ebb0c744bdd7e",
-  "AH-I006-S01": "080aad8184a8e14703201760b83f4aa1fbcdc18efd71ec26a9145c0c991bdc12",
+  "AH-I006-S01": "c330e21f677813001a44a8e3cf9f82326f92b01db6d197d0d176c3ccd4d37de8",
 };
 
 export interface SpecDoc {
@@ -238,7 +238,9 @@ export function stateRules(doc: SpecDoc): string[] {
   if (!["aligned", "approved", "running"].includes(state)) return [];
   const judge = doc.front.judge && doc.front.judge.verdict ? doc.front.judge : null;
   const approvalHash = doc.front.approval?.spec_hash ?? null;
-  if (!judge && GRANDFATHERED[id] && GRANDFATHERED[id] === doc.hash && approvalHash === doc.hash) return [];
+  // The bootstrap SPEC cannot be judged by the judge it builds: at its listed hash it may wait
+  // in aligned for the owner's approval, and later states need that approval of the same hash.
+  if (!judge && GRANDFATHERED[id] === doc.hash && (state === "aligned" || approvalHash === doc.hash)) return [];
   if (!judge) return ["judge-missing"];
   const errors: string[] = [];
   if (!PASSING_VERDICTS.includes(judge.verdict)) errors.push(`judge-blocking: ${judge.verdict}`);

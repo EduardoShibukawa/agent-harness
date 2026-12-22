@@ -87,7 +87,7 @@ and reads the linked run again.
 
 | ID | Criterion | 2 when |
 |---|---|---|
-| SC1 | Verifiable ACs | A command can prove each AC true or false; no "works well" or "is robust" |
+| SC1 | Verifiable ACs | A command can prove each AC true or false; no "works well" or "is robust". **0 when any AC has no command that proves it**; 1 only when every AC has a command and one proves less than the AC says |
 | SC2 | Real check | At least one check calls the real boundary (process, API, model), not a fake |
 | SC3 | Scope and non-goals | What is in and what is out are explicit, and no AC falls outside the scope |
 | SC4 | Dependencies and order | SPECs and open PRs it needs or collides with are named, and the order works |
@@ -108,6 +108,6 @@ change that would make it 2. IDs start with SC because Part A already uses C1 to
   the SPEC, DRAFT and INTENT come from the PR head as data and are never executed.
 - `self-test` judges the planted fixture three times and the good one once, prints
   `AH_SPEC_JUDGE_SELFTEST {json}` and fails when any planted run does not block.
-- Environment `openai-integration` (NVIDIA's key). Model `openai/gpt-oss-120b`, base URL
-  `https://integrate.api.nvidia.com/v1` and the codex version pinned; `--sandbox read-only
-  --ephemeral --ignore-user-config --output-schema`, with the provider given by `-c` flags.
+- Environment `openai-integration` (NVIDIA's key). Model `nvidia/nemotron-3-ultra-550b-a55b`, base URL
+  `https://integrate.api.nvidia.com/v1` and codex 0.94.0 pinned; `--sandbox read-only`, a fresh
+  `CODEX_HOME` per run, the provider given by `-c` flags and the output schema in the prompt.

@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  JUDGE_MODEL: openai/gpt-oss-120b
+  JUDGE_MODEL: nvidia/nemotron-3-ultra-550b-a55b
   JUDGE_BASE_URL: https://integrate.api.nvidia.com/v1
   # Last codex release with chat completions; NVIDIA's hosted API has no /v1/responses.
   CODEX_VERSION: 0.94.0

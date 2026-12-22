@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { loadSpec } from "./spec_check";
 
 const TOOLS_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
-export const DEFAULT_MODEL = "openai/gpt-oss-120b";
+export const DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const AUTHOR_FAMILY = "anthropic";
 export const RUBRIC = "RUBRIC v3 §C";
