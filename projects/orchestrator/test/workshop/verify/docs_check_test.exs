@@ -83,6 +83,11 @@ defmodule Workshop.Verify.DocsCheckTest do
     assert {:ok, %{docs_only: true}} = verify([doc("docs/apps/foo/tasks/T02.md", "")])
   end
 
+  test "glob prefix matches literally: a dot in the prefix is not a regex wildcard" do
+    refute DocsCheck.docs_only?([doc("docs/appsXspecs/foo.md", "")])
+    assert {:ok, %{docs_only: true}} = verify([doc("docs/apps/foo/tasks/T01.md", "")])
+  end
+
   test "mix task exits 0 on PASS, 1 on FAIL and 2 on bad input (# SPEC-H65:AC-6)" do
     repo = write_repo(%{"docs/INDEX.md" => "reports/x.md", "docs/reports/x.md" => ""})
     assert {0, pass} = Docs.evaluate(files: "docs/reports/x.md", repo: repo)

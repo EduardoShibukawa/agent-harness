@@ -132,13 +132,14 @@ defmodule Workshop.Verify.DocsCheck do
 
   defp prefixed_match?(path, prefix) do
     if String.contains?(prefix, "*") do
-      # Convert glob prefix to regex: * matches a single path segment
+      # Convert glob prefix to regex: * matches a single path segment; literals are escaped
       regex_str =
         prefix
-        |> String.replace("*", "[^/]+")
+        |> String.split("*")
+        |> Enum.map_join("[^/]+", &Regex.escape/1)
         |> Kernel.<>("(.*)?$")
 
-      Regex.match?(~r{#{regex_str}}, path)
+      Regex.match?(~r{^#{regex_str}}, path)
     else
       String.starts_with?(path, prefix)
     end
