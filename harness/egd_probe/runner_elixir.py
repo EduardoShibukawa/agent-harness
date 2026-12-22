@@ -17,6 +17,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from contextlib import ExitStack
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -26,6 +27,7 @@ import prompts as _prompts  # noqa: E402
 import runner as _runner  # noqa: E402
 
 DISCOVERY_DOMAIN_ENTRY = _discovery.DISCOVERY_DOMAIN_ENTRY
+ExpertServer = _discovery.ExpertServer
 DISCOVERY_RULE_MAP = _discovery.DISCOVERY_RULE_MAP
 ExpertServer = _discovery.ExpertServer
 setup_discovery_sandbox = _discovery.setup_discovery_sandbox
@@ -68,11 +70,15 @@ def _utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _run_agent_elixir(workdir: Path, prompt: str, model: str, timeout: int) -> tuple[dict, float]:
+def _run_agent_elixir(workdir: Path, prompt: str, model: str, timeout: int, extra_env: dict | None = None) -> tuple[dict, float]:
     """Run mix workshop.agent and return (run_record, elapsed)."""
     prompt_path = workdir / "PROMPT.md"
     prompt_path.write_text(prompt, encoding="utf-8")
 
+    env = os.environ.copy()
+    env["PWD"] = str(workdir)
+    if extra_env:
+        env.update(extra_env)
     t0 = time.time()
     try:
         p = subprocess.run(
@@ -92,6 +98,7 @@ def _run_agent_elixir(workdir: Path, prompt: str, model: str, timeout: int) -> t
             text=True,
             timeout=timeout,
             cwd=str(ORCHESTRATOR),
+            env=env,
         )
         elapsed = time.time() - t0
     except subprocess.TimeoutExpired:
@@ -117,10 +124,19 @@ def run_one(approach: str, domain: str, model: str, timeout: int, keep: bool = F
     sandbox = _make_sandbox(domain)
     prompt = build_prompt(approach, domain)
 
+    expert_receipts: dict = {}
     if domain == "discovery":
         setup_discovery_sandbox(sandbox)
 
-    record, elapsed = _run_agent_elixir(sandbox, prompt, model, timeout)
+    # Run agent; for discovery, provide ExpertServer over AF_UNIX.
+    if domain == "discovery":
+        with ExpertServer() as expert:
+            record, elapsed = _run_agent_elixir(
+                sandbox, prompt, model, timeout, extra_env={"EXPERT_SOCK": expert.socket_path}
+            )
+            expert_receipts = expert.receipts()
+    else:
+        record, elapsed = _run_agent_elixir(sandbox, prompt, model, timeout)
 
     artifacts = _artifact_receipts(sandbox)
     grade = _grade(sandbox, domain)
@@ -142,6 +158,7 @@ def run_one(approach: str, domain: str, model: str, timeout: int, keep: bool = F
         "tokens_active": record.get("total_tokens", 0),
         "duration_ms": record.get("duration_ms", 0),
         **artifacts,
+        **expert_receipts,
         **grade,
     }
     print(json.dumps(result))
@@ -158,7 +175,7 @@ def main() -> int:
     ap.add_argument("--domain", choices=list(DOMAINS), default="simple", help="domain to run")
     ap.add_argument("--reps", type=int, default=1, help="repetitions per approach")
     ap.add_argument("--model", default="nvidia/nemotron-3.5-lightning-30b-a3b")
-    ap.add_argument("--timeout", type=int, default=240)
+    ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--keep", action="store_true", help="keep sandboxes for debugging")
     ap.add_argument("--out", help="result filename in .storage (isolates models)")
     args = ap.parse_args()
