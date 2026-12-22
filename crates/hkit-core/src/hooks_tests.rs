@@ -40,6 +40,7 @@
             epoch_secs: 1000,
             command: "hkit verify --diff".into(),
             summary: "verdict=FAIL, ... failed=1".into(),
+            failing_checks: vec![],
             features_profile: None,
         };
         r.receipt_hash = compute_canonical_receipt_hash(&r);
@@ -87,6 +88,7 @@
                 epoch_secs: 1000,
                 command: "hkit verify --diff".into(),
                 summary: summary.into(),
+                failing_checks: vec![],
                 features_profile: None,
             };
             r.receipt_hash = compute_canonical_receipt_hash(&r);
@@ -154,4 +156,21 @@
         assert!(no_commit.iter().all(|c| !is_git_commit_command(c)));
         assert!(done.iter().all(|c| is_worker_done_success_command(c)));
         assert!(no_done.iter().all(|c| !is_worker_done_success_command(c)));
+    }
+
+    #[test]
+    fn format_names_part_caps_and_omits() {
+        let names: Vec<String> = (0..60)
+            .map(|i| format!("test_{:04} {}", i, "x".repeat(92)))
+            .collect();
+        let part = format_names_part(&names);
+        assert!(part.len() < 2000, "part is {} chars", part.len());
+        assert!(part.contains(&names[0]), "contains first name");
+        assert!(!part.contains(&names[59]), "does not contain last name");
+        assert!(part.contains("more (see"), "contains more note");
+    }
+
+    #[test]
+    fn format_names_part_empty() {
+        assert_eq!(format_names_part(&[]), "");
     }

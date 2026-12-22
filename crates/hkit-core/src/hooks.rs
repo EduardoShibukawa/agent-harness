@@ -58,6 +58,33 @@ pub fn append_hook_event(repo_root: &Path, event: &HookEvent) {
     }
 }
 
+fn format_names_part(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let mut shown: Vec<&str> = Vec::new();
+    let mut budget: usize = 1500;
+    for name in names {
+        let needed = name.len() + 2; // name + "; " separator
+        if needed <= budget {
+            shown.push(name);
+            budget -= needed;
+        } else {
+            break;
+        }
+    }
+    let omitted = names.len() - shown.len();
+    if omitted == 0 {
+        format!(". {}", shown.join("; "))
+    } else {
+        format!(
+            ". {}; +{} more (see .storage/receipts/end-gate.log)",
+            shown.join("; "),
+            omitted
+        )
+    }
+}
+
 /// Evaluate PreToolUse policies for shell parser safety, Bronze RO protection,
 /// CLI secret exposure, and blocked sleep polling loops.
 pub fn evaluate_pre_tool_use(input: &PreToolInput) -> HookDecision {
@@ -271,9 +298,10 @@ pub fn evaluate_stop_gate(
     // and remediation, distinct from generic verdict-fail.
     if r.verdict != "PASS" && r.summary.contains("HG-VERIFY-NO-TESTS") {
         let summary: String = r.summary.chars().take(300).collect();
+        let names_part = format_names_part(&r.failing_checks);
         return HookDecision::deny(
             "HG-STOP-ZERO-TESTS",
-            format!("verification failed: {summary}"),
+            format!("verification failed: {summary}{names_part}"),
             "The test runner collected no tests; nothing is failing. Add a test file that exercises your change (for example tests/test_<module>.py), then finish again.".to_string(),
         );
     }
@@ -298,7 +326,8 @@ pub fn evaluate_stop_gate(
                 && matches!(id, "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS")
             {
                 let summary: String = r.summary.chars().take(300).collect();
-                format!("verification failed: {summary}")
+                let names_part = format_names_part(&r.failing_checks);
+                format!("verification failed: {summary}{names_part}")
             } else {
                 "verification did not pass for the current changes".to_string()
             };

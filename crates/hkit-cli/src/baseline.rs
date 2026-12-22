@@ -472,6 +472,7 @@ pub fn run_baseline(action: crate::cli::BaselineAction, repo: &Path) -> u8 {
         epoch_secs: crate::now_epoch_secs(),
         command: "hkit baseline seed".to_string(),
         summary: "baseline seed".to_string(),
+        failing_checks: vec![],
         features_profile: None,
     };
 
@@ -604,13 +605,7 @@ pub fn handle_baseline_gate_outcome(
     // Recompute the final verdict after the baseline gate so the span,
     // receipt, JSON, and exit code all agree.
     let verdict = if *passed { "PASS" } else { "FAIL" };
-    receipt.verdict = verdict.to_string();
-    receipt.receipt_hash = compute_canonical_receipt_hash(receipt);
-    let receipt_hash = receipt.receipt_hash.clone();
-    let _ = fs::write(
-        receipt_path,
-        serde_json::to_string_pretty(receipt).unwrap_or_default(),
-    );
+    let receipt_hash = finalize_receipt(receipt, *passed, logs, receipt_path);
     emit_verify_span(
         verdict,
         tests_run as i64,
@@ -634,4 +629,24 @@ pub fn handle_baseline_gate_outcome(
     } else {
         1
     }
+}
+
+fn finalize_receipt(
+    receipt: &mut EvidenceReceipt,
+    passed: bool,
+    logs: &str,
+    receipt_path: &Path,
+) -> String {
+    let verdict = if passed { "PASS" } else { "FAIL" };
+    receipt.verdict = verdict.to_string();
+    if !passed {
+        receipt.failing_checks = hkit_core::failing_checks(logs);
+    }
+    receipt.receipt_hash = compute_canonical_receipt_hash(receipt);
+    let receipt_hash = receipt.receipt_hash.clone();
+    let _ = fs::write(
+        receipt_path,
+        serde_json::to_string_pretty(receipt).unwrap_or_default(),
+    );
+    receipt_hash
 }

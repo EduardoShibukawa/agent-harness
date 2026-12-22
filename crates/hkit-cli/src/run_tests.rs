@@ -43,6 +43,7 @@ fn receipt(verdict: &str) -> EvidenceReceipt {
         epoch_secs: 1_700_000_000,
         command: "hkit verify".to_string(),
         summary: "test receipt".to_string(),
+        failing_checks: vec![],
         receipt_hash: String::new(),
         features_profile: None,
     };
