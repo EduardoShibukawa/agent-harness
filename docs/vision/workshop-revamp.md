@@ -259,6 +259,20 @@ Workshop, prefer vertical slices; layer/hexagonal structure needs a measured rea
 - Bash 60%: track/constrain tool patterns; context-budget advisory + tool hints.
 - Cache hit 98.6% both: token economy works; reuse pattern in Workshop agent.
 
+## Naming: the Barulho Universe
+
+The project adopts a Brazilian bar-music metaphor for its components:
+- **barulho** (noise) = the harness toolkit repo + Rust core/CLI — makes itself heard across any repo.
+- **baixo** (bass) = the Elixir orchestrator/runtime — holds the harmony and tempo, like OTP supervision.
+- **cavaco** (cavaquinho) = the minimal extensible Elixir agent — the rhythm guitar, small but essential.
+- **clave** (clave) = the secrets vault — the key that unlocks the rhythm, encrypts credentials, injects at runtime.
+- **afina** (tunes) = the adaptive harness — bootstrap (`init`/`attach`) and evolution (`dream`, self-improvement), like tuning an instrument before and during the show.
+- `data-ml` stays `data-ml` (package rename optional, low priority).
+
+This naming replaces "hkit", "workshop", "orchestrator" across code, config, docs, skills, and installed shims.
+Each rename spec (R2–R5) updates ALL references with grep-based and REAL verification ACs.
+R1 (cavaco) is tracked in SPEC-H73.
+
 ## Non-goals
 
 - No coupling to `hkit` or to any single external tool.
