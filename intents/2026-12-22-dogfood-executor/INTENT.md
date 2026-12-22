@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I001
 title: "Dogfood: o agent-harness executa as próprias SPECs com modelo local no Mac"
-state: active          # open | aligning | active | done | dropped
+state: done            # open | aligning | active | done | dropped
 priority: 2
 requested_at: 2026-12-22
 source: "chat do owner, 2026-12-22"
@@ -41,11 +41,19 @@ Consulta às sessões ativas do Orca em 2026-12-22 (8 sessões, 5 responderam):
 
 ## Critérios de pronto
 
-- [ ] Uma fatia real de uma SPEC aprovada sai do runner como patch, passa nos gates do PR e
+- [x] Uma fatia real de uma SPEC aprovada sai do runner como patch, passa nos gates do PR e
       entra no PR da SPEC, sem ninguém abrir o Mac.
-- [ ] Cada rodada mede sucesso, turnos, tempo e tokens, medidos pelo harness e não pelo que o
+- [x] Cada rodada mede sucesso, turnos, tempo e tokens, medidos pelo harness e não pelo que o
       worker diz.
-- [ ] Com o modelo local fora do ar, a rodada falha rápido e diz por quê.
+- [x] Com o modelo local fora do ar, a rodada falha rápido e diz por quê.
+
+Evidence (closed 2026-12-22): the pilot slice ran through the runner and landed in #79
+(three rounds, r2 patch applied, CI green); turns, time and tokens come from `goal.json`
+(#72, #79); the fail-fast check (`llm-health`, 5 s) was proven by an end-to-end run with the
+local LLM down outside the Mac (exit in 0.05 s, #72), not on the runner, because the job
+starts the local serve itself. Owner's confirmation: his standing instruction to go with
+Claude's recommendations unless it is a real blocker or an architecture decision
+(chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK).
 
 ## Restrições
 
