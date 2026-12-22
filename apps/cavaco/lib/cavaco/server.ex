@@ -53,13 +53,28 @@ defmodule Cavaco.Server do
 
   @impl true
   def init(opts) do
-    socket_path = Keyword.get(opts, :socket_path, @default_socket)
-    ensure_socket_dir(socket_path)
+    {socket_path, explicit?} =
+      case Keyword.fetch(opts, :socket_path) do
+        {:ok, path} -> {path, true}
+        :error -> {@default_socket, false}
+      end
+
+    protected_dir? =
+      Keyword.get(
+        opts,
+        :protected_dir,
+        not explicit? or Path.dirname(socket_path) == Path.dirname(@default_socket)
+      )
+
+    ensure_socket_dir(socket_path, protected_dir?)
 
     if File.exists?(socket_path) do
       File.rm(socket_path)
     end
 
+    # The socket is created inside a 0700 user-owned dir for the default case,
+    # which closes the listen->chmod race for other users. We still chmod 0600
+    # after listen and before accepting connections.
     {:ok, listen} =
       :gen_tcp.listen(0, [:binary, active: false, packet: :line, ifaddr: {:local, socket_path}])
 
@@ -254,13 +269,44 @@ defmodule Cavaco.Server do
 
   defp normalize_cursor(_), do: 0
 
-  defp ensure_socket_dir(socket_path) do
+  defp ensure_socket_dir(socket_path, protected_dir?) do
     dir = Path.dirname(socket_path)
-    created? = not File.dir?(dir)
-    File.mkdir_p!(dir)
 
-    # Only tighten a directory we created; shared dirs such as /tmp are not ours to chmod.
-    if created?, do: File.chmod!(dir, 0o700)
+    if protected_dir? do
+      ensure_protected_dir!(dir)
+    else
+      created? = not File.dir?(dir)
+      File.mkdir_p!(dir)
+
+      # Only tighten a directory we created; shared dirs such as /tmp are not ours to chmod.
+      if created?, do: File.chmod!(dir, 0o700)
+      :ok
+    end
+  end
+
+  defp ensure_protected_dir!(dir) do
+    existed? = File.dir?(dir)
+
+    unless existed? do
+      File.mkdir_p!(dir)
+    end
+
+    stat = File.stat!(dir)
+
+    case System.cmd("id", ["-u"]) do
+      {uid_str, 0} ->
+        uid = uid_str |> String.trim() |> String.to_integer()
+
+        if stat.uid != uid do
+          raise "refusing to start cavaco server: socket dir #{dir} is owned by uid #{stat.uid}, expected uid #{uid}"
+        end
+
+      _ ->
+        raise "refusing to start cavaco server: unable to determine current uid"
+    end
+
+    # Always enforce 0700 on the default/protected socket dir, even if it already existed.
+    File.chmod!(dir, 0o700)
     :ok
   end
 
