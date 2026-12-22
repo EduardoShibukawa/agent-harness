@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I009
 title: "Move agent-harness and llm-homelab to the Xbuka organization"
-state: open
+state: aligning
 priority: 3
 requested_at: 2026-12-22
 source: "owner decision of 2026-12-22 in the chat (relayed by the coordinator), drafted by Claude for the owner to confirm"
@@ -23,7 +23,7 @@ updated: 2026-12-22
 
 > Read with [`docs/intent.md`](../../docs/intent.md) (direction, merge rule, `pause`, secrets
 > rule), [`intents/README.md`](../README.md) and [`intents/EXECUTOR.md`](../EXECUTOR.md).
-> **No SPEC here is written or approved yet; only the owner approves a SPEC.** This INTENT
+> **Every SPEC here is a draft; only the owner approves a SPEC.** This INTENT
 > covers both repos; each SPEC that touches llm-homelab delivers one PR there too. Nothing in
 > it transfers a repo or changes an org, runner, secret or App until its SPEC is approved and
 > the owner gives the go for that step.
@@ -150,47 +150,34 @@ can tell a bot's work from the owner's.
 
 ## Open questions
 
-The SPECs are not written yet. Each question will move into the SPEC it blocks, because the
-executor reads only the SPEC.
+Each question lives in the SPEC it blocks, because the executor reads only the SPEC. The owner
+asked on 2026-12-22 to go with the recommendations and to be asked only about real blockers or
+architecture decisions (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK). Every answer
+below is the recommendation taken by default; Q1 and Q2 are architecture decisions, and the owner
+confirms each one when he approves the SPEC that carries it.
 
-| # | Question | Blocking | Recommendation |
+| # | Question | In | Answer (default, owner confirms at approval) |
 |---|---|---|---|
-| Q1 | Chat sessions in Duet cannot hold an App's private key. Is it fine that the App signs only the rounds that run in Actions (AH-I007 S03/S04) and chat sessions keep acting through your account? | yes (S04, S05) | yes: the key never leaves GitHub; chat work keeps the Claude trailer the merge rule already reads |
-| Q2 | With the App, the merge rule can tell a bot PR by its author. Should "opened by Claude" also count PRs authored by the App, keeping the trailer rule for chat sessions? | yes (S05; it edits the merge rule) | yes, both: App author or Claude trailer plus Claude Code mark |
-| Q3 | AH-I007-S04 chose a fine-grained `mac-dispatch` token (Q5). Reopen it to use the App? | no | no: AH-I007 keeps its answer; S04 here swaps the token for the App token after the move and revokes it, so AH-I007 does not wait for the migration |
-| Q4 | Secrets that can write (the App key) at org level or per repo? | no | per repo, in a `main`-only environment; model keys and `MAC_LIGHT_RUNNER` at org level, visible only to the two repos |
-| Q5 | Does the owner keep a bypass on the new rulesets? | no | no bypass for the App; the org admin role may bypass only through a PR, for emergencies |
-| Q6 | Keep the repo names under Xbuka? | no | yes, same names |
+| Q1 | Does the App sign only the rounds in Actions, with chat sessions acting through the owner's account? | S04 | yes: the key never leaves GitHub |
+| Q2 | Does a PR authored by the App count as "opened by Claude"? | S05 | yes, alongside the trailer rule for chat sessions |
+| Q3 | Reopen AH-I007's Q5 (fine-grained `mac-dispatch` token)? | S04 | no: S04 swaps it for the App token after the move |
+| Q4 | Where do shared secrets live? | S02 | model key, `CLAUDE_CODE_OAUTH_TOKEN`, `MAC_LIGHT_RUNNER` at org level for the two repos; the App key per repo in a `main`-only environment |
+| Q5 | Who may bypass the rulesets? | S03 | the org admin role, only through a PR; never the App |
+| Q6 | Keep the repo names under Xbuka? | S01 | yes |
 
-## SPECs (proposed, not written)
+## SPECs
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| AH-I009-S01 | Inventory, transfer and rename references (both repos) | critical | — | start gate |
-| AH-I009-S02 | Org runners, runner group and org secrets | critical | — | S01 |
-| AH-I009-S03 | Rulesets with the same required checks | high | — | S01 |
-| AH-I009-S04 | GitHub App with minimal permissions; revoke the `mac-dispatch` token | critical | — | S01, S03, AH-I007-S04 |
-| AH-I009-S05 | Rounds and merge rule under the org identity | high | — | S04 |
+| [AH-I009-S01](S01-transfer-and-references.spec.md) | Inventory, transfer both repos and rename the owner references | critical | draft | AH-I006-S01, start gate |
+| [AH-I009-S02](S02-org-runners-and-secrets.spec.md) | Org runners, one runner group and org secrets | critical | draft | S01 |
+| [AH-I009-S03](S03-rulesets.spec.md) | Rulesets on `main` with the same required checks, admins included | high | draft | S01 |
+| [AH-I009-S04](S04-rounds-github-app.spec.md) | A GitHub App with minimal permissions for the Actions rounds | critical | draft | S01, S03 |
+| [AH-I009-S05](S05-round-identity-and-merge-rule.spec.md) | Rounds sign as the App; the merge rule recognises it | high | draft | S04, AH-I007-S03 |
 
-What each covers:
-
-- **S01:** a before/after inventory of secrets, variables, environments, runners, branch
-  protection, webhooks and App installations; the owner's transfer of both repos in the quiet
-  window; updating `EduardoShibukawa/` in workflows, scripts and docs outside SPEC files; a CI
-  check against the old owner name; the Claude GitHub App installed on Xbuka (owner).
-- **S02:** a runner group allowing only the two repos; the light and GPU runners re-registered
-  at org level (same labels, same GPU lock and bench guard) and the repo-level ones removed;
-  org secrets and `MAC_LIGHT_RUNNER`; fork approval for all external contributors set at the org;
-  workflows read the org copies.
-- **S03:** classic protection recreated as rulesets on each `main`, same check names, admins
-  included, bypass as Q5 decides.
-- **S04:** an App owned by Xbuka with only: contents write, pull requests write, workflows read,
-  checks and statuses read, actions write on llm-homelab (Mac dispatch), metadata read; token
-  minted per job with `actions/create-github-app-token`; the App's bot login added to the
-  self-hosted allowlists; the `mac-dispatch` token revoked.
-- **S05:** EXECUTOR.md, `docs/intent.md` (merge rule, after Q2) and ADR-H13 name the identity
-  of each round; AH-I007's workflows switch to the App token. The Duet repo list and chat
-  routines follow, done by the coordinator.
+Order: S01 first (its code, check and runbook may start before the gate; the transfer waits for
+it). Then S02 and S03 in parallel, S04 after S03, S05 last. Each SPEC goes through the judge of
+AH-I006 before it is `aligned`.
 
 ## Risks
 
