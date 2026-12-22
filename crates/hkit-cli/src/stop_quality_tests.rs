@@ -582,7 +582,7 @@ impl Drop for HermeticGitPath {
     }
 }
 
-/// Helper to create a temp git repo with a committed 50-line function in app.py.
+/// Temp git repo with a committed 50-line function in app.py; hold `HermeticGitPath` first.
 fn repo_with_committed_50_line_function(tag: &str) -> PathBuf {
     let dir = temp_dir(tag);
     init_git_repo(&dir);
@@ -617,8 +617,8 @@ fn repo_with_committed_50_line_function(tag: &str) -> PathBuf {
 /// SPEC-H56:AC-3 - uncommitted one-line edit elsewhere in committed file gives raw unchanged
 #[test]
 fn spec_h56_ac3_uncommitted_edit_elsewhere_no_regression() {
-    let dir = repo_with_committed_50_line_function("ac3-edit-elsewhere");
     let _hermetic = HermeticGitPath::new();
+    let dir = repo_with_committed_50_line_function("ac3-edit-elsewhere");
 
     // Add a comment line after the function (one-line edit elsewhere)
     // Keep giant() at same line count as base (0..49 = 49 iterations)
@@ -647,8 +647,8 @@ fn spec_h56_ac3_uncommitted_edit_elsewhere_no_regression() {
 /// SPEC-H56:AC-3 - growing the 50-line function to 52 lines denies HG-STOP-CODE-QUALITY
 #[test]
 fn spec_h56_ac3_growing_function_regression_denies() {
-    let dir = repo_with_committed_50_line_function("ac3-grow-function");
     let _hermetic = HermeticGitPath::new();
+    let dir = repo_with_committed_50_line_function("ac3-grow-function");
 
     // Grow the function from 50 to 52 lines (analyzer count)
     // Base uses 0..49 (49 iterations), grown uses 0..51 (51 iterations) = +2 lines
@@ -685,8 +685,8 @@ fn spec_h56_ac3_growing_function_regression_denies() {
 /// SPEC-H56:AC-3 - new untracked new.py with 50-line function denies naming new.py
 #[test]
 fn spec_h56_ac3_new_untracked_file_denies_naming_file() {
-    let dir = repo_with_committed_50_line_function("ac3-new-file");
     let _hermetic = HermeticGitPath::new();
+    let dir = repo_with_committed_50_line_function("ac3-new-file");
 
     // Create a new untracked file with a 50-line function (analyzer count = 50)
     let mut body = String::from("def giant():\n");
@@ -717,8 +717,8 @@ fn spec_h56_ac3_new_untracked_file_denies_naming_file() {
 /// SPEC-H56:AC-3 - read_base_file on a directory returns None, on committed file returns Some
 #[test]
 fn spec_h56_ac3_read_base_file_directory_and_file() {
-    let dir = repo_with_committed_50_line_function("ac3-read-base-file");
     let _hermetic = HermeticGitPath::new();
+    let dir = repo_with_committed_50_line_function("ac3-read-base-file");
 
     // Create a committed directory
     fs::create_dir_all(dir.join("somedir")).unwrap();
