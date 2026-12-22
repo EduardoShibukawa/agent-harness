@@ -22,14 +22,14 @@ related:
   - docs/reports/2026-12-16-lauren-tan-reference.md
   - docs/reports/2026-12-16-observability-and-metrics-research.md
 created: 2026-12-16T00:00:00Z
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11]
 status: active
 acs:
   AC-1: "CI/CD runs deterministic required checks on pull_request and merge_group from harness.yaml/mise, including hkit verify, stack tests, contract/AC traceability, secret/redaction and PR contract checks; agents cannot bypass branch protection; protected paths are critical."
   AC-2: "Every PR receives a risk class (critical/high/medium/low) from a deterministic floor; JEV/System-2 may raise but never lower it; unknown is high; owner overrides are recorded; class selects verification, review, autonomy and auto-merge eligibility."
-  AC-3: "Auto-merge is off in MVP; V1 implements the policy and enables low-risk L3 only after W2 targets and explicit owner approval; high/critical never auto-merge; merge queue or up-to-date recheck validates the merged tree; kill switch, rate limits and sampling audits exist."
+  AC-3: "Auto-merge is off in MVP; V1 implements the policy and enables low-risk L3 only after W2 targets and explicit owner approval; high/critical never auto-merge; merge queue or up-to-date recheck validates the merged tree; kill switch, rate limits and sampling audits exist. Claude-opened PRs follow ADR-H13 (§4.0)."
   AC-4: "Every merge records merge_outcome with PR, merge SHA/tree, trace, intent/spec/task, risk class, checks and decision; main checks, reverts and follow-up fixes are observed for 14 days."
   AC-5: "Failures trigger revert-first or fix-forward policy, root-cause classification, a regression test/eval case and a SPEC-H60 learning proposal with provenance; learnings enter the next session context; thresholds/core/CI rules are never silently changed."
   AC-6: "An agent-run workshop.setup capability/skill inspects the repo, produces a dry-run plan, requires owner confirmation, applies idempotently via gh/GitHub API with least privilege, verifies settings, records a receipt and provides rollback; auto-merge stays disabled by default."
@@ -84,8 +84,8 @@ Starting diff bounds (owner-tunable, recorded): low-risk auto-merge candidate �
 lines and ≤ 5 files; docs-only ≤ 400 lines and ≤ 10 files; anything above is raised to
 `medium`/`high`. Any change to `.github/workflows/**`, rulesets, `harness.yaml`,
 `schemas/**`, `crates/hkit-core/**`, `mise.toml`, `AGENTS.md`, `CONVENTIONS.md`,
-`VISION_AND_MVP.md`, `docs/specs/**` or `docs/adr/**` is `critical` and never
-auto-merges. Deleted, skipped or weakened tests fail the PR contract; tests-only is not
+`VISION_AND_MVP.md`, `docs/specs/**`, `docs/apps/*/specs/**` or `docs/adr/**` is
+`critical` and never auto-merges under §4.1 (Claude-opened PRs follow §4.0). Deleted, skipped or weakened tests fail the PR contract; tests-only is not
 low risk when it changes test policy, fixtures or coverage gates.
 
 ## 3. CI/CD pipeline
@@ -145,6 +145,16 @@ low risk when it changes test policy, fixtures or coverage gates.
   workflow needs them.
 
 ## 4. Auto-merge contract
+
+### 4.0 Claude-opened PRs (ADR-H13, 2026-12-22)
+
+For PRs opened by Claude (routines and tasks), the owner's rule in
+[ADR-H13](../../../adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md) and
+[`docs/intent.md`](../../../intent.md) applies instead of §4.1: merge at any risk class once
+the PR was reviewed with the rubric (verdict not `Bloqueado`), is not a draft and has no
+failing check that does not also fail on `main`. The owner narrows or stops it by editing
+the intent. PRs the owner opens get review and a comment only. §4.1 and §4.2 remain the
+design for the Workshop's own merge pipeline.
 
 ### 4.1 Eligibility (all must hold)
 
@@ -249,7 +259,8 @@ CI/CD-specific additions:
 Milestones:
 
 - **MVP/W1:** CI workflow with required checks, PR contract, risk classification
-  (advisory), human merge; **no auto-merge**; setup dry-run/plan documented.
+  (advisory), human merge for the Workshop pipeline; **no auto-merge** there; setup
+  dry-run/plan documented. Claude-opened PRs follow §4.0 from 2026-12-22.
 - **V1/W2:** merge queue or up-to-date recheck, `workshop-gate`, post-merge loop,
   `workshop.setup` apply with owner confirmation; after W2 targets and owner approval,
   low-risk L3 auto-merge pilot with kill switch and audits.

@@ -253,9 +253,9 @@ um arquivo novo com outra data, para o histórico ficar no git.
 
 1. **Merge automático (decidido em 2026-12-22).** O owner decidiu que PR aberto por Claude
    entra sozinho depois da revisão com esta rubrica (`docs/intent.md`, seção Merge; SPEC-H65
-   §2.5). Falta alinhar o ADR-H11 (Accepted), que ainda diz que `critical`/`high` nunca
-   entram sozinhos e pede kill switch e auditoria humana de 10%; pela regra do validator
-   rubric (Gate 1, "ADR drift"), isso pede um ADR novo com `Supersedes`.
+   §2.5). O [ADR-H13](../adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md)
+   substitui essa parte do ADR-H11, como pede o validator rubric (Gate 1, "ADR drift"), e a
+   SPEC-H64 §4.0 e o VISION_AND_MVP apontam para ele.
 2. **A tabela da SPEC-H65 §2.1 listava só `docs/specs/**`**; o código já cobria também
    `docs/apps/*/specs/**` (`crates/hkit-core/src/risk.rs:54-55`). Corrigido neste PR.
 3. **`skills/review/SKILL.md`** emite só o veredito JSON. Sugiro um passo final: publicar o

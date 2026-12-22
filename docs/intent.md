@@ -60,15 +60,13 @@
 - **PR aberto pelo owner** recebe só revisão e comentário; quem mergeia é ele.
 - "Aberto por Claude" = commits com autoria ou coautoria de Claude e descrição com a marca
   do Claude Code (todo PR aparece com a conta do owner no GitHub).
-- Substitui o "sem merge automático" anterior. Registrado também na
-  [SPEC-H65 §2.5](apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
+- Substitui o "sem merge automático" anterior. Registrado no
+  [ADR-H13](adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md) (que substitui essa
+  parte do ADR-H11), na [SPEC-H65 §2.5](apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md)
+  e na SPEC-H64 §4.0.
+- Para parar ou estreitar o merge automático, edite esta seção.
 
 ## Em aberto para o owner decidir aqui
 
-1. **Docs que ainda dizem "sem merge automático".** O ADR-H11 (Accepted) diz que `high` e
-   `critical` nunca entram sozinhos e pede kill switch e auditoria humana de 10% dos merges
-   automáticos; a regra do repo pede um ADR novo com `Supersedes` para mudar isso. O
-   VISION_AND_MVP e a SPEC-H64 também falam só do piloto `low`. Este arquivo e a SPEC-H65
-   valem; os outros precisam ser alinhados.
-2. **V1 antes do V2?** A auditoria de 2026-12-22 notou o V2 começando com o V1 aberto.
-3. **O que mais você quer que toda rotina saiba antes de agir.**
+1. **V1 antes do V2?** A auditoria de 2026-12-22 notou o V2 começando com o V1 aberto.
+2. **O que mais você quer que toda rotina saiba antes de agir.**

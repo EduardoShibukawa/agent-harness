@@ -48,8 +48,9 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 - [ADR-H08 — Elixir Workshop Runtime, Durable State and Code-Mode Tooling](adr/ADR-H08-elixir-workshop-runtime.md) (Accepted; Elixir orchestrator directly, Rust harness via CLI/JSON, SQLite event log, escalation and code-mode capability API)
 - [ADR-H09 — Vertical Slice Architecture for All Code](adr/ADR-H09-vertical-slice-architecture.md) (Accepted; vertical slices everywhere, deviations only for a performance requirement with a written reason)
 - [ADR-H10 — Observability, Traces and Success Metrics](adr/ADR-H10-observability-traces-and-metrics.md) (Proposed; local-first OTel/OTLP traces, SQLite event log as source of truth, versioned metric dictionary, milestone targets)
-- [ADR-H11 — CI/CD, Auto-Merge, Risk-Tiered Review and Post-Merge Learning](adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed; GitHub PR/merge-queue enforcement, mise/bun CI, risk classes with JEV first-pass review, gated low-risk auto-merge, post-merge learning, agent-run setup)
+- [ADR-H11 — CI/CD, Auto-Merge, Risk-Tiered Review and Post-Merge Learning](adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed; GitHub PR/merge-queue enforcement, mise/bun CI, risk classes with JEV first-pass review, gated low-risk auto-merge, post-merge learning, agent-run setup) — decision 3 partly superseded by ADR-H13
 - [ADR-H12 — Intent-First Design Gate and Judge Before Implementation Tasks](adr/ADR-H12-intent-first-design-gate-and-judge.md) (Proposed; intent contract before design, design agent produces design/FR/NFR/stack/milestones/tasks, JUDGE PASS before task materialization)
+- [ADR-H13 — Claude-Opened PRs Merge After the Rubric Review](adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md) (Accepted 2026-12-22; owner decision: Claude-opened PRs merge at any risk class after the rubric review; supersedes ADR-H11 decision 3 for those PRs)
 
 ## 3. Active & Next-Horizon Specifications (`docs/apps/<app>/specs/`)
 
