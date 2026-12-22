@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 #[path = "hook_event.rs"]
 mod hook_event;
-pub(crate) use hook_event::append_hook_event;
 pub(crate) use hook_event::*;
 #[path = "hook_bronze.rs"]
 mod hook_bronze;

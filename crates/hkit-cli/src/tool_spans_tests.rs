@@ -186,3 +186,14 @@ fn tool_call_uses_canonical_name_and_keeps_raw_host_name() {
         assert_eq!(attr_of(&spans[0], "hkit.tool.raw_name"), Some("Bash"));
     });
 }
+
+#[test]
+fn read_otlp_jsonl_errors_on_a_missing_file() {
+    let dir = temp_dir("missing-trace");
+    let missing = dir.join("missing.json");
+    let result = crate::tool_spans::read_otlp_jsonl(&missing);
+    assert!(
+        matches!(&result, Err(err) if err.contains("missing.json")),
+        "{result:?}"
+    );
+}

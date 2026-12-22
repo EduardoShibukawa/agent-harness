@@ -68,12 +68,6 @@ fn resolve_harness_config(repo: &Path) -> Option<(Option<PathBuf>, PathBuf)> {
     legacy.is_file().then_some((None, legacy))
 }
 
-/// Resolve the active harness config for `repo`.
-///
-/// Precedence: `.harness/<relative-app-path>/config.yaml`,
-/// `.harness/<first-path-segment>/config.yaml`, `.harness/<basename>/config.yaml`,
-/// then `.harness/config.yaml`; legacy `harness.yaml` is the fallback when no
-/// `.harness/` root exists.
 /// Append `line` plus a newline to `path` in one write, creating parent
 /// folders; false when the file cannot be opened or written.
 pub(crate) fn append_line(path: &Path, line: &str) -> bool {
@@ -87,6 +81,12 @@ pub(crate) fn append_line(path: &Path, line: &str) -> bool {
     file.write_all(format!("{line}\n").as_bytes()).is_ok()
 }
 
+/// Resolve the active harness config for `repo`.
+///
+/// Precedence: `.harness/<relative-app-path>/config.yaml`,
+/// `.harness/<first-path-segment>/config.yaml`, `.harness/<basename>/config.yaml`,
+/// then `.harness/config.yaml`; legacy `harness.yaml` is the fallback when no
+/// `.harness/` root exists.
 pub(crate) fn harness_config_path(repo: &Path) -> Option<PathBuf> {
     resolve_harness_config(repo).map(|(_, active)| active)
 }
