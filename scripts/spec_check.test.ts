@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { GRANDFATHERED, loadSpec, questionRules, specHash, stateRules } from "./spec_check";
 import { checkComment } from "./spec_evidence";
 
+/** Each test starts several processes (bun, gitleaks); CI runs suites in parallel. */
+const TIMEOUT = 60_000;
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const SCRIPT = join(ROOT, "scripts/spec_check.ts");
 const FIX = join(ROOT, "tests/fixtures/intents");
@@ -52,7 +54,7 @@ test("AH-I006-S01:AC-1 passes a good SPEC and names the rule for each planted st
   fails(repo(undefined, (d) => d.replace("~120", "~350")), "slice-over-300: task 2 (350)");
   fails(repo((s) => s.replace("priority: 2\n", "priority: 3\n")), "front-matter-mismatch");
   fails(repo((s) => s.replace(/^Front matter: .*\n/m, "")), "front-matter-line-missing");
-});
+}, TIMEOUT);
 
 test("AH-I006-S01:AC-2 fails on non-English prose, a home path, a gitleaks finding, and a missing gitleaks or config", () => {
   fails(repo((s) => s.replace("Out:\n", "Este passo não muda nada.\n\nOut:\n")), "non-english: spec");
@@ -65,7 +67,12 @@ test("AH-I006-S01:AC-2 fails on non-English prose, a home path, a gitleaks findi
   const noConfig = repo();
   Bun.spawnSync(["rm", join(noConfig, ".gitleaks.toml")]);
   fails(noConfig, "gitleaks-config-missing");
-});
+  // A repo that keeps its rules under .github/ (llm-homelab) is read the same way.
+  const github = repo((s) => s.replace("Out:\n", `The server listens on ${ip} for the bench.\n\nOut:\n`));
+  mkdirSync(join(github, ".github"));
+  Bun.spawnSync(["mv", join(github, ".gitleaks.toml"), join(github, ".github/gitleaks.toml")]);
+  fails(github, "gitleaks: homelab-private-ipv4");
+}, TIMEOUT);
 
 /** A fake GitHub reader returning one comment. */
 const reader =
@@ -109,7 +116,7 @@ test("AH-I006-S01:AC-3 fails on missing answers, bad comment evidence, an API er
   const root = repo((s) => s.replace('chat:cmsg_01FixtureGoodQ1, "pode ser o mesmo código"', `${URL42}, "(a) same code"`));
   expect(await questionRules(loadSpec(root, SPEC), { get: reader(answer("ANSWER AH-I900-S01 Q1: (a) same code")) })).toEqual([]);
   expect(await questionRules(loadSpec(root, SPEC), { get: reader(answer("ANSWER AH-I900-S01 Q1: (b) always 0")) })).toEqual(["comment-quote-differs (Q1)"]);
-});
+}, TIMEOUT);
 
 /** The good fixture moved to `state`, with a judge block on `judgeHash` and an approval on `approvalHash`. */
 function judged(state: string, verdict: string, judgeHash: (h: string) => string, approvalHash: (h: string) => string = (h) => h): string[] {
@@ -157,4 +164,4 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
   const doc1 = loadSpec(root, r1);
   expect(doc1.hash).not.toBe(GRANDFATHERED["AH-I001-S01"]);
   expect(stateRules(doc1)).toEqual(["judge-missing"]);
-});
+}, TIMEOUT);

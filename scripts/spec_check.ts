@@ -133,10 +133,14 @@ export function languageRules(doc: SpecDoc): string[] {
   return errors;
 }
 
+/** Where a repo keeps its gitleaks rules: agent-harness at the root, llm-homelab under `.github/`. */
+export const GITLEAKS_CONFIGS = [".gitleaks.toml", ".github/gitleaks.toml"];
+
 /** gitleaks with the repo's own rules (secrets, addresses, hostnames, ports). Missing tool or config fails. */
 export function leakRules(root: string, doc: SpecDoc): string[] {
-  const config = join(root, ".gitleaks.toml");
-  if (!existsSync(config)) return ["gitleaks-config-missing"];
+  const found = GITLEAKS_CONFIGS.map((c) => join(root, c)).find((c) => existsSync(c));
+  if (!found) return ["gitleaks-config-missing"];
+  const config = found;
   const bin = process.env.GITLEAKS_BIN ?? "gitleaks";
   const dir = mkdtempSync(join(tmpdir(), "spec-leaks-"));
   try {

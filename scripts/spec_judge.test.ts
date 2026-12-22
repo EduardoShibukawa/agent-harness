@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_BASE_URL, DEFAULT_MODEL, computeVerdict, familyOf } from "./spec_judge";
 import { specHash } from "./spec_check";
 
+/** Each test starts several processes (bun, gitleaks); CI runs suites in parallel. */
+const TIMEOUT = 60_000;
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const SCRIPT = join(ROOT, "scripts/spec_judge.ts");
 const FIX = join(ROOT, "tests/fixtures/intents");
@@ -133,7 +135,7 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
     expect(src).not.toMatch(/state: approved/);
     expect(src).not.toMatch(/approval\s*[:=]\s*\{/);
   }
-});
+}, TIMEOUT);
 
 test("AH-I006-S01:AC-6 does not judge a text that already has a verdict: no codex process starts", () => {
   const probe = setup();
@@ -154,4 +156,4 @@ test("AH-I006-S01:AC-6 does not judge a text that already has a verdict: no code
   const changed = setup((t) => t.replace("judge:\n  verdict: null", "judge:\n  verdict: ready").replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${"0".repeat(64)}`));
   expect(judge(changed, { scores: scores(), findings: [], verdict: "ready" }).result.cached).toBe(false);
   expect(existsSync(changed.argvFile)).toBe(true);
-});
+}, TIMEOUT);

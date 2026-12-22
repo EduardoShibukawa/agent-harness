@@ -3,9 +3,10 @@
 # through the API, and only from main, because the key lives in the `openai-integration`
 # environment (NVIDIA's key, OpenAI-compatible API).
 #
-# The scripts and the rubric come from main. The SPEC, DRAFT and INTENT come from the PR head
-# as data: they are downloaded, never checked out or executed. `spec=self-test` judges the
-# planted fixture three times and the good one once (BC-1).
+# The scripts and the rubric come from main. With a PR number, the SPEC, DRAFT and INTENT come
+# from the PR head as data: they are downloaded, never checked out or executed. With no PR
+# number, the SPEC is judged as it is on main. `spec=self-test` judges the planted fixture
+# three times and the good one once (BC-1).
 name: Spec judge
 
 on:
@@ -16,7 +17,7 @@ on:
         required: true
         default: self-test
       pr:
-        description: "PR number that holds the SPEC (empty for self-test)"
+        description: "PR number that holds the SPEC (empty: the SPEC on main, or self-test)"
         required: false
         default: ""
 
@@ -51,7 +52,7 @@ jobs:
       - name: Install codex
         run: npm install --global "@openai/codex@${CODEX_VERSION}"
       - name: Fetch the SPEC from the PR head
-        if: inputs.spec != 'self-test'
+        if: inputs.spec != 'self-test' && inputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
@@ -83,6 +84,9 @@ jobs:
           if [ -z "$OPENAI_API_KEY" ]; then echo "::error::OPENAI_API_KEY is empty in the openai-integration environment"; exit 1; fi
           if [ "$SPEC" = "self-test" ]; then
             bun scripts/spec_judge.ts --self-test --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
+          elif [ -z "$PR" ]; then
+            [[ "$SPEC" =~ ^intents/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.spec\.md$ ]] || { echo "::error::spec must be intents/<dir>/<file>.spec.md"; exit 1; }
+            bun scripts/spec_judge.ts --root . "$SPEC" --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
           else
             bun scripts/spec_judge.ts --root "$RUNNER_TEMP/pr" "$SPEC" --pr "$PR" --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
           fi
