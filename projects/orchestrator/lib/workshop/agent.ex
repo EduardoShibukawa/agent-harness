@@ -472,6 +472,9 @@ defmodule Workshop.Agent do
           {:error, {:unsupported_provider, name}} ->
             {:error, "unsupported provider \"#{name}\": no base URL configured; no request made"}
 
+          {:error, {:local_base_url_not_loopback, url}} ->
+            Cavaco.Secrets.local_url_error(url)
+
           {:error, :no_key} ->
             Cavaco.Secrets.no_key_error(model |> Cavaco.Secrets.split_model() |> elem(0))
         end
