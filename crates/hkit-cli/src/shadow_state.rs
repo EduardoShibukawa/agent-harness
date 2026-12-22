@@ -58,7 +58,7 @@ pub(crate) fn record(
     event.remediation = shadowed.remediation.clone();
     event.shadow_of = Some(shadowed.decision);
     event.shadow_basis = basis.map(str::to_string);
-    hkit_core::append_hook_event(root, &event);
+    crate::hook::append_hook_event(root, &event);
 }
 
 pub(crate) fn anti_loop_gate(

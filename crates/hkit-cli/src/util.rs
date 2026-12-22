@@ -74,6 +74,19 @@ fn resolve_harness_config(repo: &Path) -> Option<(Option<PathBuf>, PathBuf)> {
 /// `.harness/<first-path-segment>/config.yaml`, `.harness/<basename>/config.yaml`,
 /// then `.harness/config.yaml`; legacy `harness.yaml` is the fallback when no
 /// `.harness/` root exists.
+/// Append `line` plus a newline to `path` in one write, creating parent
+/// folders; false when the file cannot be opened or written.
+pub(crate) fn append_line(path: &Path, line: &str) -> bool {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) else {
+        return false;
+    };
+    file.write_all(format!("{line}\n").as_bytes()).is_ok()
+}
+
 pub(crate) fn harness_config_path(repo: &Path) -> Option<PathBuf> {
     resolve_harness_config(repo).map(|(_, active)| active)
 }

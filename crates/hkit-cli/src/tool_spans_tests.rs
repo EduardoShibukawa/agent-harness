@@ -28,7 +28,7 @@ fn with_sink<F: FnOnce(&Path, &Path)>(tag: &str, traceparent: Option<&str>, f: F
 }
 
 fn read_spans(path: &Path) -> Vec<Value> {
-    hkit_core::otel::read_otlp_jsonl(path).unwrap_or_default()
+    crate::tool_spans::read_otlp_jsonl(path).unwrap_or_default()
 }
 
 fn attr_of<'a>(span: &'a Value, key: &str) -> Option<&'a str> {

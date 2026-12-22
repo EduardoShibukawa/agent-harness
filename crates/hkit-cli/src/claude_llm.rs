@@ -69,7 +69,7 @@ pub(crate) fn emit(root: &Path, payload: Option<&Value>) {
             }]
         });
         if let Ok(line) = serde_json::to_string(&span) {
-            let _ = append_line(&path, &line);
+            let _ = crate::util::append_line(&path, &line);
         }
         seen.insert(key);
     }
@@ -91,17 +91,6 @@ fn read_tail(path: &Path) -> String {
     let size = bytes.len();
     let start = size.saturating_sub(MAX_TAIL_BYTES);
     String::from_utf8_lossy(&bytes[start..]).to_string()
-}
-
-fn append_line(path: &Path, line: &str) -> bool {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) else {
-        return false;
-    };
-    file.write_all(format!("{line}\n").as_bytes()).is_ok()
 }
 
 fn load_seen(path: &Path) -> std::collections::BTreeSet<String> {

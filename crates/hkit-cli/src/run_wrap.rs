@@ -181,15 +181,18 @@ pub(crate) fn run_wrap(
         version: env!("CARGO_PKG_VERSION"),
     };
     let env_slice = trace_env_slice();
-    let trace =
-        match hkit_core::otel::start_root_trace(&attrs, output.join("trace.otlp.json"), &env_slice)
-        {
-            Ok(trace) => trace,
-            Err(err) => {
-                eprintln!("hkit run wrap: failed to start trace: {err}");
-                return 1;
-            }
-        };
+    let trace = match hkit_core::otel::start_root_trace(
+        &attrs,
+        output.join("trace.otlp.json"),
+        &env_slice,
+        crate::tool_spans::otlp_file_sink(output.join("trace.otlp.json")),
+    ) {
+        Ok(trace) => trace,
+        Err(err) => {
+            eprintln!("hkit run wrap: failed to start trace: {err}");
+            return 1;
+        }
+    };
     if let Err(err) = fs::create_dir_all(&output) {
         eprintln!("hkit run wrap: cannot create {}: {err}", output.display());
         return 1;
