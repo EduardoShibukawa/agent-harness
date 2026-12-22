@@ -1,13 +1,27 @@
 defmodule Workshop.Goal do
+  @done_marker "DONE"
+
   @doc """
-  Checks whether a final answer is complete (contains "DONE" when no verifier).
+  Checks whether a final answer is complete.
+
+  Completion requires an explicit marker: the last non-empty line of the final
+  answer must be exactly `DONE` (case sensitive). Substring matches such as
+  "NOT DONE" or "done yet?" do NOT count.
 
   ## Specs
   - SPEC-H71:AC-1
   """
-  def is_complete?(final) do
-    String.contains?(String.upcase(final), "DONE")
+  def is_complete?(final) when is_binary(final) do
+    final
+    |> String.split("\n", trim: true)
+    |> List.last()
+    |> case do
+      nil -> false
+      line -> String.trim(line) == @done_marker
+    end
   end
+
+  def is_complete?(_), do: false
 
   @doc """
   Runs the verifier command and returns {exit_code, tail_output}.
@@ -15,22 +29,21 @@ defmodule Workshop.Goal do
   ## Specs
   - SPEC-H71:AC-1
   """
+  def run_verify(nil, _workdir), do: {nil, nil}
+
   def run_verify(verify, workdir) do
-    case verify do
-      nil ->
-        {nil, nil}
+    {output, exit_code} =
+      System.cmd("bash", ["-lc", verify], cd: workdir, stderr_to_stdout: true)
 
-      _ ->
-        {output, exit_code} =
-          System.cmd("bash", ["-lc", verify], cd: workdir, stderr_to_stdout: true)
-
-        tail = String.trim(String.slice(output, -2000, 2000))
-        {exit_code, tail}
-    end
+    tail = String.trim(String.slice(output, -2000, 2000))
+    {exit_code, tail}
   end
 
   @doc """
   Builds a feedback message from verify exit code and tail output.
+
+  When the verify exit is not an integer (no verifier configured or the
+  verifier has not run yet), the no-verify fallback message is used.
 
   ## Specs
   - SPEC-H71:AC-3
@@ -43,8 +56,19 @@ defmodule Workshop.Goal do
     """
   end
 
-  def build_feedback(_verify_exit, _verify_tail, _final) do
+  def build_feedback(_verify_exit, _verify_tail) do
     "Continue. The goal is not marked DONE yet."
+  end
+
+  @doc """
+  Builds a feedback message after `Workshop.Agent.turn` returned an error.
+
+  The loop does not abort on a single error (e.g. the agent step limit):
+  it feeds the reason back so the model can recover with fewer, larger steps.
+  """
+  def build_error_feedback(reason) do
+    "You hit the step limit or an error: #{inspect(reason)}. " <>
+      "Summarize progress briefly, then continue with fewer, larger steps."
   end
 
   @doc """
@@ -52,17 +76,33 @@ defmodule Workshop.Goal do
 
   Returns {complete?, verify_exit, verify_tail}.
 
-  ## Specs
-  - SPEC-H71:AC-1
+  With a verifier, verify exit 0 is authoritative and the model cannot
+  override a failing verifier (SPEC-H71:AC-4). Without a verifier, the
+  explicit DONE marker on the last line is required.
   """
-  def completion?(final, verify, workdir) do
-    case verify do
-      nil ->
-        {is_complete?(final), nil, nil}
+  def completion?(final, nil, _workdir) do
+    {is_complete?(final), nil, nil}
+  end
 
-      _ ->
-        {verify_exit, verify_tail} = run_verify(verify, workdir)
-        {verify_exit == 0, verify_exit, verify_tail}
+  def completion?(_final, verify, workdir) do
+    {verify_exit, verify_tail} = run_verify(verify, workdir)
+    {verify_exit == 0, verify_exit, verify_tail}
+  end
+
+  @doc """
+  Path of the persisted goal state file for a workdir.
+  """
+  def state_path(workdir), do: Path.join([workdir, ".storage", "goal.json"])
+
+  @doc """
+  Reads the goal state file. Returns {:ok, map} or :error when missing or invalid.
+  """
+  def read_state(workdir) do
+    with {:ok, content} <- File.read(state_path(workdir)),
+         {:ok, state} when is_map(state) <- JSON.decode(content) do
+      {:ok, state}
+    else
+      _ -> :error
     end
   end
 end

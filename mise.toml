@@ -124,6 +124,11 @@ description = "Run workshop app tests"
 dir = "projects/orchestrator"
 run = "mix test"
 
+[tasks."workshop:scenarios"]
+description = "Run real-run workshop.goal scenarios against a fake model"
+dir = "projects/orchestrator"
+run = "mix test --only scenario"
+
 [tasks."workshop:check"]
 description = "Full workshop app check (deps, format, compile, test)"
 dir = "projects/orchestrator"

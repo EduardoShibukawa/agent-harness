@@ -10,6 +10,6 @@ gh_authed =
       status == 0
   end
 
-exclude = sandbox_exclude ++ if(gh_authed, do: [], else: [:requires_gh])
+exclude = sandbox_exclude ++ if(gh_authed, do: [], else: [:requires_gh]) ++ [:scenario]
 ExUnit.start(exclude: exclude)
 Application.ensure_all_started(:workshop)
