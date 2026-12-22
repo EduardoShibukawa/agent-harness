@@ -22,8 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S06 — Three-layer local orchestration with a context supervisor
 
-> **Draft.** The owner answered Q14 and Q15 on 2026-12-22 and the answers are in the text. Q24 is
-> blocking. Nothing here runs until the owner approves this SPEC by id and hash.
+> **Draft.** The owner answered Q14, Q15 and Q24 on 2026-12-22 and the answers are in the text. No
+> question blocks. Nothing here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -48,8 +48,9 @@ decided on numbers:
   when a session should end or what a new one reads first.
 - The repos already hold the state a new session needs: SPEC front matter (`state`, `pr`,
   `depends_on`), open PRs and their checks, `intents/` and the task notes of each running SPEC.
-  The owner: no handoff file should be needed
-  ("em nosso processo tudo deveria estar otimizado para nao precisar").
+  The owner first said no handoff file should be needed
+  ("em nosso processo tudo deveria estar otimizado para nao precisar"), then, after a deleted
+  worktree took a handoff file with it, chose a handoff file outside the worktree (Q24).
 - AH-I002-S04 (#82) writes one record per dogfood goal run (`goal_run/1`: turns, tokens, status).
   This SPEC reads those records; it does not define its own.
 
@@ -68,12 +69,17 @@ In:
      written its first boot line, then asks the old one to stop. The old session is never stopped
      in the middle of a turn: the hook only runs between turns.
    Each decision is one line `AH_CONTEXT_SUPERVISOR {json}` (session id, context tokens, reason)
-   in `.storage/orchestrator/supervisor.jsonl`. It writes no other file and no handoff.
+   in `.storage/orchestrator/supervisor.jsonl`. It writes no other file; the handoff is the general
+   orchestrator's (Scope 2).
 2. **Boot from the repos.** `skills/orchestrate/GENERAL.md`, the general orchestrator's prompt,
    starts every session by reading only: `docs/intent.md`, the SPEC queue (`state`, `priority`,
    `depends_on`, `pr`) of both repos, open PRs with their checks, and the newest run notes of each
    running SPEC. It ends each SPEC step by writing the boundary marker (one line in
-   `.storage/orchestrator/boundary`) after the SPEC's PR or task notes hold what happened.
+   `.storage/orchestrator/boundary`) after the SPEC's PR or task notes hold what happened, and
+   rewrites the handoff file `.storage/orchestrator/handoff.md` (Q24): at most 40 lines, with
+   the SPECs in progress, the step each is on, open questions with where they are written, and
+   anything promised to the owner. The repos stay the source of truth; a new session reads the
+   handoff after the repo sources and trusts the repos where the two differ.
 3. **General orchestrator (Q14).** Prioritizes SPECs, starts one SPEC orchestrator per SPEC, reads
    their process notes at the end of each SPEC, and turns repeated findings into INTENT drafts for
    the owner (never edits the process directly). Model (Q14): a mid-size model for routine steps;
@@ -111,10 +117,10 @@ In:
    - **The owner's words, verbatim.** A message that reaches a local session from the chat layer
      acts only on the owner's words quoted with their message id; with no such quote, the session
      asks instead of acting (`GENERAL.md` and `SPEC.md`).
-   - **State outside worktrees (Q24).** The supervisor's JSONL and the boundary marker live in the
-     `.storage/orchestrator/` of the main checkout (`git rev-parse --git-common-dir`), never in a
-     worktree; a worktree deleted on 2026-12-22 took a handoff file with it. Whether a handoff file
-     exists at all, and where, waits on Q24.
+   - **State outside worktrees (Q24).** The handoff file, the supervisor's JSONL and the boundary
+     marker live in the `.storage/orchestrator/` of the main checkout
+     (`git rev-parse --git-common-dir`), never in a worktree, so deleting a worktree does not take
+     them; a worktree deleted on 2026-12-22 took a handoff file with it.
 8. **Launcher.** The supervisor starts sessions with one command set in
    `.harness/orchestrator.yaml` (`launch`, `stop`), so it does not depend on Orca's internals. Slice
    1 finds the right Orca command with the Orca session; the owner installs the hook (Mac setup).
@@ -136,7 +142,8 @@ Out:
       message text, session id or user name (planted ones in the fixtures).
 - [ ] **AC-6** The supervisor refuses a small-tier model and a duplicate title, holds a session
       whose last turn is an open question, and writes its state under the main checkout when
-      called from a worktree (fixtures and a temporary worktree).
+      called from a worktree; the handoff file survives deleting that worktree (fixtures and a
+      temporary worktree).
 - [ ] **AC-4** `GENERAL.md` lists only repo sources for the boot, and `SPEC.md` names the "Process
       notes" fields; `SKILL.md` links both.
 - [ ] **AC-5** `exec_compare.ts` renders the table and medians from a fixture and exits 1 when a
@@ -248,7 +255,7 @@ Rollback: remove the `Stop` hook; the general orchestrator runs as today.
 |---|---|---|---|---|---|---|
 | Q14 | Which model runs the general orchestrator? | (a) a mid-size model for routine steps, and the largest model only for prioritizing the queue and hard calls; (b) the largest model for everything, as in your message | (a): most of its turns are reading state and dispatching, where a mid-size model is enough and costs much less. Blocking: your message named the largest model | (a) a mid-size model for routine steps, the largest only for prioritizing the queue and hard calls | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 3 |
 | Q15 | When does the supervisor restart the general orchestrator? | (a) when its context passes 120,000 tokens, or at the end of a SPEC step once it passes 60,000; (b) every hour, as in your message | (a): the cost grows with context, not with time; a quiet hour costs little and a busy half hour costs a lot. Blocking: your message suggested hourly | (a) restart past 120,000 tokens of context, or at the end of a SPEC step past 60,000 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 1 |
-| Q24 | Do local orchestrators keep a handoff file, and where? | (a) no handoff file: a new session boots from the repos (Scope 2), and only the supervisor's JSONL and boundary marker are kept, in the main checkout's `.storage/orchestrator/`; (b) a handoff file too, in the main checkout's `.storage/orchestrator/`; (c) a handoff file in a folder outside every repo | (a): your earlier message said the process should not need a handoff; the main checkout survives worktree deletion. Blocking: asked by the coordinator on 2026-12-22, answer pending | | | |
+| Q24 | Do local orchestrators keep a handoff file, and where? | (a) no handoff file: a new session boots from the repos (Scope 2), and only the supervisor's JSONL and boundary marker are kept, in the main checkout's `.storage/orchestrator/`; (b) a handoff file too, in the main checkout's `.storage/orchestrator/`; (c) a handoff file in a folder outside every repo | (a): your earlier message said the process should not need a handoff; the main checkout survives worktree deletion. Blocking | (b) a handoff file, outside any worktree: in the main checkout's `.storage/orchestrator/`, which deleting a worktree does not touch | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zETKjnN1uNSb6QSqGrmgv9SC, "Sim, fora do worktree" (answer to: do you want the orchestrators' handoff in a file, and if so outside the worktree, in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE45KzbucQjZ2RmVtv3ascpg) | Current state, Scope 1, Scope 2, Scope 7, AC-6 |
 
 ## Decisions taken by default
 
