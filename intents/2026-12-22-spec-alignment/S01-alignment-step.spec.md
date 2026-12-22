@@ -4,7 +4,7 @@ id: AH-I006-S01
 intent: AH-I006
 milestone: L1
 title: "Formal alignment step before a SPEC can be approved"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
