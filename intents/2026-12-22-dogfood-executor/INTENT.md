@@ -65,4 +65,4 @@ Consulta às sessões ativas do Orca em 2026-12-22 (8 sessões, 5 responderam):
 
 | SPEC | Título | Estado | Depende de |
 |---|---|---|---|
-| [AH-I001-S01](S01-piloto-runner.spec.md) | Piloto: uma fatia pelo runner, com patch, gates e medida | approved | — |
+| [AH-I001-S01](S01-piloto-runner.spec.md) | Piloto: uma fatia pelo runner, com patch, gates e medida | done | #72, #79 |
