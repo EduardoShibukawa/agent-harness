@@ -126,6 +126,7 @@ fn git_repo_with(tag: &str, files: &[(&str, &str)]) -> PathBuf {
 
 #[test]
 fn stop_cap_clean_tree_scoped_allows_without_receipt() {
+    let _env = EnvOff::new("0", None);
     let dir = git_repo("cap-clean");
     let payload = json!({"require_dirty": true, "session_id": "s1"});
     let d = evaluate_stop_with_cap(

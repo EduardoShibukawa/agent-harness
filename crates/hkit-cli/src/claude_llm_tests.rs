@@ -10,7 +10,7 @@ fn no_sink_is_noop() {
         Err(e) => e.into_inner(),
     };
     std::env::remove_var("HKIT_OTEL_JSONL");
-    let dir = std::env::temp_dir().join("claude_llm_no_sink");
+    let dir = std::env::temp_dir().join(format!("claude_llm_no_sink-{}", std::process::id()));
     let _ = fs::create_dir_all(&dir);
     let payload = serde_json::json!({"transcript_path": "/nope"});
     emit(&dir, Some(&payload));
@@ -25,7 +25,7 @@ fn parses_and_dedupes_with_sink() {
         Ok(g) => g,
         Err(e) => e.into_inner(),
     };
-    let dir = std::env::temp_dir().join("claude_llm_sink");
+    let dir = std::env::temp_dir().join(format!("claude_llm_sink-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::create_dir_all(&dir);
     let transcript = dir.join("t.jsonl");
