@@ -9,13 +9,24 @@ defmodule Workshop.Decision.Classifier do
       |> to_string()
       |> String.downcase()
 
+    words = text |> String.split(~r/[^a-z]+/) |> Enum.filter(&(&1 != ""))
+
     cond do
-      text == "" -> :fall_through
-      String.contains?(text, ["approve", "yes", "ok"]) -> {:decide, :approve, "keyword:approve"}
-      String.contains?(text, ["deny", "no", "reject"]) -> {:decide, :deny, "keyword:deny"}
-      true -> :fall_through
+      text == "" ->
+        :fall_through
+
+      Enum.any?(words, &(&1 in ["approve", "yes", "ok"])) &&
+          Enum.any?(words, &(&1 in ["deny", "no", "reject"])) ->
+        :fall_through
+
+      Enum.any?(words, &(&1 in ["approve", "yes", "ok"])) ->
+        {:decide, :approve, "keyword:approve"}
+
+      Enum.any?(words, &(&1 in ["deny", "no", "reject"])) ->
+        {:decide, :deny, "keyword:deny"}
+
+      true ->
+        :fall_through
     end
   end
 end
-
-EOF
