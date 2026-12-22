@@ -18,6 +18,7 @@ updated: 2026-12-21T00:00:00Z
 horizon: V2
 adrs: [ADR-H08, ADR-H09]
 status: draft
+delivery: stub
 acs:
   AC-1: "apps/cavaco is a standalone Mix app (cavaco) with zero dependency on hkit or Workshop, owning the model loop, OpenAI-compatible provider API, sessions, tool registry, config scope hierarchy with trust, and permission modes; mise run cavaco:check passes."
   AC-2: "The extension/mods bus is open-closed: handlers can observe, rewrite or answer tool.call, prompt.submit, model.request, session.start, compact and ui.render with deterministic order; permission guards run above mods; trust is explicit per scope; errors are caught, logged and surfaced."
@@ -35,9 +36,9 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §4: Agent is a separate product/app; Workshop is the
+- [INTENT-V2](../../../INTENT-V2.md) §4: Agent is a separate product/app; Workshop is the
   owner's layer built as extensions over it; dependency direction is one way.
-- [agent feature matrix](../vision/agent-feature-matrix.md): parity features as
+- [agent feature matrix](../../../vision/agent-feature-matrix.md): parity features as
   extensions, no bloated core.
 - The current runtime lives in `projects/orchestrator/lib/workshop/agent.ex` and
   `agent/tools.ex` (hardcoded prompt, 8 tool names, `:tool_defs` hook). It must become

@@ -2,6 +2,8 @@
 
 > Judgment, not volume. Read `ARCHITECTURE.md` and `CONVENTIONS.md` before coding.
 
+**Read first: [`docs/intent.md`](docs/intent.md)** — the owner's direction. Every routine and task reads it before acting and stops to ask when the work contradicts it.
+
 ## Project harness
 - Root config: `.harness/config.yaml`; profile is `profile:` (`frontier` | `middle` | `local`).
 - Per-app config: `.harness/<app>/config.yaml`; legacy root `harness.yaml` is a fallback.
@@ -16,8 +18,9 @@
 - `crates/hkit-cli/` — Thin synchronous Rust CLI + `hkit-*` dispatcher (`main`, `config`, `hook`, `intel`, `verify`, `contract`, `layers`, `route`, `curate`, `codeintel`, `ast`, `hints`, `queries/*.scm`, `bots`, `tia`, `skills`, `mutation`, `run*`, `ptop`, `agent_shim`, `user_adapters`, `state_store`, `tool_spans`, `output`, `~/.local/bin/hkit`); `tree-sitter` is CLI-only, core stays Sans-IO
 - `.harness/config.yaml` (legacy `harness.yaml` fallback) & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Host shims: JSON hook configs (`antigravity_hooks.json`, `claude_settings.json`, `codex_hooks.json`, `<= 50` lines) and TS lifecycle glue (`opencode_plugin.ts`, `pi_extension.ts`, `agent_shim.ts`, `<= 750L`); gate policy stays in Rust
-- `schemas/` — Canonical Draft 2020-12 JSON Schemas (`harness_config`, `evidence_receipt`, `task_report`, `epic_report`, `mining_candidate`, `verify_report`, `visual_judge_verdict`, `worker_result`, `validation_verdict`, `judge_config`, `pr_scorecard`, `harness2_config`)
-- `docs/INDEX.md` — Consolidated documentation entry point; `docs/adr/ADR-H01..H12` & `docs/reports/` — decisions & verified findings
+- `schemas/` — Canonical Draft 2020-12 JSON Schemas (23 files, e.g. `harness_config`, `evidence_receipt`, `verify_report`, `worker_result`, `pr_scorecard`, `telemetry_event`); list with `ls schemas/`
+- `docs/INDEX.md` — Consolidated documentation entry point; `docs/apps/<app>/{specs,tasks}` per app (SPEC-H79); `docs/adr/ADR-H01..H12` & `docs/reports/` — decisions & verified findings
+- Spec status — only the frontmatter `delivery` field (`draft`/`stub`/`partial`/`implemented-unverified`/`verified`); INDEX §3 and ESTADO-ATUAL §8 are generated: `mise run spec-status:write`, checked by `mise run spec-status`
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
 - `roles.json` & `skills/` — Role→pool catalog + 8 skills (`orchestrate`, `reflect`, `review`, `verify`, `release`, `hook-hints` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
 - `data-ml/` — Medallion ETL, verifiers & `hkit-*` CLIs (`connectors`, `medallion`, `bronze_jail`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `verify_cli`, `vision_judge`, `verify_api`, `dream`; E1–E4: `judge`, `judge_cascade`, `surface`, `evidence`, `worktree_probe`, `recursion`, `library`, `calibrate`; `<= 750L` formatted)
@@ -33,6 +36,7 @@
 5. **Fail-Closed Verification:** Invalid `.harness/config.yaml`/`harness.yaml`, format drift, `0 tests executed`, tampered receipt, ETL mismatch, or stale `blake3` tree exits `2`/`1` (AGY JSON returns exit `0` deny/continue).
 6. **Bots are owner-governed:** `~/.orca/bots/*` is READ-ONLY; `hkit curate --bots` only reports drift vs `.storage/bots_baseline.json`, and only the owner runs `--approve-bots`.
 7. **Derived state lives in `.storage/`:** Never commit `.storage/` or attached host artifacts to Git (`install-user` gates global shims by `.harness/config.yaml` or legacy `harness.yaml`).
+8. **No secrets or homelab infrastructure in git or CI logs (owner rule, every repo, private ones too):** no keys, tokens or passwords in code or history; no homelab IPs, hostnames or ports of real machines in files or job logs (`localhost`/`127.0.0.1` ports are fine). A leaked secret is revoked first; see `docs/intent.md`.
 
 ## Verification Commands (`Wave 8`)
 ```bash

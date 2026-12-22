@@ -552,6 +552,9 @@ fn agy_pre_invocation_advisory() -> Result<(), String> {
 // SPEC-H16:AC-5
 #[test]
 fn claude_stop_owner_context() -> Result<(), String> {
+    let _guard = crate::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_repo("stop-owner");
     let cfg =
         "version: 1\nproject_name: stop-owner\ncontext_budget:\n  tokens: 1000\n  warn_at: [0.5]\n";

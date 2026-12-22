@@ -22,14 +22,16 @@ related:
   - docs/reports/2026-12-16-lauren-tan-reference.md
   - docs/reports/2026-12-16-observability-and-metrics-research.md
 created: 2026-12-16T00:00:00Z
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11]
 status: active
+delivery: partial
+delivery_note: "auto-merge gates T05-T07 missing"
 acs:
   AC-1: "CI/CD runs deterministic required checks on pull_request and merge_group from harness.yaml/mise, including hkit verify, stack tests, contract/AC traceability, secret/redaction and PR contract checks; agents cannot bypass branch protection; protected paths are critical."
   AC-2: "Every PR receives a risk class (critical/high/medium/low) from a deterministic floor; JEV/System-2 may raise but never lower it; unknown is high; owner overrides are recorded; class selects verification, review, autonomy and auto-merge eligibility."
-  AC-3: "Auto-merge is off in MVP; V1 implements the policy and enables low-risk L3 only after W2 targets and explicit owner approval; high/critical never auto-merge; merge queue or up-to-date recheck validates the merged tree; kill switch, rate limits and sampling audits exist."
+  AC-3: "Auto-merge is off in MVP; V1 implements the policy and enables low-risk L3 only after W2 targets and explicit owner approval; high/critical never auto-merge; merge queue or up-to-date recheck validates the merged tree; kill switch, rate limits and sampling audits exist. Claude-opened PRs follow ADR-H13 (§4.0)."
   AC-4: "Every merge records merge_outcome with PR, merge SHA/tree, trace, intent/spec/task, risk class, checks and decision; main checks, reverts and follow-up fixes are observed for 14 days."
   AC-5: "Failures trigger revert-first or fix-forward policy, root-cause classification, a regression test/eval case and a SPEC-H60 learning proposal with provenance; learnings enter the next session context; thresholds/core/CI rules are never silently changed."
   AC-6: "An agent-run workshop.setup capability/skill inspects the repo, produces a dry-run plan, requires owner confirmation, applies idempotently via gh/GitHub API with least privilege, verifies settings, records a receipt and provides rollback; auto-merge stays disabled by default."
@@ -40,9 +42,9 @@ acs:
 # SPEC-H64 — CI/CD, Auto-Merge, Post-Merge Learning and Agent Setup
 
 > **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
-> [ADR-H11](../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed),
+> [ADR-H11](../../../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md) (Proposed),
 > [SPEC-H65](SPEC-H65-risk-review-specialized-agents-and-docs.md) and
-> [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
+> [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md).
 
 ## 1. Principles
 
@@ -70,7 +72,7 @@ acs:
 Deterministic rules set the minimum class from changed paths, protected areas, change
 kind, diff bounds and contract/schema impact. JEV/System-2 classification is specified in
 [SPEC-H65](SPEC-H65-risk-review-specialized-agents-and-docs.md) and reuses
-[SPEC-H01](SPEC-H01-pr-scorecard-and-judge-cascade.md); it may raise the class, never
+[SPEC-H01](../../data-ml/specs/SPEC-H01-pr-scorecard-and-judge-cascade.md); it may raise the class, never
 lower the floor. Unknown or missing classification is `high`.
 
 | Class | Deterministic examples (floor) | Verification | Review | Autonomy / auto-merge |
@@ -84,8 +86,8 @@ Starting diff bounds (owner-tunable, recorded): low-risk auto-merge candidate �
 lines and ≤ 5 files; docs-only ≤ 400 lines and ≤ 10 files; anything above is raised to
 `medium`/`high`. Any change to `.github/workflows/**`, rulesets, `harness.yaml`,
 `schemas/**`, `crates/hkit-core/**`, `mise.toml`, `AGENTS.md`, `CONVENTIONS.md`,
-`VISION_AND_MVP.md`, `docs/specs/**` or `docs/adr/**` is `critical` and never
-auto-merges. Deleted, skipped or weakened tests fail the PR contract; tests-only is not
+`VISION_AND_MVP.md`, `docs/specs/**`, `docs/apps/*/specs/**` or `docs/adr/**` is
+`critical` and never auto-merges under §4.1 (Claude-opened PRs follow §4.0). Deleted, skipped or weakened tests fail the PR contract; tests-only is not
 low risk when it changes test policy, fixtures or coverage gates.
 
 ## 3. CI/CD pipeline
@@ -146,6 +148,16 @@ low risk when it changes test policy, fixtures or coverage gates.
 
 ## 4. Auto-merge contract
 
+### 4.0 Claude-opened PRs (ADR-H13, 2026-12-22)
+
+For PRs opened by Claude (routines and tasks), the owner's rule in
+[ADR-H13](../../../adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md) and
+[`docs/intent.md`](../../../intent.md) applies instead of §4.1: merge at any risk class once
+the PR was reviewed with the rubric (verdict not `Bloqueado`), is not a draft and has no
+failing check that does not also fail on `main`, and only while `docs/intent.md` says
+`pause: false`. The owner stops it with `pause: true` or narrows it by editing the intent. PRs the owner opens get review and a comment only. §4.1 and §4.2 remain the
+design for the Workshop's own merge pipeline.
+
 ### 4.1 Eligibility (all must hold)
 
 - risk class is `low` (V1 pilot) and the owner policy enables low-risk auto-merge;
@@ -195,7 +207,7 @@ low risk when it changes test policy, fixtures or coverage gates.
   3. **Classify root cause:** spec gap, test gap, guardrail/harness gap, context/model
      issue, process/CI issue, flaky check or environment.
   4. **Fix the cause:** add a regression test or eval case; propose a guardrail, skill,
-     config or core issue draft via [SPEC-H60](SPEC-H60-project-evolution-loop.md) with
+     config or core issue draft via [SPEC-H60](../../hkit/specs/SPEC-H60-project-evolution-loop.md) with
      provenance. Changes to thresholds, core code or CI/guardrail rules require the
      critical path and human approval.
   5. **Teach the next session:** store a redacted learning with provenance and include
@@ -230,7 +242,7 @@ for the owner:
 
 ## 7. Metrics and milestone mapping
 
-Authoritative metric definitions live in [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md);
+Authoritative metric definitions live in [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md);
 CI/CD-specific additions:
 
 | Metric | Formula (source) | Target / guardrail |
@@ -249,7 +261,8 @@ CI/CD-specific additions:
 Milestones:
 
 - **MVP/W1:** CI workflow with required checks, PR contract, risk classification
-  (advisory), human merge; **no auto-merge**; setup dry-run/plan documented.
+  (advisory), human merge for the Workshop pipeline; **no auto-merge** there; setup
+  dry-run/plan documented. Claude-opened PRs follow §4.0 from 2026-12-22.
 - **V1/W2:** merge queue or up-to-date recheck, `workshop-gate`, post-merge loop,
   `workshop.setup` apply with owner confirmation; after W2 targets and owner approval,
   low-risk L3 auto-merge pilot with kill switch and audits.
@@ -293,7 +306,7 @@ Milestones:
 
 ## 10. Open questions
 
-> **Resolved 2026-12-16 (round 4):** questions 1-7 below (GitHub Free: no branch protection/merge queue, soft enforcement in MVP) — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** questions 1-7 below (GitHub Free: no branch protection/merge queue, soft enforcement in MVP) — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. GitHub plan/visibility: is merge queue available for this repo? If not, confirm the
    up-to-date fallback and whether rulesets or classic branch protection is used.

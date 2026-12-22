@@ -20,7 +20,7 @@ related:
 Owner request (2026-12-16): observability, traces and metrics for each tool and each
 milestone must be defined well; the result is
 [ADR-H10](../adr/ADR-H10-observability-traces-and-metrics.md) (Proposed) and
-[SPEC-H63](../specs/SPEC-H63-observability-traces-and-metrics.md) (draft).
+[SPEC-H63](../apps/hkit/specs/SPEC-H63-observability-traces-and-metrics.md) (draft).
 
 ## 1. Talks that shape the design
 

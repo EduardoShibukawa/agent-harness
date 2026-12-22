@@ -15,6 +15,8 @@ updated: 2026-12-11T00:00:00Z
 horizon: V1
 adrs: []
 status: active
+delivery: partial
+delivery_note: "T03 cross-model review open"
 acs:
   AC-1: "The two commands that are false-denied on `main` are allowed by `evaluate_pre_tool_use`: `python3 -c \"import os; os.path.join(inp, 'a.csv')\"` and `sig(){ printf \"sha256=$1\"; }; echo \"$(sig x)\" | sed 's/sha256=//'` (the trigger is `=` followed by `//`, not the delimiter)."
   AC-2: "No existing deny flips. Every case in `crates/hkit-core/tests/bronze_*.rs`, `bronze_tests.rs`, `shell_policy_tests.rs`, `harness/tests/test_bronze_replay.py` and `crates/hkit-core/tests/bronze_must_deny.rs` keeps its decision. The three cases already allowed on `main` stay allowed: `python3 -c \"p = base + '/items'\"`, `python3 -c \"p = d + '/wal.log'\"`, `node -e \"const c = hex.match(/\\w\\w/g)\"`, the `node -e` `lum(hex)` call and the `tempfile` + `wal.log` heredoc. The replay over the H39 local runs reports 0 new denies and 0 new allows."

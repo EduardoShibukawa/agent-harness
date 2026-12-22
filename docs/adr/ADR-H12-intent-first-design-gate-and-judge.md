@@ -27,9 +27,9 @@ deciders: [owner]
 # ADR-H12 — Intent-First Design Gate and Judge Before Implementation Tasks
 
 > **Status:** Accepted (2026-12-16, round 4). No implementation yet; workflow details are
-> in [SPEC-H61](../specs/SPEC-H61-orchestrator-adlc.md),
-> [SPEC-H62](../specs/SPEC-H62-workshop-runtime-and-tooling.md) and
-> [SPEC-H65](../specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
+> in [SPEC-H61](../apps/orchestrator/specs/SPEC-H61-orchestrator-adlc.md),
+> [SPEC-H62](../apps/workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md) and
+> [SPEC-H65](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md).
 
 ## Context
 
@@ -110,5 +110,5 @@ deciders: [owner]
 - [Why Software Factories Fail](https://ai.engineer/talks/Ib5GBkD555M-why-software-factories-fail)
 - [The New Code](https://ai.engineer/talks/8rABwKRsec4-specifications-are-the-new-code)
 - [Stop Telling Agents How](https://ai.engineer/talks/7T-gldvgfpo-stop-telling-agents)
-- [SPEC-H01 — PR Scorecard & Judge Cascade](../specs/SPEC-H01-pr-scorecard-and-judge-cascade.md)
+- [SPEC-H01 — PR Scorecard & Judge Cascade](../apps/data-ml/specs/SPEC-H01-pr-scorecard-and-judge-cascade.md)
 - [2026-12-16-harness-and-adlc-research.md](../reports/2026-12-16-harness-and-adlc-research.md)
