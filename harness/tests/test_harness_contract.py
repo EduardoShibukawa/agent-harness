@@ -58,6 +58,7 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
         "test-catalogs",
         "test-adapters",
         "spec-status",
+        "spec-check",
         "workshop:check",
         "cavaco:check",
     ]
@@ -75,7 +76,11 @@ def test_alti_product_snapshot_truly_deleted() -> None:
     )
     assert tracked.returncode == 0, tracked.stderr
     paths = set(tracked.stdout.splitlines())
-    kept = {path for path in paths if path.startswith("tests/fixtures/hooks/") or path == "tests/fixtures/tui/demo.py"}
+    kept = {
+        path
+        for path in paths
+        if path.startswith(("tests/fixtures/hooks/", "tests/fixtures/intents/")) or path == "tests/fixtures/tui/demo.py"
+    }
     assert paths == kept, f"alti snapshot still tracked: {sorted(paths - kept)}"
 
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
