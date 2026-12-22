@@ -685,7 +685,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
             repo_root: &repo_abs,
             receipt_path: &receipt_path,
             mode,
-            logs: &logs,
+            logs: &mut logs,
             tests_run,
             total_passed,
             total_failed,

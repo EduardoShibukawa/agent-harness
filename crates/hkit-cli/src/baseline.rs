@@ -9,6 +9,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -94,6 +95,8 @@ impl std::fmt::Display for BaselineError {
 
 /// Read the baseline entry for a given key from the store.
 /// Verifies content_hash to detect tampering (fail-closed).
+/// Accepts legacy baselines where score is a numeric string ("654");
+/// non-numeric strings or content_hash mismatches fail closed.
 pub fn read_baseline(repo_root: &Path, key: &BaselineKey) -> Result<BaselineEntry, BaselineError> {
     let path = key.path(repo_root);
     if !path.exists() {
@@ -101,25 +104,108 @@ pub fn read_baseline(repo_root: &Path, key: &BaselineKey) -> Result<BaselineEntr
     }
     let raw = fs::read_to_string(&path)
         .map_err(|e| BaselineError::Malformed(format!("IO error: {e}")))?;
-    let entry: BaselineEntry = serde_json::from_str(&raw)
+    let value: Value = serde_json::from_str(&raw)
         .map_err(|e| BaselineError::Malformed(format!("JSON parse error: {e}")))?;
-    // Verify content_hash for tamper detection (fail-closed)
-    let computed_hash = compute_content_hash(&entry);
-    if computed_hash != entry.content_hash {
+
+    // Verify content_hash against the raw JSON (before score conversion).
+    // This catches tampering regardless of score representation.
+    let stored_hash = value
+        .get("content_hash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let computed_hash = compute_content_hash_from_value(&value);
+    if computed_hash != stored_hash {
         return Err(BaselineError::Malformed(
             "content hash mismatch: baseline tampered".to_string(),
         ));
     }
-    Ok(entry)
+
+    // Extract score with backward compatibility for legacy string scores.
+    let score = extract_score(&value)?;
+
+    let schema_version = value
+        .get("schema_version")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    let tree_hash = value
+        .get("tree_hash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let content_hash = value
+        .get("content_hash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let evidence = value
+        .get("evidence")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let trace_id = value
+        .get("trace_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let epoch_secs = value
+        .get("epoch_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let command = value
+        .get("command")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let target = value
+        .get("target")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    Ok(BaselineEntry {
+        schema_version,
+        tree_hash,
+        score,
+        content_hash,
+        evidence,
+        trace_id,
+        epoch_secs,
+        command,
+        target,
+    })
 }
 
 /// Compute the content hash for a baseline entry (excludes content_hash field).
 pub(crate) fn compute_content_hash(entry: &BaselineEntry) -> String {
-    // Serialize without content_hash for deterministic hashing
-    let mut clone = entry.clone();
-    clone.content_hash = String::new();
+    let value = serde_json::to_value(entry).unwrap_or_default();
+    compute_content_hash_from_value(&value)
+}
+
+/// Compute the content hash from a raw JSON Value (excludes content_hash field).
+/// Used for backward-compatible reads of legacy baselines where score may be a string.
+fn compute_content_hash_from_value(value: &Value) -> String {
+    let mut clone = value.clone();
+    if let Some(obj) = clone.as_object_mut() {
+        obj.insert("content_hash".to_string(), Value::String(String::new()));
+    }
     let json = serde_json::to_string(&clone).unwrap_or_default();
     blake3::hash(json.as_bytes()).to_hex().to_string()
+}
+
+/// Extract a u64 score from a baseline JSON value, accepting legacy numeric strings.
+/// Non-numeric strings or missing scores fail closed (tamper).
+fn extract_score(value: &Value) -> Result<u64, BaselineError> {
+    match value.get("score") {
+        Some(Value::String(s)) => s.parse::<u64>().map_err(|_| {
+            BaselineError::Malformed("baseline score is not a valid number: tampered".to_string())
+        }),
+        Some(Value::Number(n)) => n.as_u64().ok_or_else(|| {
+            BaselineError::Malformed("baseline score is invalid: tampered".to_string())
+        }),
+        _ => Err(BaselineError::Malformed(
+            "baseline score is missing: tampered".to_string(),
+        )),
+    }
 }
 
 /// Write a baseline entry to the store.
@@ -340,7 +426,6 @@ pub fn gate_verify_baseline_check(
                     format!("Baseline error: {other}"),
                 ),
             };
-            eprintln!("{message}");
             Some(BaselineGateFailure {
                 exit_code: code,
                 rule_id,
@@ -461,7 +546,7 @@ pub struct BaselineGateConfig<'a> {
     pub repo_root: &'a Path,
     pub receipt_path: &'a Path,
     pub mode: OutputMode,
-    pub logs: &'a str,
+    pub logs: &'a mut String,
     pub tests_run: u64,
     pub total_passed: u64,
     pub total_failed: u64,
@@ -507,6 +592,9 @@ pub fn handle_baseline_gate_outcome(
         contract_findings.push(failure.to_contract_finding());
         *passed = false;
         receipt.verdict = "FAIL".to_string();
+        // Append the baseline failure to logs so it appears under
+        // "failing checks:" in normal output (not only on line 1).
+        logs.push_str(&format!("[{}] {}\n", failure.rule_id, failure.message));
         let _ = fs::write(
             receipt_path,
             serde_json::to_string_pretty(receipt).unwrap_or_default(),
