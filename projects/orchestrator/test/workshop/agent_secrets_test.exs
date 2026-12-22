@@ -3,6 +3,8 @@ defmodule Workshop.AgentSecretsTest do
 
   # SPEC-H68:AC-x — upstream error bodies containing a secret key are redacted
   # and the key never leaks into the returned error or the log output.
+  # SPEC-H68:AC-x — upstream error bodies containing a secret key are redacted
+  # and the key never leaks into the returned error or the log output.
   test "upstream error body is redacted, key never leaks in error or logs" do
     arbitrary_key = "zz-ARBITRARY-SECRET-123456"
 
@@ -28,7 +30,9 @@ defmodule Workshop.AgentSecretsTest do
       assert {:error, reason} =
                Workshop.Agent.chat([%{role: "user", content: "hi"}], curl: fake)
 
-      refute reason =~ arbitrary_key
+      # reason is now a structured error map: %{kind: ..., status: ..., message: ...}
+      error_message = reason.message
+      refute error_message =~ arbitrary_key
 
       logs =
         ExUnit.CaptureLog.capture_log(fn ->

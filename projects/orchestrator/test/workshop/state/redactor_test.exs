@@ -59,7 +59,7 @@ defmodule Workshop.State.RedactorTest do
   end
 
   # Command that exits immediately -> append {:error, :redactor_unavailable} and zero rows
-  test "redactor command exits immediately returns error and writes nothing", %{db_path: db_path} do
+  test "redactor command exits immediately returns error and writes nothing", %{db_path: _db_path} do
     # SPEC-H62:AC-2
     # Start a redactor with a command that exits immediately
     {:ok, _} = Redactor.start_link(name: :test_redactor_fail, command: ["/usr/bin/false"])
@@ -83,7 +83,7 @@ defmodule Workshop.State.RedactorTest do
   end
 
   # Command that echoes garbage (no JSONL output) -> error, zero rows
-  test "redactor command outputs garbage returns error", %{db_path: db_path} do
+  test "redactor command outputs garbage returns error", %{db_path: _db_path} do
     # SPEC-H62:AC-2
     # Start a redactor with a command that outputs invalid JSONL
     {:ok, _} =

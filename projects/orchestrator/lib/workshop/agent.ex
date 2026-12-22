@@ -4,6 +4,14 @@ defmodule Workshop.Agent do
   @default_base "https://openrouter.ai/api/v1"
   @max_steps 32
   @fallback_final "Done (model returned no final text)."
+
+  @type error_kind :: :rate_limited | :auth | :not_found | :transport | :step_limit | :no_answer
+
+  @type structured_error :: %{
+          kind: error_kind(),
+          status: integer() | nil,
+          message: String.t()
+        }
   @system_prompt """
   Coding agent in the user's worktree.
 
@@ -53,13 +61,26 @@ defmodule Workshop.Agent do
     tools = Workshop.Agent.Tools.list(ctx)
     trace_id = Workshop.Trace.Context.new().trace_id
 
-    {final, _steps, _spans, _tools, new_messages, _usage} =
-      loop(messages, tools, ctx, opts, trace_id, nil, 0, [], [], messages, %{})
+    case loop(messages, tools, ctx, opts, trace_id, nil, 0, [], [], messages, %{}) do
+      {:error, reason} ->
+        {:error, reason}
 
-    if final == nil do
-      {:error, "no final answer"}
-    else
-      {:ok, final, new_messages}
+      {final, steps, _spans, _tools, new_messages, _usage} ->
+        case final do
+          nil when steps >= @max_steps ->
+            {:error,
+             %{
+               kind: :step_limit,
+               status: nil,
+               message: "step limit reached without a final answer"
+             }}
+
+          nil ->
+            {:error, %{kind: :no_answer, status: nil, message: "model returned no final answer"}}
+
+          _ ->
+            {:ok, final, new_messages}
+        end
     end
   end
 
@@ -121,11 +142,54 @@ defmodule Workshop.Agent do
 
     started_at = System.monotonic_time(:millisecond)
 
-    {final, steps, spans, tool_names, _new_messages, usage} =
-      loop(messages, tools, ctx, opts, trace_id, parent_span.span_id, 0, [], [], messages, %{})
+    case loop(messages, tools, ctx, opts, trace_id, parent_span.span_id, 0, [], [], messages, %{}) do
+      {:error, reason} ->
+        _ =
+          Workshop.Trace.Span.finish(parent_span,
+            status: :error,
+            attributes: %{
+              "workshop.agent.steps" => 0,
+              "workshop.agent.model" => model,
+              "workshop.agent.status" => "error",
+              "workshop.agent.error" =>
+                reason |> Map.get(:message, "error") |> Cavaco.Secrets.redact()
+            }
+          )
 
-    duration_ms = System.monotonic_time(:millisecond) - started_at
+        {:error, reason}
 
+      {final, steps, spans, tool_names, _new_messages, usage} ->
+        finalize_run(
+          final,
+          steps,
+          spans,
+          tool_names,
+          usage,
+          parent_span,
+          workdir,
+          model,
+          ctx,
+          trace_id,
+          opts,
+          System.monotonic_time(:millisecond) - started_at
+        )
+    end
+  end
+
+  defp finalize_run(
+         final,
+         steps,
+         spans,
+         tool_names,
+         usage,
+         parent_span,
+         workdir,
+         model,
+         ctx,
+         trace_id,
+         opts,
+         duration_ms
+       ) do
     status = if final != nil, do: :ok, else: :error
     forced_final = final == @fallback_final
 
@@ -223,8 +287,8 @@ defmodule Workshop.Agent do
           {final_text(Map.get(msg, "content")), step, acc_spans, acc_tools, acc_messages,
            add_usage(acc_usage, usage)}
 
-        {:error, _} ->
-          {nil, step, acc_spans, acc_tools, acc_messages, acc_usage}
+        {:error, reason} ->
+          {:error, reason}
       end
     else
       near_limit = step >= @max_steps - 3 and step > 0
@@ -369,9 +433,9 @@ defmodule Workshop.Agent do
              acc_messages ++ [%{"role" => "assistant", "content" => content}], acc_usage}
           end
 
-        {:error, _reason} ->
-          mspan = Workshop.Trace.Span.finish(mspan, status: :error)
-          {nil, step, acc_spans ++ [mspan], acc_tools, acc_messages, acc_usage}
+        {:error, reason} ->
+          _ = Workshop.Trace.Span.finish(mspan, status: :error)
+          {:error, reason}
       end
     end
   end
@@ -381,7 +445,7 @@ defmodule Workshop.Agent do
     curl = Keyword.get(opts, :curl, System.get_env("WORKSHOP_CURL") || "curl")
     body = request_body(model, messages, tools, opts)
 
-    case resolve_credentials(Map.get(body, "model"), opts) do
+    case resolve_credentials(model, opts) do
       {:ok, {key, base}} ->
         with {:ok, curl_args, headers_path} <- curl_args(curl, body, base, key) do
           try do
@@ -389,29 +453,89 @@ defmodule Workshop.Agent do
                    stderr_to_stdout: true
                  ) do
               {out, 0} ->
-                case JSON.decode(out) do
+                {http_code, body_out} = split_http_code(out)
+
+                case JSON.decode(body_out) do
                   {:ok, %{"choices" => [%{"message" => msg} = choice | _]} = decoded} ->
                     usage = Map.get(decoded, "usage", %{})
                     {:ok, Map.put(msg, "_finish_reason", Map.get(choice, "finish_reason")), usage}
 
                   {:ok, %{"error" => %{"message" => msg}}} ->
-                    {:error, Cavaco.Secrets.redact(msg, key)}
+                    {:error, classify_http_error(http_code, Cavaco.Secrets.redact(msg, key))}
 
                   _ ->
-                    {:error, "unexpected response"}
+                    {:error,
+                     classify_http_error(
+                       http_code,
+                       Cavaco.Secrets.redact(String.slice(body_out, 0, 200), key)
+                     )}
                 end
 
               {out, code} ->
                 {:error,
-                 "curl exited #{code}: " <> Cavaco.Secrets.redact(String.slice(out, 0, 200), key)}
+                 %{
+                   kind: :transport,
+                   status: nil,
+                   message:
+                     Cavaco.Secrets.redact(
+                       "curl exited #{code}: " <> String.slice(out, 0, 200),
+                       key
+                     )
+                 }}
             end
           after
             File.rm(headers_path)
           end
         end
 
-      error ->
-        error
+      {:error, reason} when is_binary(reason) ->
+        {:error, classify_credential_error(reason)}
+    end
+  end
+
+  defp split_http_code(out) do
+    lines = String.split(out, "\n")
+
+    case lines do
+      [] ->
+        {nil, ""}
+
+      [first | rest] ->
+        case Integer.parse(String.trim(first)) do
+          {code, ""} ->
+            {code, Enum.join(rest, "\n")}
+
+          {code, remainder} ->
+            {code, Enum.join([remainder | rest], "\n")}
+
+          :error ->
+            {nil, out}
+        end
+    end
+  end
+
+  defp classify_http_error(status, message) do
+    kind =
+      cond do
+        status == 429 -> :rate_limited
+        status in [401, 403] -> :auth
+        status == 404 -> :not_found
+        true -> :transport
+      end
+
+    %{kind: kind, status: status, message: message}
+  end
+
+  defp classify_credential_error(reason) do
+    cond do
+      String.contains?(reason, "no API key") ->
+        %{kind: :auth, status: nil, message: reason}
+
+      String.contains?(reason, "unsupported provider") ->
+        %{kind: :transport, status: nil, message: reason}
+
+      true ->
+        %{kind: :auth, status: nil, message: reason}
     end
   end
 
@@ -462,7 +586,13 @@ defmodule Workshop.Agent do
   defp resolve_credentials(model, opts) do
     case Keyword.get(opts, :key) do
       key when is_binary(key) ->
-        {:ok, {key, Keyword.get(opts, :base, System.get_env("OPENAI_API_BASE") || @default_base)}}
+        base =
+          case Cavaco.Secrets.resolve_model(model) do
+            {:ok, %{base_url: base}} -> base
+            _ -> @default_base
+          end
+
+        {:ok, {key, Keyword.get(opts, :base, System.get_env("OPENAI_API_BASE") || base)}}
 
       _ ->
         case Cavaco.Secrets.resolve_model(model) do

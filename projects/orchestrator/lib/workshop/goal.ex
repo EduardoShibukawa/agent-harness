@@ -63,9 +63,21 @@ defmodule Workshop.Goal do
   @doc """
   Builds a feedback message after `Workshop.Agent.turn` returned an error.
 
-  The loop does not abort on a single error (e.g. the agent step limit):
-  it feeds the reason back so the model can recover with fewer, larger steps.
+  - `:step_limit` -> feeds back so the model can recover with fewer, larger steps.
+  - provider errors (`:rate_limited`, `:auth`, `:not_found`, `:transport`,
+    `:no_answer`) -> returns `nil` meaning no model feedback should be sent
+    (the model did not run).
   """
+  def build_error_feedback(%{kind: :step_limit} = reason) do
+    "You hit the step limit: #{reason.message}. " <>
+      "Summarize progress briefly, then continue with fewer, larger steps."
+  end
+
+  def build_error_feedback(%{kind: kind})
+      when kind in [:rate_limited, :auth, :not_found, :transport, :no_answer] do
+    nil
+  end
+
   def build_error_feedback(reason) do
     "You hit the step limit or an error: #{inspect(reason)}. " <>
       "Summarize progress briefly, then continue with fewer, larger steps."

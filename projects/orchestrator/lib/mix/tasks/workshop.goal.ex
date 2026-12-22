@@ -208,21 +208,75 @@ defmodule Mix.Tasks.Workshop.Goal do
 
       {:error, reason} ->
         elapsed = System.monotonic_time(:millisecond) - started
-        IO.puts("Error: #{inspect(reason)}")
 
-        errors = Map.get(metrics, "consecutive_errors", 0) + 1
+        error_kind =
+          case reason do
+            %{kind: kind} when is_atom(kind) -> kind
+            _ -> :unknown
+          end
+
+        status_code =
+          case reason do
+            %{status: status} when is_integer(status) -> status
+            _ -> nil
+          end
+
+        # One clear line per error
+        kind_label =
+          case error_kind do
+            :rate_limited -> "rate limited"
+            :auth -> "auth"
+            :not_found -> "not found"
+            :transport -> "transport"
+            :step_limit -> "step limit"
+            :no_answer -> "no answer"
+            :unknown -> "unknown error"
+          end
+
+        status_text = if(status_code, do: "(HTTP #{status_code})", else: "")
+        IO.puts("turn #{turn}: provider #{kind_label} #{status_text}")
+
+        error_entry = %{"turn" => turn, "kind" => error_kind, "reason" => inspect(reason)}
+
+        error_entry =
+          if status_code do
+            Map.put(error_entry, "status", status_code)
+          else
+            error_entry
+          end
+
+        # :rate_limited and :auth do NOT count toward consecutive-error abort;
+        # but a repeated :auth stops immediately (bad key won't fix itself).
+        prev_was_auth =
+          case List.last(Map.get(metrics, "errors", [])) do
+            %{"kind" => :auth} -> true
+            _ -> false
+          end
+
+        consecutive_errors =
+          cond do
+            error_kind == :auth and prev_was_auth ->
+              # force immediate abort
+              @max_consecutive_errors
+
+            error_kind in [:rate_limited, :auth] ->
+              Map.get(metrics, "consecutive_errors", 0)
+
+            true ->
+              Map.get(metrics, "consecutive_errors", 0) + 1
+          end
 
         metrics =
           metrics
           |> Map.put("turns", turn)
           |> Map.put("wall_time_ms", elapsed)
-          |> Map.put("consecutive_errors", errors)
+          |> Map.put("consecutive_errors", consecutive_errors)
           |> update_in(["errors"], fn es ->
-            (es || []) ++ [%{"turn" => turn, "reason" => inspect(reason)}]
+            (es || []) ++ [error_entry]
           end)
           |> append_turn_metrics(elapsed)
 
-        status = if(errors >= @max_consecutive_errors, do: "error", else: "running")
+        status = if(consecutive_errors >= @max_consecutive_errors, do: "error", else: "running")
 
         write_goal_state(workdir, %{
           "goal" => goal,
@@ -239,8 +293,15 @@ defmodule Mix.Tasks.Workshop.Goal do
           Mix.raise("Goal agent error after #{@max_consecutive_errors} consecutive errors")
         else
           feedback = Workshop.Goal.build_error_feedback(reason)
-          messages = messages ++ [%{"role" => "user", "content" => feedback}]
-          run_loop(messages, workdir, model, max_turns, verify, curl, turn + 1, goal, metrics)
+
+          new_messages =
+            if feedback do
+              messages ++ [%{"role" => "user", "content" => feedback}]
+            else
+              messages
+            end
+
+          run_loop(new_messages, workdir, model, max_turns, verify, curl, turn + 1, goal, metrics)
         end
     end
   end
