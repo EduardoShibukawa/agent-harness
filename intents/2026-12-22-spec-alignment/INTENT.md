@@ -16,7 +16,7 @@ updated: 2026-12-22
 # AH-I006 — Spec alignment: every SPEC is questioned and judged before approval
 
 > Read with [`docs/intent.md`](../../docs/intent.md) (direction, `pause`, secrets rule) and
-> [`intents/README.md`](../README.md). **The SPEC here is a draft; only the owner approves it.**
+> [`intents/README.md`](../README.md). **AH-I006-S01 is approved by the owner (2026-12-22); only the owner approves a SPEC.**
 
 ## Goal
 
