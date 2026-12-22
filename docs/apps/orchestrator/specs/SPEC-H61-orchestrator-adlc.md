@@ -31,6 +31,8 @@ updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: partial
+delivery_note: "T03/T04 missing"
 acs:
   AC-1: "The layer boundary is documented: harness owns deterministic checks and receipts; orchestrator selects agents/models/profiles, orders work and handles failure; ADLC owns intent, evidence policy, decision traces, autonomy level and learnings."
   AC-2: "The intent-to-deploy loop is specified end to end with inputs, outputs, owner and gates: intent clarification -> design/FR/NFR/stack/milestones/draft tasks -> JUDGE -> dispatch -> implement -> verify -> independent review -> merge decision -> observe -> learn."

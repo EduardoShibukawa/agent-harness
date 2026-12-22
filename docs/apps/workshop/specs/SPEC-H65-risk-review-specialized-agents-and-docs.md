@@ -27,6 +27,8 @@ updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: implemented-unverified
+delivery_note: "T08 metrics unclear"
 acs:
   AC-1: "PR risk classification defines critical/high/medium/low with a deterministic floor from paths, protected areas, change kind, diff bounds and contracts; JEV/System-2 may raise but never lower it; unknown is high; owner override is recorded."
   AC-2: "JEV risk triage reuses the existing SPEC-H01 hkit-judge cascade (JEV System-1 -> System-2 G0/G1/G2), with confidence threshold, risk paths, offline fail-closed behavior, base-commit config loading and calibration labels/metrics."

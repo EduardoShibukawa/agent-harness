@@ -13,6 +13,7 @@ updated: 2026-11-26T21:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`hkit verify --layer ui` accepts `--ui-spec <path>`; when the UI verifier runs (at least one of --ui-trace, --ui-snapshot, --ui-before, --ui-after), its argument list contains `--spec <path>` (resolved like the other path arguments), and without `--ui-spec` the argument list is unchanged."
 ---

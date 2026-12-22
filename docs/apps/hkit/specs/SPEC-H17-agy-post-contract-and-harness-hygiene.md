@@ -16,6 +16,7 @@ updated: 2026-11-27T03:00:00Z
 horizon: V1
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`hkit hook post --host antigravity --require-harness-yaml` in a repo with `harness.yaml` prints exactly `{}` on stdout and exits 0 for an agy `PostToolUse` payload and for an agy `SessionStart` payload; the hook event is still recorded with its real decision; `hkit hook pre --host antigravity` still prints `{\"decision\":\"allow\"}` for an allowed command and `hkit hook stop --host antigravity` on a clean tree still prints `{\"decision\":\"allow\"}` with exit 0."
   AC-2: "`evaluate_pre_tool_use` denies with `HG-WORKTREE-RM-LITERAL` a shell segment `orca worktree rm` whose `--worktree` value is missing or not `path:<p>`, and an `orca worktree rm` or `git worktree remove` segment whose extracted path contains `$`, a backtick, `*`, `?` or `[`; `orca worktree rm --help` / `-h` and a literal path (`path:/x/child`, `git worktree remove -f /x/child`) stays allowed, and `worktree_removal_paths` returns the same values as before."

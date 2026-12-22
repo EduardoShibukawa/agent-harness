@@ -15,6 +15,7 @@ related:
 updated: 2026-12-21T00:00:00Z
 horizon: V2
 status: draft
+delivery: stub
 acs:
   AC-1: "Agent and Workshop store and read memory as OKF bundles (markdown + YAML frontmatter) across three scopes (session, project, user) through a storage port with a file backend by default; memory is portable, human-readable and Obsidian-compatible."
   AC-2: "Session memory is captured while the agent works and is preserved through compact; it can be cleared after analysis; required memory is never dropped by compact."
