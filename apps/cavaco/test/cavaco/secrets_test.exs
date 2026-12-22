@@ -181,4 +181,60 @@ defmodule Cavaco.SecretsTest do
       end
     end
   end
+
+  defp with_local_env(base, fun) do
+    saved = System.get_env("CAVACO_LOCAL_BASE_URL")
+    put_or_delete("CAVACO_LOCAL_BASE_URL", base)
+
+    try do
+      fun.()
+    after
+      put_or_delete("CAVACO_LOCAL_BASE_URL", saved)
+    end
+  end
+
+  defp put_or_delete(name, nil), do: System.delete_env(name)
+  defp put_or_delete(name, value), do: System.put_env(name, value)
+
+  describe "local provider" do
+    test "defaults to the llm-homelab serve on loopback with a placeholder key" do
+      with_local_env(nil, fn ->
+        assert {:ok, %{key: "local", base_url: "http://127.0.0.1:8000/v1", model: "llmh"}} =
+                 Cavaco.Secrets.resolve_model("local/llmh")
+      end)
+    end
+
+    test "never reads OPENAI_API_KEY for the local provider" do
+      env = capture_env()
+      System.put_env("OPENAI_API_KEY", "not-a-real-key")
+
+      try do
+        with_local_env("http://localhost:11434/v1/", fn ->
+          assert {:ok, %{key: "local", base_url: "http://localhost:11434/v1"}} =
+                   Cavaco.Secrets.resolve("local")
+        end)
+      after
+        restore_env(env)
+      end
+    end
+
+    test "the refusal says which URL was refused" do
+      assert {:error, message} = Cavaco.Secrets.local_url_error("http://example.com/v1")
+      assert message =~ "127.0.0.1 or localhost"
+      assert message =~ "example.com"
+    end
+
+    test "refuses a base URL that is not loopback" do
+      for url <- [
+            "http://192.0.2.10:8000/v1",
+            "https://127.0.0.1:8000/v1",
+            "http://user@127.0.0.1:8000/v1",
+            "http://example.com/v1"
+          ] do
+        with_local_env(url, fn ->
+          assert {:error, {:local_base_url_not_loopback, ^url}} = Cavaco.Secrets.resolve("local")
+        end)
+      end
+    end
+  end
 end

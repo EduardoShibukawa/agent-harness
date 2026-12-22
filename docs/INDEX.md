@@ -21,6 +21,7 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 
 ## 1. Vision & Architecture
 
+- [intents/](../intents/README.md): fila de trabalho do repo — INTENT, SPEC e DRAFT alinhados com o owner, aprovação da SPEC sempre humana e o [executor](../intents/EXECUTOR.md) que roda cada SPEC aprovada.
 - [INTENT-V2](INTENT-V2.md): aligned planning intent — factory goal, pipeline (INTENT/SPEC/TASKS/JUDGE/VERIFIER + BASELINE gate), observability and evals, monorepo with hkit, Agent and Workshop, model capability tiers/profiles, autonomy/owner entry points + plan review/diagrams, decision ladder (deterministic→classifier→JEV/Cleff→LLM) and open questions.
 - [Vision: hkit revamp](vision/hkit-revamp.md), [Vision: Workshop revamp](vision/workshop-revamp.md), [Subagents reference](vision/subagents-reference.md), [Agent feature matrix](vision/agent-feature-matrix.md), [Open items](vision/open-items.md): revamp vision, factory/pipeline role, validation, subagent notes, parity matrix vs Claude Code, Antigravity, pi, opencode, a0lite and Codex, and options for the open alignment items.
 - [Flow & state audit (2026-12-21)](reports/2026-12-21-flow-audit.md): current state of every app, usage, docs coverage, scores and gaps to the factory vision.

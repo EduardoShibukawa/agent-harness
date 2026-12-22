@@ -113,7 +113,7 @@ mod tests {
         emit_verify_span("PASS", 7, 6, 1, "blake3:abc", crate::now_nanos());
         std::env::remove_var("HKIT_OTEL_JSONL");
         std::env::remove_var("TRACEPARENT");
-        let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
+        let spans = crate::tool_spans::read_otlp_jsonl(&trace).unwrap_or_default();
         assert_eq!(spans.len(), 1, "expected one span: {spans:?}");
         let span = &spans[0];
         assert_eq!(span["name"], "hkit.verify");

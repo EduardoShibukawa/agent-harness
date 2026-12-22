@@ -158,8 +158,8 @@ defmodule Mix.Tasks.Workshop.Goal do
     agent_opts = [workdir: workdir, model: model]
     agent_opts = if curl, do: Keyword.put(agent_opts, :curl, curl), else: agent_opts
 
-    case Workshop.Agent.turn(messages, agent_opts) do
-      {:ok, final, new_msgs} ->
+    case Workshop.Agent.turn_with_usage(messages, agent_opts) do
+      {:ok, final, new_msgs, usage} ->
         IO.puts(final)
         elapsed = System.monotonic_time(:millisecond) - started
 
@@ -173,6 +173,7 @@ defmodule Mix.Tasks.Workshop.Goal do
           |> Map.put("consecutive_errors", 0)
           |> update_in(["errors"], fn es -> es || [] end)
           |> append_turn_metrics(elapsed)
+          |> add_tokens(usage)
 
         {metrics, top_verify_exit} =
           if verify_exit != nil do
@@ -221,6 +222,7 @@ defmodule Mix.Tasks.Workshop.Goal do
             (es || []) ++ [%{"turn" => turn, "reason" => inspect(reason)}]
           end)
           |> append_turn_metrics(elapsed)
+          |> add_tokens(%{})
 
         status = if(errors >= @max_consecutive_errors, do: "error", else: "running")
 
@@ -245,7 +247,8 @@ defmodule Mix.Tasks.Workshop.Goal do
     end
   end
 
-  # Workshop.Agent.turn/2 exposes neither tool calls nor token usage, so "tool_calls"/"tokens" stay empty lists.
+  # Workshop.Agent.turn_with_usage/2 does not expose tool calls, so "tool_calls" stays an
+  # empty list; "tokens" gets one total per turn from add_tokens/2.
   defp append_turn_metrics(metrics, elapsed) do
     metrics
     |> update_in(["turn_ms"], fn ts -> (ts || []) ++ [elapsed] end)
@@ -254,8 +257,32 @@ defmodule Mix.Tasks.Workshop.Goal do
   end
 
   defp initial_metrics do
-    %{"turns" => 0, "turn_ms" => [], "verify_exits" => [], "consecutive_errors" => 0}
+    %{
+      "turns" => 0,
+      "turn_ms" => [],
+      "verify_exits" => [],
+      "consecutive_errors" => 0,
+      "prompt_tokens" => 0,
+      "completion_tokens" => 0,
+      "total_tokens" => 0
+    }
   end
+
+  # Token usage as the server reported it: summed over all turns (a resumed goal
+  # keeps counting from its saved metrics) and one total per turn in "tokens",
+  # 0 for a turn that ended in an error.
+  defp add_tokens(metrics, usage) when is_map(usage) do
+    keys = ["prompt_tokens", "completion_tokens", "total_tokens"]
+
+    keys
+    |> Enum.reduce(metrics, fn key, acc ->
+      n = Map.get(usage, key, 0)
+      Map.update(acc, key, n, &(&1 + n))
+    end)
+    |> update_in(["tokens"], fn ts -> (ts || []) ++ [Map.get(usage, "total_tokens", 0)] end)
+  end
+
+  defp add_tokens(metrics, _usage), do: add_tokens(metrics, %{})
 
   defp write_goal_state(workdir, state) do
     dir = Path.join(workdir, ".storage")

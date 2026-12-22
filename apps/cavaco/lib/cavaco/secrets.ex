@@ -21,11 +21,17 @@ defmodule Cavaco.Secrets do
   The model prefix selects the provider (`nvidia/...` -> nvidia,
   `openrouter/...` -> openrouter). The prefix is stripped from the model name
   because the upstream APIs do not want it.
+
+  `local/...` is a server on this machine (the llm-homelab `serve`). Its base
+  URL comes from `CAVACO_LOCAL_BASE_URL` (default `http://127.0.0.1:8000/v1`)
+  and must point at loopback; any other URL is refused with
+  `{:error, {:local_base_url_not_loopback, url}}`. No key store is read for it:
+  the key is the placeholder `local`.
   """
 
   @type provider :: atom() | String.t()
 
-  @known_providers ~w(nvidia openrouter opencode)
+  @known_providers ~w(nvidia openrouter opencode local)
 
   @base_urls %{
     "nvidia" => "https://integrate.api.nvidia.com/v1",
@@ -59,12 +65,19 @@ defmodule Cavaco.Secrets do
           {:ok, map()}
           | {:error, :no_key}
           | {:error, {:unsupported_provider, String.t()}}
+          | {:error, {:local_base_url_not_loopback, String.t() | nil}}
   def resolve(provider, opts \\ []) do
     name = normalize(provider)
 
     cond do
+      name == "local" and base_url(name) == nil ->
+        {:error, {:local_base_url_not_loopback, System.get_env("CAVACO_LOCAL_BASE_URL")}}
+
       base_url(name) == nil ->
         {:error, {:unsupported_provider, name}}
+
+      name == "local" ->
+        resolve_ok("local", name, "local")
 
       key = from_env(opts) ->
         resolve_ok("env", name, key)
@@ -123,6 +136,7 @@ defmodule Cavaco.Secrets do
           {:ok, map()}
           | {:error, :no_key}
           | {:error, {:unsupported_provider, atom() | String.t()}}
+          | {:error, {:local_base_url_not_loopback, String.t() | nil}}
   def resolve_model(model) when is_binary(model) do
     case split_model(model) do
       {provider, api_model} ->
@@ -207,7 +221,31 @@ defmodule Cavaco.Secrets do
     |> String.downcase()
   end
 
+  @doc "Error for a `local/...` base URL that is not loopback; no request is made."
+  @spec local_url_error(String.t() | nil) :: {:error, String.t()}
+  def local_url_error(url) do
+    message = "CAVACO_LOCAL_BASE_URL must be http on 127.0.0.1 or localhost, got #{inspect(url)}"
+    {:error, message <> "; no request made"}
+  end
+
+  defp base_url("local"), do: local_base_url()
   defp base_url(name), do: Map.get(@base_urls, name)
+
+  @default_local_base_url "http://127.0.0.1:8000/v1"
+
+  # Only loopback: the local provider sends a placeholder key and must never
+  # reach another host by a mistyped or injected URL.
+  defp local_base_url do
+    url = trim(System.get_env("CAVACO_LOCAL_BASE_URL")) || @default_local_base_url
+
+    case URI.parse(url) do
+      %URI{scheme: "http", host: host, userinfo: nil} when host in ["127.0.0.1", "localhost"] ->
+        String.trim_trailing(url, "/")
+
+      _ ->
+        nil
+    end
+  end
 
   defp default_provider, do: "openrouter"
 

@@ -41,6 +41,18 @@ defmodule Workshop.Agent do
   end
 
   def turn(messages, opts \\ []) do
+    case turn_with_usage(messages, opts) do
+      {:ok, final, new_messages, _usage} -> {:ok, final, new_messages}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Like `turn/2`, and also returns the token usage summed over the turn's model
+  calls (`prompt_tokens`, `completion_tokens`, `total_tokens`, as reported by
+  the server).
+  """
+  def turn_with_usage(messages, opts \\ []) do
     workdir = Keyword.get(opts, :workdir, System.tmp_dir!())
 
     ctx = %{
@@ -53,13 +65,13 @@ defmodule Workshop.Agent do
     tools = Workshop.Agent.Tools.list(ctx)
     trace_id = Workshop.Trace.Context.new().trace_id
 
-    {final, _steps, _spans, _tools, new_messages, _usage} =
+    {final, _steps, _spans, _tools, new_messages, usage} =
       loop(messages, tools, ctx, opts, trace_id, nil, 0, [], [], messages, %{})
 
     if final == nil do
       {:error, "no final answer"}
     else
-      {:ok, final, new_messages}
+      {:ok, final, new_messages, usage}
     end
   end
 
@@ -381,7 +393,10 @@ defmodule Workshop.Agent do
     curl = Keyword.get(opts, :curl, System.get_env("WORKSHOP_CURL") || "curl")
     body = request_body(model, messages, tools, opts)
 
-    case resolve_credentials(Map.get(body, "model"), opts) do
+    # Resolve with the full model name: the body carries it without the provider
+    # prefix (`nvidia/x` -> `x`), which would always fall back to the default
+    # provider and send the request to the wrong host.
+    case resolve_credentials(model, opts) do
       {:ok, {key, base}} ->
         with {:ok, curl_args, headers_path} <- curl_args(curl, body, base, key) do
           try do
@@ -471,6 +486,9 @@ defmodule Workshop.Agent do
 
           {:error, {:unsupported_provider, name}} ->
             {:error, "unsupported provider \"#{name}\": no base URL configured; no request made"}
+
+          {:error, {:local_base_url_not_loopback, url}} ->
+            Cavaco.Secrets.local_url_error(url)
 
           {:error, :no_key} ->
             Cavaco.Secrets.no_key_error(model |> Cavaco.Secrets.split_model() |> elem(0))

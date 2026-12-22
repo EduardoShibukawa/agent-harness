@@ -250,19 +250,21 @@ struct SpanSpec {
     status: i32,
 }
 
-fn append_line(path: &Path, line: &str) -> bool {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|_| ())
-    else {
-        return false;
-    };
-    file.write_all(format!("{line}\n").as_bytes()).is_ok()
+/// Sink for `hkit_core::otel::start_root_trace`: appends each OTLP line to `path`.
+pub(crate) fn otlp_file_sink(path: PathBuf) -> hkit_core::otel::LineSink {
+    std::sync::Arc::new(move |line: &str| {
+        if crate::util::append_line(&path, line) {
+            Ok(())
+        } else {
+            Err(format!("append to {}", path.display()))
+        }
+    })
+}
+
+/// Read an OTLP JSONL trace file into flat span maps (`hkit_core::otel::parse_otlp_jsonl`).
+pub(crate) fn read_otlp_jsonl(path: &Path) -> Result<Vec<Value>, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    hkit_core::otel::parse_otlp_jsonl(&raw, &path.display().to_string())
 }
 
 /// Append one `resourceSpans` JSON line with a single O_APPEND write.
@@ -300,7 +302,7 @@ fn append_span(path: &Path, spec: SpanSpec) -> bool {
         }]
     });
     match serde_json::to_string(&payload) {
-        Ok(line) => append_line(path, &line),
+        Ok(line) => crate::util::append_line(path, &line),
         Err(_) => false,
     }
 }

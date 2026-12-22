@@ -1,6 +1,6 @@
 //! Pure metric aggregation over one run's OTLP spans.
 //!
-//! Consumes the flat span maps from [`crate::otel::read_otlp_jsonl`] and
+//! Consumes the flat span maps from [`crate::otel::parse_otlp_jsonl`] and
 //! produces the WS2 metric set: tool/hook/LLM counters, token usage, derived
 //! ratios, `llm.call` latency percentiles, and the ptop resource profile.
 

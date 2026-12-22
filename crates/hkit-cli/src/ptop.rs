@@ -712,7 +712,7 @@ mod tests {
             &profile,
         )
         .map_err(|e| format!("append span: {e:?}"))?;
-        let spans = hkit_core::otel::read_otlp_jsonl(&dir.join("trace.otlp.json"))
+        let spans = crate::tool_spans::read_otlp_jsonl(&dir.join("trace.otlp.json"))
             .map_err(|e| format!("read otlp jsonl: {e:?}"))?;
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0]["name"], "resource.profile");

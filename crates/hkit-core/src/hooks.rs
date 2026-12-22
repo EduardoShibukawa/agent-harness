@@ -3,8 +3,6 @@
 use crate::verify::detect_cli_secret_exposure;
 use crate::{Decision, EvidenceReceipt, HookDecision, HookState, PreToolInput};
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::Path;
 
 use crate::shell_policy::{
     check_git_segment, check_orca_terminal_escape, check_protected_shell_mutation,
@@ -42,20 +40,6 @@ pub struct HookEvent {
     /// Short blake3 of the effective feature modes + env overrides (SPEC-H38).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features_profile: Option<String>,
-}
-
-/// Append a hook event to the append-only JSONL log.
-pub fn append_hook_event(repo_root: &Path, event: &HookEvent) {
-    let events_dir = repo_root.join(".storage/harness");
-    let _ = fs::create_dir_all(&events_dir);
-    let events_path = events_dir.join("hook_events.jsonl");
-    if let Ok(line) = serde_json::to_string(event) {
-        let _ = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&events_path)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()));
-    }
 }
 
 /// Evaluate PreToolUse policies for shell parser safety, Bronze RO protection,

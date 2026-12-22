@@ -79,6 +79,12 @@ defmodule Workshop.GoalScenariosTest do
     assert is_list(turn_ms)
     assert length(turn_ms) == 2
     assert Enum.all?(turn_ms, &is_integer/1)
+
+    # token usage from the fake server (10 + 2 per call), summed over both turns
+    assert get_in(state, ["metrics", "prompt_tokens"]) == 20
+    assert get_in(state, ["metrics", "completion_tokens"]) == 4
+    assert get_in(state, ["metrics", "total_tokens"]) == 24
+    assert get_in(state, ["metrics", "tokens"]) == [12, 12]
   end
 
   test "b) failing verifier keeps status=incomplete and verify_exit=1" do

@@ -58,6 +58,9 @@ defmodule Cavaco.Provider do
       {:error, {:unsupported_provider, name}} ->
         {:error, "unsupported provider \"#{name}\": no base URL configured; no request made"}
 
+      {:error, {:local_base_url_not_loopback, url}} ->
+        Cavaco.Secrets.local_url_error(url)
+
       {:error, :no_key} ->
         case http do
           nil ->

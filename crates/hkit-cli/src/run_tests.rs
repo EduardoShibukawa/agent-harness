@@ -374,8 +374,13 @@ fn root_span_attrs_are_written_to_trace() -> Result<(), String> {
         version: "0.1.0",
     };
     let trace_path = output.join("trace.otlp.json");
-    let trace = hkit_core::otel::start_root_trace(&attrs, &trace_path, &[])
-        .map_err(|e| format!("start trace: {e:?}"))?;
+    let trace = hkit_core::otel::start_root_trace(
+        &attrs,
+        &trace_path,
+        &[],
+        crate::tool_spans::otlp_file_sink(trace_path.clone()),
+    )
+    .map_err(|e| format!("start trace: {e:?}"))?;
     assert!(trace_path.exists());
     assert!(trace.traceparent().starts_with("00-"));
     let _ = fs::remove_dir_all(&dir);
