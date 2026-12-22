@@ -120,7 +120,8 @@ Front matter: depends_on: AH-I007-S01; needs_mac: false; priority: 1.
 - **AH-I006** delivery 1 is on `main`; this SPEC changes its script and workflow, not its rules. Its
   self-test must pass with some NVIDIA model before BC-1 can pass; finding that model is the fix
   under way on 2026-12-22, not part of this SPEC.
-- The owner task of Scope 6 is a Duet decision; the coordinator names it when this SPEC is approved.
+- The owner task of Scope 6 is a Duet decision: the coordinator named the hourly executor round
+  that started at 15:08 local time on 2026-12-22, which is already replacing the retired model.
 
 ## Size and risk
 

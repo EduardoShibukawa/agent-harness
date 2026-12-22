@@ -22,8 +22,8 @@ updated: 2026-12-22
 
 # AH-I007-S06 — Three-layer local orchestration with a context supervisor
 
-> **Draft.** The owner answered Q14 and Q15 on 2026-12-22 and the answers are in the text. No
-> question blocks. Nothing here runs until the owner approves this SPEC by id and hash.
+> **Draft.** The owner answered Q14 and Q15 on 2026-12-22 and the answers are in the text. Q24 is
+> blocking. Nothing here runs until the owner approves this SPEC by id and hash.
 
 ## Why
 
@@ -111,9 +111,10 @@ In:
    - **The owner's words, verbatim.** A message that reaches a local session from the chat layer
      acts only on the owner's words quoted with their message id; with no such quote, the session
      asks instead of acting (`GENERAL.md` and `SPEC.md`).
-   - **State outside worktrees.** The supervisor's JSONL and the boundary marker live in the
+   - **State outside worktrees (Q24).** The supervisor's JSONL and the boundary marker live in the
      `.storage/orchestrator/` of the main checkout (`git rev-parse --git-common-dir`), never in a
-     worktree; a worktree deleted on 2026-12-22 took a handoff file with it.
+     worktree; a worktree deleted on 2026-12-22 took a handoff file with it. Whether a handoff file
+     exists at all, and where, waits on Q24.
 8. **Launcher.** The supervisor starts sessions with one command set in
    `.harness/orchestrator.yaml` (`launch`, `stop`), so it does not depend on Orca's internals. Slice
    1 finds the right Orca command with the Orca session; the owner installs the hook (Mac setup).
@@ -247,6 +248,7 @@ Rollback: remove the `Stop` hook; the general orchestrator runs as today.
 |---|---|---|---|---|---|---|
 | Q14 | Which model runs the general orchestrator? | (a) a mid-size model for routine steps, and the largest model only for prioritizing the queue and hard calls; (b) the largest model for everything, as in your message | (a): most of its turns are reading state and dispatching, where a mid-size model is enough and costs much less. Blocking: your message named the largest model | (a) a mid-size model for routine steps, the largest only for prioritizing the queue and hard calls | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 3 |
 | Q15 | When does the supervisor restart the general orchestrator? | (a) when its context passes 120,000 tokens, or at the end of a SPEC step once it passes 60,000; (b) every hour, as in your message | (a): the cost grows with context, not with time; a quiet hour costs little and a busy half hour costs a lot. Blocking: your message suggested hourly | (a) restart past 120,000 tokens of context, or at the end of a SPEC step past 60,000 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEGyuuHBgx7DFRfGLJcvw52S, "Pode seguir as 4" (yes to the four recommendations listed in chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEFChBqa3CxeQzFrJvSkGsdP) | Scope 1 |
+| Q24 | Do local orchestrators keep a handoff file, and where? | (a) no handoff file: a new session boots from the repos (Scope 2), and only the supervisor's JSONL and boundary marker are kept, in the main checkout's `.storage/orchestrator/`; (b) a handoff file too, in the main checkout's `.storage/orchestrator/`; (c) a handoff file in a folder outside every repo | (a): your earlier message said the process should not need a handoff; the main checkout survives worktree deletion. Blocking: asked by the coordinator on 2026-12-22, answer pending | | | |
 
 ## Decisions taken by default
 
