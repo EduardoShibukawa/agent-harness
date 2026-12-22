@@ -18,6 +18,7 @@ pub mod config;
 pub mod context_budget;
 pub mod contract;
 pub mod correlate;
+pub mod doc_links;
 pub mod features;
 pub mod hook_payload;
 pub mod hooks;
