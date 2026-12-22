@@ -36,6 +36,7 @@ fn test_traceparent_extracted_as_parent_context() {
         },
         dir.join("trace.otlp.json"),
         &env,
+        crate::tool_spans::otlp_file_sink(dir.join("trace.otlp.json")),
     );
     assert!(started.is_ok(), "parented trace: {:?}", started.err());
     if let Ok(trace) = started {
@@ -46,7 +47,7 @@ fn test_traceparent_extracted_as_parent_context() {
         );
         assert!(trace.flush().is_ok(), "flush must succeed");
         let spans =
-            hkit_core::otel::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
+            crate::tool_spans::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
         assert_eq!(spans.len(), 1, "child span exported: {spans:?}");
         assert_eq!(
             spans[0]["parentSpanId"], "00f067aa0ba902b7",
@@ -79,6 +80,7 @@ fn test_fresh_trace_id_when_no_traceparent() {
         },
         dir.join("trace.otlp.json"),
         &env,
+        crate::tool_spans::otlp_file_sink(dir.join("trace.otlp.json")),
     );
     assert!(started.is_ok(), "fresh trace: {:?}", started.err());
     if let Ok(trace) = started {
@@ -101,7 +103,7 @@ fn test_fresh_trace_id_when_no_traceparent() {
         );
         assert!(trace.flush().is_ok(), "flush must succeed");
         let spans =
-            hkit_core::otel::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
+            crate::tool_spans::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
         assert_eq!(spans.len(), 1, "root span exported: {spans:?}");
         assert_eq!(spans[0]["name"], "agent.task");
         assert_eq!(spans[0]["traceId"], trace.trace_id());
@@ -129,12 +131,13 @@ fn test_canary_redaction_in_attributes() {
         },
         dir.join("trace.otlp.json"),
         &env,
+        crate::tool_spans::otlp_file_sink(dir.join("trace.otlp.json")),
     );
     assert!(started.is_ok(), "canary trace: {:?}", started.err());
     if let Ok(trace) = started {
         assert!(trace.flush().is_ok(), "flush must succeed");
         let spans =
-            hkit_core::otel::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
+            crate::tool_spans::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
         assert_eq!(spans.len(), 1, "root span exported: {spans:?}");
         let _span = &spans[0];
         // Verify redaction works via key_values_to_json
@@ -268,6 +271,7 @@ fn test_standalone_run_without_workshop() {
         },
         dir.join("trace.otlp.json"),
         &env,
+        crate::tool_spans::otlp_file_sink(dir.join("trace.otlp.json")),
     );
     assert!(
         started.is_ok(),
@@ -282,7 +286,7 @@ fn test_standalone_run_without_workshop() {
         );
         assert!(trace.flush().is_ok(), "standalone flush must succeed");
         let spans =
-            hkit_core::otel::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
+            crate::tool_spans::read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
         assert_eq!(spans.len(), 1, "standalone root span exported: {spans:?}");
         assert_eq!(spans[0]["name"], "agent.task");
         // trace_id should be carried in the span

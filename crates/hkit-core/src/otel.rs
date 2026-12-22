@@ -21,9 +21,8 @@ use opentelemetry_sdk::trace::{
 };
 use opentelemetry_sdk::Resource;
 use serde_json::{json, Value};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// W3C `traceparent` header name (lower-case, as injected by the propagator).
 pub const TRACEPARENT: &str = "traceparent";
@@ -127,9 +126,10 @@ pub fn start_root_trace(
     attrs: &RootSpanAttrs<'_>,
     output: impl Into<PathBuf>,
     env: &[(String, String)],
+    sink: LineSink,
 ) -> Result<RootTrace, String> {
     let output = output.into();
-    let exporter = OtlpJsonFileExporter::new(output.clone());
+    let exporter = OtlpJsonLineExporter { sink };
     let mut seed_pairs = vec![
         ("orcarun", attrs.run_id.to_owned()),
         ("orcawt", attrs.worktree.to_owned()),
@@ -208,36 +208,31 @@ pub fn trace_id_from_traceparent(traceparent: &str) -> Option<String> {
         .map(|id| format!("{id:032x}"))
 }
 
-/// Emit one OTLP/JSON resourceSpans line per exported batch. The object shape
+/// Receives each exported OTLP/JSON line; the CLI appends it to the trace file,
+/// so the core itself does no I/O.
+pub type LineSink = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
+/// Emit one OTLP/JSON resourceSpans line per exported span. The object shape
 /// matches the OTLP/JSON protobuf mapping (`traceId`, `spanId`, `startTimeUnixNano`
 /// as strings, `attributes` as `{key,value}` pairs) so the collector's filelog
 /// receiver can forward it unchanged to Jaeger.
-#[derive(Debug)]
-struct OtlpJsonFileExporter {
-    path: PathBuf,
+struct OtlpJsonLineExporter {
+    sink: LineSink,
 }
 
-impl OtlpJsonFileExporter {
-    fn new(path: PathBuf) -> Self {
-        Self { path }
+impl std::fmt::Debug for OtlpJsonLineExporter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OtlpJsonLineExporter")
     }
 }
 
-impl SpanExporter for OtlpJsonFileExporter {
+impl SpanExporter for OtlpJsonLineExporter {
     fn export(
         &self,
         batch: Vec<SpanData>,
     ) -> impl std::future::Future<Output = OTelSdkResult> + Send {
-        let path = self.path.clone();
+        let sink = Arc::clone(&self.sink);
         async move {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .map_err(|e| OTelSdkError::InternalFailure(format!("otel export: {e}")))?;
             for span in batch {
                 let proto_span: ProtoSpan = ProtoSpan::from(span.clone());
                 let scope = InstrumentationScope {
@@ -266,7 +261,7 @@ impl SpanExporter for OtlpJsonFileExporter {
                 let payload = json!({ "resourceSpans": [resource_spans] });
                 let line = serde_json::to_string(&payload)
                     .map_err(|e| OTelSdkError::InternalFailure(format!("otel json: {e}")))?;
-                file.write_all(format!("{line}\n").as_bytes())
+                sink(&line)
                     .map_err(|e| OTelSdkError::InternalFailure(format!("otel write: {e}")))?;
             }
             Ok(())
@@ -274,18 +269,18 @@ impl SpanExporter for OtlpJsonFileExporter {
     }
 }
 
-/// Read OTLP JSONL produced by the SDK exporter (or a collector file sink) and
+/// Parse OTLP JSONL produced by the SDK exporter (or a collector file sink) and
 /// return the spans as flat `{name, attributes, events, ...}` maps for aggregation.
-pub fn read_otlp_jsonl(path: &Path) -> Result<Vec<Value>, String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+/// `source` only labels errors (the CLI passes the file path).
+pub fn parse_otlp_jsonl(raw: &str, source: &str) -> Result<Vec<Value>, String> {
     let mut spans = Vec::new();
     for line in raw.lines().filter(|line| !line.trim().is_empty()) {
         let value: Value =
-            serde_json::from_str(line).map_err(|e| format!("parse {}: {e}", path.display()))?;
+            serde_json::from_str(line).map_err(|e| format!("parse {source}: {e}"))?;
         let groups = value
             .get("resourceSpans")
             .and_then(Value::as_array)
-            .ok_or_else(|| format!("missing resourceSpans in {}", path.display()))?;
+            .ok_or_else(|| format!("missing resourceSpans in {source}"))?;
         for group in groups {
             for scope in group
                 .get("scopeSpans")
@@ -444,11 +439,23 @@ pub fn tool_call_attributes(tool_name: &str, phase: &str) -> Vec<KeyValue> {
 mod tests {
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hkit-otel-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::create_dir_all(&dir);
-        dir
+    use std::sync::Mutex;
+
+    fn memory_sink() -> (LineSink, Arc<Mutex<String>>) {
+        let lines = Arc::new(Mutex::new(String::new()));
+        let writer = Arc::clone(&lines);
+        let sink: LineSink = Arc::new(move |line: &str| {
+            let mut buf = writer.lock().map_err(|e| e.to_string())?;
+            buf.push_str(line);
+            buf.push('\n');
+            Ok(())
+        });
+        (sink, lines)
+    }
+
+    fn exported(lines: &Mutex<String>) -> Vec<Value> {
+        let raw = lines.lock().map(|buf| buf.clone()).unwrap_or_default();
+        parse_otlp_jsonl(&raw, "memory").unwrap_or_default()
     }
 
     fn attrs<'a>(run_id: &'a str) -> RootSpanAttrs<'a> {
@@ -465,15 +472,15 @@ mod tests {
 
     #[test]
     fn root_trace_exports_valid_otlp_json_and_traceparent() {
-        let dir = temp_dir("root");
-        let started = start_root_trace(&attrs("run_root"), dir.join("trace.otlp.json"), &[]);
+        let (sink, lines) = memory_sink();
+        let started = start_root_trace(&attrs("run_root"), "trace.otlp.json", &[], sink);
         assert!(started.is_ok(), "start_root_trace: {:?}", started.err());
         if let Ok(trace) = started {
-            check_root_trace(&trace, &dir);
+            check_root_trace(&trace, &lines);
         }
     }
 
-    fn check_root_trace(trace: &RootTrace, dir: &Path) {
+    fn check_root_trace(trace: &RootTrace, lines: &Mutex<String>) {
         assert!(trace.traceparent().starts_with("00-"));
         assert!(trace.trace_id().len() == 32, "trace id is 32 hex chars");
         assert!(
@@ -482,7 +489,7 @@ mod tests {
         );
         assert!(trace.tracestate().contains("orcaagent=opencode"));
         assert!(trace.flush().is_ok(), "flush must succeed");
-        let spans = read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
+        let spans = exported(lines);
         assert_eq!(spans.len(), 1, "root span exported: {spans:?}");
         assert_eq!(spans[0]["name"], "agent.task");
         assert_eq!(spans[0]["traceId"], trace.trace_id());
@@ -496,15 +503,14 @@ mod tests {
             Some("qwen3:8b-flash-free")
         );
         assert_eq!(attr(&spans[0], "hkit.version"), Some("0.1.0"));
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn traceparent_is_extracted_as_parent_context() {
-        let dir = temp_dir("parent");
+        let (sink, lines) = memory_sink();
         let remote_parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         let env = vec![(TRACEPARENT.to_string(), remote_parent.to_string())];
-        let started = start_root_trace(&attrs("run_child"), dir.join("trace.otlp.json"), &env);
+        let started = start_root_trace(&attrs("run_child"), "trace.otlp.json", &env, sink);
         assert!(started.is_ok(), "parented trace: {:?}", started.err());
         if let Ok(trace) = started {
             assert_eq!(
@@ -513,14 +519,13 @@ mod tests {
                 "child trace must reuse the incoming trace id"
             );
             assert!(trace.flush().is_ok(), "flush must succeed");
-            let spans = read_otlp_jsonl(&dir.join("trace.otlp.json")).unwrap_or_default();
+            let spans = exported(&lines);
             assert_eq!(spans.len(), 1, "child span exported: {spans:?}");
             assert_eq!(
                 spans[0]["parentSpanId"], "00f067aa0ba902b7",
                 "remote parent span id is preserved"
             );
         }
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -538,13 +543,8 @@ mod tests {
 
     #[test]
     fn malformed_otlp_is_rejected_fail_closed() {
-        let dir = temp_dir("bad");
-        let path = dir.join("trace.otlp.json");
-        assert!(fs::write(&path, "not json\n").is_ok(), "write fixture");
-        assert!(read_otlp_jsonl(&path).is_err());
-        let missing = dir.join("missing.json");
-        assert!(read_otlp_jsonl(&missing).is_err());
-        let _ = fs::remove_dir_all(dir);
+        assert!(parse_otlp_jsonl("not json\n", "bad").is_err());
+        assert!(parse_otlp_jsonl("{\"other\": 1}\n", "bad").is_err());
     }
 
     #[test]

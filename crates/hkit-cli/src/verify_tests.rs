@@ -655,7 +655,7 @@ fn test_verify_span_carries_real_verify_duration() {
     emit_verify_span("PASS", 1, 1, 0, "blake3:duration", started);
     std::env::remove_var("HKIT_OTEL_JSONL");
     std::env::remove_var("TRACEPARENT");
-    let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
+    let spans = crate::tool_spans::read_otlp_jsonl(&trace).unwrap_or_default();
     assert_eq!(spans.len(), 1, "expected one span: {spans:?}");
     let start = spans[0]["startTimeUnixNano"]
         .as_str()
@@ -894,7 +894,7 @@ fn test_baseline_regression_yields_fail_span_verdict() {
     assert_eq!(code, 1, "baseline regression must fail verify");
 
     // Check span shows FAIL verdict (the last span, from the regression run).
-    let spans = hkit_core::otel::read_otlp_jsonl(&trace).unwrap_or_default();
+    let spans = crate::tool_spans::read_otlp_jsonl(&trace).unwrap_or_default();
     assert!(spans.len() >= 2, "expected at least 2 spans: {spans:?}");
     let last = &spans[spans.len() - 1];
     assert_eq!(

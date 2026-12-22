@@ -78,7 +78,7 @@ fn patch_root_times_updates_only_matching_root_span() {
     )
     .unwrap_or_default();
     patch_root_times(&path, 100, 200, "tid");
-    let spans = hkit_core::otel::read_otlp_jsonl(&path).unwrap_or_default();
+    let spans = crate::tool_spans::read_otlp_jsonl(&path).unwrap_or_default();
     assert_eq!(spans.len(), 2);
     assert_eq!(spans[0]["startTimeUnixNano"], "1");
     assert_eq!(spans[0]["endTimeUnixNano"], "2");

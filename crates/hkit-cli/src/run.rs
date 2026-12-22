@@ -1,10 +1,11 @@
 //! `hkit run start/end`: create a correlated OTel trace per agent run and
 //! derive a receipt-gated verdict from the collected OTLP JSONL spans.
 
+use crate::tool_spans::read_otlp_jsonl;
 use crate::util::{format_utc_iso, now_epoch_secs, trace_env_slice};
 use clap::ValueEnum;
 use hkit_core::metrics::{resource_profile, RunMetrics};
-use hkit_core::otel::{attr, attr_i64, read_otlp_jsonl, RootSpanAttrs};
+use hkit_core::otel::{attr, attr_i64, RootSpanAttrs};
 use hkit_core::{compute_canonical_receipt_hash, correlate_spans, EvidenceReceipt};
 use serde_json::{json, Value};
 use std::env;
@@ -111,15 +112,18 @@ fn run_start_impl(args: RunStartArgs<'_>) -> u8 {
         version: env!("CARGO_PKG_VERSION"),
     };
     let env_slice = trace_env_slice();
-    let trace =
-        match hkit_core::otel::start_root_trace(&attrs, output.join("trace.otlp.json"), &env_slice)
-        {
-            Ok(trace) => trace,
-            Err(err) => {
-                eprintln!("hkit run start: failed to start trace: {err}");
-                return 1;
-            }
-        };
+    let trace = match hkit_core::otel::start_root_trace(
+        &attrs,
+        output.join("trace.otlp.json"),
+        &env_slice,
+        crate::tool_spans::otlp_file_sink(output.join("trace.otlp.json")),
+    ) {
+        Ok(trace) => trace,
+        Err(err) => {
+            eprintln!("hkit run start: failed to start trace: {err}");
+            return 1;
+        }
+    };
     let mut meta = json!({
         "run_id": run_id,
         "trace_id": trace.trace_id(),

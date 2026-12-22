@@ -4,7 +4,7 @@
 
 use crate::HookHost;
 use chrono::Utc;
-use hkit_core::{append_hook_event, normalize_hook_payload, HookDecision, HookEvent, HostKind};
+use hkit_core::{normalize_hook_payload, HookDecision, HookEvent, HostKind};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -145,6 +145,14 @@ pub(crate) fn build_hook_event(
         shadow_of: None,
         shadow_basis: None,
         features_profile: Some(crate::loop_guard_state::shadow_state::profile(root)),
+    }
+}
+
+/// Append a hook event to the append-only `.storage/harness/hook_events.jsonl`.
+pub(crate) fn append_hook_event(repo_root: &Path, event: &HookEvent) {
+    if let Ok(line) = serde_json::to_string(event) {
+        let _ =
+            crate::util::append_line(&repo_root.join(".storage/harness/hook_events.jsonl"), &line);
     }
 }
 
