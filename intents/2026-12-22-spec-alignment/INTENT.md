@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I006
 title: "Spec alignment: every SPEC is questioned and judged before the owner approves it"
-state: aligning
+state: active
 priority: 1
 requested_at: 2026-12-22
 source: "owner request of 2026-12-22, relayed by the Orca coordinator and drafted by Claude for the owner to confirm"
@@ -78,4 +78,4 @@ the executor reads only the SPEC.
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I006-S01](S01-alignment-step.spec.md) | Formal alignment step before approval | critical | aligned | — |
+| [AH-I006-S01](S01-alignment-step.spec.md) | Formal alignment step before approval | critical | approved | — |

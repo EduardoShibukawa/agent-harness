@@ -4,18 +4,18 @@ id: AH-I006-S01
 intent: AH-I006
 milestone: L1
 title: "Formal alignment step before a SPEC can be approved"
-state: aligned
+state: approved
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S01-alignment-step.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-22T17:29:31Z
+  spec_hash: 080aad8184a8e14703201760b83f4aa1fbcdc18efd71ec26a9145c0c991bdc12
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zENFVMk5juoGiYTBzWUHNjxM
+  quote: "Aprovo AH-I006-S01"
 pr: null
 updated: 2026-12-22
 ---
