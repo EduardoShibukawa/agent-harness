@@ -60,6 +60,30 @@ com acesso ao GitHub, que segue os passos abaixo. A rodada repete para cada repo
    rodada abre um PR que muda o INTENT para `done` com a evidência, e pede a confirmação do
    owner.
 
+## PR artifacts (SPEC-H80)
+
+The run publishes the evidence of a SPEC PR in its Artifacts tab, in English, with
+`PUT /repos/{owner}/{repo}/pulls/{n}/artifacts/{name}` (body `body`, `type`, `commit_oid`).
+A later publish with the same name updates the artifact, so the run always uses these names.
+Static Markdown or HTML only (no scripts), and nothing that cannot go in the repo: no secret,
+homelab hostname, IP or port, user name or home path ([SPEC-H80 §4](../docs/apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md)).
+
+| When | Name | Pinned to (`commit_oid`) | Content |
+|---|---|---|---|
+| Step 4, when the PR opens | `Intent` | none (leave it out) | The SPEC and DRAFT text as approved, the `spec_hash`, the approval date and the owner's quote |
+| Steps 4 and 5, after the gates | `Verification` | the SHA the gates ran on | One row per gate: command, where it ran (`cloud` or `mac`), result, run link; then what was not verified and why |
+| Step 6, SPECs with a bench | `Bench A-B` (`type: embedded_html`) | side B's SHA | The page `scripts/bench_report.py` (llm-homelab) renders from the bench job's `LLMH_BENCH_SUMMARY` and `LLMH_MACHINE_STATE` annotations, with the SPEC's rule and the verdict as `--decision` |
+| Step 8, blocked | `Verification` | the SHA that failed | What failed, the two attempts and the question for the owner |
+
+The PR body follows `.github/pull_request_template.md`: Intent and Result in a few lines, and a
+Verification table whose rows point to check runs or to these artifacts. The review round
+publishes `Review` and `Fixes and decisions` itself (`docs/review/RUBRIC.md` §4).
+
+```bash
+jq -n --rawfile b verification.md --arg c "$SHA" '{body:$b, commit_oid:$c}' \
+  | gh api -X PUT repos/EduardoShibukawa/<repo>/pulls/<n>/artifacts/Verification --input -
+```
+
 ## Runner do Mac
 
 As regras do runner (fila, lock de GPU, estado da máquina, o que cada job roda e o que fica
