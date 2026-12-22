@@ -56,8 +56,10 @@ pause: false  # true = nenhuma rotina faz merge até o owner voltar para false
 - Nada vai direto para o `main` sem PR. *(INTENT-V2 §10: "No push without owner approval")*
 - **Segredos e infraestrutura (regra do owner para qualquer repo, mesmo privado,
   2026-12-22):** nenhuma chave, token ou senha no código nem no histórico do git; nenhum
-  IP, hostname ou porta do homelab nos arquivos nem nos logs dos jobs. Segredo que vazar é
-  revogado primeiro; reescrever o histórico não apaga as cópias em clones e forks.
+  IP (de rede privada ou pública), hostname ou porta de máquina real do homelab nos
+  arquivos nem nos logs dos jobs. `localhost` e `127.0.0.1` com porta ficam de fora, porque
+  não revelam nada da rede. Segredo que vazar é revogado primeiro; reescrever o histórico
+  não apaga as cópias em clones e forks.
 
 ## Merge (decisão do owner, 2026-12-22)
 
@@ -78,7 +80,4 @@ pause: false  # true = nenhuma rotina faz merge até o owner voltar para false
 ## Em aberto para o owner decidir aqui
 
 1. **V1 antes do V2?** A auditoria de 2026-12-22 notou o V2 começando com o V1 aberto.
-2. **Portas de localhost contam?** O repo não tem IP privado versionado, mas cita portas de
-   `localhost`/`127.0.0.1` em 32 lugares (exemplos e defaults). Diga aqui se isso entra na
-   regra de infraestrutura.
-3. **O que mais você quer que toda rotina saiba antes de agir.**
+2. **O que mais você quer que toda rotina saiba antes de agir.**
