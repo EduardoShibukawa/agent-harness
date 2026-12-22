@@ -1,18 +1,22 @@
 defmodule Workshop.AgentLiveTest do
-  # The live test calls the real OpenAI API with OPENAI_API_KEY and spends
-  # credits. It is excluded by default (test_helper.exs); run it with
+  # The live test calls a real OpenAI-compatible API with OPENAI_API_KEY. The
+  # default is NVIDIA's (integrate.api.nvidia.com, the `nvidia` provider in
+  # Cavaco.Secrets), the one the owner's key and local config use; set
+  # OPENAI_API_BASE and WORKSHOP_LIVE_MODEL for another provider. It is
+  # excluded by default (test_helper.exs); run it with
   # `mix test --only openai_live`. On GitHub, the "Workshop live (OpenAI)"
   # workflow runs it on pushes to main that touch the Workshop, or by hand.
   use ExUnit.Case
 
-  @base "https://api.openai.com/v1"
+  @base "https://integrate.api.nvidia.com/v1"
+  @model "nvidia/meta/llama-3.1-8b-instruct"
 
   @tag :openai_live
-  test "chat gets a short answer from the real OpenAI API" do
+  test "chat gets a short answer from a real OpenAI-compatible API" do
     key = System.get_env("OPENAI_API_KEY", "")
 
     if key == "" do
-      flunk("OPENAI_API_KEY is empty: set it to run the live OpenAI test")
+      flunk("OPENAI_API_KEY is empty: set it to run the live test")
     end
 
     result =
@@ -20,7 +24,7 @@ defmodule Workshop.AgentLiveTest do
         [%{role: "user", content: "Reply with exactly one word: pong"}],
         key: key,
         base: System.get_env("OPENAI_API_BASE", @base),
-        model: "openai/gpt-4o-mini"
+        model: System.get_env("WORKSHOP_LIVE_MODEL", @model)
       )
 
     case result do
