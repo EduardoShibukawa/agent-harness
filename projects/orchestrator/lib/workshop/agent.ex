@@ -1,4 +1,6 @@
 defmodule Workshop.Agent do
+  require Logger
+
   @moduledoc "Built-in agent runtime using an OpenAI-compatible model API."
 
   @default_base "https://openrouter.ai/api/v1"
@@ -235,7 +237,8 @@ defmodule Workshop.Agent do
           {final_text(Map.get(msg, "content")), step, acc_spans, acc_tools, acc_messages,
            add_usage(acc_usage, usage)}
 
-        {:error, _} ->
+        {:error, reason} ->
+          log_model_error(reason)
           {nil, step, acc_spans, acc_tools, acc_messages, acc_usage}
       end
     else
@@ -381,11 +384,19 @@ defmodule Workshop.Agent do
              acc_messages ++ [%{"role" => "assistant", "content" => content}], acc_usage}
           end
 
-        {:error, _reason} ->
+        {:error, reason} ->
+          log_model_error(reason)
           mspan = Workshop.Trace.Span.finish(mspan, status: :error)
           {nil, step, acc_spans ++ [mspan], acc_tools, acc_messages, acc_usage}
       end
     end
+  end
+
+  # The caller only sees "no final answer", so the model call's own reason goes
+  # to the log (already redacted by call_model), e.g. for the dogfood job.
+  defp log_model_error(reason) do
+    text = if is_binary(reason), do: reason, else: inspect(reason)
+    Logger.warning("[workshop.agent] model call failed: " <> String.slice(text, 0, 300))
   end
 
   defp call_model(messages, tools, opts) do
