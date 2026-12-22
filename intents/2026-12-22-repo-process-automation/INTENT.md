@@ -8,8 +8,8 @@ requested_at: 2026-12-22
 source: "owner request of 2026-12-22 in the chat (relayed by the coordinator), drafted by Claude for the owner to confirm"
 milestones:
   - id: P0
-    title: "Foundations: one model config, review artifacts from a script"
-    specs: [AH-I007-S01, AH-I007-S02]
+    title: "Foundations: one model config, review artifacts from a script, a judge that keeps working"
+    specs: [AH-I007-S01, AH-I007-S02, AH-I007-S08]
   - id: P1
     title: "Review, merge and the SPEC executor run as GitHub Actions workflows"
     specs: [AH-I007-S03, AH-I007-S04]
@@ -91,6 +91,8 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
 - [ ] Local orchestration costs at least 40% fewer input tokens per completed DRAFT task than the
       single long session it replaces, without fewer tasks done, and a measured comparison of
       Duet and local execution says where SPECs should run (S06).
+- [ ] The SPEC judge has a daily health check and a tested fallback model, so a retired model
+      does not stop the SPEC queue (S08).
 - [ ] Every PR merged by the review round has a `Metrics` artifact with its time to `main` and the
       tokens and cost of each source, and a weekly report covers every merged PR (S07).
 
@@ -162,6 +164,7 @@ taken by default" in S01 and S03; the owner can change any of them before approv
 | [AH-I007-S05](S05-mac-via-runners.spec.md) | Mac work only through the runners | critical | draft | — |
 | [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | draft | S05 |
 | [AH-I007-S07](S07-pr-metrics.spec.md) | Cost, tokens and time to main for every PR | medium | draft | S03, S06 |
+| [AH-I007-S08](S08-judge-fallback.spec.md) | The SPEC judge keeps working when a model goes away | critical | draft | S01 |
 
 Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05;
-S07 after S03 and S06.
+S07 after S03 and S06; S08 right after S01.

@@ -98,7 +98,23 @@ In:
    table and the per-side medians to Markdown and fails on a missing field; the result is
    published as the `Execution comparison` artifact on this SPEC's PR, with a one-line verdict:
    which side to use for which kind of task.
-7. **Launcher.** The supervisor starts sessions with one command set in
+7. **Session rules, from the daily session analysis of 2026-12-22.** The supervisor and the two
+   prompts enforce them:
+   - **No small model for orchestration.** The supervisor refuses to launch a general or SPEC
+     orchestrator whose configured model is in the small tier; a coordinator on a small model ran
+     executor work for hours on 2026-12-22 and did not see red CI.
+   - **Unique session titles.** The launcher names each session
+     `<repo>/<role>/<spec id or "general">/<UTC start>` and refuses a title already in use.
+   - **No session ends with an open question.** The supervisor does not stop a session whose last
+     turn asked something unanswered; it logs `held: open_question` and retries at the next turn,
+     unless the question is already written in the SPEC's PR or task notes.
+   - **The owner's words, verbatim.** A message that reaches a local session from the chat layer
+     acts only on the owner's words quoted with their message id; with no such quote, the session
+     asks instead of acting (`GENERAL.md` and `SPEC.md`).
+   - **State outside worktrees.** The supervisor's JSONL and the boundary marker live in the
+     `.storage/orchestrator/` of the main checkout (`git rev-parse --git-common-dir`), never in a
+     worktree; a worktree deleted on 2026-12-22 took a handoff file with it.
+8. **Launcher.** The supervisor starts sessions with one command set in
    `.harness/orchestrator.yaml` (`launch`, `stop`), so it does not depend on Orca's internals. Slice
    1 finds the right Orca command with the Orca session; the owner installs the hook (Mac setup).
 
@@ -117,6 +133,9 @@ Out:
       the new one's boot line, and writes nothing but its JSONL line (fake launcher).
 - [ ] **AC-3** `session_cost.ts` sums usage correctly on fixture transcripts and prints no path,
       message text, session id or user name (planted ones in the fixtures).
+- [ ] **AC-6** The supervisor refuses a small-tier model and a duplicate title, holds a session
+      whose last turn is an open question, and writes its state under the main checkout when
+      called from a worktree (fixtures and a temporary worktree).
 - [ ] **AC-4** `GENERAL.md` lists only repo sources for the boot, and `SPEC.md` names the "Process
       notes" fields; `SKILL.md` links both.
 - [ ] **AC-5** `exec_compare.ts` renders the table and medians from a fixture and exits 1 when a
@@ -142,12 +161,13 @@ check() {
   if grep -q '<skipped' "$d/r.xml"; then return 1; fi
   for ac in "$@"; do grep -q "name=\"AH-I007-S06:$ac " "$d/r.xml" || return 1; done
 }
-check scripts/context_supervisor.test.ts AC-1 AC-2 || exit 1
+check scripts/context_supervisor.test.ts AC-1 AC-2 AC-6 || exit 1
 check scripts/session_cost.test.ts AC-3 || exit 1
 check scripts/exec_compare.test.ts AC-5 || exit 1
 # AC-4
 grep -q 'GENERAL.md' skills/orchestrate/SKILL.md && grep -q 'SPEC.md' skills/orchestrate/SKILL.md || exit 1
 grep -q '^## Process notes' skills/orchestrate/SPEC.md || exit 1
+grep -q 'message id' skills/orchestrate/GENERAL.md && grep -q 'message id' skills/orchestrate/SPEC.md || exit 1
 # BC-1 and BC-2: BEFORE_RUN and AFTER_RUN are the two session-cost runs, recorded in the PR
 for r in "$BEFORE_RUN" "$AFTER_RUN"; do
   gh run view "$r" -R EduardoShibukawa/llm-homelab --log | grep -o 'AH_SESSION_COST {.*}' | sed 's/^AH_SESSION_COST //' > "/tmp/cost-$r.json" || exit 1
@@ -186,7 +206,7 @@ Front matter: depends_on: AH-I007-S05; needs_mac: true; priority: 1.
 ## Size and risk
 
 - Risk class: **high** (scripts that start and stop local sessions; a workflow job on the Mac).
-- 6 slices, the largest about 260 diff lines with tests.
+- 7 slices, the largest about 260 diff lines with tests.
 
 Touch files:
 
