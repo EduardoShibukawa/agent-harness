@@ -444,7 +444,11 @@ defmodule Workshop.Agent do
   defp request_body(model, messages, tools, opts) do
     api_model = model |> Cavaco.Secrets.split_model() |> elem(1)
 
-    body = %{"model" => api_model, "messages" => messages, "max_tokens" => 16384}
+    body = %{
+      "model" => api_model,
+      "messages" => messages,
+      "max_tokens" => env_positive_int("WORKSHOP_MAX_TOKENS", 16384)
+    }
 
     if tools != [] do
       body
@@ -466,7 +470,7 @@ defmodule Workshop.Agent do
         [
           "-sS",
           "--max-time",
-          "580",
+          env_positive_int("WORKSHOP_MAX_TIME_S", 580) |> Integer.to_string(),
           "--retry",
           "0",
           "--retry-delay",
@@ -483,6 +487,21 @@ defmodule Workshop.Agent do
         ]
 
     {:ok, args, headers_path}
+  end
+
+  # Reads an env var as a positive integer (whole digits only); falls back to
+  # the given default otherwise.
+  defp env_positive_int(name, default) do
+    case System.get_env(name) do
+      value when is_binary(value) ->
+        case Integer.parse(value) do
+          {n, ""} when n > 0 -> n
+          _ -> default
+        end
+
+      _ ->
+        default
+    end
   end
 
   defp resolve_credentials(model, opts) do
