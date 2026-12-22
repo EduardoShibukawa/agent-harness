@@ -142,15 +142,16 @@ defmodule Cavaco.CLI do
     end
   end
 
-  defp handle_login(["--provider", provider, "--key", key]) do
-    :ok = Cavaco.Auth.login(provider, key)
-    IO.puts("logged in to #{provider}")
+  defp handle_login(["--provider", provider, "--key", _key]) do
+    # P0-6: the key is never stored — only the non-secret provider preference.
+    :ok = Cavaco.Auth.login(provider)
+    IO.puts("logged in to #{provider} (key resolved at runtime, not stored)")
   end
 
   defp handle_login(_) do
     IO.puts(
       :stderr,
-      "usage: agent login <pi|opencode|claude|codex>  OR  agent login --provider P --key K"
+      "usage: agent login pi  OR  agent login --provider P --key K (key ignored, resolved at runtime)"
     )
 
     System.halt(2)

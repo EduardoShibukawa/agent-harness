@@ -1,133 +1,74 @@
 defmodule Cavaco.Auth do
-  @moduledoc "Auth/login and model config import from other agents (redacted, no secret leak)."
+  @moduledoc """
+  Non-secret auth preferences (P0-6).
 
-  @auth_path Path.join(System.user_home!(), ".cavaco/auth.json")
+  No credential is ever copied to disk: the plaintext `~/.agent/auth.json` /
+  `~/.cavaco/auth.json` store is gone. Only a provider preference (which
+  provider to call, non-secret) is persisted, and the key itself is resolved at
+  runtime by `Cavaco.Secrets` from env, Keychain or the read-only Pi auth file.
 
-  @known_sources %{
-    pi: Path.join(System.user_home!(), ".pi/agent/auth.json"),
-    opencode: Path.join(System.user_home!(), ".config/opencode/opencode.json"),
-    claude: Path.join(System.user_home!(), ".claude/settings.json"),
-    codex: Path.join(System.user_home!(), ".codex/auth.json")
-  }
+  The Claude settings file and the Codex auth file are not read at all.
+  """
 
+  @pref_path Path.join(System.user_home!(), ".cavaco/prefs.json")
+
+  @known_sources %{pi: Path.join(System.user_home!(), ".pi/agent/auth.json")}
+
+  @doc "Auth files we are allowed to look at (read-only, keys resolved by Cavaco.Secrets)."
   @spec sources() :: map()
   def sources, do: @known_sources
 
+  @doc "Providers with a resolvable key in the read-only Pi auth file."
   @spec import_from(atom()) :: {:ok, map()} | {:error, term()}
   def import_from(:pi) do
     path = @known_sources.pi
 
-    if File.exists?(path) do
-      with {:ok, raw} <- File.read(path),
-           {:ok, data} <- JSON.decode(raw) do
-        # data: provider -> %{type, key, ...}
-        providers =
-          data
-          |> Enum.map(fn {name, info} -> {name, redact_info(info)} end)
-          |> Map.new()
+    with true <- File.exists?(path),
+         {:ok, raw} <- File.read(path),
+         {:ok, data} when is_map(data) <- JSON.decode(raw) do
+      providers =
+        data
+        |> Enum.filter(fn {_name, info} -> is_map(info) and is_binary(info["key"]) end)
+        |> Enum.map(fn {name, _info} -> {name, %{key_source: "pi"}} end)
+        |> Map.new()
 
-        store(%{"providers" => providers, "imported_from" => "pi"})
-        {:ok, providers}
-      else
-        {:error, reason} -> {:error, reason}
-      end
+      {:ok, providers}
     else
-      {:error, :not_found}
+      _ -> {:error, :not_found}
     end
   end
 
-  def import_from(:opencode) do
-    path = @known_sources.opencode
+  def import_from(source) when is_atom(source), do: {:error, {:unsupported_source, source}}
 
-    if File.exists?(path) do
-      with {:ok, raw} <- File.read(path),
-           {:ok, data} <- JSON.decode(raw) do
-        providers = Map.get(data, "providers", %{})
-
-        # Extract provider name, baseURL, env var names (NOT keys)
-        extracted =
-          providers
-          |> Enum.map(fn {name, info} ->
-            {name,
-             %{
-               "base_url" => get_in(info, ["settings", "baseURL"]),
-               "env" => Map.get(info, "env", []),
-               "models" => Map.keys(Map.get(info, "models", %{}))
-             }}
-          end)
-          |> Map.new()
-
-        store(%{"providers" => extracted, "imported_from" => "opencode"})
-        {:ok, extracted}
-      else
-        {:error, reason} -> {:error, reason}
-      end
-    else
-      {:error, :not_found}
-    end
-  end
-
-  def import_from(source) when is_atom(source) do
-    path = Map.get(@known_sources, source)
-
-    if path && File.exists?(path) do
-      with {:ok, raw} <- File.read(path),
-           {:ok, data} <- JSON.decode(raw) do
-        redacted = Cavaco.Redaction.redact(data)
-        store(%{"imported_from" => to_string(source), "data" => redacted})
-        {:ok, redacted}
-      else
-        {:error, reason} -> {:error, reason}
-      end
-    else
-      {:error, :not_found}
-    end
-  end
-
-  @spec login(String.t(), String.t()) :: :ok
-  def login(provider, api_key) when is_binary(provider) and is_binary(api_key) do
-    data = load_auth()
-    providers = Map.get(data, "providers", %{})
-    updated_providers = Map.put(providers, provider, %{"type" => "api_key", "key" => api_key})
-    updated = Map.put(data, "providers", updated_providers)
-    secure_write(updated)
+  @doc "Remembers which provider to call. Takes a provider name, never a key."
+  @spec login(String.t(), String.t() | nil) :: :ok
+  def login(provider, _api_key \\ nil) when is_binary(provider) do
+    write(%{"provider" => provider})
     :ok
   end
 
+  @doc "Stored provider preference (non-secret)."
   @spec models() :: [String.t()]
-  def models do
-    load_auth() |> Map.get("models", [])
-  end
+  def models, do: [Map.get(load(), "provider")] |> Enum.reject(&is_nil/1)
+  def model, do: Map.get(load(), "provider")
 
   @spec secure_write(map()) :: :ok
-  def secure_write(data) do
-    File.mkdir_p!(Path.dirname(@auth_path))
-    File.write!(@auth_path, JSON.encode!(data))
-    File.chmod!(@auth_path, 0o600)
+  def secure_write(data), do: write(data)
+
+  defp write(data) do
+    File.mkdir_p!(Path.dirname(@pref_path))
+    File.write!(@pref_path, JSON.encode!(data))
+    File.chmod!(@pref_path, 0o600)
     :ok
   end
 
-  defp redact_info(%{"key" => key} = info) do
-    # Store the key but file has 0600 perms; also keep a redacted hint
-    Map.put(info, "key_hint", String.slice(key, 0, 4) <> "...")
-  end
-
-  defp redact_info(info), do: info
-
-  defp store(info) do
-    data = load_auth()
-    updated = Map.merge(data, info)
-    secure_write(updated)
-  end
-
-  defp load_auth do
-    if File.exists?(@auth_path) do
-      case File.read(@auth_path) do
-        {:ok, raw} -> JSON.decode!(raw)
-        _ -> %{}
-      end
+  defp load do
+    with true <- File.exists?(@pref_path),
+         {:ok, raw} <- File.read(@pref_path),
+         {:ok, data} <- JSON.decode(raw) do
+      data
     else
-      %{}
+      _ -> %{}
     end
   rescue
     _ -> %{}
