@@ -150,17 +150,23 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
   mkdirSync(join(root, dir), { recursive: true });
   for (const f of ["S01-alignment-step.spec.md", "S01-alignment-step.draft.md"]) copyFileSync(join(ROOT, dir, f), join(root, dir, f));
   const rel = `${dir}/S01-alignment-step.spec.md`;
-  // Whatever state the repo copy is in now (running, blocked, done), rebuild the approved text:
-  // state approved, and done criteria unticked (closing ticks them, which changes the hash).
-  writeFileSync(
-    join(root, rel),
-    readFileSync(join(root, rel), "utf8")
-      .replace(/^state: \w+/m, "state: approved")
-      .replaceAll("- [x] **", "- [ ] **"),
-  );
+  // Whatever state the repo copy is in now, rebuild the text at the listed hash: done criteria
+  // unticked (closing ticks them, which changes the hash). It may wait in aligned with no
+  // approval; approved needs the owner's approval of that same hash.
+  const approvedText = readFileSync(join(root, rel), "utf8").replaceAll("- [x] **", "- [ ] **");
+  const withState = (state: string, approval: string) =>
+    writeFileSync(
+      join(root, rel),
+      approvedText.replace(/^state: \w+/m, `state: ${state}`).replace(/^approval:[^\n]*\n(?: {2}.*\n)+/m, `approval:\n  spec_hash: ${approval}\n`),
+    );
+  withState("aligned", "null");
   const doc = loadSpec(root, rel);
   expect(doc.hash).toBe(GRANDFATHERED["AH-I006-S01"]);
   expect(stateRules(doc)).toEqual([]);
+  withState("approved", "null");
+  expect(stateRules(loadSpec(root, rel))).toEqual(["judge-missing"]);
+  withState("approved", GRANDFATHERED["AH-I006-S01"]);
+  expect(stateRules(loadSpec(root, rel))).toEqual([]);
   writeFileSync(join(root, rel), readFileSync(join(root, rel), "utf8").replace("## Why", "## Why\n\nChanged after approval."));
   expect(stateRules(loadSpec(root, rel))).toEqual(["judge-missing"]);
   // AH-I001-S01 at its closed (done) text no longer has the approved hash, so as approved it fails.

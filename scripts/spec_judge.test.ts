@@ -110,7 +110,8 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
   // Defaults on the command line, then the values given.
   const d = setup();
   const dr = judge(d, { scores: scores(), findings: [], verdict: "ready" });
-  expect(dr.result.family).toBe("openai");
+  expect(dr.result.family).toBe(familyOf(DEFAULT_MODEL));
+  expect(dr.result.family).not.toBe("anthropic");
   expect(dr.result.model).toBe(DEFAULT_MODEL);
   let argv = argvOf(d);
   expect(argv.slice(0, 1)).toEqual(["exec"]);
