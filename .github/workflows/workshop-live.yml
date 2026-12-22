@@ -1,10 +1,19 @@
 # Live Workshop test against the real OpenAI API. Every run spends OpenAI
-# credits, so it runs only when started by hand (Actions > "Workshop live
-# (OpenAI)" > Run workflow), never on push or pull_request.
-# The key is OPENAI_API_KEY in the `openai-integration` environment.
+# credits (one short gpt-4o-mini call), so it runs only:
+#   - after a push to main that changes the Workshop or the cavaco provider
+#     code it calls (it reports after the merge; it cannot block it), and
+#   - when started by hand (Actions > "Workshop live (OpenAI)" > Run workflow).
+# Never on pull_request: the key lives in the `openai-integration`
+# environment, which is limited to main.
 name: Workshop live (OpenAI)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "projects/orchestrator/**"
+      - "apps/cavaco/**"
+      - ".github/workflows/workshop-live.yml"
   workflow_dispatch:
 
 permissions:
