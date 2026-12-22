@@ -13,6 +13,7 @@ related:
   - crates/hkit-cli/src/intel.rs
   - data-ml/src/hkit_data/reporting.py
 updated: 2026-11-25T18:55:00Z
+delivery: implemented-unverified
 ---
 
 # SPEC-H04 — Experience Library & Periodic Calibration Job (`Degrau 2`)

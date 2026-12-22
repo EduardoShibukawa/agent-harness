@@ -15,6 +15,7 @@ related:
   - data-ml/src/hkit_data/vision_judge.py
   - specs/hkit-revamp-composition.md
 updated: 2026-11-25T18:55:00Z
+delivery: implemented-unverified
 ---
 
 # SPEC-H01 — PR Scorecard & Judge Cascade (`Degrau 1`)

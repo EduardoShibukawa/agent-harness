@@ -12,6 +12,7 @@ created: 2026-12-19T00:00:00Z
 updated: 2026-12-19T00:00:00Z
 horizon: V2
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "A command builds a dependency graph for the repo using tree-sitter and language packs, supporting at least Rust, Python, TypeScript, Elixir and Go."
   AC-2: "The graph is queryable by module, file and symbol, with import/export edges and cycle detection."

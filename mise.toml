@@ -39,9 +39,20 @@ run = "bun scripts/guardrails.ts"
 description = "Guardrails contract tests (bun test)"
 run = "bun test harness/guardrails.test.ts"
 
+[tasks.spec-status]
+description = "Spec status has one source (frontmatter `delivery`); fail if a spec is invalid or INDEX/ESTADO-ATUAL are stale"
+run = [
+  "bun test scripts/spec_status.test.ts",
+  "bun scripts/spec_status.ts",
+]
+
+[tasks."spec-status:write"]
+description = "Regenerate the spec status blocks in docs/INDEX.md and docs/status/ESTADO-ATUAL.md from the spec frontmatter"
+run = "bun scripts/spec_status.ts --write"
+
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "workshop:check", "cavaco:check"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "spec-status", "workshop:check", "cavaco:check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"

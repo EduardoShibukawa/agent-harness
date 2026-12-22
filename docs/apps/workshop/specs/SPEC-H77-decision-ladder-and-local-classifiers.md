@@ -16,6 +16,7 @@ updated: 2026-12-21T00:00:00Z
 horizon: V2
 adrs: [ADR-H03, ADR-H10]
 status: draft
+delivery: stub
 acs:
   AC-1: "The decision ladder tries deterministic policy first when a rule is clear and cheap (never rigid or dumb false blocks); every decision logs layer, reason, confidence, route and trace ID, and errors fail closed."
   AC-2: "A free/local-trained classifier predicts repeated decisions (model tier frontier/middle/local, owner-in-loop, risk class, route/profile, task kind, stack/domain) from redacted observability/outcome data; versions are recorded, low confidence falls through, and no model is used before measured A/B."

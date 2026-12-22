@@ -32,6 +32,7 @@ acs:
   AC-11: "classify_comment labels the 5 slop kinds, returns None for doc comments and why-comments, and a comment_slop increase fails verify --ratchet."
   AC-12: "CLAUDE.md stays <= 80 lines, every touched file stays <= 750L formatted, mise run test-all and mise run ci-gate pass."
   AC-13: "The commit gate allows a git commit whose subject is 'test(<T>): RED' and whose staged paths are all in task <T>'s tests_frozen, even with a failing receipt; the same commit with any other staged path, or without a task brief, is still denied with HG-COMMIT-NO-RECEIPT."
+delivery: implemented-unverified
 ---
 
 # SPEC-H06 — SDLC Doc Chain, Task Contracts & Anti-Slop Gates

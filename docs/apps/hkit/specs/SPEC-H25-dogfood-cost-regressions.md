@@ -18,6 +18,7 @@ updated: 2026-11-27T18:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`harness/efficiency_eval.py` has no `--live` option, no `_live_runs` and no `_disposable_alti_worktree`, and runs no `opencode` command: `main(['--live'])` exits 2 (argparse error), and the module source contains neither `_live_runs` nor the string `session export` (comments and docstrings included). `--evaluate-runs-dir <d>` reads one export per run directory, preferring `session_export.json` and else `session_export.sanitized.json`."
   AC-2: "`subagent_session_ids(export)` returns, in message order, the non-empty `state.metadata.sessionID` of every tool part named `subagent` or `task`. `metrics_from_opencode_export(export, trace, warnings, children)` adds every child export's assistant `llm_calls`, `tokens_input`/`output`/`reasoning`/`cache_read`, `tool_calls_total` and `tool_calls_failed` to the parent's, and sets `subagent_sessions = len(children)`; `children` defaults to empty and leaves today's numbers unchanged. `_runs_from_dir` passes the `*.json` files under `<run_dir>/subagents/` as `children`."

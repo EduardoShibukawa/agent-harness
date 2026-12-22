@@ -12,6 +12,7 @@ defmodule Mix.Tasks.Workshop.Demo do
   alias Mix.Tasks.Workshop.Answer
   alias Workshop.Capabilities.Registry
   alias Workshop.Intent.Workflow
+  alias Workshop.Pipeline.Judge
   alias Workshop.Review.PrContract
   alias Workshop.Sandbox.Host
   alias Workshop.State.EventLog
@@ -36,8 +37,11 @@ defmodule Mix.Tasks.Workshop.Demo do
 
   @doc """
   Runs the slice against `fixture`. Options: `:event_log` (name), `:host_opts` (passed to
-  `Host.run_script/3`; the sandboxed launcher is the default). Returns `stopped_at: :fast_check`
-  when the focused tests fail; no `harness.verify` call happens in that case.
+  `Host.run_script/3`; the sandboxed launcher is the default), `:real` (external design model
+  + external judge), `:command` (judge command for `Workshop.Pipeline.Judge`), `:http`
+  (injected model boundary). Returns `stopped_at: :fast_check` when the focused tests fail;
+  no `harness.verify` call happens in that case. Returns `stopped_at: :judge` when the
+  external judge does not return `:pass` (fail closed).
   """
   @spec run(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def run(fixture, opts) do
@@ -86,11 +90,19 @@ defmodule Mix.Tasks.Workshop.Demo do
         }
       )
 
-    packet = if real, do: generate_design_packet(), else: design_packet()
+    packet =
+      if real do
+        generate_design_packet(opts)
+      else
+        {:ok, design_packet()}
+      end
 
-    with {:ok, _} <- Workflow.record_intent(@intent_id, intent_params(), meta, log),
+    with {:ok, packet} <- packet,
+         {:ok, _} <- Workflow.record_intent(@intent_id, intent_params(), meta, log),
          {:ok, _} <- Workflow.submit_design(@intent_id, packet, meta, log),
-         {:ok, _} <- Workflow.judge(@intent_id, packet, [verdict()], meta, log),
+         {:ok, judge_result} <- judge_gate(packet, real, opts, log),
+         {:ok, _} <-
+           Workflow.judge(@intent_id, packet, [validation_verdict(judge_result)], meta, log),
          {:ok, [primary, secondary]} <-
            Workflow.materialize(@intent_id, packet, meta, log),
          :ok <- create_task_streams([primary, secondary], log) do
@@ -371,7 +383,7 @@ defmodule Mix.Tasks.Workshop.Demo do
     }
   end
 
-  defp generate_design_packet do
+  defp generate_design_packet(opts) do
     key = System.get_env("OPENAI_API_KEY")
 
     if is_nil(key) or key == "" do
@@ -391,28 +403,198 @@ defmodule Mix.Tasks.Workshop.Demo do
       }
     ]
 
-    {:ok, text, _steps, _tools, _msgs, _usage} =
-      CavacoLoop.run(messages, [], %{},
-        model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    :erlang.put(
+      :cavaco_raw,
+      CavacoLoop.run(
+        messages,
+        [],
+        %{},
+        Keyword.merge([model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"], opts)
       )
+    )
 
-    case JSON.decode(text) do
-      {:ok, parsed} when is_map(parsed) -> parsed
-      _ -> Mix.raise("model did not return valid JSON: #{text}")
+    result = :erlang.get(:cavaco_raw)
+
+    case result do
+      {:ok, text, _, _, _, _} when is_binary(text) ->
+        text = strip_json_fence(text)
+
+        case JSON.decode(text) do
+          {:ok, parsed} when is_map(parsed) ->
+            validate_and_normalize_packet(parsed)
+
+          _ ->
+            {:error, {:invalid_design_packet, "model output is not a JSON object"}}
+        end
+
+      {:ok, _non_binary, _, _, _, _} ->
+        {:error, {:invalid_design_packet, "model returned no text"}}
+
+      {:error, reason} ->
+        {:error, {:design_model_failed, reason}}
+
+      other ->
+        {:error, {:design_model_failed, other}}
     end
   end
 
-  defp verdict do
+  defp strip_json_fence(text) do
+    case Regex.run(~r/^```(?:json)?\s*\n?(.*?)\n?\s*```$/s, text) do
+      nil -> text
+      [_, inner] -> inner
+    end
+  end
+
+  # Model output is JSON (string keys); DesignPacket/JudgeGate work on atom keys.
+  # String-to-atom conversion is done only via explicit whitelists — never on arbitrary input.
+  @packet_fields ~w(design fr nfr stack milestones draft_tasks open_question_answers design_agent_model)a
+  @task_fields ~w(id title acs risk_class depends)a
+
+  @risk_whitelist %{"low" => :low, "medium" => :medium, "high" => :high, "critical" => :critical}
+
+  @packet_lookup Map.new(@packet_fields, &{Atom.to_string(&1), &1})
+
+  defp validate_and_normalize_packet(parsed) do
+    packet =
+      Enum.reduce(parsed, %{}, fn {key, value}, acc ->
+        case Map.get(@packet_lookup, key) do
+          nil -> acc
+          field -> Map.put(acc, field, value)
+        end
+      end)
+
+    missing = Enum.reject(@packet_fields, &Map.has_key?(packet, &1))
+
+    case missing do
+      [] ->
+        draft_tasks =
+          case packet[:draft_tasks] do
+            nil ->
+              {:error, {:invalid_design_packet, "missing required field: :draft_tasks"}}
+
+            tasks when is_list(tasks) ->
+              if length(tasks) > 0 do
+                results = Enum.map(tasks, &normalize_task/1)
+
+                case Enum.find(results, fn
+                       {:error, _} -> true
+                       _ -> false
+                     end) do
+                  {:error, _reason} = error -> error
+                  nil -> Enum.map(results, fn {:ok, t} -> t end)
+                end
+              else
+                {:error, {:invalid_design_packet, "draft_tasks must be a non-empty list"}}
+              end
+
+            _ ->
+              {:error, {:invalid_design_packet, "draft_tasks must be a list"}}
+          end
+
+        case draft_tasks do
+          {:error, _reason} = error -> error
+          tasks -> {:ok, Map.put(packet, :draft_tasks, tasks)}
+        end
+
+      fields ->
+        {:error, {:invalid_design_packet, "missing required fields: #{inspect(fields)}"}}
+    end
+  end
+
+  @task_lookup Map.new(@task_fields, &{Atom.to_string(&1), &1})
+
+  defp normalize_task(task) when is_map(task) do
+    task_task =
+      Enum.reduce(task, %{}, fn {key, value}, acc ->
+        case Map.get(@task_lookup, key) do
+          nil -> acc
+          field -> Map.put(acc, field, value)
+        end
+      end)
+
+    id = task_task[:id]
+    title = task_task[:title]
+    acs = task_task[:acs]
+    depends = task_task[:depends] || []
+
+    cond do
+      not is_binary(id) ->
+        {:error, {:invalid_design_packet, "invalid task id: #{inspect(id)}"}}
+
+      not is_binary(title) ->
+        {:error, {:invalid_design_packet, "invalid task title: #{inspect(title)}"}}
+
+      not is_list(acs) ->
+        {:error, {:invalid_design_packet, "invalid task acs: #{inspect(acs)}"}}
+
+      not is_list(depends) ->
+        {:error, {:invalid_design_packet, "invalid task depends: #{inspect(depends)}"}}
+
+      true ->
+        risk_class =
+          case task_task[:risk_class] do
+            nil ->
+              {:error, {:invalid_design_packet, "invalid risk_class: nil"}}
+
+            risk when is_binary(risk) ->
+              case Map.get(@risk_whitelist, risk) do
+                nil -> {:error, {:invalid_design_packet, "invalid risk_class: #{risk}"}}
+                risk_value -> {:ok, risk_value}
+              end
+
+            _ ->
+              {:error,
+               {:invalid_design_packet, "invalid risk_class: #{inspect(task_task[:risk_class])}"}}
+          end
+
+        case risk_class do
+          {:error, reason} ->
+            {:error, reason}
+
+          {:ok, risk_value} ->
+            {:ok,
+             Map.put(task_task, :risk_class, risk_value)
+             |> Map.put(:depends, depends)}
+        end
+    end
+  end
+
+  defp normalize_task(other) when not is_map(other) do
+    {:error, {:invalid_design_packet, "task is not a map"}}
+  end
+
+  # Stub mode keeps a canned verdict (labelled :stub). --real runs the external judge and
+  # fails closed: anything but :pass stops the slice at the judge stage.
+  defp judge_gate(packet, real, opts, log) do
+    if real do
+      result = Judge.judge(packet, Keyword.take(opts, [:command, :timeout_ms, :model]))
+
+      if result.verdict == :pass do
+        {:ok, result}
+      else
+        {:error, report(log, :judge, %{judge: result, judge_reason: result.reason})}
+      end
+    else
+      {:ok, stub_verdict_result()}
+    end
+  end
+
+  defp stub_verdict_result do
+    %{verdict: :pass, confidence: 1.0, escalated: false, reason: "stub", source: :stub}
+  end
+
+  defp validation_verdict(%{verdict: verdict, source: source}) do
     %{
       "schema_version" => "validation_verdict/1",
       "task_id" => "demo",
       "gate" => "G1",
       "validator_model" => "google/judge",
-      "verdict" => "PASS",
+      "verdict" => if(verdict == :pass, do: "PASS", else: "FAIL"),
       "findings" => [],
-      "scope_ok" => true,
-      "slop_budget_ok" => true,
-      "evidence_refs" => ["fixture"]
+      "scope_ok" => verdict == :pass,
+      "slop_budget_ok" => verdict == :pass,
+      "evidence_refs" => ["fixture"],
+      "source" => source
     }
   end
 end

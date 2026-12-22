@@ -19,6 +19,7 @@ updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H04, ADR-H05]
 status: draft
+delivery: draft
 acs:
   AC-1: "Phase 1 (MVP, independent of R3): `Cavaco.Secrets` resolver in the Elixir agent (R1) resolves provider keys in order env vars -> macOS Keychain -> read-only `~/.pi/agent/auth.json` / `~/.opencode/auth.json`; no `.env` files created."
   AC-2: "Phase 1: keys are injected into the agent process env only; never in argv, repo files, or logs; redaction before persistence reuses existing hkit-core redaction."

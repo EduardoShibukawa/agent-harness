@@ -16,6 +16,7 @@ updated: 2026-11-27T12:00:00Z
 horizon: V1
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`git ls-files src common` is empty; every path in `git ls-files tests` is under `tests/fixtures/hooks/` or is `tests/fixtures/tui/demo.py`; `pyproject.toml` `[tool.pytest.ini_options] testpaths` is `[\"harness/tests\"]`, so root `uv run pytest -q` (the `harness.yaml` python verify command) runs `harness/tests` with more than 0 tests and no product-skip header; `mise.toml` has no `test-python` task and `test-all` still depends on `test`, `test-harness`, `test-data-ml`, `test-catalogs` and `test-adapters`."
   AC-2: "`harness/scripts/` has none of `statechart.py`, `run_langfuse_eval.py`, `setup_langfuse_evals.py`, `ui_smoke.py`, `ui_smoke_measure.py`, `ui_smoke_scenarios.py`, `verify.py`; `harness.mk`, `harness/harness.mk`, `harness/fixtures/` and `harness/tests/test_verify_ui_flag.py` do not exist; the validator brief `orchestrate_dispatch.py` writes names no deleted script."

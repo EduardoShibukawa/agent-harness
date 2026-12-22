@@ -59,6 +59,23 @@ defmodule Workshop.DemoTest do
     %{fixture: fixture, opts: [event_log: log, host_opts: [launcher: :direct]]}
   end
 
+  defp test_ac do
+    %{
+      "id" => "AC-1",
+      "statement" => "demo AC-1",
+      "kind" => "cli",
+      "given" => "fixture",
+      "when" => "demo runs",
+      "then" => "evidence is bound",
+      "recipe" => "mix test",
+      "oracle" => "exit 0",
+      "evidence" => "receipt",
+      "risk_class" => "low",
+      "milestone" => "MVP",
+      "independent_verifier" => "verifier"
+    }
+  end
+
   defp test_module(name, assertion),
     do:
       "defmodule #{name}Test do\n  use ExUnit.Case\n  test \"#{name}\", do: assert #{assertion}\nend\n"
@@ -174,6 +191,349 @@ defmodule Workshop.DemoTest do
 
     bound = [%{ac_id: "AC-1", recipe: "mix test", evidence_hash: "abc123"}]
     assert {:error, :same_actor} = PrContract.new(%{params | acs: bound, reviewer: "alice"})
+  end
+
+  # The judge is the fail-closed gate: --real with a judge that does not pass stops here.
+  test "--real stops at the judge stage when the judge does not pass", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    System.argv() |> List.last() |> File.read!()
+    IO.puts(~s|{"verdict":"fail","confidence":0.9,"reason":"nope"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    packet =
+      JSON.encode!(%{
+        design: "d",
+        fr: ["f"],
+        nfr: ["n"],
+        stack: ["elixir"],
+        milestones: ["MVP"],
+        draft_tasks: [
+          %{id: "t1", title: "T", acs: [test_ac()], risk_class: :low, depends: []}
+        ],
+        open_question_answers: %{},
+        design_agent_model: "nvidia/design"
+      })
+
+    http = fn _body -> {:ok, %{"choices" => [%{"message" => %{"content" => packet}}]}, %{}} end
+
+    try do
+      assert {:error, report} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+
+      assert report.stopped_at == :judge
+      assert report.judge.verdict == :fail
+      assert report.judge.source == :external
+      assert report.judge_reason =~ "nope"
+      refute "task.materialized" in report.event_types
+      refute "judge.passed" in report.event_types
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  # --real preserves the judge result's :source (:external) rather than labelling
+  # everything :stub.
+  test "--real keeps the judge result's source :external", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge_pass.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    System.argv() |> List.last() |> File.read!()
+    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    packet =
+      JSON.encode!(%{
+        design: "d",
+        fr: ["f"],
+        nfr: ["n"],
+        stack: ["elixir"],
+        milestones: ["MVP"],
+        draft_tasks: [
+          %{id: "t1", title: "T", acs: [test_ac()], risk_class: :high, depends: []},
+          %{id: "t2", title: "U", acs: [test_ac()], risk_class: :high, depends: []}
+        ],
+        open_question_answers: %{},
+        design_agent_model: "nvidia/design"
+      })
+
+    http = fn _body -> {:ok, %{"choices" => [%{"message" => %{"content" => packet}}]}, %{}} end
+
+    try do
+      assert {:ok, report} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+
+      assert report.stopped_at == nil
+      assert "judge.passed" in report.event_types
+
+      {:ok, events} = EventLog.read_all(0, opts[:event_log])
+
+      verdict_event =
+        Enum.find(events, fn e ->
+          e.type == "judge.verdict" and e.payload["verdicts"] != nil
+        end)
+
+      refute is_nil(verdict_event)
+
+      verdicts = verdict_event.payload["verdicts"]
+      assert is_list(verdicts) and length(verdicts) > 0
+      assert List.first(verdicts)["source"] == "external"
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "--real model returns no text -> invalid_design_packet error", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge_never_reached_nil_text.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    http =
+      fn _body ->
+        {:ok, %{"choices" => [%{"message" => %{"content" => nil}}]}, %{}}
+      end
+
+    try do
+      assert {:error, {:invalid_design_packet, "model returned no text"}} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "--real packet wrapped in json fence -> ok report with judge.passed", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge_pass_fence.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    System.argv() |> List.last() |> File.read!()
+    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    packet =
+      JSON.encode!(%{
+        design: "d",
+        fr: ["f"],
+        nfr: ["n"],
+        stack: ["elixir"],
+        milestones: ["MVP"],
+        draft_tasks: [
+          %{
+            id: "t1",
+            title: "T",
+            acs: [test_ac()],
+            risk_class: "high",
+            depends: []
+          },
+          %{
+            id: "t2",
+            title: "U",
+            acs: [test_ac()],
+            risk_class: "high",
+            depends: []
+          }
+        ],
+        open_question_answers: %{},
+        design_agent_model: "nvidia/design"
+      })
+
+    fence_packet = "```json\n#{packet}\n```"
+
+    http =
+      fn _body ->
+        {:ok, %{"choices" => [%{"message" => %{"content" => fence_packet}}]}, %{}}
+      end
+
+    try do
+      assert {:ok, report} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+
+      assert report.stopped_at == nil
+      assert "judge.passed" in report.event_types
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "--real packet with bogus risk_class is invalid and never reaches the judge", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge_never_reached.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    packet =
+      JSON.encode!(%{
+        design: "d",
+        fr: ["f"],
+        nfr: ["n"],
+        stack: ["elixir"],
+        milestones: ["MVP"],
+        draft_tasks: [
+          %{
+            id: "t1",
+            title: "T",
+            acs: [test_ac()],
+            risk_class: "bogus",
+            depends: []
+          }
+        ],
+        open_question_answers: %{},
+        design_agent_model: "nvidia/design"
+      })
+
+    http = fn _body -> {:ok, %{"choices" => [%{"message" => %{"content" => packet}}]}, %{}} end
+
+    try do
+      assert {:error, {:invalid_design_packet, _}} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "--real packet missing draft_tasks is invalid", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge_never_reached2.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    packet =
+      JSON.encode!(%{
+        design: "d",
+        fr: ["f"],
+        nfr: ["n"],
+        stack: ["elixir"],
+        milestones: ["MVP"],
+        open_question_answers: %{},
+        design_agent_model: "nvidia/design"
+      })
+
+    http = fn _body -> {:ok, %{"choices" => [%{"message" => %{"content" => packet}}]}, %{}} end
+
+    try do
+      assert {:error, {:invalid_design_packet, _}} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "--real packet with extra unknown key still produces a report", %{
+    fixture: fixture,
+    opts: opts
+  } do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "fake_judge_pass_unknown_key.exs")
+
+    File.write!(judge, """
+    #!/usr/bin/env elixir
+    System.argv() |> List.last() |> File.read!()
+    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok"}|)
+    """)
+
+    File.chmod!(judge, 0o755)
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    packet =
+      JSON.encode!(%{
+        design: "d",
+        fr: ["f"],
+        nfr: ["n"],
+        stack: ["elixir"],
+        milestones: ["MVP"],
+        draft_tasks: [
+          %{id: "t1", title: "T", acs: [test_ac()], risk_class: :high, depends: []},
+          %{id: "t2", title: "U", acs: [test_ac()], risk_class: :high, depends: []}
+        ],
+        open_question_answers: %{},
+        design_agent_model: "nvidia/design",
+        zz_unknown_key_d6f: "should be dropped"
+      })
+
+    http = fn _body -> {:ok, %{"choices" => [%{"message" => %{"content" => packet}}]}, %{}} end
+
+    try do
+      assert {:ok, report} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+
+      assert report.stopped_at == nil
+      assert "judge.passed" in report.event_types
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
   end
 
   # SPEC-H65:AC-4 — workshop.eval rejects a stage outside the role manifest with exit 2.

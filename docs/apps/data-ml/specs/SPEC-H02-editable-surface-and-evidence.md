@@ -14,6 +14,7 @@ related:
   - data-ml/src/hkit_data/medallion.py
   - data-ml/src/hkit_data/dream.py
 updated: 2026-11-25T18:55:00Z
+delivery: implemented-unverified
 ---
 
 # SPEC-H02 — Versioned Candidate Surface & Evidence Workspace

@@ -12,6 +12,7 @@ updated: 2026-11-27T07:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "A segment that names a protected path (section 3.1) is HG-BRONZE-READONLY when it breaks the plain-segment rule, starts its head with a redirect, redirects output to a protected path, or runs an executable under a protected path; every case in section 2 is denied."
   AC-2: "A segment that names a protected path is allowed only when its head is on the read list (section 3.3) and its arguments fit that command's rule, with options recognized anywhere before --; every other head, including awk, rg, tar, cp, dd and wrappers such as /usr/bin/env, env -S, nice or timeout, is HG-BRONZE-READONLY with a hint to read with cat and pipe; each pipeline segment is judged on its own."

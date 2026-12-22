@@ -1,3 +1,11 @@
+---
+type: Spec
+id: SPEC-H79
+title: "Docs by App, Flexible Epic/Spec, Required Task"
+delivery: partial
+delivery_note: "no task; risk/docs globs miss docs/apps/*/specs"
+---
+
 # SPEC-H79 — Docs by app, flexible epic/spec, required task
 
 ## Vision

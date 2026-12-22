@@ -12,6 +12,7 @@ updated: 2026-12-08T00:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs: [AC-1, AC-2, AC-3]
 ---
 

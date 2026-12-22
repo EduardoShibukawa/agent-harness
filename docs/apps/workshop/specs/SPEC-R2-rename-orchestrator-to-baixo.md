@@ -18,6 +18,7 @@ updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H08, ADR-H09]
 status: draft
+delivery: draft
 acs:
   AC-1: "projects/orchestrator moved to apps/baixo with Mix app :baixo and module prefix Baixo; mix baixo.* works; mise run baixo:check passes."
   AC-2: "All internal refs updated: Workshop.* -> Baixo.*, :workshop -> :baixo, workshop_* -> baixo_*, config keys, SQLite DB/tables, socket."
