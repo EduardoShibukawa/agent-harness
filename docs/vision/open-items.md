@@ -173,3 +173,16 @@ Status: owner direction (2026-12-21); recorded in SPEC-H78 (draft) and
 - **Stance:** LLM is expensive but very good; memory keeps decisions, stacks and
   learnings readable without depending on code. Reference: Open Knowledge Format
   (https://github.com/open-knowledge-format/open-knowledge-format).
+
+## 12. Overnight dogfood learnings (2026-12-23)
+
+Proposed INTENT/spec items from the 2026-12-23 dogfood analysis:
+
+- **Per-run JSONL record for self-improvement:** emit `{task, executor, model, turns, wall_ms, tool_calls, tokens, verify_cmd, verify_exit, verify_tail_hash, gates_fired{HG:*:n}, judge_verdicts, outcome, failure_class}` to `.storage/receipts/` (JSONL), per SI schema (F10).
+- **Ratchet baseline derived from the merge-base:** ratchet baseline must be computed against the merge-base commit, not per-worktree (F6).
+- **Provider health + automatic fallback routing:** wire SPEC-H59 quota/routing to dispatch/goal-loop; health check + fallback chain before dispatch, with budget/quota visibility (F4).
+- **Goal-loop error surfacing:** surface transport/auth/model errors distinctly (econnrefused/401/429 vs no-final-answer), feed error into next turn, cap consecutive-error abort with reason in goal.json (F2).
+- **Env-isolated tests, no process-global env:** isolate env mutation, no process-global env in tests, poison-tolerant locks, mark/serialize env-touching tests (F7).
+- **Medallion inside existing sandbox:** Medallion able to run inside an existing sandbox when Bronze is already read-only (self-improvement blocked).
+- **verify names the failing check:** `verify` must name the failing check; empty "failing checks" seen during dogfood must be eliminated.
+- **JEV output tuning:** tune JEV max_tokens/structured output, keep fail-closed escalate, log every judge pair; cascade rule JEV first, codex for critical paths (F9).
