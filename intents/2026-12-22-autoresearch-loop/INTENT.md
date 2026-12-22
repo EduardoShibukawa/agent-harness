@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I011
 title: "Time-budgeted autoresearch loop: one file, a frozen contract, keep or revert"
-state: open            # open | aligning | active | done | dropped
+state: aligning        # open | aligning | active | done | dropped
 priority: 3            # the cloud supervisor (S01) competes with nothing; the Mac part is LH-I003 (priority 4)
 requested_at: 2026-12-22
 source: "owner draft INTENT pasted in the chat on 2026-12-22 (cmsg_01UxSukBWj4nVfUtqr2oC2zEFYxD84Jm3H7vuGmf9wuuTw), with 'nao assuma como verdade e sim intents e se fazem sentido' (cmsg_01UxSukBWj4nVfUtqr2oC2zELJfWD4Q1M45ypgFX1iYTMa) and 'ambos intents sao para os 2 repos' (cmsg_01UxSukBWj4nVfUtqr2oC2zECqTLgPoosAxiN28Aesi5LL); checked against both repos and narrowed by Claude for the owner to confirm"
@@ -71,7 +71,7 @@ compiles the MSL at startup, and 17 kernel files are between 4 and 15 KB.
 | Mutation target "a module in `model/`" | The `model` crate is the CPU oracle and is never edited by Metal slices (llm-homelab rule 4). |
 | Skill target `.claude/skills/*.md` in agent-harness, scored by `hkit dream eval` against `answer-key.md` | agent-harness skills live in `skills/`. `hkit dream eval` counts answer-key markers found as substrings in one `output.md` (trivial to game), requires the legacy `harness.yaml` that this repo no longer has, and no answer key exists in either repo. |
 | "2 minutes per iteration against Silver/Gold traces" | No such eval exists; running a skill needs a model, so the score is not deterministic. |
-| Thermal pause on Heavy/Critical | No thermal check exists; `powermetrics` needs `sudo`, which the runner does not have. Unverified whether another reader works without it. |
+| Thermal pause on Heavy/Critical | No runner job checks it today. Readers without `sudo` exist in llm-homelab: `bench/tools/gpufreq.py` samples GPU clock and power, and `bench/tools/ab_v14d.py` records `pmset -g therm`. `powermetrics` needs `sudo`, which the runner does not have. |
 | 10–12 experiments an hour, overnight | The Mac is reached only through the one-job-at-a-time `llmh-gpu` runner, M2b (LH-I001) has priority on it, and the channel runs no continuous unattended sessions on the Mac. |
 | A local model proposes kernel mutations | AH-I008 (draft, #90) keeps the local model out of the flow until M2b is done (S01 baseline: 49 tok/s single-session decode against a target of 96; the AH-I001 pilot did single-file Elixir slices with 8K–16K tokens of safe context), and bars it from slices whose gates need the Mac GPU. The attention and indexer kernel files are 25–100 KB, above that context. |
 
@@ -167,24 +167,26 @@ architecture decisions. These are those recommendations; the owner can change an
 | D2 | Gain threshold | `min_gain` per metric from the A/A calibration (LH-I003-S01); until measured, 2% and a paired win on every rep pair |
 | D3 | Ledger | `results.tsv` is a job artifact plus the draft PR's artifact, not committed (llm-homelab rule 6) |
 | D4 | First proposer | a fixed list of patches, so the supervisor is proven before any model is involved |
-| D5 | Thermal | no pause on thermal state for now; alternation of the two sides absorbs drift; LH-I003-S01 checks whether a reader works without `sudo` |
+| D5 | Thermal | no pause on thermal state for now; alternation of the two sides absorbs drift, and each rep records the GPU clock with `bench/tools/gpufreq.py` and `pmset -g therm` (LH-I003-S01), so drift is visible in the ledger |
 | D6 | `hkit verify` on llm-homelab | not part of the gate; the supervisor's scope check replaces it |
 | D7 | `hkit dream eval` | not used as is; S03 defines a real eval set before any skill target |
 
 ## Open questions
 
-Architecture only; everything else is a default above.
+Architecture only; everything else is a default above. All three answered by the owner on
+2026-12-22 (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zETBxKxRyn8hxXKNTScMdx2c, answering the four
+recommendations in the order AH-I011 Q1, Q2, Q3, LH-I003 Q1).
 
 | # | Question | Blocking | Recommendation | Answer |
 |---|---|---|---|---|
-| Q1 | Where does the supervisor live: the decision core in `hkit-core` (Rust, Sans-IO) with a thin `hkit autoresearch` command and the Mac glue in `scripts/mac_runner_job.ts`, or a standalone Bun runner shared by both repos? | yes, for S01 | Rust core plus the existing TS glue: gate policy stays in Rust (`AGENTS.md`), and the dogfood job already has the glue | |
-| Q2 | The proposer and the bench need the same GPU. AH-I008 bars the local model from GPU-gated work. Allow one exception for this loop, alternating inside one job under one lock (proposer `serve` up, edit, `serve` down, gates and bench, repeat), never two servers at once? | yes, for R2 | Yes, as a named exception in AH-I008, only after its entry gate | |
-| Q3 | Scheduling: one bounded job (at most 60 min, at most N iterations) dispatched only when no other Mac job is queued and no M2b job is pending, or a longer overnight job? | yes, for LH-I003-S02 | Bounded job, at most one a night, so engine CI and M2b benches never wait behind it | |
+| Q1 | Where does the supervisor live: the decision core in `hkit-core` (Rust, Sans-IO) with a thin `hkit autoresearch` command and the Mac glue in `scripts/mac_runner_job.ts`, or a standalone Bun runner shared by both repos? | yes, for S01 | Rust core plus the existing TS glue: gate policy stays in Rust (`AGENTS.md`), and the dogfood job already has the glue | Yes, as recommended ("1. Sim") |
+| Q2 | The proposer and the bench need the same GPU. AH-I008 bars the local model from GPU-gated work. Allow one exception for this loop, alternating inside one job under one lock (proposer `serve` up, edit, `serve` down, gates and bench, repeat), never two servers at once? | yes, for R2 | Yes, as a named exception in AH-I008, only after its entry gate | Yes, as recommended ("2. Sim"). AH-I008 must name this exception before AH-I011-S02 is approved |
+| Q3 | Scheduling: one bounded job (at most 60 min, at most N iterations) dispatched only when no other Mac job is queued and no M2b job is pending, or a longer overnight job? | yes, for LH-I003-S02 | Bounded job, at most one a night, so engine CI and M2b benches never wait behind it | Yes, as recommended ("3. Sim") |
 
 ## SPECs
 
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
-| AH-I011-S01 | Contract schema, supervisor, scope and frozen-file check, per-iteration kill, ledger; fixture suite in the cloud | sketch | Q1 |
-| AH-I011-S02 | Local model as proposer: prompt assembly within the context cap, proposal parsing, fallback to "no proposal" | sketch | S01, AH-I008 entry gate, Q2 |
+| [AH-I011-S01](S01-supervisor.spec.md) | Contract schema, supervisor, scope and frozen-file check, per-iteration kill, ledger; fixture suite in the cloud | draft | — |
+| AH-I011-S02 | Local model as proposer: prompt assembly within the context cap, proposal parsing, fallback to "no proposal" | sketch | S01, AH-I008 entry gate, the Q2 exception written in AH-I008 |
 | AH-I011-S03 | Eval set and frozen scorer for one skill or prompt file, then a cloud run of the loop on it | sketch | S01, AH-I008 entry gate |
