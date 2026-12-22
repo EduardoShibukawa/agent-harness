@@ -48,11 +48,33 @@ defmodule Cavaco.Provider do
         Keyword.get(opts, :model, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
 
     tools = Map.get(request, :tools, [])
-    http = Keyword.get(opts, :http, &send_to_openai/1)
+    http = Keyword.get(opts, :http)
     _observe = Keyword.get(opts, :observe, fn _event -> :ok end)
 
+    case Cavaco.Secrets.resolve_model(model) do
+      {:ok, %{key: key, base_url: base_url, model: api_model}} ->
+        run(key, base_url, api_model, model, request, tools, http)
+
+      {:error, {:unsupported_provider, name}} ->
+        {:error, "unsupported provider \"#{name}\": no base URL configured; no request made"}
+
+      {:error, :no_key} ->
+        case http do
+          nil ->
+            Cavaco.Secrets.no_key_error(nil)
+
+          _http ->
+            {_provider, api_model} = Cavaco.Secrets.split_model(model)
+            run(nil, nil, api_model, model, request, tools, http)
+        end
+    end
+  end
+
+  defp run(key, base_url, api_model, model, request, tools, http) do
+    http = http || fn body -> send_to_openai(body, key, base_url) end
+
     body = %{
-      "model" => model,
+      "model" => api_model,
       "messages" => Map.get(request, :messages, [])
     }
 
@@ -67,7 +89,7 @@ defmodule Cavaco.Provider do
 
     case http.(body) do
       {:error, reason} ->
-        {:error, reason}
+        {:error, Cavaco.Secrets.redact(reason, key)}
 
       http_result ->
         {response, usage} =
@@ -91,60 +113,123 @@ defmodule Cavaco.Provider do
             {:ok, msg, usage}
 
           %{"error" => %{"message" => msg}} ->
-            {:error, msg}
+            {:error, Cavaco.Secrets.redact(msg, key)}
 
           _ ->
-            {:error, "unexpected response format: #{inspect(response)}"}
+            {:error,
+             Cavaco.Secrets.redact("unexpected response format: #{inspect(response)}", key)}
         end
     end
   end
 
-  # Injected boundary: default sends to a real OpenAI-compatible endpoint.
-  # Tests replace this with a fake function.
-  defp send_to_openai(body) do
-    base = System.get_env("OPENAI_API_BASE") || "https://openrouter.ai/api/v1"
-    key = System.get_env("OPENAI_API_KEY") || "sk-test-key-not-real"
+  # Injected boundary: default sends a real OpenAI-compatible request with
+  # Erlang :httpc. The API key travels in the request header, never in argv,
+  # and is never echoed in an error. Tests replace this with a fake function,
+  # or inject the :httpc transport itself via the `:cavaco_httpc_fun` process
+  # dictionary key to exercise the real response handling.
+  @doc false
+  @spec httpc_transport() :: function()
+  def httpc_transport do
+    Process.get(:cavaco_httpc_fun, &:httpc.request/4)
+  end
 
-    args = [
-      "-sS",
-      "--max-time",
-      "580",
-      "--retry",
-      "0",
-      "--retry-delay",
-      "5",
-      "-X",
-      "POST",
-      base <> "/chat/completions",
-      "-H",
-      "Content-Type: application/json",
-      "-H",
-      "Authorization: Bearer " <> key,
-      "-d",
-      JSON.encode!(body)
+  def send_to_openai(body, key, base_url) do
+    request_httpc(key, base_url, body)
+  end
+
+  defp request_httpc(key, base, body) do
+    url = String.to_charlist(base <> "/chat/completions")
+
+    headers = [
+      {~c"authorization", ~c"Bearer " ++ String.to_charlist(key)},
+      {~c"content-type", ~c"application/json"}
     ]
 
-    case System.cmd("curl", args, stderr_to_stdout: true) do
-      {out, 0} ->
-        case JSON.decode(out) do
-          {:ok, %{"error" => %{"message" => msg}}} -> {:error, msg}
-          {:ok, decoded} -> {:ok, decoded, usage_from(decoded)}
-          _ -> {:error, "unexpected response"}
+    options = [
+      ssl: ssl_options(),
+      timeout: 580_000,
+      connect_timeout: 60_000
+    ]
+
+    request = {url, headers, ~c"application/json", JSON.encode!(body)}
+
+    case httpc_transport().(:post, request, options, body_format: :binary) do
+      {:ok, {{_version, status, _reason}, _headers, resp_body}} ->
+        body_text =
+          resp_body
+          |> :unicode.characters_to_binary(:unicode, :utf8)
+          |> case do
+            text when is_binary(text) -> text
+            {:error, partial, _rest} when is_list(partial) -> to_string(partial)
+            other -> to_string(other)
+          end
+
+        with {:ok, decoded} when is_map(decoded) <- json_decode(body_text) do
+          cond do
+            status in 200..299 ->
+              {:ok, decoded, usage_from(decoded)}
+
+            true ->
+              {:error, Cavaco.Secrets.redact(provider_error(decoded, status), key)}
+          end
+        else
+          _ ->
+            {:error, "unexpected response (HTTP #{status})"}
         end
 
-      {_out, code} ->
-        {:error, "curl exited #{code}"}
+      {:error, reason} ->
+        {:error, Cavaco.Secrets.redact("model request failed: " <> inspect(reason), key)}
     end
   end
 
-  # Extract usage from a response map, defaulting to zeros.
-  defp usage_from(%{"usage" => usage_map}) do
+  # Error message from a decoded non-2xx reply. The provider message is
+  # echoed back with the key redacted, never logged in full.
+  defp provider_error(decoded, status) do
+    msg =
+      case decoded do
+        %{"error" => %{"message" => msg}} when is_binary(msg) -> msg
+        %{"error" => error} when is_binary(error) -> error
+        %{"message" => msg} when is_binary(msg) -> msg
+        _ -> "request failed"
+      end
+
+    Cavaco.Secrets.redact(msg) <> " (HTTP #{status})"
+  end
+
+  defp json_decode(text) do
+    case JSON.decode(text) do
+      {:ok, decoded} -> {:ok, decoded}
+      _ -> :error
+    end
+  rescue
+    _ ->
+      :error
+  end
+
+  defp usage_from(%{"usage" => usage} = _response) when is_map(usage) do
     %{
-      prompt_tokens: Map.get(usage_map, "prompt_tokens", 0),
-      completion_tokens: Map.get(usage_map, "completion_tokens", 0),
-      total_tokens: Map.get(usage_map, "total_tokens", 0)
+      prompt_tokens: Map.get(usage, "prompt_tokens", 0),
+      completion_tokens: Map.get(usage, "completion_tokens", 0),
+      total_tokens: Map.get(usage, "total_tokens", 0)
     }
   end
 
-  defp usage_from(_), do: %{prompt_tokens: 0, completion_tokens: 0, total_tokens: 0}
+  defp usage_from(_response), do: %{prompt_tokens: 0, completion_tokens: 0, total_tokens: 0}
+
+  defp ssl_options do
+    case Application.get_env(:cavaco, :httpc_ssl) do
+      nil ->
+        [
+          verify: :verify_peer,
+          cacerts: :public_key.cacerts_get(),
+          depth: 3,
+          customize_hostname_check: [
+            match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+          ]
+        ]
+
+      ssl ->
+        ssl
+    end
+  end
 end
