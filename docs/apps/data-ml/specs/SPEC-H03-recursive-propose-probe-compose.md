@@ -13,18 +13,19 @@ related:
   - specs/hkit-revamp-composition.md
   - data-ml/src/hkit_data/dream.py
 updated: 2026-11-25T18:55:00Z
+delivery: implemented-unverified
 ---
 
 # SPEC-H03 — Offline Recursive Harness Optimization (`Propose -> Probe -> Compose`)
 
-> **Stage:** `E3` of [ARQ-H01](../architecture/ARQ-H01-adaptive-harness-vision.md)  
+> **Stage:** `E3` of [ARQ-H01](../../../architecture/ARQ-H01-adaptive-harness-vision.md)  
 > **Depends On:** `SPEC-H02` (`surface.py` & `evidence.py`). Decoupled from `SPEC-H01` Judge calibration (`KEEP_BASE` resolves ties deterministically in `E3`).
 
 ---
 
 ## 1. Problem & Motivation
 
-[harness/ab_test.py](../../harness/ab_test.py) tests prompt-only `build_spec_modifier` strings over `DEFAULT_SAMPLE_TASKS` (`worktree="alti-mvp1"` is an Orca workspace name, not a `git worktree`), ignores `config` candidates, and overlaps with `hkit-dream` and `reflect`. `SPEC-H03` replaces that prompt-prepend stub with `data-ml/src/hkit_data/recursion.py` (`hkit-harness2`) running offline, opt-in `Propose -> Probe -> Compose` in disposable `git worktree add --detach` checkouts.
+[harness/ab_test.py](../../../../harness/ab_test.py) tests prompt-only `build_spec_modifier` strings over `DEFAULT_SAMPLE_TASKS` (`worktree="alti-mvp1"` is an Orca workspace name, not a `git worktree`), ignores `config` candidates, and overlaps with `hkit-dream` and `reflect`. `SPEC-H03` replaces that prompt-prepend stub with `data-ml/src/hkit_data/recursion.py` (`hkit-harness2`) running offline, opt-in `Propose -> Probe -> Compose` in disposable `git worktree add --detach` checkouts.
 
 ---
 

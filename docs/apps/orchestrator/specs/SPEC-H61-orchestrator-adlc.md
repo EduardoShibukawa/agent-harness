@@ -31,6 +31,8 @@ updated: 2026-12-16T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: partial
+delivery_note: "T03/T04 missing"
 acs:
   AC-1: "The layer boundary is documented: harness owns deterministic checks and receipts; orchestrator selects agents/models/profiles, orders work and handles failure; ADLC owns intent, evidence policy, decision traces, autonomy level and learnings."
   AC-2: "The intent-to-deploy loop is specified end to end with inputs, outputs, owner and gates: intent clarification -> design/FR/NFR/stack/milestones/draft tasks -> JUDGE -> dispatch -> implement -> verify -> independent review -> merge decision -> observe -> learn."
@@ -43,7 +45,7 @@ acs:
 # SPEC-H61 — Orchestrator and ADLC Boundary
 
 > **Status:** Active. Round-4 decisions (2026-12-16) and the V1-S3 boundary
-> tests are recorded (see [V1 milestone prep](../reports/2026-12-18-v1-milestone-prep.md)).
+> tests are recorded (see [V1 milestone prep](../../../reports/2026-12-18-v1-milestone-prep.md)).
 
 ## 1. Context and terminology
 
@@ -62,7 +64,7 @@ Boundary evidence from the 2026-12-16 research:
 - autonomy is earned through measured outcomes, not granted upfront;
 - specs are the durable source of intent, and decision traces preserve why a change was
   made.
-- Lauren Tan's [All Code Is Slop (Except Mine)](../reports/2026-12-16-lauren-tan-reference.md):
+- Lauren Tan's [All Code Is Slop (Except Mine)](../../../reports/2026-12-16-lauren-tan-reference.md):
   trust comes from investing in the agent environment; the inverse trust pyramid puts
   codebase design and static analysis above verification, prose and human review; code
   is memory, so old examples must be cleaned; do not automate a bad loop.
@@ -156,16 +158,16 @@ applies. A slice that cannot satisfy one stays at a lower autonomy level.
 - Do not automate a bad loop: merge automation and factory triggers start only after the
   inner write-verify-revise loop is measured as reliable.
 - Code-mode tooling, durable state, escalation packets and the human PR review contract
-  are specified in [SPEC-H62](SPEC-H62-workshop-runtime-and-tooling.md); harness
+  are specified in [SPEC-H62](../../workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md); harness
   verification stays in Rust, and untrusted agent code never runs in the main BEAM.
 - Every code slice follows vertical slices (ADR-H09); deviations from best practices need
   a written performance reason.
 - CI/CD, required checks, merge queue, auto-merge policy, post-merge learning and
-  agent-run setup are specified in [SPEC-H64](SPEC-H64-ci-cd-auto-merge-and-setup.md);
+  agent-run setup are specified in [SPEC-H64](../../workshop/specs/SPEC-H64-ci-cd-auto-merge-and-setup.md);
   risk classification, JEV first-pass review, specialized Elixir agents and the docs
-  role are in [SPEC-H65](SPEC-H65-risk-review-specialized-agents-and-docs.md); AC
+  role are in [SPEC-H65](../../workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md); AC
   recipes and Definition of Done are in
-  [SPEC-H66](SPEC-H66-acceptance-criteria-and-verification-recipes.md).
+  [SPEC-H66](../../hkit/specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md).
 - Documentation engine stays separate: Tucupi owns repo-wide knowledge compilation
   (facts/OKF/drift/MCP); the workshop docs role owns task-scoped docs and consumes
   Tucupi via CLI/MCP when available (SPEC-H65 §4).
@@ -203,7 +205,7 @@ critical/high never auto-merge.
 
 ## 5.1 Workshop interface (proposal, 2026-12-20)
 
-The workshop is one Elixir/OTP service (ADR-H08). Development keeps `mix workshop.*` from `projects/orchestrator/`. The user-facing path (see [ARQ-H04](../architecture/ARQ-H04-workshop-interfaces-and-server.md)):
+The workshop is one Elixir/OTP service (ADR-H08). Development keeps `mix workshop.*` from `projects/orchestrator/`. The user-facing path (see [ARQ-H04](../../../architecture/ARQ-H04-workshop-interfaces-and-server.md)):
 
 1. **Single CLI `workshop`** (escript/release): same operations as the mix tasks (`agent`, `orchestrate`, `setup`, `gate`, `docs`, `metrics`, `answer`, `channel`), no Mix at runtime, JSON output, fail-closed exit codes (0 ok, 1 FAIL, 2 usage).
 2. **Local daemon `workshop serve`**: one owner-run process on a Unix domain socket (`0600`) that keeps `Orchestrator`, `Tasks.Supervisor`, `EventLog` and waiters alive across commands; methods `submit`, `status`, `inbox`, `wait`, `cancel`, `answer`, `merge.recorded`, `metrics`, `ping`.
@@ -222,13 +224,13 @@ Invariants stay: local socket only, owner token for writes, dispatch tokens for 
 
 ## 7. Open questions
 
-> **Resolved 2026-12-16 (round 4):** Q8/Q13/Q14/Q15 and the SPEC-H64/H65 items above — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** Q8/Q13/Q14/Q15 and the SPEC-H64/H65 items above — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 Resolved on 2026-12-16: the orchestrator language is Elixir directly (ADR-H08, no
 TypeScript/Python prototype); code-mode tooling replaces a free REPL (SPEC-H62); all
 code uses vertical slices with performance-only exceptions (ADR-H09).
 
-Resolved on 2026-12-16 (round 2, [report](../reports/2026-12-16-open-questions-round2.md)):
+Resolved on 2026-12-16 (round 2, [report](../../../reports/2026-12-16-open-questions-round2.md)):
 - ADLC means agentic development lifecycle / agentic SDLC; working runtime name stays
   workshop/oficina.
 - One Elixir/OTP service first; scripts and Orca automations call it through CLI/API.

@@ -25,6 +25,8 @@ updated: 2026-12-17T00:00:00Z
 horizon: V2
 adrs: [ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: partial
+delivery_note: "T04-T08 missing"
 acs:
   AC-1: "Every acceptance criterion is observable, bounded and independently checkable; it names an oracle, a recipe, expected result and evidence artifact; vague criteria are rejected before tasks are materialized."
   AC-2: "A verification recipe exists per artifact type: API contract, CLI, UX, harness/judge, schema/migration, docs, observability/metrics, sandbox/security, CI/setup and performance."
@@ -39,8 +41,8 @@ acs:
 # SPEC-H66 — Acceptance Criteria, Verification Recipes and Definition of Done
 
 > **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
-> [ADR-H12](../adr/ADR-H12-intent-first-design-gate-and-judge.md),
-> [SPEC-H62](SPEC-H62-workshop-runtime-and-tooling.md) and
+> [ADR-H12](../../../adr/ADR-H12-intent-first-design-gate-and-judge.md),
+> [SPEC-H62](../../workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md) and
 > [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
 
 ## 1. Principles
@@ -97,7 +99,7 @@ Rules:
 ### 2.1 One home for task-scope fields
 
 `touch`, `tests_frozen` and `done_when` are defined authoritatively in the frontmatter of
-[templates/worker_brief.md](../../templates/worker_brief.md). [spec_contract.schema.json](../../schemas/spec_contract.schema.json)
+[templates/worker_brief.md](../../../../templates/worker_brief.md). [spec_contract.schema.json](../../../../schemas/spec_contract.schema.json)
 validates their shape only; this spec, the validator rubric and the documentation index do
 not restate or redefine them. A materialized task brief copies those keys verbatim from the
 template and an AC contract never duplicates them — one definition, one validator, no new
@@ -202,7 +204,7 @@ References: [rewatch](https://github.com/holovskyi/rewatch),
 [The Hot-Reload Loop Your Coding Agent Polluted](https://tianpan.co/blog/2026/06/01/the-hot-reload-loop-your-coding-agent-polluted),
 [Spotify Honk feedback loops](https://engineering.atspotify.com/2025/12/feedback-loops-background-coding-agents-part-3),
 [Codecentric: bottleneck in the AI coding loop](https://www.codecentric.de/en/knowledge-hub/blog/the-bottleneck-in-the-ai-coding-loop).
-See [web-research-addendum.md](../reports/2026-12-16-web-research-addendum.md).
+See [web-research-addendum.md](../../../reports/2026-12-16-web-research-addendum.md).
 
 ### 3.3 One bounded recipe and one executed-test receipt per artifact type
 
@@ -350,7 +352,7 @@ frozen-test parts remain in tasks T01/T02.
 
 ## 9. Open questions
 
-> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. Exact AC contract schema and where it lives (`schemas/` or workshop slice config);
    Markdown-only first or schema-first?
@@ -369,7 +371,7 @@ frozen-test parts remain in tasks T01/T02.
 ## 10. References
 
 - [All Code Is Slop (Except Mine)](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine),
-  notes in [2026-12-16-lauren-tan-reference.md](../reports/2026-12-16-lauren-tan-reference.md):
+  notes in [2026-12-16-lauren-tan-reference.md](../../../reports/2026-12-16-lauren-tan-reference.md):
   inverse trust pyramid, feature map/CLI to exercise features, statechart/visual
   verification, formal methods complementary, verification token share, do not automate
   a bad loop.
@@ -381,5 +383,5 @@ frozen-test parts remain in tasks T01/T02.
   [SREGym Jev-as-a-Judge](https://www.sregym.com/blog/jev-as-a-judge).
 - [SpecStory: Definition of Done for coding agents](https://specstory.com/learning/verification/definition-of-done-for-coding-agents);
   [AI Agent Definition of Done](https://dev.to/jackm-singularity/ai-agent-definition-of-done-make-coding-agents-prove-the-task-is-complete-2ejm).
-- [SPEC-H01](SPEC-H01-pr-scorecard-and-judge-cascade.md) and
-  [validator_rubric.md](../../templates/validator_rubric.md).
+- [SPEC-H01](../../data-ml/specs/SPEC-H01-pr-scorecard-and-judge-cascade.md) and
+  [validator_rubric.md](../../../../templates/validator_rubric.md).

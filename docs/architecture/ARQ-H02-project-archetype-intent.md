@@ -16,7 +16,7 @@ updated: 2026-12-06T00:00:00Z
 
 # ARQ-H02 — Foreign-Toolchain Repos: Intent (rev. 3)
 
-> **Status:** Proposal, revision 3. Revision 1 failed on a dead `project:` abstraction, an archetype taxonomy that decided nothing and a parallel `bootstrap` command; revision 2 fixed those and then failed on five concrete defects in the remaining slice (an impossible AC, a split that broke `cargo test`, a manifest regression, a fail-open pack field and an orphaned `doctor` addition). This revision keeps the claim and deletes everything both judges rejected. The proposal that remains is [SPEC-H44](../specs/SPEC-H44-project-bootstrap-and-project-scope.md) rev. 4: one atomic slice, no new command and no new module.
+> **Status:** Proposal, revision 3. Revision 1 failed on a dead `project:` abstraction, an archetype taxonomy that decided nothing and a parallel `bootstrap` command; revision 2 fixed those and then failed on five concrete defects in the remaining slice (an impossible AC, a split that broke `cargo test`, a manifest regression, a fail-open pack field and an orphaned `doctor` addition). This revision keeps the claim and deletes everything both judges rejected. The proposal that remains is [SPEC-H44](../apps/hkit/specs/SPEC-H44-project-bootstrap-and-project-scope.md) rev. 4: one atomic slice, no new command and no new module.
 
 ## 1. The claim
 

@@ -15,6 +15,7 @@ updated: 2026-11-27T14:00:00Z
 horizon: V1
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`git ls-files harness/scripts harness/skills harness/governance harness/agent-settings.json` is empty; `harness/tests/` has no `test_orchestrate.py`, `test_retry_worker.py`, `test_ui_snapshot.py`, `test_check_ui_verdict.py`, and no test reads a deleted path; root `uv run pytest -q` still runs more than 0 tests and passes."
 ---

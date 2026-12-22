@@ -210,7 +210,7 @@ Workshop, prefer vertical slices; layer/hexagonal structure needs a measured rea
   spans and receipts link to the Workshop trace and appear in the same store/UI. The
   Agent itself emits events/spans but depends on neither hkit nor Workshop.
 - Builds on [ADR-H10](../adr/ADR-H10-observability-traces-and-metrics.md) and
-  [SPEC-H63](../specs/SPEC-H63-observability-traces-and-metrics.md) (allowlisted spans,
+  [SPEC-H63](../apps/hkit/specs/SPEC-H63-observability-traces-and-metrics.md) (allowlisted spans,
   OTLP contract, metric dictionary). Responsibilities and flow of the three layers:
   [INTENT-V2 §4.3](../INTENT-V2.md).
 

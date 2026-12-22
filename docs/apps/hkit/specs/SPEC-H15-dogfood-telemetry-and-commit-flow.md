@@ -14,6 +14,7 @@ updated: 2026-11-27T02:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "Tests do not write telemetry into the repo they run from: under `cargo test` the variables `HKIT_OTEL_JSONL`, `TRACEPARENT` and `TRACESTATE` are empty even when the calling agent session sets them (`.cargo/config.toml` `[env]` with `force = true`), and the data-ml live-hook test runs `hkit hook pre` with `--repo <tmp_path>`, `cwd=<tmp_path>` and those three variables removed, so its deny event lands in `<tmp_path>/.storage/harness/hook_events.jsonl` and the repo's own `.storage/harness/hook_events.jsonl` keeps its size."
   AC-2: "`worktree_removal_paths(cmd)` returns, for each `&&`/`||`/`;`/`|` segment of `cmd`, the path of `orca worktree rm` with `--worktree path:<p>` or `--worktree=path:<p>` (any other selector yields nothing) and of `git worktree remove [-f|--force]... <p>`; quoted paths are unquoted; anything else yields an empty list."

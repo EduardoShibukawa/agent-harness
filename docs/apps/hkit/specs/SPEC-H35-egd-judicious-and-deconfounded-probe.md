@@ -19,6 +19,8 @@ updated: 2026-11-28T00:00:00Z
 horizon: E5
 adrs: [ADR-H04, ADR-H06]
 status: draft
+delivery: partial
+delivery_note: "AC-4 blocked on funded A/B runs (T04)"
 acs:
   - AC-1
   - AC-2

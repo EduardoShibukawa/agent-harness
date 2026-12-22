@@ -41,10 +41,10 @@ committed.
   - [ADR-H07 — Multi-project layout and adaptive harness boundary](../adr/ADR-H07-multi-project-and-adaptive-harness.md) (Accepted)
   - [ADR-H08 — Elixir workshop runtime, state and code mode](../adr/ADR-H08-elixir-workshop-runtime.md) (Accepted)
   - [ADR-H09 — Vertical slice architecture and performance-only exception](../adr/ADR-H09-vertical-slice-architecture.md) (Accepted)
-  - [SPEC-H59 — Adaptive project harness](../specs/SPEC-H59-adaptive-project-harness.md)
-  - [SPEC-H60 — Project evolution loop](../specs/SPEC-H60-project-evolution-loop.md)
-  - [SPEC-H61 — Orchestrator and ADLC boundary](../specs/SPEC-H61-orchestrator-adlc.md)
-  - [SPEC-H62 — Workshop runtime and code-mode tooling](../specs/SPEC-H62-workshop-runtime-and-tooling.md)
+  - [SPEC-H59 — Adaptive project harness](../apps/hkit/specs/SPEC-H59-adaptive-project-harness.md)
+  - [SPEC-H60 — Project evolution loop](../apps/hkit/specs/SPEC-H60-project-evolution-loop.md)
+  - [SPEC-H61 — Orchestrator and ADLC boundary](../apps/orchestrator/specs/SPEC-H61-orchestrator-adlc.md)
+  - [SPEC-H62 — Workshop runtime and code-mode tooling](../apps/workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md)
 - Best practices:
   - [Stack best practices README](../best-practices/README.md)
   - [Rust](../best-practices/rust.md), [Python](../best-practices/python.md),

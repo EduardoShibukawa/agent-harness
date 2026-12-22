@@ -18,6 +18,7 @@ updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H01, ADR-H07]
 status: draft
+delivery: draft
 acs:
   AC-1: "Crates renamed barulho-core/barulho-cli; binary barulho; hkit symlink/alias works for >=1 milestone; cargo build -p barulho-cli succeeds."
   AC-2: "All internal refs updated: hkit-core/cli -> barulho-core/cli, hkit_* -> barulho_*; HKIT_* -> BARULHO_* with HKIT_* read as aliases."

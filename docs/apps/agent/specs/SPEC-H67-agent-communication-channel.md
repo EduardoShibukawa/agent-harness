@@ -15,6 +15,8 @@ created: 2026-12-18T00:00:00Z
 updated: 2026-12-18T00:00:00Z
 horizon: V1
 status: active
+delivery: implemented-unverified
+delivery_note: "T07 missing"
 supersedes: [SPEC-H62/T17]
 resolves: [E2, E3]
 acs:

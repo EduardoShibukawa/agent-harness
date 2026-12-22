@@ -126,6 +126,8 @@ fn git_repo_with(tag: &str, files: &[(&str, &str)]) -> PathBuf {
 
 #[test]
 fn stop_cap_clean_tree_scoped_allows_without_receipt() {
+    // HKIT_REQUIRE_EDIT is process-wide: the zero-edit tests below set it to 1
+    // under ENV_LOCK, so this test must hold the lock and pin it unset too.
     let _env = EnvOff::new("0", None);
     let dir = git_repo("cap-clean");
     let payload = json!({"require_dirty": true, "session_id": "s1"});

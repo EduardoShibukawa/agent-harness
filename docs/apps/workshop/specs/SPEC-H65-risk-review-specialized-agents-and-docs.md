@@ -23,10 +23,12 @@ related:
   - docs/reports/2026-12-16-elixir-and-llm-coding.md
   - docs/reports/2026-12-16-elixir-agent-stages-and-docs-boundary.md
 created: 2026-12-16T00:00:00Z
-updated: 2026-12-16T00:00:00Z
+updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H08, ADR-H09, ADR-H10, ADR-H11, ADR-H12]
 status: active
+delivery: implemented-unverified
+delivery_note: "T08 metrics unclear"
 acs:
   AC-1: "PR risk classification defines critical/high/medium/low with a deterministic floor from paths, protected areas, change kind, diff bounds and contracts; JEV/System-2 may raise but never lower it; unknown is high; owner override is recorded."
   AC-2: "JEV risk triage reuses the existing SPEC-H01 hkit-judge cascade (JEV System-1 -> System-2 G0/G1/G2), with confidence threshold, risk paths, offline fail-closed behavior, base-commit config loading and calibration labels/metrics."
@@ -35,16 +37,16 @@ acs:
   AC-5: "Elixir agent design uses the researched tooling and limits: Elixir 1.20 type inference/warnings-as-errors, ExUnit/doctests, optional Dialyzer, ElixirLS MCP code intelligence, privileged Tidewave-style runtime introspection, no untrusted eval in the main BEAM, and T7 evals per model x profile x role."
   AC-6: "A documentation role is part of the ADLC: it decides and updates task-scoped docs in the same PR, checks links/frontmatter/INDEX/staleness and reports drift; docs-only changes are low risk."
   AC-7: "Tucupi remains a separate knowledge-compiler engine (facts graph, OKF v0.3 bundle, drift, MCP/llms.txt); the workshop consumes it through CLI/MCP when available and never reimplements its extractor/graph/drift or creates a second source of truth."
-  AC-8: "Metrics for risk classification, review, specialized agents, documentation and drift are defined with targets/guardrails and fold into SPEC-H63 milestone gates; no auto-merge outside SPEC-H64 policy."
+  AC-8: "Metrics for risk classification, review, specialized agents, documentation and drift are defined with targets/guardrails and fold into SPEC-H63 milestone gates; no auto-merge outside SPEC-H64 policy and the owner decision in §2.5."
   AC-9: "The design agent follows the intent-first gate (ADR-H12): intent contract understood first, then design, FR/NFR, stack, milestones and draft task breakdown, all open questions answered, testable ACs with recipes per SPEC-H66, and JUDGE PASS before tasks are materialized or dispatched."
 ---
 
 # SPEC-H65 — Risk-Tiered Review, Specialized Elixir Agents and Documentation Role
 
 > **Status:** Accepted for MVP scope (2026-12-16, round 4). Companion to
-> [ADR-H11](../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md),
+> [ADR-H11](../../../adr/ADR-H11-ci-cd-auto-merge-risk-and-learning.md),
 > [SPEC-H64](SPEC-H64-ci-cd-auto-merge-and-setup.md) and
-> [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md).
+> [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md).
 
 ## 1. Context and evidence
 
@@ -52,7 +54,7 @@ acs:
   harness/CI/CD, for example to classify a PR as critical/high/medium/low, with different
   verification, review and auto-merge configurations; and wants Elixir-stage agents as
   specialized as practical.
-- The repo already has the E1 [SPEC-H01](SPEC-H01-pr-scorecard-and-judge-cascade.md)
+- The repo already has the E1 [SPEC-H01](../../data-ml/specs/SPEC-H01-pr-scorecard-and-judge-cascade.md)
   cascade: deterministic `$0` PR scorecard, JEV System-1 (`Noul`/`Choice`/`Score`,
   ~150 ms claimed), confidence threshold and System-2 cross-model `G0/G1/G2` validator,
   risk paths, offline `skip`/`escalate`, base-commit config loading and `advisory`/
@@ -64,8 +66,8 @@ acs:
   to `mix.lock`). Counter-evidence: AutoCodeBench tasks are mostly translated pure
   functions, not OTP; Gauntlet reports cold OTP/framework generation is weaker and
   repair loops help; framework-specific private APIs need targeted context/tooling.
-  Sources: [elixir-and-llm-coding](../reports/2026-12-16-elixir-and-llm-coding.md) and
-  [best-practices/elixir.md](../best-practices/elixir.md).
+  Sources: [elixir-and-llm-coding](../../../reports/2026-12-16-elixir-and-llm-coding.md) and
+  [best-practices/elixir.md](../../../best-practices/elixir.md).
 - Documentation engine evidence: Tucupi (`/Users/shibuka/Projetos/tucupi`) is a
   local-first knowledge compiler: typed facts with provenance (`facts.jsonl` v1),
   semantic graph (`implements_rule`, `drift`), OKF v0.3 Markdown bundle with Diátaxis/
@@ -83,10 +85,10 @@ class.
 
 | Class | Floor triggers (non-exhaustive) | Review / autonomy |
 |---|---|---|
-| **critical** | Secrets/auth/payments, deletes/migrations, release/deploy, CI workflows/rulesets, `harness.yaml`, `schemas/**`, `crates/hkit-core/**`, guardrails, protected paths, the channel trust boundary (`projects/orchestrator/priv/channel/**`, `projects/orchestrator/lib/workshop/channel/**`, `**/launchd/**`, `**/*.plist`), policy/gate docs (`docs/specs/**`, `docs/adr/**`, `VISION_AND_MVP.md`, `AGENTS.md`, `CONVENTIONS.md`), `mise.toml`, irreversible actions | System-2 + independent human + owner; L1; never auto-merge |
-| **high** | Core runtime, public API/contracts, cross-slice, new dependency, large diff, risk paths, behavior config | Independent reviewer (different family when practical) + human; L1 in MVP, L2 in V1; never auto-merge |
-| **medium** | Normal slice code/refactor/tests without high triggers | Independent reviewer (System-2/fresh agent) + human sampling; L2; auto-merge only in V2 after evidence |
-| **low** | Non-policy docs (README, reports, best-practices), comments, formatting, generated docs; additive tests only when they do not delete/skip/weaken tests or touch protected suites | Lightweight fresh-agent review + human sampling; L3 eligible in V1 only after W2 + owner approval |
+| **critical** | Secrets/auth/payments, deletes/migrations, release/deploy, CI workflows/rulesets, `harness.yaml`, `schemas/**`, `crates/hkit-core/**`, guardrails, protected paths, the channel trust boundary (`projects/orchestrator/priv/channel/**`, `projects/orchestrator/lib/workshop/channel/**`, `**/launchd/**`, `**/*.plist`), policy/gate docs (`docs/specs/**`, `docs/apps/*/specs/**`, `docs/adr/**`, `VISION_AND_MVP.md`, `AGENTS.md`, `CONVENTIONS.md`), `mise.toml`, irreversible actions | System-2 + independent human + owner; L1; no auto-merge, except Claude-opened PRs under §2.5 |
+| **high** | Core runtime, public API/contracts, cross-slice, new dependency, large diff, risk paths, behavior config | Independent reviewer (different family when practical) + human; L1 in MVP, L2 in V1; no auto-merge, except Claude-opened PRs under §2.5 |
+| **medium** | Normal slice code/refactor/tests without high triggers | Independent reviewer (System-2/fresh agent) + human sampling; L2; auto-merge only in V2 after evidence, except Claude-opened PRs under §2.5 |
+| **low** | Non-policy docs (README, reports, best-practices), comments, formatting, generated docs; additive tests only when they do not delete/skip/weaken tests or touch protected suites | Lightweight fresh-agent review + human sampling; L3 eligible in V1 only after W2 + owner approval; Claude-opened PRs under §2.5 |
 
 Unknown or missing classification raises to `high`; an owner override is a recorded
 decision event with reason and actor. Protected/policy docs, schemas, CI/rulesets, `mise.toml`, guardrails and the channel trust boundary (owner-reviewed job registry, channel host/authorisation/tokens, and its launchd user agent) are `critical`, never low risk. Deleted/skipped/weakened tests fail the PR contract. The class is an input, never an excuse to skip a required deterministic check.
@@ -101,7 +103,7 @@ decision event with reason and actor. Protected/policy docs, schemas, CI/ruleset
   are touched, `anti_slop_risk` flags, the diff exceeds bounds, class disagreement occurs,
   or JEV is offline with `on_offline: escalate`. System-2 uses a distinct model family
   when practical and returns `ValidationVerdict` per
-  [validator_rubric.md](../../templates/validator_rubric.md).
+  [validator_rubric.md](../../../../templates/validator_rubric.md).
 - **Raise-only:** model output may move a PR up a class but never below the deterministic
   floor. If the model and floor disagree downward, the floor wins and the event records
   the disagreement for calibration.
@@ -147,7 +149,7 @@ dev/held-out split before blocking.
 | Class | Reviewers | Focus | Output |
 |---|---|---|---|
 | critical | System-2 + independent human + owner | security, data loss, rollback, CI/guardrail/policy integrity | verdict + explicit human approval + rollback proof |
-| high | independent reviewer (fresh context, different family when practical) + human | spec fit, design/contracts, OTP lifecycle, tests, risk | verdict + human approval (L1 MVP, L2 V1; never auto-merge) |
+| high | independent reviewer (fresh context, different family when practical) + human | spec fit, design/contracts, OTP lifecycle, tests, risk | verdict + human approval (L1 MVP, L2 V1; no auto-merge, except Claude-opened PRs under §2.5) |
 | medium | independent reviewer (System-2 or fresh agent) + human sampling | spec fit, tests, scope, VSA/750L, security basics | verdict + sampling record |
 | low | fresh-agent reviewer (lightweight) + human sampling | docs/tests correctness, links/frontmatter, no behavior change | short verdict + sampling record |
 
@@ -155,6 +157,30 @@ Reviewer never shares the implementer's session; findings must name file/line/is
 and a concrete fix. No pedantic style noise when a deterministic check already covers
 it. Review metrics: findings accepted/rejected, false-positive review rate, review
 turnaround, defect escape rate by class, human review load and override rate.
+
+### 2.5 Owner decision (2026-12-22): merge of Claude-opened PRs
+
+On 2026-12-22 the owner decided that PRs opened by Claude (routines and tasks) merge
+without waiting for him when all of these hold on the PR's current head:
+
+1. It was reviewed with the rubric ([`docs/review/RUBRIC.md`](../../../review/RUBRIC.md)),
+   the review comment is on the PR for that head SHA, and its verdict is not
+   `Bloqueado`.
+2. It is not a draft.
+3. No check fails, except a check that also fails on `main`.
+
+PRs the owner opens get review and a comment only; he merges them.
+
+**Why:** the owner reviews work while it moves and steers it through
+[`docs/intent.md`](../../../intent.md) instead of approving each PR; the PR comment and the
+copy in `docs/review/` keep the audit trail. The risk class still sets review depth and
+appears in every review comment; for Claude-opened PRs it no longer blocks the merge.
+This replaces "never auto-merge" for `critical`/`high` in §2.1 and §2.4 for that case
+only.
+
+**Opened by Claude** means the PR's commits are authored or co-authored by Claude and
+its description carries the Claude Code mark. Every PR shows the owner's GitHub account
+as author, so the account alone cannot tell them apart.
 
 ## 3. Specialized Elixir agents by lifecycle stage
 
@@ -223,7 +249,7 @@ documentation an ADLC *role*.
 
 ## 5. Metrics and targets
 
-All metrics are versioned in [SPEC-H63](SPEC-H63-observability-traces-and-metrics.md)
+All metrics are versioned in [SPEC-H63](../../hkit/specs/SPEC-H63-observability-traces-and-metrics.md)
 and derived from events/receipts/evals; no self-reported success.
 
 | Area | Metric | Formula (source) | Target / guardrail |
@@ -288,7 +314,7 @@ Tucupi integration, each with hypothesis/baseline/target/guardrail.
 
 ## 8. Open questions
 
-> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
+> **Resolved 2026-12-16 (round 4):** questions 1-6 below — see [MVP decisions](../../../reports/2026-12-16-open-questions-round4-mvp-decisions.md). Items marked ESCALATE there still need the owner.
 
 1. Which JEV endpoint/model is available in opencode today (local/remote), and what is
    its latency/cost/label calibration? Should JEV run in advisory mode for ≥ 20 PRs before

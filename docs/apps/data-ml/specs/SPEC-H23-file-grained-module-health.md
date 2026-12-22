@@ -14,6 +14,7 @@ updated: 2026-11-27T18:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`build_module_health(silver, out_dir, repo_dir)` writes one row per (`module_key`, `source_type`) where `module_key` is a path tracked at `HEAD` of `repo_dir` (`git ls-files`) touched by a fix/revert commit whose Silver `git_commit` row is `git:<sha[:12]>`; `record_count` is the number of such commits touching the file and the sums/`token_tax_index` use the existing formulas over those commits. Rows from session sources (`opencode_session`, `claude_session`, `agy_session`, `pi_session`, `hkit_receipt`), files deleted at `HEAD`, and commits touching more than 25 files contribute no row. A `repo_dir` without `.git` yields an empty table with the same columns."
   AC-2: "After `run_medallion` on a config whose `alti_repo_dir` is a git repository with fix commits, every `module` in `gold/module_health_top.json` is a path printed by `git ls-files` in that repository, and the file validates against `schemas/gold_projections.schema.json` (unchanged)."

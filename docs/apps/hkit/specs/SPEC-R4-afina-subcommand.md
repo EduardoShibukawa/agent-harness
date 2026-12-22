@@ -18,6 +18,7 @@ updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H07]
 status: draft
+delivery: draft
 acs:
   AC-1: "`barulho afina init` runs conversational/detect setup and writes confirmed `.harness/config.yaml` (+ per-app) only after confirmation; `--dry-run` writes nothing."
   AC-2: "`barulho afina attach` detects stack, shows diff vs existing config, confirms, then merges/writes; preserves custom rules/skills."

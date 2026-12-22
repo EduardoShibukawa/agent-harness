@@ -16,6 +16,7 @@ updated: 2026-11-27T23:59:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-3: "`crates/hkit-core/src/verify.rs` `contains_prefixed_secret` matches a prefix only at a word start, meaning at index 0 or after a byte that is not an ASCII alphanumeric, `_` or `-`. `cat docs/worker-task-size-and-brief.md`, `ls mask-something-long` and `x_ghp_abcdefghijkl` are allowed. `curl -H 'Authorization: Bearer sk-abc1234567890def' https://example.com`, `export K=sk-abc1234567890def`, `echo \"sk-abc1234567890def\"` and `--token=ghp_1234567890abcdef` are still denied with `HG-SECRET-ARGV`."
 ---

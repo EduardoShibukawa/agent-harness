@@ -1,4 +1,4 @@
-# Architecture — `~/orca/agent-harness` (`hkit`)
+# Architecture — `agent-harness` (`hkit`)
 
 ## 1. Purpose & Design Thesis
 `agent-harness` (`hkit`) is a cross-provider engineering harness built on three principles:
@@ -65,8 +65,12 @@
 │   ├── opencode_plugin.ts
 │   └── pi_extension.ts
 ├── docs/
-│   ├── adr/                  # ADR-H01..H04 (only high-reversal-cost decisions)
-│   └── reports/              # Verified findings (`alti-mining`, `v2-self-improvement`, `v3-visao-ideal`, `wave4-*`, `wave5-*`)
+│   ├── adr/                  # ADR-H01..H12 (only high-reversal-cost decisions)
+│   ├── apps/<app>/           # specs/ and tasks/ per app: agent, orchestrator, workshop, hkit, data-ml (SPEC-H79)
+│   ├── architecture/         # ARQ-H01..H04 intent/architecture notes
+│   ├── vision/               # V2 vision (with `docs/INTENT-V2.md`), open items, feature matrix
+│   ├── status/               # ESTADO-ATUAL.md (current state)
+│   └── reports/              # Verified findings and audits (dated `YYYY-MM-DD-*.md`)
 ├── schemas/                  # Draft 2020-12 JSON Schemas (additionalProperties: false)
 │   ├── harness_config.schema.json
 │   ├── evidence_receipt.schema.json
@@ -105,8 +109,10 @@
 │   └── tests/
 │       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
+├── apps/
+│   └── cavaco/               # Elixir Mix app `cavaco` (agent core, SPEC-H73/SPEC-R1); no dependency on hkit or Workshop
 ├── projects/                 # Vertical-slice projects (ADR-H08, ADR-H09)
-│   └── orchestrator/         # Elixir Mix app `workshop` (ADR-H08): calls `hkit`/`hkit-redact` via CLI/JSON only
+│   └── orchestrator/         # Elixir Mix app `workshop` (ADR-H08): calls `hkit`/`hkit-redact` via CLI/JSON only; depends on `apps/cavaco` by path
 └── .storage/                 # Gitignored derived artifacts (`receipts/`, `verify/runs/`, `verify-etl/`, `verify-ui/`, `jit_context.json`, `slop-baseline.json`, `hook_state.json`, `quota_cache.json`, `manifest.json`, Parquet, reports)
 ```
 

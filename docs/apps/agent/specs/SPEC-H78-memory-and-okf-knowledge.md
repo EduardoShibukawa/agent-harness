@@ -15,6 +15,7 @@ related:
 updated: 2026-12-21T00:00:00Z
 horizon: V2
 status: draft
+delivery: stub
 acs:
   AC-1: "Agent and Workshop store and read memory as OKF bundles (markdown + YAML frontmatter) across three scopes (session, project, user) through a storage port with a file backend by default; memory is portable, human-readable and Obsidian-compatible."
   AC-2: "Session memory is captured while the agent works and is preserved through compact; it can be cleared after analysis; required memory is never dropped by compact."
@@ -30,9 +31,9 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §9 (future intents) and [open-items](../vision/open-items.md)
+- [INTENT-V2](../../../INTENT-V2.md) §9 (future intents) and [open-items](../../../vision/open-items.md)
   item 11 (memory, OKF, session/project/user scopes, retention, self-improvement).
-- [SPEC-H62](SPEC-H62-workshop-runtime-and-tooling.md) already names memory scopes;
+- [SPEC-H62](../../workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md) already names memory scopes;
   this spec makes them concrete and portable. Note: SPEC-H62's scopes (intent, epic,
   task, run, decision, learning) are event-log entity scopes; SPEC-H78's scopes
   (session, project, user) are storage/lifetime scopes.

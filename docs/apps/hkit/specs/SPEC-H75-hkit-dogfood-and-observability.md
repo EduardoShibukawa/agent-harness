@@ -17,6 +17,8 @@ updated: 2026-12-21T00:00:00Z
 horizon: V2
 adrs: [ADR-H07, ADR-H10]
 status: draft
+delivery: partial
+delivery_note: "buggy: baseline gate inverted, metrics hard-coded"
 acs:
   AC-1: "hkit is decoupled and locally installed (for example ~/.local/bin/hkit via install-user); a regression test runs the installed binary from a temp repo with no repo-relative paths, and cold-start usage is documented."
   AC-2: "The first baseline is hkit dogfood on this repo: verify/judge/intel evidence is stored as the baseline with a trace ID; the first real run seeds it and any later drop fails the gate."
@@ -32,10 +34,10 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §2.1 and §4.3: observability applies to hkit too;
+- [INTENT-V2](../../../INTENT-V2.md) §2.1 and §4.3: observability applies to hkit too;
   dependency direction is one way (Workshop may call hkit; hkit depends on nobody);
   the shared contract is data only.
-- [hkit vision](../vision/hkit-revamp.md): dogfood / local install first; capability
+- [hkit vision](../../../vision/hkit-revamp.md): dogfood / local install first; capability
   tiers and routing profiles are separate axes; per-stack best practices.
 - Existing anchors: `crates/hkit-cli` (verify, run, install/user adapters, trace spans,
   `contract`, `intel`, `judge`), `crates/hkit-core/src/otel.rs`, `metrics.rs`,
