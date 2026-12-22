@@ -29,15 +29,15 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §2.2: owner entry points (INTENT alignment/approval,
+- [INTENT-V2](../../../INTENT-V2.md) §2.2: owner entry points (INTENT alignment/approval,
   async questions, plan/spec review, promotions/overrides, defined triggers) and
   automatic execution after INTENT approval.
-- [Workshop vision](../vision/workshop-revamp.md): autonomy, decision inbox and
-  cheapest-sufficient-intelligence; [open-items](../vision/open-items.md) item 10.
+- [Workshop vision](../../../vision/workshop-revamp.md): autonomy, decision inbox and
+  cheapest-sufficient-intelligence; [open-items](../../../vision/open-items.md) item 10.
 - Existing anchors: `Workshop.Channel.Broker` and the Unix-socket host, the intent
   workflow (`Workshop.Intent.*`), `Workshop.Escalation.Queue`, `Workshop.Channel.*`
   and the server protocol/pipeline from SPEC-H74. Reuse them; do not duplicate.
-- Reference: [Lauren Tan talk](../reports/2026-12-16-lauren-tan-reference.md) — do not
+- Reference: [Lauren Tan talk](../../../reports/2026-12-16-lauren-tan-reference.md) — do not
   automate a bad loop; feature map and visual evidence; keep human work for what
   cannot move upward. Review surface reference: plannotator (annotations, decision
   inbox, revision diff).

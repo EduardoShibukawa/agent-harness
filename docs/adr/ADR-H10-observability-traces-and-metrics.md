@@ -30,12 +30,12 @@ deciders: [owner]
   [ADR-H09](ADR-H09-vertical-slice-architecture.md),
   [ADR-H11](ADR-H11-ci-cd-auto-merge-risk-and-learning.md),
   [ADR-H12](ADR-H12-intent-first-design-gate-and-judge.md),
-  [SPEC-H61](../specs/SPEC-H61-orchestrator-adlc.md),
-  [SPEC-H62](../specs/SPEC-H62-workshop-runtime-and-tooling.md),
-  [SPEC-H63](../specs/SPEC-H63-observability-traces-and-metrics.md),
-  [SPEC-H64](../specs/SPEC-H64-ci-cd-auto-merge-and-setup.md),
-  [SPEC-H65](../specs/SPEC-H65-risk-review-specialized-agents-and-docs.md),
-  [SPEC-H66](../specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md),
+  [SPEC-H61](../apps/orchestrator/specs/SPEC-H61-orchestrator-adlc.md),
+  [SPEC-H62](../apps/workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md),
+  [SPEC-H63](../apps/hkit/specs/SPEC-H63-observability-traces-and-metrics.md),
+  [SPEC-H64](../apps/workshop/specs/SPEC-H64-ci-cd-auto-merge-and-setup.md),
+  [SPEC-H65](../apps/workshop/specs/SPEC-H65-risk-review-specialized-agents-and-docs.md),
+  [SPEC-H66](../apps/hkit/specs/SPEC-H66-acceptance-criteria-and-verification-recipes.md),
   [Observability research](../reports/2026-12-16-observability-and-metrics-research.md)
 
 ## Context
@@ -138,7 +138,7 @@ deciders: [owner]
 
 ## Open questions
 
-Tracked in [SPEC-H63](../specs/SPEC-H63-observability-traces-and-metrics.md) §9: default
+Tracked in [SPEC-H63](../apps/hkit/specs/SPEC-H63-observability-traces-and-metrics.md) §9: default
 backend and retention days; whether to adopt OpenInference on top of OTel; exact W2/W3/W4
 numeric targets; semantic judge model/budget; audit sample cadence; metric schema
 migration for `span_ok_rate`.

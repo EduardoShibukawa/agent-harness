@@ -30,9 +30,9 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §9 (future intents) and [open-items](../vision/open-items.md)
+- [INTENT-V2](../../../INTENT-V2.md) §9 (future intents) and [open-items](../../../vision/open-items.md)
   item 11 (memory, OKF, session/project/user scopes, retention, self-improvement).
-- [SPEC-H62](SPEC-H62-workshop-runtime-and-tooling.md) already names memory scopes;
+- [SPEC-H62](../../workshop/specs/SPEC-H62-workshop-runtime-and-tooling.md) already names memory scopes;
   this spec makes them concrete and portable. Note: SPEC-H62's scopes (intent, epic,
   task, run, decision, learning) are event-log entity scopes; SPEC-H78's scopes
   (session, project, user) are storage/lifetime scopes.

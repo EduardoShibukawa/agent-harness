@@ -32,10 +32,10 @@ acs:
 
 ## 1. Context
 
-- [INTENT-V2](../INTENT-V2.md) §2.1 and §4.3: observability applies to hkit too;
+- [INTENT-V2](../../../INTENT-V2.md) §2.1 and §4.3: observability applies to hkit too;
   dependency direction is one way (Workshop may call hkit; hkit depends on nobody);
   the shared contract is data only.
-- [hkit vision](../vision/hkit-revamp.md): dogfood / local install first; capability
+- [hkit vision](../../../vision/hkit-revamp.md): dogfood / local install first; capability
   tiers and routing profiles are separate axes; per-stack best practices.
 - Existing anchors: `crates/hkit-cli` (verify, run, install/user adapters, trace spans,
   `contract`, `intel`, `judge`), `crates/hkit-core/src/otel.rs`, `metrics.rs`,

@@ -16,6 +16,8 @@ updated: 2026-12-20T00:00:00Z
 
 # Estado atual do agent-harness — 2026-12-20
 
+> **Atualização 2026-12-22 (auditoria):** este retrato é de 2026-12-20. Depois dele entraram no `main` o app `apps/cavaco` (SPEC-R1), as specs V2 (H73–H79, R1–R5) e a reorganização de specs/tasks em `docs/apps/<app>/`. O status real de cada spec está em [truthful spec audit](../reports/2026-12-22-truthful-spec-audit.md): o `status: active` do frontmatter (seção 8) não quer dizer `verified`.
+
 Este documento responde a quatro perguntas:
 
 1. O que já existe e funciona hoje.
@@ -188,7 +190,7 @@ Regras atuais:
 - O modelo `nvidia/nemotron-3.5-lightning-30b-a3b` usado antes no dogfood passou a ser rejeitado pelo OpenRouter. O script de dogfood ADLC agora testa candidatos e usa `nvidia/nemotron-3.5-lightning`.
 - O inbox do orquestrador é um stream durável compartilhado. O isolamento é provado por `task_id`; um script que assume stream vazio pode ver mensagens antigas.
 - Corrida em `publish_inbox` corrigida: `EventLog.append_next/5` faz read+append em uma única transação GenServer (atômico); `publish_inbox` usa append_next; teste concorrente (`orchestrator_concurrency_test.exs`) valida retenção de todas as mensagens.
-- O trabalho de ativação de H27/H64 e a atualização de status estão commitados (`1b47c674`, `197620ea`, `edf6f8d2`). Edições de docs posteriores ficam no worktree até o próximo commit.
+- O trabalho de ativação de H27/H64 e a atualização de status estão commitados (`1b47c674`, `197620ea`, `edf6f8d2`).
 
 ## 7. O que está pendente para a visão final
 
@@ -228,6 +230,47 @@ Prioridade sugerida:
 5. **Runtime do agente (SPEC-H68)**: adapter externo `pi`/`codex` existe; falta evidência de evals com runs reais.
 6. **Endurecer o orquestrador**: corrida de `publish_inbox` corrigida e coberta por teste concorrente (concluído).
 7. **Documentação nossa**: decidir o formato final usando a pesquisa em [docs/reports/2026-12-19-docs-tools-research.md](../reports/2026-12-19-docs-tools-research.md) e a spec de docs role (SPEC-H65).
+
+## 8. Specs principais e status
+
+| Spec | Tema | Status |
+| --- | --- | --- |
+| SPEC-H59 | Harness adaptativo por projeto | active |
+| SPEC-H60 | Loop de evolução do projeto | active |
+| SPEC-H61 | Fronteira orquestrador/ADLC | active |
+| SPEC-H62 | Runtime e ferramentas do Workshop | active |
+| SPEC-H63 | Observabilidade, traces e métricas | active |
+| SPEC-H64 | CI/CD, auto-merge e setup | active |
+| SPEC-H65 | Risco, revisão, agentes e docs role | active |
+| SPEC-H66 | ACs, recipes e DoD | active |
+| SPEC-H67 | Canal de comunicação entre agentes | active |
+| SPEC-H68 | Runtime do agente e compatibilidade ADLC | active |
+| SPEC-H69 | Grafo multi-stack e diagnósticos | active |
+| SPEC-H70 | Hints de verificação e erros de compilador | active |
+| SPEC-H71 | Goal loop do agente e gate de verificação | active |
+| SPEC-H72 | Config `.harness` de monorepo | active |
+
+## 9. Como verificar o estado
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -q
+cd projects/orchestrator && mix format --check-formatted && mix test
+hkit doctor --repo .
+hkit doctor --repo data-ml
+hkit doctor --repo projects/orchestrator
+hkit verify --diff --ratchet --layer all --repo .
+```
+
+Dogfood do orquestrador:
+
+```bash
+cd projects/orchestrator
+mix run ../../.storage/orca/adlc_dogfood.exs
+```
+
+O script sai com código 0 só quando os 16 checks passam.
 
 ## 10. Como usar o orquestrador, o agente e o ADLC
 
@@ -282,44 +325,3 @@ mix workshop.channel serve|mint|install-launchd
 
 O workshop nunca faz push e nunca faz auto-merge. `workshop.setup --apply --confirm <hash>`
 valida o hash e para; o apply real não está implementado no MVP.
-
-## 8. Specs principais e status
-
-| Spec | Tema | Status |
-| --- | --- | --- |
-| SPEC-H59 | Harness adaptativo por projeto | active |
-| SPEC-H60 | Loop de evolução do projeto | active |
-| SPEC-H61 | Fronteira orquestrador/ADLC | active |
-| SPEC-H62 | Runtime e ferramentas do Workshop | active |
-| SPEC-H63 | Observabilidade, traces e métricas | active |
-| SPEC-H64 | CI/CD, auto-merge e setup | active |
-| SPEC-H65 | Risco, revisão, agentes e docs role | active |
-| SPEC-H66 | ACs, recipes e DoD | active |
-| SPEC-H67 | Canal de comunicação entre agentes | active |
-| SPEC-H68 | Runtime do agente e compatibilidade ADLC | active |
-| SPEC-H69 | Grafo multi-stack e diagnósticos | active |
-| SPEC-H70 | Hints de verificação e erros de compilador | active |
-| SPEC-H71 | Goal loop do agente e gate de verificação | active |
-| SPEC-H72 | Config `.harness` de monorepo | active |
-
-## 9. Como verificar o estado
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test -q
-cd projects/orchestrator && mix format --check-formatted && mix test
-hkit doctor --repo .
-hkit doctor --repo data-ml
-hkit doctor --repo projects/orchestrator
-hkit verify --diff --ratchet --layer all --repo .
-```
-
-Dogfood do orquestrador:
-
-```bash
-cd projects/orchestrator
-mix run ../../.storage/orca/adlc_dogfood.exs
-```
-
-O script sai com código 0 só quando os 16 checks passam.

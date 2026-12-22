@@ -25,7 +25,7 @@ acs: [AC-1, AC-2, AC-3, AC-4, AC-5]
 
 # SPEC-H44 — Open Stack Declaration (rev. 4)
 
-> **Draft for judgement, 2026-12-06, revision 4.** Revision 1 failed all gates; revision 2 failed on five P0s; revision 3 failed on two factual P0s — it claimed a production deny in `hook.rs:581`, which is `#[cfg(test)]`, and omitted a test file its own signature change would break. [ARQ-H02](../architecture/ARQ-H02-project-archetype-intent.md) rev. 3 passed and is unchanged. §7 records every cut. Default verdict is `FAIL`; §6 is the part to attack.
+> **Draft for judgement, 2026-12-06, revision 4.** Revision 1 failed all gates; revision 2 failed on five P0s; revision 3 failed on two factual P0s — it claimed a production deny in `hook.rs:581`, which is `#[cfg(test)]`, and omitted a test file its own signature change would break. [ARQ-H02](../../../architecture/ARQ-H02-project-archetype-intent.md) rev. 3 passed and is unchanged. §7 records every cut. Default verdict is `FAIL`; §6 is the part to attack.
 
 ## 1. Scope
 

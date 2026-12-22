@@ -11,12 +11,16 @@ for the current state, diagrams and pending work.
 - `crates/hkit-core/` — 100% Sans-IO core (`config`, `hooks`, `intel`, `quota`, `route`, `verify`, `otel`, `mise`).
 - `crates/hkit-cli/` — thin synchronous CLI (`hkit` binary).
 - `data-ml/` — Medallion ETL + Python verifiers (`hkit-data` package, `hkit-medallion`).
-- `adapters/` — host shims (Claude / OpenCode / Pi / Antigravity), all TypeScript run with `bun`.
+- `adapters/` — host shims (Claude / OpenCode / Pi / Antigravity / Codex): JSON hook configs plus TypeScript glue run with `bun`.
 - `.harness/config.yaml` + `.harness/<app>/config.yaml` + `packs/` — monorepo portability contract and language packs (`harness.yaml` remains a legacy fallback).
 - `projects/orchestrator/` — Elixir `workshop` runtime, agent and ADLC orchestration.
+- `apps/cavaco/` — Elixir `cavaco` agent core (SPEC-H73/SPEC-R1); the orchestrator depends on it by path.
+- `docs/apps/<app>/{specs,tasks}/` — specs and tasks per app (SPEC-H79); `docs/INDEX.md` is the entry point.
 
-JS/TS tooling runs exclusively on **bun** (pinned in `mise.toml`). There are no
-shell scripts and no inline shell steps in task definitions.
+JS/TS tooling runs exclusively on **bun** (pinned in `mise.toml`). Repo scripts are
+bun/TypeScript (`scripts/*.ts`); the only shell scripts are the installer
+`install.sh` and `scripts/agent.sh`. Some `mise` tasks still chain shell steps
+(`cd data-ml && ...`, `mkdir -p`, `cp`).
 
 ## Quick start
 

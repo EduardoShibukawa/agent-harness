@@ -99,7 +99,7 @@ and REAL verification ACs. Priority order and dependencies:
 
 | Spec | Name | Scope | Depends On | Status |
 | ---- | ---- | ----- | ---------- | ------ |
-| **R1** | **cavaco** | Minimal extensible Elixir agent (`projects/agent`, `Agent.*`) | — | In progress (another worker) |
+| **R1** | **cavaco** | Minimal extensible Elixir agent (was `projects/agent`, `Agent.*`; now `apps/cavaco`, `Cavaco.*`) | — | Rename merged to `main` in PR #61 (`2e4a74d`); spec status still `draft` |
 | **R5** | **clave** | Secrets, two phases: P1 (MVP, no R3 dep) Cavaco.Secrets resolver (env → macOS Keychain → read-only Pi/opencode auth) injected into the agent env only + hkit HG-SECRET-ARGV gate incl. `nvapi-`; P2 (post-R3) `clave` CLI/vault (age+Argon2id, init/inject/get) as barulho subcommand | R1 (agent exists); P2 after R3 | Draft (P1 P0 for dogfood) |
 | **R2** | **baixo** | Elixir orchestrator/runtime: `projects/orchestrator` → `apps/baixo`, `Workshop.*` → `Baixo.*`, `mix baixo.*` | R1, R5-P1 | Draft |
 | **R3** | **barulho** | Rust core/CLI: `hkit-core`/`hkit-cli` → `barulho-core`/`barulho-cli`, binary `barulho`, `hkit` alias | R2, R5-P1 | Draft (grep 2026-12-22: 805 files contain `hkit` [grep -rIl], 7819 occurrences [grep -rIo]) |
