@@ -1,6 +1,6 @@
 ---
 kind: intent
-id: AH-I011
+id: AH-I012
 title: "AI Engineer knowledge radar: a local two-stage script that feeds Gemini Notebook (formerly NotebookLM), for both repos"
 state: open            # open | aligning | active | done | dropped
 priority: 4            # below M2b, the dogfood and the executor INTENTs; uses no GPU
@@ -9,20 +9,20 @@ source: "owner requests of 2026-12-22 in the chat (title 'AI Engineer Daily Know
 milestones:
   - id: R0
     title: "Big bang: the best existing talks, picked once, in a first notebook"
-    specs: [AH-I011-S01]
+    specs: [AH-I012-S01]
   - id: R1
     title: "Daily incremental collection with a free model, checked by evals"
-    specs: [AH-I011-S02]
+    specs: [AH-I012-S02]
   - id: R2
     title: "Weekly analysis by a stronger model, and the push to Gemini Notebook"
-    specs: [AH-I011-S03]
+    specs: [AH-I012-S03]
   - id: R3
     title: "Local Qwen4 does stage 1 (only through AH-I008)"
-    specs: [AH-I011-S04]
+    specs: [AH-I012-S04]
 updated: 2026-12-22
 ---
 
-# AH-I011 — AI Engineer knowledge radar
+# AH-I012 — AI Engineer knowledge radar
 
 > Read with [`docs/intent.md`](../../docs/intent.md) (direction, merge rule, `pause`, secrets
 > rule), [`intents/README.md`](../README.md) and [`intents/EXECUTOR.md`](../EXECUTOR.md).
@@ -282,7 +282,7 @@ Sketches; none is written until Q1 and Q2 are answered.
 
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
-| AH-I011-S01 | Big bang: candidate talks, Claude ranking, first notebook | — | Q1, Q2 |
-| AH-I011-S02 | Daily collection with a free model and evals, on `mac-light` | — | — |
-| AH-I011-S03 | Weekly analysis, push to the notebook, relay, usefulness check | — | S02; Q2 |
-| AH-I011-S04 | Local Qwen4 for stage 1, shadow then live | — | S02; AH-I008 entry gate |
+| AH-I012-S01 | Big bang: candidate talks, Claude ranking, first notebook | — | Q1, Q2 |
+| AH-I012-S02 | Daily collection with a free model and evals, on `mac-light` | — | — |
+| AH-I012-S03 | Weekly analysis, push to the notebook, relay, usefulness check | — | S02; Q2 |
+| AH-I012-S04 | Local Qwen4 for stage 1, shadow then live | — | S02; AH-I008 entry gate |
