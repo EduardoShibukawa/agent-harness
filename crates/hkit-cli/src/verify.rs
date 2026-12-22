@@ -25,7 +25,6 @@ use crate::verify_rules::{
     changed_paths_with_branch_commits, execute_rules, filter_stacks_for_diff, rule_outcome_counts,
     select_verify_rules,
 };
-use crate::verify_span::emit_verify_span;
 use crate::verify_stacks::run_stacks;
 use hkit_core::contract::ContractFinding;
 
@@ -36,6 +35,7 @@ pub(crate) struct VerifyOptions {
     pub force: bool,
     pub ratchet: bool,
     pub update_ratchet: bool,
+    pub update_baseline: bool,
     pub layer: LayerArg,
     pub layers: LayerInputs,
 }
@@ -362,7 +362,7 @@ fn is_suppression(t: &str, ext: &str, markers: &[&str]) -> bool {
 pub(crate) use crate::verify_stacks::count_test_outcomes;
 
 /// Reset session hook-state fields on a PASS, preserving `total_denies`.
-fn reset_hook_state_on_pass(repo: &Path) {
+pub(crate) fn reset_hook_state_on_pass(repo: &Path) {
     let path = repo.join(".storage/hook_state.json");
     if !path.exists() {
         return;
@@ -383,7 +383,7 @@ fn reset_hook_state_on_pass(repo: &Path) {
 }
 
 /// Emit single-line verify JSON with structured contract findings attached.
-fn emit_verify_json(
+pub(crate) fn emit_verify_json(
     repo: &Path,
     passed: bool,
     logs: &str,
@@ -435,6 +435,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         force,
         ratchet,
         update_ratchet,
+        update_baseline,
         layer,
         layers,
     } = options;
@@ -597,7 +598,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     } else {
         "FAIL"
     };
-    let (layers_ok, layer_log, contract_findings) = if mode == OutputMode::Json {
+    let (layers_ok, layer_log, mut contract_findings) = if mode == OutputMode::Json {
         let outcome = crate::layers::check_layers_detailed(&repo_abs, layer, &layers);
         (outcome.ok, outcome.log, outcome.contract_findings)
     } else {
@@ -608,7 +609,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     all_ok &= layers_ok;
     let tests_run = total_passed + total_failed;
     // SPEC-H06:AC-6 — these layers have no stack tests to run, so zero is not a failure.
-    let passed = all_ok && (stackless_layer || tests_run > 0) && total_failed == 0;
+    let mut passed = all_ok && (stackless_layer || tests_run > 0) && total_failed == 0;
     let verdict = if passed { "PASS" } else { "FAIL" };
     let git_sha = git_head_sha(&repo_abs);
     let tree_hash = compute_working_tree_hash(&repo_abs);
@@ -653,7 +654,6 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         features_profile: Some(crate::loop_guard_state::shadow_state::profile(&repo_abs)),
     };
     receipt.receipt_hash = compute_canonical_receipt_hash(&receipt);
-    let receipt_hash = receipt.receipt_hash.clone();
     let receipts_dir = repo_abs.join(".storage/receipts");
     if let Err(e) = fs::create_dir_all(&receipts_dir) {
         eprintln!("failed to create receipts dir: {e}");
@@ -677,37 +677,28 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
     ) {
         let _ = writeln!(file, "{line}");
     }
-    // SPEC-H75:AC-2 — baseline gate: seed on first run, fail on regression, fail closed on tamper.
+    // SPEC-H75:AC-2 — baseline gate: seed on first PASS, fail on regression, fail closed on tamper.
+    // update_baseline rewrites baseline only on PASS. Emit output before non-zero exit.
     let current_metrics = collect_slop_metrics(&repo_abs, &packs);
-    if !baseline::gate_verify_baseline(
-        &repo_abs,
-        diff_only,
-        layer.as_str(),
-        &receipt,
+    baseline::handle_baseline_gate_outcome(
+        baseline::BaselineGateConfig {
+            repo_root: &repo_abs,
+            receipt_path: &receipt_path,
+            mode,
+            logs: &mut logs,
+            tests_run,
+            total_passed,
+            total_failed,
+            started_unix_nano,
+            diff_only,
+            layer: layer.as_str(),
+            update_baseline,
+        },
+        &mut receipt,
+        &mut passed,
+        &mut contract_findings,
         &current_metrics,
-    ) {
-        return 1;
-    }
-    emit_verify_span(
-        verdict,
-        tests_run as i64,
-        total_passed as i64,
-        total_failed as i64,
-        &receipt_hash,
-        started_unix_nano,
-    );
-    if mode == OutputMode::Json {
-        emit_verify_json(&repo_abs, passed, &logs, &receipt, &contract_findings);
-    } else {
-        crate::output::emit_verify_result(&repo_abs, mode, passed, &logs, &receipt_hash);
-    }
-    if passed {
-        reset_hook_state_on_pass(&repo_abs);
-        crate::loop_guard_state::reset_all_write_thrash(&repo_abs);
-        0
-    } else {
-        1
-    }
+    )
 }
 
 #[cfg(test)]

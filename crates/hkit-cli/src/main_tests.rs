@@ -22,6 +22,7 @@ fn verify_options(layer: LayerArg) -> verify::VerifyOptions {
         force: false,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer,
         layers: crate::layers::LayerInputs::default(),
     }

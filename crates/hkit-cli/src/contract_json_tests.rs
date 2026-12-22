@@ -44,6 +44,7 @@ fn verify_options(layer: LayerArg) -> VerifyOptions {
         force: true,
         ratchet: false,
         update_ratchet: false,
+        update_baseline: false,
         layer,
         layers: LayerInputs::default(),
     }

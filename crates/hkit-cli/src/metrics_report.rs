@@ -36,17 +36,60 @@ pub struct BaselineMetrics {
     pub present: bool,
     pub drop_detected: bool,
     pub tree_hash: String,
+    pub baseline_score: u64,
+    pub current_score: u64,
 }
 
 /// Collect metrics from available sources. Returns `insufficient_data`
 /// status when required sources are missing.
 pub fn collect_metrics(repo: &Path) -> MetricsReport {
-    let packs = crate::verify::load_active_packs(repo).unwrap_or_default();
-    let slop = crate::verify::collect_slop_metrics(repo, &packs);
+    let repo_abs = crate::canonical_repo(repo);
+    let packs = crate::verify::load_active_packs(&repo_abs).unwrap_or_default();
+    let slop = crate::verify::collect_slop_metrics(&repo_abs, &packs);
 
-    let baseline_present = repo.join(".storage/hkit/baseline").exists()
-        || repo.join(".storage").join("hkit").join("baseline").exists();
+    let baseline_dir = repo_abs.join(".storage/hkit/baseline");
+    let baseline_present = baseline_dir.exists();
 
+    // Try to read baseline for verify command
+    let key = crate::baseline::BaselineKey {
+        repo: repo_abs.to_string_lossy().to_string(),
+        command: "verify".to_string(),
+        target: "all".to_string(),
+    };
+
+    let (baseline_score, drop_detected) = if baseline_present {
+        match crate::baseline::read_baseline(&repo_abs, &key) {
+            Ok(entry) => {
+                let current_score = crate::baseline::compute_score(&slop);
+                let drop = current_score > entry.score;
+                (Some(entry.score), drop)
+            }
+            Err(_) => (None, false),
+        }
+    } else {
+        (None, false)
+    };
+
+    // Read latest receipt for verify pass/fail
+    let receipt_path = repo_abs.join(".storage/receipts/latest.json");
+    let (verify_pass, verify_failed) = if receipt_path.exists() {
+        if let Ok(raw) = std::fs::read_to_string(&receipt_path) {
+            if let Ok(receipt) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let pass = receipt["verdict"].as_str() == Some("PASS");
+                let failed = receipt["tests_failed"].as_u64().unwrap_or(0) as u32;
+                (pass, failed)
+            } else {
+                (false, 0)
+            }
+        } else {
+            (false, 0)
+        }
+    } else {
+        (false, 0)
+    };
+
+    let current_score = crate::baseline::compute_score(&slop);
+    let tree_hash = slop.tree_hash.clone();
     let status = if slop.crate_count == 0 && slop.max_file_lines == 0 {
         "insufficient_data".to_string()
     } else {
@@ -57,15 +100,17 @@ pub fn collect_metrics(repo: &Path) -> MetricsReport {
         version: METRICS_VERSION,
         slop_metrics_version: SLOP_METRICS_VERSION,
         verify: VerifyMetrics {
-            pass: true,
-            failed: 0,
-            duration_ms: 0,
+            pass: verify_pass,
+            failed: verify_failed,
+            duration_ms: 0, // TODO: compute from receipt timestamps
             gate_reasons: Vec::new(),
         },
         baseline: BaselineMetrics {
             present: baseline_present,
-            drop_detected: false,
-            tree_hash: slop.tree_hash,
+            drop_detected,
+            tree_hash,
+            baseline_score: baseline_score.unwrap_or(0),
+            current_score,
         },
         status,
     }
@@ -94,7 +139,7 @@ pub fn to_json(report: &MetricsReport) -> String {
 /// Render report as text.
 pub fn to_text(report: &MetricsReport) -> String {
     format!(
-        "metrics v{} (slop v{})\nstatus: {}\nverify: pass={} failed={} duration={}ms\nbaseline: present={} drop={} tree={}",
+        "metrics v{} (slop v{})\nstatus: {}\nverify: pass={} failed={} duration={}ms\nbaseline: present={} drop={} baseline_score={} current_score={} tree={}",
         report.version,
         report.slop_metrics_version,
         report.status,
@@ -103,6 +148,8 @@ pub fn to_text(report: &MetricsReport) -> String {
         report.verify.duration_ms,
         report.baseline.present,
         report.baseline.drop_detected,
+        report.baseline.baseline_score,
+        report.baseline.current_score,
         report.baseline.tree_hash,
     )
 }
@@ -142,5 +189,161 @@ mod tests {
         let report = collect_metrics(&repo);
         let text = to_text(&report);
         assert!(text.contains("status:"));
+    }
+
+    #[test]
+    fn collect_reports_baseline_drop_detected() {
+        let repo = temp_repo("drop");
+        let repo_abs = crate::canonical_repo(&repo);
+        // Create a minimal Rust project
+        let pack = r##"{\"language\":\"rust\",\"extensions\":[\"rs\"],\"verify_commands\":[\"echo fmt ok\",\"echo 1 passed\"],\"symbol_prefixes\":[\"fn \"],\"suppression_markers\":[\"#\[allow(\"]}"##;
+        let _ = fs::create_dir_all(repo.join("packs"));
+        let _ = fs::write(repo.join("packs/rust.json"), pack);
+        let _ = fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='0.1.0'\n",
+        );
+        let _ = fs::create_dir_all(repo.join("src"));
+        let _ = fs::write(repo.join("src/main.rs"), "fn main() {\n    let x = 1;\n}\n");
+
+        // Seed baseline
+        let _ = fs::create_dir_all(repo.join(".storage/hkit/baseline"));
+        let key = crate::baseline::BaselineKey {
+            repo: repo_abs.to_string_lossy().to_string(),
+            command: "verify".to_string(),
+            target: "all".to_string(),
+        };
+        let entry = crate::baseline::BaselineEntry {
+            schema_version: 4,
+            tree_hash: "a".repeat(64),
+            score: 50, // Low slop baseline
+            content_hash: String::new(),
+            evidence: "test".to_string(),
+            trace_id: "t1".to_string(),
+            epoch_secs: 1000,
+            command: "verify".to_string(),
+            target: "all".to_string(),
+        };
+        let mut entry = entry;
+        entry.content_hash = crate::baseline::compute_content_hash(&entry);
+        let _ = fs::write(
+            key.path(&repo_abs),
+            serde_json::to_string_pretty(&entry).unwrap_or_default(),
+        );
+
+        // Now add slop (many lines)
+        let mut giant = String::from("fn giant() {\n");
+        for _ in 0..200 {
+            giant.push_str("    let value = 1;\n");
+        }
+        giant.push_str("}\n");
+        let _ = fs::write(repo.join("src/main.rs"), giant);
+
+        let report = collect_metrics(&repo);
+        assert!(report.baseline.present);
+        assert!(
+            report.baseline.drop_detected,
+            "should detect drop when current score > baseline"
+        );
+        assert!(report.baseline.current_score > report.baseline.baseline_score);
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn collect_reports_no_drop_when_improved() {
+        let repo = temp_repo("improved");
+        let repo_abs = crate::canonical_repo(&repo);
+        // Create a minimal Rust project with high slop
+        let pack = r##"{\"language\":\"rust\",\"extensions\":[\"rs\"],\"verify_commands\":[\"echo fmt ok\",\"echo 1 passed\"],\"symbol_prefixes\":[\"fn \"],\"suppression_markers\":[\"#\[allow(\"]}"##;
+        let _ = fs::create_dir_all(repo.join("packs"));
+        let _ = fs::write(repo.join("packs/rust.json"), pack);
+        let _ = fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='0.1.0'\n",
+        );
+        let _ = fs::create_dir_all(repo.join("src"));
+        let mut giant = String::from("fn giant() {\n");
+        for _ in 0..200 {
+            giant.push_str("    let value = 1;\n");
+        }
+        giant.push_str("}\n");
+        let _ = fs::write(repo.join("src/main.rs"), giant);
+
+        // Seed baseline with high slop
+        let _ = fs::create_dir_all(repo.join(".storage/hkit/baseline"));
+        let key = crate::baseline::BaselineKey {
+            repo: repo_abs.to_string_lossy().to_string(),
+            command: "verify".to_string(),
+            target: "all".to_string(),
+        };
+        let entry = crate::baseline::BaselineEntry {
+            schema_version: 4,
+            tree_hash: "a".repeat(64),
+            score: 500, // High slop baseline
+            content_hash: String::new(),
+            evidence: "test".to_string(),
+            trace_id: "t1".to_string(),
+            epoch_secs: 1000,
+            command: "verify".to_string(),
+            target: "all".to_string(),
+        };
+        let mut entry = entry;
+        entry.content_hash = crate::baseline::compute_content_hash(&entry);
+        let _ = fs::write(
+            key.path(&repo_abs),
+            serde_json::to_string_pretty(&entry).unwrap_or_default(),
+        );
+
+        // Now improve (less slop)
+        let _ = fs::write(repo.join("src/main.rs"), "fn main() {\n    let x = 1;\n}\n");
+
+        let report = collect_metrics(&repo);
+        assert!(report.baseline.present);
+        assert!(
+            !report.baseline.drop_detected,
+            "should NOT detect drop when current score <= baseline"
+        );
+        assert!(report.baseline.current_score <= report.baseline.baseline_score);
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn collect_reads_verify_pass_from_receipt() {
+        let repo = temp_repo("receipt");
+        let _ = fs::create_dir_all(repo.join(".storage/receipts"));
+        let receipt = serde_json::json!({
+            "verdict": "PASS",
+            "tests_failed": 0,
+            "tests_run": 5,
+        });
+        let _ = fs::write(
+            repo.join(".storage/receipts/latest.json"),
+            serde_json::to_string_pretty(&receipt).unwrap_or_default(),
+        );
+
+        let report = collect_metrics(&repo);
+        assert!(report.verify.pass);
+        assert_eq!(report.verify.failed, 0);
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn collect_reads_verify_fail_from_receipt() {
+        let repo = temp_repo("receipt-fail");
+        let _ = fs::create_dir_all(repo.join(".storage/receipts"));
+        let receipt = serde_json::json!({
+            "verdict": "FAIL",
+            "tests_failed": 2,
+            "tests_run": 5,
+        });
+        let _ = fs::write(
+            repo.join(".storage/receipts/latest.json"),
+            serde_json::to_string_pretty(&receipt).unwrap_or_default(),
+        );
+
+        let report = collect_metrics(&repo);
+        assert!(!report.verify.pass);
+        assert_eq!(report.verify.failed, 2);
+        let _ = fs::remove_dir_all(&repo);
     }
 }
