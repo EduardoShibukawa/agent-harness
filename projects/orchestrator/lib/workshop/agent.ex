@@ -424,7 +424,7 @@ defmodule Workshop.Agent do
                     {:error, Cavaco.Secrets.redact(msg, key)}
 
                   _ ->
-                    {:error, "unexpected response"}
+                    {:error, "unexpected response: " <> response_snippet(out, key)}
                 end
 
               {out, code} ->
@@ -439,6 +439,15 @@ defmodule Workshop.Agent do
       error ->
         error
     end
+  end
+
+  # The start of a body the agent cannot parse (another provider's error shape,
+  # an HTML page), redacted, so the error says what came back.
+  defp response_snippet(out, key) do
+    out
+    |> Cavaco.Secrets.redact(key)
+    |> String.replace(~r/\s+/, " ")
+    |> String.slice(0, 300)
   end
 
   defp request_body(model, messages, tools, opts) do

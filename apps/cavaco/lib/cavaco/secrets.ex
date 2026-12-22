@@ -186,10 +186,13 @@ defmodule Cavaco.Secrets do
   @spec bearer_header(String.t()) :: String.t()
   def bearer_header(key) when is_binary(key), do: "Authorization: Bearer " <> key
 
-  @doc "Redacts a key-shaped token (`sk-...`, `nvapi-...`, JWT) from text."
+  @doc """
+  Redacts a key-shaped token (`sk-...`, `nvapi-...`, JWT) from text, including
+  a provider's masked echo of a key (`nvapi-8i****AMtR`).
+  """
   @spec redact(String.t()) :: String.t()
   def redact(text) when is_binary(text) do
-    ~r/\b(?:sk|nvapi|pplx|xai|gsk)-[A-Za-z0-9_\-]{6,}/
+    ~r/\b(?:sk|nvapi|pplx|xai|gsk)-[A-Za-z0-9_\-*]{6,}/
     |> Regex.replace(text, "<redacted>")
     |> then(&Regex.replace(~r/eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}/, &1, "<redacted>"))
   end

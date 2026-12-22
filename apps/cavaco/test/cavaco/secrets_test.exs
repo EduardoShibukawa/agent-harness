@@ -151,6 +151,15 @@ defmodule Cavaco.SecretsTest do
       text = "token sk-abcdef1234567890 found"
       assert Cavaco.Secrets.redact(text, nil) =~ "<redacted>"
     end
+
+    test "redacts a provider's masked echo of a key" do
+      text = "Incorrect API key provided: nvapi-8i****AMtR. You can find your key"
+      redacted = Cavaco.Secrets.redact(text, "nvapi-not-the-same-key")
+
+      refute redacted =~ "nvapi-8i"
+      refute redacted =~ "AMtR"
+      assert redacted =~ "Incorrect API key provided: <redacted>."
+    end
   end
 
   describe "unsupported provider" do
