@@ -97,9 +97,17 @@ The gate closes again if a later LH-I001 regression bench (8x8k, 44K) fails on l
 |---|---|---|
 | Executor slices whose gates run in the cloud (agent-harness first) | yes, S02 then S03 | reversible: the patch lands on a `spec/<id>` branch, the CI and the review round judge it, and the pilot already did one |
 | Summaries of a failing CI log for the executor round | yes, S04 | an input to the cloud model, never a decision |
-| Executor slices with `needs_mac: true` gates (GPU parity, benches) | no | their gates need the same GPU the serve holds |
+| Executor slices with `needs_mac: true` gates (GPU parity, benches) | no, except E1 below | their gates need the same GPU the serve holds |
 | SPEC judge (AH-I006), rubric review, merge decision, SPEC approval | never | the judge must be another family; review and merge decide what lands; approval is the owner's |
 | Anything outside the disposable worktree, any secret, any push | never | AH-I001 constraints |
+
+## Named exceptions
+
+Each exception is scoped to the INTENT it names and changes nothing else here.
+
+| # | Exception | Scope | Conditions | Owner's yes |
+|---|---|---|---|---|
+| E1 | The local model and a benchmark share the Mac GPU inside one job | only jobs of the autoresearch loop, AH-I011 ([#104](https://github.com/EduardoShibukawa/agent-harness/pull/104)), as its proposer (AH-I011-S02) | after this INTENT's entry gate; one job holds `/tmp/llmh-pack.lock` for its whole run and alternates: proposer `serve` up, proposal, `serve` down, then gates and bench, then repeat; never two LLM servers, and never the proposer and the bench at the same time; the job runs only under AH-I011's own schedule rule (one job of at most 60 min, at most one a night, Mac queue empty); the keep-or-revert decision is AH-I011's deterministic supervisor, never the model; merges of `autoresearch/*` PRs stay with the owner | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zETBxKxRyn8hxXKNTScMdx2c, "2. Sim", answering item 2 of cmsg_01UxSukBWj4nVfUtqr2oC2zE5Q3X2SRVTVLuVwJxK6tMtC ("Modelo e benchmark na mesma GPU: abrir uma exceção ao AH-I008 só para este loop") |
 
 ## Done when
 
@@ -134,8 +142,9 @@ The gate closes again if a later LH-I001 regression bench (8x8k, 44K) fails on l
 
 ## Limits on every local run
 
-- **One GPU job at a time.** The local run goes through the `llmh-gpu` runner by
-  `workflow_dispatch` only (AH-I007-S05), under `/tmp/llmh-pack.lock`. It never queues behind a
+- **One GPU job at a time** (E1 alternates inside one job and keeps this rule). The local run
+  goes through the `llmh-gpu` runner by `workflow_dispatch` only (AH-I007-S05), under
+  `/tmp/llmh-pack.lock`. It never queues behind a
   bench: if any Mac workflow (`engine (Mac GPU)`, `llmh bench (Mac GPU)`, `agent-harness (Mac)`)
   is queued or running, the round sends the slice to the cloud. The job itself takes the lock
   without waiting and exits with `busy` in seconds if it is held (for example by the owner's own
@@ -190,7 +199,7 @@ The gate closes again if a later LH-I001 regression bench (8x8k, 44K) fails on l
 - The local model as judge, reviewer or merger, ever.
 - Interactive use of the local model through `pi` or Orca (the owner's own use, not the repo
   flow).
-- Slices whose gates need the Mac GPU.
+- Slices whose gates need the Mac GPU, except E1.
 
 ## Assumptions
 
