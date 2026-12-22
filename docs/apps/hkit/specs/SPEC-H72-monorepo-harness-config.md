@@ -12,6 +12,7 @@ created: 2026-12-19T00:00:00Z
 updated: 2026-12-19T00:00:00Z
 horizon: V2
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`.harness/config.yaml` at the repo root is the root harness config; legacy `harness.yaml` still works when no `.harness/` root exists."
   AC-2: "An app config at `.harness/<relative-app-path>/config.yaml` (or `.harness/<app>/config.yaml`) overrides the root config for commands run in that app."

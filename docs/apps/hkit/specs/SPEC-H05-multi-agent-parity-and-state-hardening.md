@@ -14,6 +14,7 @@ related:
   - crates/hkit-cli/src/hook.rs
   - crates/hkit-cli/src/config.rs
 updated: 2026-11-25T18:45:00Z
+delivery: draft
 ---
 
 # SPEC-H05 — Multi-Agent Parity, Sharded Locked State & Rust Tool Spans

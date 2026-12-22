@@ -13,6 +13,7 @@ related:
   - specs/hkit-revamp-composition.md
   - data-ml/src/hkit_data/dream.py
 updated: 2026-11-25T18:55:00Z
+delivery: implemented-unverified
 ---
 
 # SPEC-H03 — Offline Recursive Harness Optimization (`Propose -> Probe -> Compose`)

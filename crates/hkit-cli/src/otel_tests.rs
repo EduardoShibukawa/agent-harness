@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use hkit_core::otel::{start_root_trace, trace_id_from_traceparent, RootSpanAttrs, CANARY_SECRET};
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hkit-otel-test-{}-", tag));
+    let dir = std::env::temp_dir().join(format!("hkit-otel-test-{}-{}", tag, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::create_dir_all(&dir);
     dir

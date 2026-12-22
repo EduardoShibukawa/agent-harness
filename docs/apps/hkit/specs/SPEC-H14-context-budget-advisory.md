@@ -14,6 +14,7 @@ updated: 2026-11-27T00:30:00Z
 horizon: V1
 adrs: [ADR-H05]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`harness.yaml` without `context_budget` parses as before and the feature is off. With `context_budget: {tokens: <int>, warn_at: [<fractions>]}` it parses when `tokens` is in 1000..=10000000 and `warn_at` has 1..=5 entries, each finite and in (0, 1], strictly increasing; any other key, a missing key, a non-finite or out-of-range value, or a non-increasing `warn_at` fails `parse_harness_config`. `schemas/harness_config.schema.json` accepts and rejects the same shapes except ordering, which JSON Schema cannot express (it checks `uniqueItems` only), so `[0.8, 0.6]` is rejected by the parser alone."
   AC-2: "`latest_context_tokens(tail)` returns `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` (missing counters count as 0) of the LAST line of `tail` that parses as JSON with `type` equal to `assistant`, `isSidechain` not `true`, `isApiErrorMessage` not `true`, `message.model` not `<synthetic>`, an object at `message.usage`, and a non-zero total; it skips lines that do not parse (the first line of a tail cut mid-line) and returns `None` when no line qualifies."

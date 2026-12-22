@@ -14,6 +14,8 @@ related:
 updated: 2026-12-21T00:00:00Z
 horizon: V2
 status: draft
+delivery: partial
+delivery_note: "server never started; no tests"
 acs:
   AC-1: "Any configured trigger (agent chat, Slack, GitHub issue, schedule/cron, monitoring or feedback alert) can open an INTENT draft; the owner aligns the INTENT in conversation and approves it; approved INTENTs are persisted and the agent pulls them automatically."
   AC-2: "After INTENT approval, SPEC/TASKS needing a decision go to an async decision inbox (cursor, list, answer, wait-free) with trace IDs; no session stays blocked and the answer routes back to the waiting work; errors are logged and shown to clients."

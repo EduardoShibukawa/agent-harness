@@ -182,16 +182,14 @@ defmodule Cavaco.SecretsTest do
     end
   end
 
-  defp with_local_env(base, key, fun) do
-    saved = {System.get_env("CAVACO_LOCAL_BASE_URL"), System.get_env("CAVACO_LOCAL_API_KEY")}
+  defp with_local_env(base, fun) do
+    saved = System.get_env("CAVACO_LOCAL_BASE_URL")
     put_or_delete("CAVACO_LOCAL_BASE_URL", base)
-    put_or_delete("CAVACO_LOCAL_API_KEY", key)
 
     try do
       fun.()
     after
-      put_or_delete("CAVACO_LOCAL_BASE_URL", elem(saved, 0))
-      put_or_delete("CAVACO_LOCAL_API_KEY", elem(saved, 1))
+      put_or_delete("CAVACO_LOCAL_BASE_URL", saved)
     end
   end
 
@@ -200,7 +198,7 @@ defmodule Cavaco.SecretsTest do
 
   describe "local provider" do
     test "defaults to the llm-homelab serve on loopback with a placeholder key" do
-      with_local_env(nil, nil, fn ->
+      with_local_env(nil, fn ->
         assert {:ok, %{key: "local", base_url: "http://127.0.0.1:8000/v1", model: "llmh"}} =
                  Cavaco.Secrets.resolve_model("local/llmh")
       end)
@@ -211,7 +209,7 @@ defmodule Cavaco.SecretsTest do
       System.put_env("OPENAI_API_KEY", "not-a-real-key")
 
       try do
-        with_local_env("http://localhost:11434/v1/", nil, fn ->
+        with_local_env("http://localhost:11434/v1/", fn ->
           assert {:ok, %{key: "local", base_url: "http://localhost:11434/v1"}} =
                    Cavaco.Secrets.resolve("local")
         end)
@@ -220,10 +218,10 @@ defmodule Cavaco.SecretsTest do
       end
     end
 
-    test "uses CAVACO_LOCAL_API_KEY when set" do
-      with_local_env(nil, "local-key", fn ->
-        assert {:ok, %{key: "local-key"}} = Cavaco.Secrets.resolve("local")
-      end)
+    test "the refusal says which URL was refused" do
+      assert {:error, message} = Cavaco.Secrets.local_url_error("http://example.com/v1")
+      assert message =~ "127.0.0.1 or localhost"
+      assert message =~ "example.com"
     end
 
     test "refuses a base URL that is not loopback" do
@@ -233,8 +231,8 @@ defmodule Cavaco.SecretsTest do
             "http://user@127.0.0.1:8000/v1",
             "http://example.com/v1"
           ] do
-        with_local_env(url, nil, fn ->
-          assert {:error, {:unsupported_provider, "local"}} = Cavaco.Secrets.resolve("local")
+        with_local_env(url, fn ->
+          assert {:error, {:local_base_url_not_loopback, ^url}} = Cavaco.Secrets.resolve("local")
         end)
       end
     end

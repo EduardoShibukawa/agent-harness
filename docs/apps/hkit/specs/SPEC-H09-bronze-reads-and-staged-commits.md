@@ -14,6 +14,7 @@ updated: 2026-11-27T01:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "cut, tr, paste, nl, od, column, comm, cmp, diff, jq, md5, md5sum, shasum and sha256sum join the read-only commands that may name a protected path, under the same checks as cat; each pipeline segment is judged on its own, so cut <bronze> | awk ... | sort | uniq -c passes."
   AC-2: "An inline interpreter that references a protected path is still HG-BRONZE-READONLY, and the hint names the Read tool, piping a read-only command into the interpreter, and a script file outside the protected path."

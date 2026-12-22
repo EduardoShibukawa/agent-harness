@@ -14,6 +14,8 @@ updated: 2026-12-22T00:00:00Z
 horizon: V2
 adrs: [ADR-H08, ADR-H09]
 status: draft
+delivery: implemented-unverified
+delivery_note: "rename merged in PR #61"
 acs:
   AC-1: "App lives in `apps/cavaco/`, Mix app is `:cavaco`, module prefix is `Cavaco` (`Cavaco.Application`, `Cavaco.Server`, `Cavaco.Loop`, `Cavaco.Provider`, `Cavaco.Auth`, `Cavaco.CLI`, `Cavaco.Tools`, `Cavaco.Memory`, `Mix.Tasks.Cavaco.Serve`); `mix cavaco.serve` starts a server with default socket `~/.cavaco/cavaco.sock`."
   AC-2: "`ignore_module_conflict` is removed; no module clashes with Elixir's built-in `Agent`; `mix compile --warnings-as-errors` passes."

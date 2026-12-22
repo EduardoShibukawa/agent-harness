@@ -41,9 +41,10 @@ com acesso ao GitHub, que segue os passos abaixo. A rodada repete para cada repo
    DRAFT como checklist e segue o template do repo. Gates `cloud` rodam no CI do PR.
 5. **O que precisa do Mac vai para o runner** (seção abaixo), por `workflow_dispatch`, uma
    execução por vez. A rodada lê o resultado e anota no PR o run e os números.
-6. **A/B e decisão.** Quando a SPEC pede medida: A = `main` (ou a base que a SPEC diz),
-   B = `spec/<id>`, repetições alternadas (3 por padrão), mesma máquina, mesmo estado
-   inicial registrado. A seção **Decisão** do PR traz a tabela A × B, a regra da SPEC, o
+6. **A/B e decisão.** Quando a SPEC pede medida: no mesmo branch, A e B diferem só nas
+   flags `LLMH_*` (o `llmh bench` mede assim); para comparar o `main` com `spec/<id>`, são
+   disparos intercalados, um por branch. Por padrão 3 repetições de cada lado, na mesma
+   máquina, com o estado inicial registrado. A seção **Decisão** do PR traz a tabela A × B, a regra da SPEC, o
    veredito (promover, ficar atrás da flag, descartar) e os links dos runs. Sem regressão
    fora do limite da SPEC.
 7. **Fechar.** Com todos os critérios de pronto batidos, o último commit muda a SPEC para
@@ -61,42 +62,22 @@ com acesso ao GitHub, que segue os passos abaixo. A rodada repete para cada repo
 
 ## Runner do Mac
 
-Um só runner self-hosted (label `llmh-gpu`), registrado no `llm-homelab`. Conta pessoal do
-GitHub não compartilha runner entre repos, então **os jobs do agent-harness também moram
-no `llm-homelab`** e fazem checkout do agent-harness (repo público, sem token). Assim existe
-uma fila só. Todo job:
+As regras do runner (fila, lock de GPU, estado da máquina, o que cada job roda e o que fica
+público) moram num lugar só:
+[`docs/ci-self-hosted-runner.md`](https://github.com/EduardoShibukawa/llm-homelab/blob/main/docs/ci-self-hosted-runner.md)
+do llm-homelab, onde o runner está registrado. Para a rodada, o que importa:
 
-- roda só por `workflow_dispatch` (só quem tem escrita no repo dispara), exceto
-  `engine (Mac GPU)`, que também roda nos PRs do próprio repo;
-- espera o Mac livre (`.github/scripts/machine_state.sh pre`: AC, sem `serve`, nada nas
-  portas do LLM, lock livre, memória e swap ok) e registra o estado antes e depois;
-- usa a GPU só sob `lockf -k /tmp/llmh-pack.lock`; **nunca sobe um segundo server**: se um
-  `serve` saudável já responde em `127.0.0.1:8000`, o job de dogfood usa esse; se não, sobe
-  um sob o lock e derruba só o que subiu;
-- sobe os resultados como artefato e escreve um resumo de uma linha no log e como aviso
-  (annotation) do job: `AH_MAC_RESULT {json}` no agent-harness, `LLMH_BENCH_SUMMARY {json}`
-  no bench.
-
-| Workflow (no llm-homelab) | Para | Disparo |
-|---|---|---|
-| `engine (Mac GPU)` — `engine-mac-gpu.yml` | testes de lib do engine | PR em `engine/**` ou manual |
-| `llmh bench (Mac GPU)` — `llmh-bench.yml` | A/B de bench do engine | manual (entra com a SPEC LH-I001-S01) |
-| `agent-harness (Mac)` — `agent-harness-mac.yml` | `hkit verify`, `hkit doctor`, dogfood com a LLM local ou o Ollama do Orca | manual |
-
-Disparo pela API (a rotina usa assim):
-
-```
-gh api -X POST repos/EduardoShibukawa/llm-homelab/actions/workflows/agent-harness-mac.yml/dispatches \
-  -f ref=main -f 'inputs[ref]=spec/ah-i001-s01' -f 'inputs[job]=verify' -f 'inputs[label]=ah-i001-s01'
-```
-
-Ler o resultado: achar o run pelo `label` no título
-(`gh api 'repos/EduardoShibukawa/llm-homelab/actions/runs?event=workflow_dispatch'`), esperar
-`status: completed`, ler a linha de resumo nas annotations do job
-(`repos/.../check-runs/<id>/annotations`). Os artefatos ficam para o owner baixar; a sessão
-na nuvem não consegue baixar o zip.
-
-Um workflow novo só pode ser disparado depois de estar no `main`.
+- Os três workflows do Mac moram no llm-homelab e só são disparados manualmente ou pela API
+  (`workflow_dispatch`): `engine (Mac GPU)`, `llmh bench (Mac GPU)` e
+  `agent-harness (Mac)`. Um workflow novo só pode ser disparado depois de estar no `main`.
+- A rodada só dispara com o `ref` de um branch `spec/<id>` de SPEC aprovada, nunca de outro
+  branch.
+- O resultado vem numa linha `AH_MAC_RESULT {json}` ou `LLMH_BENCH_SUMMARY {json}`, no log e
+  nas annotations do job (`repos/<repo>/check-runs/<id>/annotations`), que a sessão na nuvem
+  lê pela API. Ela não consegue baixar o zip do artefato.
+- Disparo, por exemplo:
+  `gh api -X POST repos/EduardoShibukawa/llm-homelab/actions/workflows/agent-harness-mac.yml/dispatches -f ref=main -f 'inputs[ref]=spec/ah-i001-s01' -f 'inputs[job]=verify' -f 'inputs[label]=ah-i001-s01'`;
+  o run se acha pelo `label` no título.
 
 ## Dogfood: worker local pelo runner (AH-I001)
 

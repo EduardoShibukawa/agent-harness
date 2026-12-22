@@ -26,6 +26,7 @@ acs:
   AC-7: "A CLI probe may carry env (a string map) that is added to the probe's environment."
   AC-9: "A spec with status: draft gets every contract check except HG-AC-UNCOVERED; status: active (the default) gets all of them; any other status value is HG-DOC-CONTRACT-MISSING."
   AC-10: "A test citation of a spec listed in contract.legacy is ignored, not reported as HG-AC-ORPHAN."
+delivery: implemented-unverified
 ---
 
 # SPEC-H07 — Product-Repo Portability for Contracts, RED Markers and the Slop Ratchet

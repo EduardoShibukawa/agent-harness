@@ -16,6 +16,7 @@ updated: 2026-11-27T23:59:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`crates/hkit-cli/src/verify.rs` `collect_slop_metrics` sets `claude_md_lines` to the larger line count of the repo-root `AGENTS.md` and `CLAUDE.md` (a missing file counts 0). With `AGENTS.md` of 81 lines and `CLAUDE.md` of 1 line, the ratchet denies `HG-RATCHET-CLAUDE-MD` under the default budget of 80, and the `check_slop_ratchet` log line names the larger file (`AGENTS.md`); with `AGENTS.md` of 80 lines it allows."
   AC-2: "`crates/hkit-core/src/verify.rs` gains a pure `evaluate_instruction_files(agents: Option<&str>, claude: Option<&str>) -> Option<HookDecision>`, called from `check_slop_ratchet` before the budget ratchet. When both files exist and no line of `CLAUDE.md` satisfies `line.trim_end() == '@AGENTS.md'` (no leading whitespace, since an indented line is a code block, not an import), it returns a deny `HG-RATCHET-INSTRUCTIONS-DRIFT` whose hint says to replace CLAUDE.md with the single line `@AGENTS.md`. It returns `None` when only one file exists, or when `CLAUDE.md` contains the `@AGENTS.md` line (other Claude-only lines are allowed). `check_slop_ratchet` passes `claude = None` when `CLAUDE.md` canonicalizes to the same path as `AGENTS.md` (a symlink is accepted). The deny fails the ratchet only when `enforce` is true; otherwise it is logged and verify continues."

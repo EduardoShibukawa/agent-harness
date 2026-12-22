@@ -14,6 +14,7 @@ updated: 2026-11-27T21:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`hkit_core::contract::red_subject_task` returns `Tnn` for `test(Tnn): RED`, as today. For `test(<SPEC> Tnn): RED` it returns `<SPEC>/Tnn`, where `<SPEC>` starts with `SPEC-`, is followed by at least one character, all of them ASCII alphanumerics or `-`, and is separated from `Tnn` by exactly one space. Every other shape returns `None`, including today's rejected ones, a trailing suffix such as `RED extra`, a `/` or `..` in `<SPEC>`, a bare `SPEC-`, and two spaces."
   AC-2: "`red_commit_allowed(subject, staged, task_texts_for: impl Fn(&str) -> Vec<String>)` is true only when `staged` is non-empty and **at least one** returned task text has a non-empty `tests_frozen` that contains every staged path. An empty result, or texts without frontmatter or without `tests_frozen`, gives false."

@@ -20,6 +20,8 @@ updated: 2026-12-21T00:00:00Z
 horizon: V2
 adrs: [ADR-H08, ADR-H09, ADR-H10]
 status: draft
+delivery: stub
+delivery_note: "Pipeline.Judge always passes"
 acs:
   AC-1: "Workshop depends on apps/cavaco by path and uses only its public API and extension points; workflow extensions (AGENTS.md, skills, rules, subagents, commands, tools) load through the Agent; existing state, escalation, sandbox, risk and AC-verifier tests stay green."
   AC-2: "The local OTP server is primary over the Unix socket (JSON lines: submit, status, inbox, stream, answer, cancel), owner-only and fail-closed; Mix tasks are thin clients; errors are logged and returned to clients; HTTP/protobuf stays deferred with a written decision."
