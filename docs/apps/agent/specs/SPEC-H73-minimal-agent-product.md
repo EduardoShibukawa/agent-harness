@@ -58,10 +58,10 @@ phase (Port first); moving `hkit` paths.
 
 ## 3. Design constraints
 
-- Vertical slices under `apps/cavaco/lib/agent/<slice>/`, tests mirrored under
-  `test/agent/<slice>/`; public functions have `@spec`; decisions are pure functions,
+- Vertical slices under `apps/cavaco/lib/cavaco/<slice>/`, tests mirrored under
+  `test/cavaco/<slice>/`; public functions have `@spec`; decisions are pure functions,
   I/O at slice edges.
-- App name `cavaco`, module prefix `Agent` (confirm in T01). Each file `<= 750`
+- App name `cavaco`, module prefix `Cavaco`. Each file `<= 750`
   lines; split at the cap, never squeeze.
 - No `Code.eval_*` of model input in the main BEAM; `.exs` extension code loads only
   from trusted scopes or runs in a sandbox process.
