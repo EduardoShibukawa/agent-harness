@@ -16,6 +16,7 @@ updated: 2026-11-27T05:40:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "The medallion command that `hkit curate --digest` runs passes `--project-filter <project_name>` next to `--project-name <project_name>` (same value), for any non-empty `project_name`; an empty `project_name` still skips the refresh."
   AC-2: "Curate hotspots built from Gold `module_health_top.json` keep only rows whose `module` has an extension `collect_repo_source_files` scans (`rs`, `py`, `ts`, `tsx`, `js`, `jsx`, `html`) and resolves to an existing regular file inside the canonical repo; rows such as `agy_session:antigravity`, `git_commit:git`, an absolute path of another worktree, `../x.py` outside the repo, `docs/a.md`, or a directory named `x.py` are dropped. When no row is kept, `hkit curate --digest` lists the file-line hotspots, as it does today for an empty Gold."

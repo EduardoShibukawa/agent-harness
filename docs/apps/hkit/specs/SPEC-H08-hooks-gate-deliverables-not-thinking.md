@@ -16,6 +16,7 @@ updated: 2026-11-26T16:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: active
+delivery: implemented-unverified
 surfaces: [cli]
 acs:
   AC-1: "With an invalid or newer harness.yaml, the Bronze, secret-argv and sleep-poll checks still run; read-only tools and single-segment commands on the recovery allowlist (section 3.1), whose first token is the bare name git, cargo or hkit (no slash), are allowed; anything else is denied with HG-CONFIG-INVALID."

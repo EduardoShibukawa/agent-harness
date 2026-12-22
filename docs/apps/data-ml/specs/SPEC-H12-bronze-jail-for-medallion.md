@@ -13,6 +13,7 @@ updated: 2026-11-26T20:00:00Z
 horizon: V1
 adrs: [ADR-H05]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "The profile built by `jail_profile` (section 3.2), applied with `/usr/bin/sandbox-exec -p`, makes a write to any jail root fail with PermissionError, while reads of files under the roots, a `mode=ro` SQLite read of a WAL database inside a root (with and without existing `-shm`/`-wal`), `git log` in a root, and writes under the output directory all succeed."
   AC-2: "On macOS, `hkit-medallion run` re-executes itself under sandbox-exec (section 3.3) and its `manifest.json` records `bronze_jail: sandbox-exec`; it exits 2 with an `HG-BRONZE-JAIL` message before ingesting anything when sandbox-exec is missing, the profile cannot be built (unquotable path, no roots, an output directory that equals, contains or lies inside a root, a relative protected entry escaping the repo), the parent is already sandboxed, the re-exec fails, or the child's marker is not the profile digest or the child is not sandboxed."

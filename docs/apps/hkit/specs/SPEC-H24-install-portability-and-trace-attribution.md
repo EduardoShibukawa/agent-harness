@@ -20,6 +20,7 @@ updated: 2026-11-27T20:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "`data_ml_dir(repo)` returns `<repo>/data-ml` when it holds `pyproject.toml`, else the `HKIT_DATA_ML_DIR` directory when it holds `pyproject.toml` (an override without one returns `None`), else `None`: no compile-time path is consulted, so a tmp repo without `data-ml/` and with `HKIT_DATA_ML_DIR` unset returns `None`. `hkit curate --digest` on such a repo runs an `hkit-medallion` executable found next to `current_exe()` or on `PATH` with the arguments `run --project-name <p> --project-filter <p> --repo-dir <repo> --hkit-storage <repo>/.storage --out-dir <repo>/.storage/medallion` and reports `medallion: refreshed` on exit 0; with no executable either, it reports `skipped (hkit-data not installed)` or, when `gold/module_health.parquet` exists, `using existing Gold (hkit-data not installed)`."
   AC-2: "`hkit --version` prints `hkit <CARGO_PKG_VERSION> (<sha>)` where `<sha>` is the compile-time `HKIT_BUILD_SHA` when non-empty, else `unknown`; `hkit --format json doctor` has an `install` object with `build_sha` (same value), `data_ml_source` (`repo`, `env`, `installed` or `null`, by the AC-1 order) and `stale` (`true`/`false` only when the repo is an agent-harness checkout, i.e. holds both `crates/hkit-cli/Cargo.toml` and `data-ml/pyproject.toml`, and `build_sha` is not `unknown`: `build_sha != git describe --always --dirty --abbrev=12`; `null` otherwise). `install` never changes doctor's `status`, `decision` or exit code."

@@ -18,6 +18,7 @@
 - `adapters/` — Host shims: JSON hook configs (`antigravity_hooks.json`, `claude_settings.json`, `codex_hooks.json`, `<= 50` lines) and TS lifecycle glue (`opencode_plugin.ts`, `pi_extension.ts`, `agent_shim.ts`, `<= 750L`); gate policy stays in Rust
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (23 files, e.g. `harness_config`, `evidence_receipt`, `verify_report`, `worker_result`, `pr_scorecard`, `telemetry_event`); list with `ls schemas/`
 - `docs/INDEX.md` — Consolidated documentation entry point; `docs/apps/<app>/{specs,tasks}` per app (SPEC-H79); `docs/adr/ADR-H01..H12` & `docs/reports/` — decisions & verified findings
+- Spec status — only the frontmatter `delivery` field (`draft`/`stub`/`partial`/`implemented-unverified`/`verified`); INDEX §3 and ESTADO-ATUAL §8 are generated: `mise run spec-status:write`, checked by `mise run spec-status`
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
 - `roles.json` & `skills/` — Role→pool catalog + 8 skills (`orchestrate`, `reflect`, `review`, `verify`, `release`, `hook-hints` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
 - `data-ml/` — Medallion ETL, verifiers & `hkit-*` CLIs (`connectors`, `medallion`, `bronze_jail`, `reporting`, `verify_common`, `verify_etl`, `verify_ui`, `verify_cli`, `vision_judge`, `verify_api`, `dream`; E1–E4: `judge`, `judge_cascade`, `surface`, `evidence`, `worktree_probe`, `recursion`, `library`, `calibrate`; `<= 750L` formatted)

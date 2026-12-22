@@ -22,6 +22,7 @@ updated: 2026-11-28T00:00:00Z
 horizon: E5
 adrs: [ADR-H04, ADR-H06]
 status: active
+delivery: implemented-unverified
 acs:
   - AC-1
   - AC-2

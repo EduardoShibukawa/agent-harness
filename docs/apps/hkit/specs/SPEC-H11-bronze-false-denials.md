@@ -13,6 +13,7 @@ updated: 2026-11-26T18:00:00Z
 horizon: V1
 adrs: [ADR-H04]
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "PreToolUse segments only the first line of a single inert heredoc command (section 3.1: one heredoc, its operator and quoted delimiter ending line 1, its exact closing line last, a clean operator line, and a last segment headed by cat, tee, `gh pr`, `gh issue` or `git commit`); every other command, including each section 2 and section 3.1 bypass case, is segmented unchanged as today."
   AC-2: "For a segment that passes SPEC-H10 3.2 steps 1-4 and whose program (section 3.2) is pytest, vitest, cargo, or gh followed by pr or issue, the values of that program's text flags (never a redirect token, never after `--`) are removed and the mention check is recomputed; when the reduced segment names no protected path, the Bronze check returns None; every other segment keeps today's behavior."

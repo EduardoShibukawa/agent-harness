@@ -12,6 +12,7 @@ created: 2026-12-19T00:00:00Z
 updated: 2026-12-19T00:00:00Z
 horizon: V2
 status: active
+delivery: implemented-unverified
 acs:
   AC-1: "Every verify finding includes a short hint and a suggested next command."
   AC-2: "Hints are deterministic and derived from the rule id and context."

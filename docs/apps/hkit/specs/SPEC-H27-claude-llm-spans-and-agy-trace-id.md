@@ -14,6 +14,8 @@ updated: 2026-11-29T00:00:00Z
 horizon: V2
 adrs: []
 status: active
+delivery: implemented-unverified
+delivery_note: "real-session evidence E10/E11 open"
 acs:
   AC-1: "With a Claude Stop payload carrying `transcript_path`, hkit reads only a bounded tail of that Bronze transcript through a read-list path and emits one `llm.call` span per qualifying assistant API response, without altering the Stop decision or exit code."
   AC-2: "Each Claude span uses the existing GenAI attribute vocabulary (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.operation.name=chat`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reason`) and the token arithmetic defined in this spec; lines without parseable usage, model or timestamps emit no span."
