@@ -41,9 +41,20 @@ An auth, quota or network failure must not look like a silent model. This unbloc
 - `curl_args` in `projects/orchestrator/lib/workshop/agent.ex` never asks curl for the HTTP status, so a rejected key ends as `no final answer`.
 - The agent loop drops the reason: it turns `{:error, _reason}` from the model call into a missing answer, and `turn_with_usage/2` then returns `"no final answer"`.
 - `goal.json` keeps only `turn` and `reason` for each error, writes the raw reason a second time in `verify_tail`, and the loop spends a second turn on an error that cannot recover.
-- The unmerged branch `dogfood/d9-goal-errors` classifies errors but reads the status from the first line, which real curl never prints: a bogus key becomes `transport`, not `auth`. It also predates PR #72. Use it for ideas only.
+- The unmerged branch `dogfood/d9-goal-errors` (queue item D9e) classifies errors but reads the status from the first line, which real curl never prints: a bogus key becomes `transport`, not `auth`. See "Existing implementation" below.
 - The fake curls in its tests print an invented format, so the tests passed while the real call failed.
-- PR #72 (AH-I001-S01, merged) changed `agent.ex` and `workshop.goal.ex`: token usage, fast failure without a local model, full model name for credentials. AH-I001-S01 is still `running`, because its pilot edits the same files.
+- PR #72 (AH-I001-S01, merged) changed `agent.ex` and `workshop.goal.ex`: token usage, fast failure without a local model, full model name for credentials. AH-I001-S01 is `done` on `main`; its pilot (PR #79) also edited `agent.ex`.
+
+## Existing implementation (reference only)
+
+Branch `dogfood/d9-goal-errors`, head `dea5b801`, one commit marked "unverified, do not merge" by the Orca orchestrator (386 added, 39 removed lines in 6 files), 72 commits behind `main` at `229b1bd`. Checked by Claude on 2026-12-22 by reading the diff:
+
+1. **Status never read.** `curl_args` has no `-w`; `split_http_code/1` parses the first line of the body, so every real HTTP error falls to `transport`. This is the "bogus key recorded as transport" left open in its commit message.
+2. **A test that leaks state.** "URL built from provider base when only key is in env" (`agent_test.exs`, not async) sets `OPENAI_API_KEY`, deletes `OPENAI_API_BASE`, and on exit deletes the key instead of restoring the previous values. Later tests in the same run, and a developer's own key, lose their environment. Its fake curl prints the status first, the invented format above.
+3. **Undoes PR #72.** It calls `resolve_credentials(model, opts)` again, where `main` resolves with the full model name from the request body.
+4. **Other names.** Its kinds (`rate_limited`, `not_found`, `step_limit`, `unknown`) differ from the table below, and `auth` only stops on the second auth error in a row.
+
+Claude's default, recorded under the owner's instruction to follow the recommendation on everything that is not a real blocker or an architecture call (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, 2026-12-22): the executor writes this SPEC fresh on `main` and does not rebase D9e. Items 1 and 3 sit at the core of the change, and `agent.ex` has moved under it (#72, #79, #80 and #87, all merged). It may copy D9e's ideas that the table keeps: the structured error map, the loop passing the reason on, and one clear line per error. Once this SPEC is `done`, the branch can be deleted.
 
 ## Scope
 
@@ -67,6 +78,7 @@ In:
 
 - Each entry of `metrics.errors` in `goal.json` has `kind`, `status`, `turn` (the attempted turn, starting at 1) and `reason` (redacted). `verify_tail` gets the same redacted text.
 - `auth` stops the goal on that turn with status `error` and a non-zero exit. The other kinds keep today's limit of two errors in a row.
+- A test that sets a provider variable (`*_API_KEY`, `*_API_BASE`, `WORKSHOP_CURL`) restores its previous value on exit, or unsets it only when it was unset before. No test deletes a variable it found set.
 
 Out:
 - Provider fallback (S05).
@@ -77,6 +89,7 @@ Out:
 - [ ] **AC-1** Each row of the table gives its `kind` and `status`. The refused connection uses the real curl on a closed loopback port; the fakes print the body first and the status last.
 - [ ] **AC-2** `goal.json` keeps kind, status, turn and reason for each error, and a planted key that the provider echoes is nowhere in the file, `verify_tail` included.
 - [ ] **AC-3** An auth error stops the goal after one turn; a `rate_limit` error does not. The existing goal scenarios still pass, unchanged.
+- [ ] **AC-4** With `OPENAI_API_KEY` and `OPENAI_API_BASE` set to sentinel values before the run, both still hold the same values after the new and changed tests have run, in the same VM.
 - [ ] **BC-1** Boundary check: a real request to the provider with an invalid key, with three turns allowed, stops after one.
 
 ## Verifier
@@ -102,6 +115,14 @@ ran AC-3 $O test/workshop/goal_errors_test.exs
 git diff --exit-code "$(git merge-base HEAD origin/main)" -- $O/test/workshop/goal_scenarios_test.exs
 (cd $O && mix test --trace --only scenario) 2>&1 | tee "$TMPDIR/scenario.log"
 for s in a b c d; do grep -Eq "test $s\) .*\([0-9.]+ms\)" "$TMPDIR/scenario.log"; done
+# AC-4: env_restored_test.exs registers an ExUnit.after_suite hook that writes both
+# variables to $AH_ENV_AFTER once every test of this VM has run
+(cd $O && AH_ENV_AFTER="$TMPDIR/env-after" OPENAI_API_KEY=sentinel-not-a-key \
+  OPENAI_API_BASE=http://127.0.0.1:9/v1 mix test --trace \
+  test/workshop/agent_errors_test.exs test/workshop/goal_errors_test.exs test/workshop/agent_test.exs \
+  test/workshop/env_restored_test.exs) 2>&1 | tee "$TMPDIR/AC-4.log"
+grep -Eq "AH-I002-S03:AC-4 .*\([0-9.]+ms\)" "$TMPDIR/AC-4.log"
+test "$(cat "$TMPDIR/env-after")" = "sentinel-not-a-key http://127.0.0.1:9/v1"
 # Existing callers keep the string message
 (cd $O && mix test test/workshop/agent_test.exs test/workshop/agent_secrets_test.exs test/workshop/agent_usage_test.exs)
 # BC-1: real curl, real provider, invalid key
@@ -141,6 +162,7 @@ Touch files:
 - `projects/orchestrator/lib/mix/tasks/workshop.goal.ex`
 - `projects/orchestrator/test/workshop/agent_errors_test.exs`
 - `projects/orchestrator/test/workshop/goal_errors_test.exs`
+- `projects/orchestrator/test/workshop/env_restored_test.exs`
 
 ## Verifier requirements (lessons L1-L15)
 
@@ -163,6 +185,7 @@ Touch files:
 - Error text can echo a key: redact before writing (AC-2).
 - S02 lands first: these tests write temp files and must not see a real key or share a temp dir.
 - AH-I001-S01 must be `done` first: its pilot edits the same two files. S04 and S05 start after this SPEC.
+- PR #87 (merged on 2026-12-22, not a SPEC) changed `call_model/3` in `agent.ex` to quote an unparsed provider body: its `response_snippet/2` is the `message` of the `http` row.
 - Revert restores today's generic message. No state file is migrated.
 
 ## Questions for the owner
