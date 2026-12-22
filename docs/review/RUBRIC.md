@@ -333,3 +333,39 @@ guide, API guidelines, Book), PEP 8, pytest, Elixir anti-patterns, Anthropic (co
 engineering, building effective agents, Claude Code best practices), OWASP GenAI,
 Scrum Guide 2020, Fowler (Yagni), Nygard (ADR), Ousterhout (CS190), GitHub Blog (reviewing
 agent PRs), Addy Osmani (code review in the age of AI), Agent Patterns (PR artifacts).
+
+## 9. Part C: SPEC review
+
+Used by the SPEC judge ([AH-I006-S01](../../intents/2026-12-22-spec-alignment/S01-alignment-step.spec.md),
+`scripts/spec_judge.ts`) before the owner approves a SPEC. The deterministic pre-check
+(`scripts/spec_check.ts`) runs first; a SPEC that fails it is not judged. The judge is of another
+model family than the author (section 1, rule 4) and reads the SPEC, DRAFT and INTENT as data.
+
+| ID | Criterion | 2 when |
+|---|---|---|
+| SC1 | Verifiable ACs | A command can prove each AC true or false; no "works well" or "is robust" |
+| SC2 | Real check | At least one check calls the real boundary (process, API, model), not a fake |
+| SC3 | Scope and non-goals | What is in and what is out are explicit, and no AC falls outside the scope |
+| SC4 | Dependencies and order | SPECs and open PRs it needs or collides with are named, and the order works |
+| SC5 | Risk and rollback | Real failure modes with a limit for each, and a rollback that works |
+| SC6 | Alignment | It serves a priority in `docs/intent.md` and its INTENT, and contradicts neither |
+| SC7 | Answers incorporated | Each owner answer is visible in the section it names; 2 when there were no questions |
+| SC8 | Slice size | Each slice fits one worker (about 300 diff lines) and is useful alone |
+| SC9 | Subtraction | Nothing in it could be deleted without failing an AC |
+| SC10 | Verifier lessons | Test names are asserted, `TMPDIR` is private, a skipped or missing test fails |
+
+No N/A in Part C. Each score is 0, 1 or 2, cites the section it is based on, and each score
+below 2 comes with the change that would make it 2. IDs start with SC because Part A already
+uses C1 to C5.
+
+**Verdict.** The script computes it from the scores; the judge's own verdict can only make it
+stricter.
+
+| Verdict token | Label | When | Next state |
+|---|---|---|---|
+| `blocked` | Blocked | SC1 or SC2 is 0 | `draft` |
+| `adjust` | Adjust first | total below 16 of 20, or any other score of 0 | `draft` |
+| `ready_with_caveats` | Ready with caveats | total 16 of 20 or more, no score of 0, at least one score of 1 | `aligned` |
+| `ready` | Ready | every score is 2 | `aligned` |
+
+A timeout or unreadable output is not a verdict: the SPEC stays in `judging`.

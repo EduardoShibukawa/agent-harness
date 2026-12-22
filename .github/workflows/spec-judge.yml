@@ -1,0 +1,92 @@
+# SPEC judge (AH-I006-S01): codex, a model family other than the Claude author, scores a SPEC
+# with RUBRIC Part C before the owner approves it. Started only by hand or by the executor
+# through the API, and only from main, because the key lives in the `openai-integration`
+# environment (NVIDIA's key, OpenAI-compatible API).
+#
+# The scripts and the rubric come from main. With a PR number, the SPEC, DRAFT and INTENT come
+# from the PR head as data: they are downloaded, never checked out or executed. With no PR
+# number, the SPEC is judged as it is on main. `spec=self-test` judges the planted fixture
+# three times and the good one once (BC-1).
+name: Spec judge
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: "SPEC path in the PR head (intents/.../Snn-x.spec.md), or self-test"
+        required: true
+        default: self-test
+      pr:
+        description: "PR number that holds the SPEC (empty: the SPEC on main, or self-test)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: spec-judge
+  cancel-in-progress: false
+
+env:
+  JUDGE_MODEL: openai/gpt-oss-120b
+  JUDGE_BASE_URL: https://integrate.api.nvidia.com/v1
+  # Last codex release with chat completions; NVIDIA's hosted API has no /v1/responses.
+  CODEX_VERSION: 0.94.0
+
+jobs:
+  judge:
+    name: Spec judge
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: openai-integration
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Install codex
+        run: npm install --global "@openai/codex@${CODEX_VERSION}"
+      - name: Fetch the SPEC from the PR head
+        if: inputs.spec != 'self-test' && inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SPEC: ${{ inputs.spec }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
+          [[ "$SPEC" =~ ^intents/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.spec\.md$ ]] || { echo "::error::spec must be intents/<dir>/<file>.spec.md"; exit 1; }
+          pr_json=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          [ "$(jq -r .head.repo.full_name <<<"$pr_json")" = "$GITHUB_REPOSITORY" ] || { echo "::error::PR from a fork"; exit 1; }
+          sha=$(jq -r .head.sha <<<"$pr_json")
+          dest="$RUNNER_TEMP/pr"
+          dir=$(dirname "$SPEC")
+          mkdir -p "$dest/$dir"
+          get() { gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/$1?ref=$sha" > "$dest/$1"; }
+          get "$SPEC"
+          draft=$(sed -n '/^---$/,/^---$/{s/^draft: *//p;}' "$dest/$SPEC" | head -n 1)
+          [[ "$draft" =~ ^[A-Za-z0-9._-]+\.draft\.md$ ]] || { echo "::error::front matter draft is not a file name"; exit 1; }
+          get "$dir/$draft"
+          get "$dir/INTENT.md" || rm -f "$dest/$dir/INTENT.md"
+          echo "Judging $SPEC at $sha"
+      - name: Judge
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PR: ${{ inputs.pr }}
+          SPEC: ${{ inputs.spec }}
+        run: |
+          set -euo pipefail
+          if [ -z "$OPENAI_API_KEY" ]; then echo "::error::OPENAI_API_KEY is empty in the openai-integration environment"; exit 1; fi
+          if [ "$SPEC" = "self-test" ]; then
+            bun scripts/spec_judge.ts --self-test --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
+          elif [ -z "$PR" ]; then
+            [[ "$SPEC" =~ ^intents/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.spec\.md$ ]] || { echo "::error::spec must be intents/<dir>/<file>.spec.md"; exit 1; }
+            bun scripts/spec_judge.ts --root . "$SPEC" --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
+          else
+            bun scripts/spec_judge.ts --root "$RUNNER_TEMP/pr" "$SPEC" --pr "$PR" --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
+          fi

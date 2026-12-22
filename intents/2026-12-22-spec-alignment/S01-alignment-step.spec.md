@@ -4,7 +4,7 @@ id: AH-I006-S01
 intent: AH-I006
 milestone: L1
 title: "Formal alignment step before a SPEC can be approved"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
@@ -16,7 +16,7 @@ approval:
   spec_hash: 080aad8184a8e14703201760b83f4aa1fbcdc18efd71ec26a9145c0c991bdc12
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zENFVMk5juoGiYTBzWUHNjxM
   quote: "Aprovo AH-I006-S01"
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/101
 updated: 2026-12-22
 ---
 
