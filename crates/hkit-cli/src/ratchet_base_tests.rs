@@ -164,6 +164,49 @@ fn ratchet_reference_is_named() {
 }
 
 #[test]
+fn ratchet_ignores_debt_merged_from_origin_main() {
+    let r = repo("origin", "a");
+    // origin/main gains old debt; the local main stays behind it.
+    git(&r, &["checkout", "-qb", "upstream"]);
+    add_suppression(&r, "a/x.rs");
+    let upstream = git(&r, &["rev-parse", "HEAD"]);
+    git(&r, &["update-ref", "refs/remotes/origin/main", &upstream]);
+    git(&r, &["checkout", "-q", "main"]);
+    git(&r, &["checkout", "-qb", "work"]);
+    git(&r, &["branch", "-qD", "upstream"]);
+    git(&r, &["merge", "-q", "--no-edit", "origin/main"]);
+    let (ok, log) = ratchet(&r);
+    assert!(ok, "debt merged from origin/main is not new: {log}");
+    assert!(reference_of(&log).ends_with(&upstream[..12]), "{log}");
+    let _ = fs::remove_dir_all(&r);
+}
+
+#[test]
+fn ratchet_scope_change_keeps_the_reference() {
+    let r = repo("scope", "a");
+    write(&r, "b/old.rs", "#[allow(dead_code)]\nfn old() {}\n");
+    git(&r, &["add", "-A"]);
+    git(&r, &["commit", "-qm", "old debt outside the scanned roots"]);
+    git(&r, &["checkout", "-qb", "work"]);
+    write(
+        &r,
+        "harness.yaml",
+        "version: 1\nproject_name: rb\nslop_budget:\n  scan_roots: [a, b]\n",
+    );
+    git(&r, &["commit", "-qam", "scan b too"]);
+    let (ok, log) = ratchet(&r);
+    assert!(ok, "old debt in a newly scanned folder is not new: {log}");
+    assert!(!log.contains("HG-RATCHET-REBASE"), "{log}");
+    add_suppression(&r, "b/old.rs");
+    let (ok, log) = ratchet(&r);
+    assert!(
+        !ok,
+        "a new suppression under the new scope is denied: {log}"
+    );
+    let _ = fs::remove_dir_all(&r);
+}
+
+#[test]
 fn ratchet_unreadable_base_fails() {
     let r = repo("unreadable", "a");
     let blob = git(&r, &["rev-parse", "HEAD:a/x.rs"]);
