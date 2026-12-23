@@ -4,7 +4,7 @@ id: AH-I010-S01
 intent: AH-I010
 milestone: G1
 title: "pr-artifacts status in both repos"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
@@ -24,7 +24,7 @@ judge:
   spec_hash: 1fb9ae5a879366140ef94713fee8a14217d848f129be2df6f58c4011291b2489
   at: 2026-12-23T01:39:37Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/102#issuecomment-7975245135
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/118
 updated: 2026-12-23
 ---
 

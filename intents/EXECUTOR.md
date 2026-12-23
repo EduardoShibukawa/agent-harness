@@ -96,7 +96,10 @@ homelab hostname, IP or port, user name or home path ([SPEC-H80 §4](../docs/app
 
 The PR body follows `.github/pull_request_template.md`: Intent and Result in a few lines, and a
 Verification table whose rows point to check runs or to these artifacts. The review round
-publishes `Review` and `Fixes and decisions` itself (`docs/review/RUBRIC.md` §4).
+publishes `Review` and `Fixes and decisions` itself (`docs/review/RUBRIC.md` §4), **before**
+posting the rubric comment, so the `pr-artifacts` status (AH-I010-S01) turns `success` on the
+comment event. The run sets the `bench` label on the PR of a SPEC with an A/B decision; the
+status then also requires `Bench A-B`. The merge rule reads `pr-artifacts`: it must be `success`.
 
 ```bash
 jq -n --rawfile b verification.md --arg c "$SHA" '{body:$b, commit_oid:$c}' \

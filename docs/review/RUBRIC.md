@@ -244,6 +244,9 @@ the criterion, so a later reader does not reopen it. "None in this round" when t
 
 Short, because the full text is in the artifacts. It stays the signal the merge rule reads
 ([ADR-H13](../adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md): the review on the head SHA).
+Publish `Review` and `Fixes and decisions` **before** posting the comment: the comment event
+re-runs the `pr-artifacts` status (AH-I010-S01), which turns `success` only when both are pinned
+to the reviewed SHA.
 
 ```markdown
 ## Review: rubric v3: <verdict>
