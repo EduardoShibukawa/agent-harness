@@ -188,5 +188,5 @@ recommendations in the order AH-I011 Q1, Q2, Q3, LH-I003 Q1).
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
 | [AH-I011-S01](S01-supervisor.spec.md) | Contract schema, supervisor, scope and frozen-file check, per-iteration kill, ledger; fixture suite in the cloud | approved | — |
-| [AH-I011-S02](S02-proposer.spec.md) | Model proposer: loopback endpoint, prompt within the context cap, full-file proposals, `NOPROPOSAL` rows, serve hooks; tested in the cloud against a scripted server (the first real local-model run is LH-I003-S03, after the AH-I008 entry gate, under E1) | judging | S01 |
+| [AH-I011-S02](S02-proposer.spec.md) | Model proposer: loopback endpoint, prompt within the context cap, full-file proposals, `NOPROPOSAL` rows, serve hooks; tested in the cloud against a scripted server (the first real local-model run is LH-I003-S03, after the AH-I008 entry gate, under E1) | approved | S01 |
 | AH-I011-S03 | Eval set and frozen scorer for one skill or prompt file, then a cloud run of the loop on it | sketch | S01, AH-I008 entry gate |

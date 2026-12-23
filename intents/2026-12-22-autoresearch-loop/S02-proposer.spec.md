@@ -4,26 +4,26 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: judging
+state: approved
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false
 draft: S02-proposer.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-23T07:17:00Z
+  spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
+  at: 2026-12-23T07:15:20Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51273405422
 pr: null
 updated: 2026-12-23
 ---
