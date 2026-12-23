@@ -79,7 +79,8 @@ def test_alti_product_snapshot_truly_deleted() -> None:
     kept = {
         path
         for path in paths
-        if path.startswith(("tests/fixtures/hooks/", "tests/fixtures/intents/")) or path == "tests/fixtures/tui/demo.py"
+        if path.startswith(("tests/fixtures/hooks/", "tests/fixtures/intents/", "tests/fixtures/pr_artifacts/"))
+        or path == "tests/fixtures/tui/demo.py"
     }
     assert paths == kept, f"alti snapshot still tracked: {sorted(paths - kept)}"
 
