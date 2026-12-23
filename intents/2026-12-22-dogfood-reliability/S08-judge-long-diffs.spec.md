@@ -4,28 +4,28 @@ id: AH-I002-S08
 intent: AH-I002
 milestone: A3
 title: "The cheap judge gives a verdict on long diffs"
-state: draft
+state: approved
 priority: 3
 depends_on: [AH-I002-S07]
 needs_mac: false
 draft: S08-judge-long-diffs.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-23T01:40:00Z
+  spec_hash: 25d3829cae909c16bd805aeed251c50b6fee476e9ff0d609a2461b117daf9672
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge." (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 25d3829cae909c16bd805aeed251c50b6fee476e9ff0d609a2461b117daf9672
+  at: 2026-12-22T22:13:53.095Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51183286733
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I002-S08 — The cheap judge gives a verdict on long diffs

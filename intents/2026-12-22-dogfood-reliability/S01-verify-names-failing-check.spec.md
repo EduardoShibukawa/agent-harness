@@ -4,28 +4,28 @@ id: AH-I002-S01
 intent: AH-I002
 milestone: A1
 title: "Every failed verification names the failing check"
-state: draft
+state: approved
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S01-verify-names-failing-check.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-23T01:40:00Z
+  spec_hash: 364108a55067d28d30373f684c35ec5221f06fc05830241aed4e537270b6779d
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge." (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 364108a55067d28d30373f684c35ec5221f06fc05830241aed4e537270b6779d
+  at: 2026-12-22T22:04:54.150Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51181544557
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I002-S01 — Every failed verification names the failing check

@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I002
 title: "Dogfood reliability: runs that fail loudly, recover and leave a record"
-state: aligning
+state: active
 priority: 1
 requested_at: 2026-12-22
 source: "owner goal and queue of 2026-12-22 (GOAL2 handoff), drafted by Claude for the owner to confirm"
@@ -19,7 +19,7 @@ milestones:
   - id: A4
     title: "Ratchet and install"
     specs: [AH-I002-S09, AH-I002-S10]
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I002 — Dogfood reliability: runs that fail loudly, recover and leave a record

@@ -4,28 +4,28 @@ id: AH-I002-S04
 intent: AH-I002
 milestone: A2
 title: "One record per goal run"
-state: draft
+state: approved
 priority: 2
 depends_on: [AH-I002-S03]
 needs_mac: false
 draft: S04-per-run-record.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-23T01:40:00Z
+  spec_hash: d59cfee26008df27b5a9d0535a7063c86de5c40446c172e1dc3df802b851d4c0
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge." (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: d59cfee26008df27b5a9d0535a7063c86de5c40446c172e1dc3df802b851d4c0
+  at: 2026-12-22T22:07:15.006Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51182150792
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I002-S04 — One record per goal run

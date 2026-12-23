@@ -4,28 +4,28 @@ id: AH-I002-S06
 intent: AH-I002
 milestone: A3
 title: "Cavaco never returns an empty answer as success"
-state: draft
+state: approved
 priority: 2
 depends_on: []
 needs_mac: false
 draft: S06-cavaco-nil-text.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-23T01:40:00Z
+  spec_hash: ed7e82f296664efd838ce559efc414e8162d190405284b7b26c11b285b0feb8d
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge." (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: ed7e82f296664efd838ce559efc414e8162d190405284b7b26c11b285b0feb8d
+  at: 2026-12-22T22:10:07.376Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51182635862
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I002-S06 — Cavaco never returns an empty answer as success

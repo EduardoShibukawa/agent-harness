@@ -4,28 +4,28 @@ id: AH-I002-S03
 intent: AH-I002
 milestone: A2
 title: "The goal loop reports the real provider error"
-state: draft
+state: approved
 priority: 1
 depends_on: [AH-I002-S02, AH-I001-S01]
 needs_mac: false
 draft: S03-goal-loop-provider-errors.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-23T01:40:00Z
+  spec_hash: 0e0ece40b2fca67e9d4c3bd73ef08c73a9b272c88ab3e8740ba610d8bdf1cecc
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge." (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 0e0ece40b2fca67e9d4c3bd73ef08c73a9b272c88ab3e8740ba610d8bdf1cecc
+  at: 2026-12-22T22:06:04.325Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51181866609
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I002-S03 — The goal loop reports the real provider error
