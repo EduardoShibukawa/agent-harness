@@ -65,7 +65,7 @@
 │   ├── opencode_plugin.ts
 │   └── pi_extension.ts
 ├── docs/
-│   ├── adr/                  # ADR-H01..H12 (only high-reversal-cost decisions)
+│   ├── adr/                  # ADR-H01..H13 (only high-reversal-cost decisions)
 │   ├── apps/<app>/           # specs/ and tasks/ per app: agent, orchestrator, workshop, hkit, data-ml (SPEC-H79)
 │   ├── architecture/         # ARQ-H01..H04 intent/architecture notes
 │   ├── vision/               # V2 vision (with `docs/INTENT-V2.md`), open items, feature matrix
@@ -109,6 +109,9 @@
 │   └── tests/
 │       ├── test_medallion.py # High-risk invariant tests (<= 750L formatted)
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
+├── intents/                  # Work queue: INTENT, SPEC and DRAFT per owner request; executor in `intents/EXECUTOR.md`
+├── plugins/                  # Orca plugin `harness-observer` (TS sidebar panel and worker)
+├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `mac_runner_job.ts`, `guardrails.ts`) and `agent.sh`
 ├── apps/
 │   └── cavaco/               # Elixir Mix app `cavaco` (agent core, SPEC-H73/SPEC-R1); no dependency on hkit or Workshop
 ├── projects/                 # Vertical-slice projects (ADR-H08, ADR-H09)

@@ -140,7 +140,7 @@ Status has one source: the `delivery` field in each spec's frontmatter, with the
 | **SPEC-H77** | workshop | [Decision Ladder and Local Classifiers](apps/workshop/specs/SPEC-H77-decision-ladder-and-local-classifiers.md) | V2 | `stub` |
 | **SPEC-H78** | agent | [Memory and Open Knowledge (OKF) for Agent and Workshop](apps/agent/specs/SPEC-H78-memory-and-okf-knowledge.md) | V2 | `stub` |
 | **SPEC-H79** | hkit | [Docs by App, Flexible Epic/Spec, Required Task](apps/hkit/specs/SPEC-H79-docs-by-app-and-task-required.md) | - | `partial` (no task; risk/docs globs miss docs/apps/*/specs) |
-| **SPEC-H80** | hkit | [English-only repos, Intent + Verified Result PRs, PR artifacts](apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md) | - | `draft` (approved; rollout in progress (§7)) |
+| **SPEC-H80** | hkit | [English-only repos, Intent + Verified Result PRs, PR artifacts](apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md) | - | `partial` (approved; §7 step 2 in both repos (PR template, AGENTS.md, rubric v3); renderer, intents and doc translation pending) |
 | **SPEC-R1** | agent | [Rename Agent app to Cavaco (fixes clash with Elixir's built-in Agent)](apps/agent/specs/SPEC-R1-rename-agent-to-cavaco.md) | V2 | `implemented-unverified` (rename merged in PR #61) |
 | **SPEC-R2** | workshop | [Rename Orchestrator/Workshop to Baixo](apps/workshop/specs/SPEC-R2-rename-orchestrator-to-baixo.md) | V2 | `draft` |
 | **SPEC-R3** | hkit | [Rename hkit to Barulho (Rust Core/CLI)](apps/hkit/specs/SPEC-R3-rename-hkit-to-barulho.md) | V2 | `draft` |
@@ -159,6 +159,8 @@ Status has one source: the `delivery` field in each spec's frontmatter, with the
 
 ## 5. Verification Reports (`docs/reports/`)
 
+- Daily repository audits (`docs/audit/`): one report per round, [HISTORY](audit/HISTORY.md) with the scores of every round; latest: [2026-12-22, second round](audit/2026-12-22.md).
+- cargo test vs cargo-nextest (2026-12-22): [warm 54 s vs 30 s on 898 tests, 3/3 green each; adopted in this repo's CI](reports/2026-12-22-nextest-measure.md).
 - Repository audit (2026-12-22): [scores 0–10 for architecture, code, tests, vision, docs and AI readiness, with rubric, evidence and prioritized suggestions](reports/2026-12-22-repo-audit.md).
 - Specs/tasks JUDGE (2026-12-21): [SPEC-H73..H75 + 21 tasks round 1 BLOCK, fixes and round 2 PASS](reports/2026-12-21-specs-tasks-judge.md).
 

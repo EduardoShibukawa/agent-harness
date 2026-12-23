@@ -6,6 +6,8 @@
 
 **Work queue: [`intents/`](intents/README.md)** — INTENT, then SPEC and DRAFT aligned with the owner; only an owner-approved SPEC runs ([executor](intents/EXECUTOR.md)).
 
+**Language and PRs ([SPEC-H80](docs/apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md)):** everything in git and on GitHub is English (code, docs, commits, PR bodies, reviews, artifacts), whatever language the owner chats in. PR bodies follow `.github/pull_request_template.md`; evidence goes to PR artifacts (`Intent`, `Verification`, `Review`, `Fixes and decisions`) pinned to the SHA they describe; reviews follow `docs/review/RUBRIC.md`.
+
 ## Project harness
 - Root config: `.harness/config.yaml`; profile is `profile:` (`frontier` | `middle` | `local`).
 - Per-app config: `.harness/<app>/config.yaml`; legacy root `harness.yaml` is a fallback.
@@ -21,7 +23,7 @@
 - `.harness/config.yaml` (legacy `harness.yaml` fallback) & `packs/` — Project portability contract + active language packs (`rust.json`, `python.json`, `typescript.json`)
 - `adapters/` — Host shims: JSON hook configs (`antigravity_hooks.json`, `claude_settings.json`, `codex_hooks.json`, `<= 50` lines) and TS lifecycle glue (`opencode_plugin.ts`, `pi_extension.ts`, `agent_shim.ts`, `<= 750L`); gate policy stays in Rust
 - `schemas/` — Canonical Draft 2020-12 JSON Schemas (23 files, e.g. `harness_config`, `evidence_receipt`, `verify_report`, `worker_result`, `pr_scorecard`, `telemetry_event`); list with `ls schemas/`
-- `docs/INDEX.md` — Consolidated documentation entry point; `docs/apps/<app>/{specs,tasks}` per app (SPEC-H79); `docs/adr/ADR-H01..H12` & `docs/reports/` — decisions & verified findings
+- `docs/INDEX.md` — Consolidated documentation entry point; `docs/apps/<app>/{specs,tasks}` per app (SPEC-H79); `docs/adr/ADR-H01..H13` & `docs/reports/` — decisions & verified findings
 - Spec status — only the frontmatter `delivery` field (`draft`/`stub`/`partial`/`implemented-unverified`/`verified`); INDEX §3 and ESTADO-ATUAL §8 are generated: `mise run spec-status:write`, checked by `mise run spec-status`
 - `templates/` — `worker_brief.md` (10-line Design Gate) & `validator_rubric.md`
 - `roles.json` & `skills/` — Role→pool catalog + 8 skills (`orchestrate`, `reflect`, `review`, `verify`, `release`, `hook-hints` installed by `hkit install-user`; `dream_loop`, `bootstrap_dream_loop` via `hkit dream`)
@@ -42,9 +44,9 @@
 
 ## Verification Commands (`Wave 8`)
 ```bash
-mise run test-all        # cargo test + pytest (harness/tests) + data-ml + catalogs + adapters (bun)
+mise run test-all        # cargo nextest + doctests + pytest (harness/tests) + data-ml + catalogs + adapters (bun)
 mise run ci-gate         # eval pipeline + PASS/FAIL gate (mise run eval-pipeline)
-cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && mise run test
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
 mise run judge                # E1 opt-in deterministic PR scorecard (+ opt-in JEV/System-2 cascade)
 uv run --project data-ml hkit-harness2 --repo . --dry-run   # E3 Prove->Compose optimizer (opt-in)

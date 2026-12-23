@@ -3,54 +3,52 @@ kind: intent
 id: AH-I000            # AH-I<nnn>
 title: ""
 state: open            # open | aligning | active | done | dropped
-priority: 2            # 1 (mais alta) a 4
-requested_at: AAAA-MM-DD
-source: ""             # de onde veio: "chat do owner, AAAA-MM-DD" ou "handoff <nome>"
-milestones:            # só agrupa SPECs, para o resumo de progresso
+priority: 2            # 1 (highest) to 4
+requested_at: YYYY-MM-DD
+source: ""             # where it came from: "owner chat, YYYY-MM-DD" or "handoff <name>"
+milestones:            # only groups SPECs, for the progress summary
   - id: M1
     title: ""
-    specs: []          # ids de SPEC
-updated: AAAA-MM-DD
+    specs: []          # SPEC ids
+updated: YYYY-MM-DD
 ---
 
-# <título>
+# <title>
 
-> Leia junto o intent geral do repo, a chave `pause` e a regra de segredos
-> ([intents/README.md](../README.md#leia-junto)).
+> Read with the repo's general intent, the `pause` key and the secrets rule
+> ([intents/README.md](../README.md#read-with)).
 
-## Objetivo
-<!-- goal: uma ou duas frases, nas palavras do owner. -->
+## Goal
+<!-- One or two sentences, in the owner's words. -->
 
-## Para quem
-<!-- users: quem usa o resultado. -->
+## For whom
+<!-- Who uses the result. -->
 
-## Contexto
-<!-- context: onde estamos hoje, com links para código, docs e evidência. -->
+## Context
+<!-- Where things stand today, with links to code, docs and evidence. -->
 
-## Critérios de pronto
-<!-- success: verificáveis, com número quando der. Cada um diz qual SPEC o cobre. -->
+## Done when
+<!-- Verifiable, with a number where possible. Each one names the SPEC that covers it. -->
 - [ ] 
 
 ## Gates
-<!-- comandos ou jobs que provam o pronto; onde roda (cloud | mac). -->
-| Gate | Comando ou job | Onde | Limite |
+<!-- Commands or jobs that prove done; where they run (cloud | mac). -->
+| Gate | Command or job | Where | Limit |
 |---|---|---|---|
 
-## Restrições
-<!-- constraints: regras do repo, flags, orçamento, o que não pode quebrar. -->
+## Constraints
+<!-- Repo rules, flags, budget, what must not break. -->
 
-## Não-objetivos
-<!-- non_goals -->
+## Non-goals
 
-## Suposições
-<!-- assumptions: o que estamos supondo sem ter checado. -->
+## Assumptions
+<!-- What is assumed without having been checked. -->
 
-## Perguntas abertas
-<!-- open_questions: bloqueante (sim/não), resposta do owner com data. Nenhuma SPEC é
-aprovada com pergunta bloqueante sem resposta. -->
-| # | Pergunta | Bloqueante | Resposta |
-|---|---|---|---|
+## Open questions
+<!-- No SPEC is approved while a question here has no answer with evidence. -->
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
 
 ## SPECs
-| SPEC | Título | Estado | Depende de |
+| SPEC | Title | State | Depends on |
 |---|---|---|---|

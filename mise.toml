@@ -10,10 +10,18 @@ node = "26.13.1"
 bun = "1.4.4"
 erlang = "29.2"
 elixir = "1.20.5-otp-29"
+# The SPEC pre-check (scripts/spec_check.ts) runs gitleaks with .gitleaks.toml and fails without it.
+gitleaks = "8.28.0"
+# Runs the Rust tests, one process per test (.config/nextest.toml).
+cargo-nextest = "0.9.154"
 
 [tasks.test]
 description = "Rust workspace tests (hkit-core, hkit-cli)"
-run = "cargo test --workspace -q"
+# nextest does not run doctests, so `cargo test --doc` does.
+run = [
+  "cargo nextest run --workspace",
+  "cargo test --workspace --doc -q",
+]
 
 [tasks.test-data-ml]
 description = "Medallion/ETL tests (data-ml)"
@@ -46,13 +54,20 @@ run = [
   "bun scripts/spec_status.ts",
 ]
 
+[tasks.spec-check]
+description = "SPEC pre-check and judge tests (AH-I006-S01), then the state rules on every intents/ SPEC"
+run = [
+  "bun test scripts/spec_check.test.ts scripts/spec_judge.test.ts",
+  "bun scripts/spec_check.ts --all",
+]
+
 [tasks."spec-status:write"]
 description = "Regenerate the spec status blocks in docs/INDEX.md and docs/status/ESTADO-ATUAL.md from the spec frontmatter"
 run = "bun scripts/spec_status.ts --write"
 
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "spec-status", "workshop:check", "cavaco:check"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "spec-status", "spec-check", "workshop:check", "cavaco:check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"

@@ -9,7 +9,10 @@ defmodule Workshop.AgentLiveTest do
   use ExUnit.Case
 
   @base "https://integrate.api.nvidia.com/v1"
-  @model "nvidia/meta/llama-3.1-8b-instruct"
+  # NVIDIA retired meta/llama-3.1-8b-instruct on 2026-08-26 (HTTP 410). After
+  # the provider prefix, this is the id the repo's pi runners send to NVIDIA
+  # (harness/feature_ab/pi_smoke.py).
+  @model "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b"
 
   @tag :openai_live
   test "chat gets a short answer from a real OpenAI-compatible API" do

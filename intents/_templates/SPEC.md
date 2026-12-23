@@ -4,45 +4,86 @@ id: AH-I000-S01
 intent: AH-I000
 milestone: M1
 title: ""
-state: draft           # draft | aligned | approved | running | blocked | done | dropped
-priority: 2            # 1 (mais alta) a 4
-depends_on: []         # ids de SPEC que precisam estar done
-needs_mac: false       # true se algum gate roda no runner do Mac
+state: draft           # draft | questions | judging | aligned | approved | running | blocked | done | dropped
+priority: 2            # 1 (highest) to 4
+depends_on: []         # SPEC ids that must be done first
+needs_mac: false       # true when a gate runs on the Mac runner
 draft: S01-<slug>.draft.md
-source: null           # caminho da SPEC-Hnn quando ela mora em docs/.../specs/
-approval:              # só o owner preenche, ou uma sessão copia a mensagem dele
+source: null           # path of the SPEC-Hnn when it lives in docs/.../specs/
+approval:              # filled only from the owner's own words (README, "Approval")
   by: null
   at: null
-  spec_hash: null      # sha256 do texto da SPEC e do DRAFT (comando no README)
-  evidence: null       # chat:<id da mensagem> | commit:<sha>
+  spec_hash: null      # sha256 of the SPEC and DRAFT text (command in the README)
+  evidence: null       # chat:<message id> | commit:<sha>
   quote: null
-pr: null               # link do PR quando running
-updated: AAAA-MM-DD
+judge:                 # written by the executor from the judge run, never by the author
+  verdict: null        # blocked | adjust | ready_with_caveats | ready
+  family: null         # must differ from the author's family
+  model: null          # the model the run used
+  rubric: null         # "RUBRIC v3 §C"
+  spec_hash: null      # hash of the judged text
+  at: null
+  findings: null       # link to the PR comment, which links the run
+pr: null               # PR link while running
+updated: YYYY-MM-DD
 ---
 
-# <id> — <título>
+# <id> — <title>
 
-## Por que
-<!-- qual critério de pronto do INTENT esta SPEC cobre. -->
+## Why
+<!-- Which done criterion of the INTENT this SPEC covers. -->
 
-## Escopo
-<!-- o que entra; o que fica de fora (com a SPEC que cobre). -->
+## Scope
+<!-- In: what it delivers. Out: what it leaves, and which SPEC covers it. -->
 
-## Critérios de pronto
-<!-- verificáveis; cada um aponta o gate que prova. -->
-- [ ] 
+## Done when
+<!-- Each criterion as `- [ ] **AC-n** ...`, provable by a command in the Verifier block.
+At least one `- [ ] **BC-n** ...` boundary check calls the real process, API or model. -->
+- [ ] **AC-1**
+- [ ] **BC-1**
+
+## Verifier
+<!-- Commands that prove each AC and BC; every id above appears here. Assert test names,
+use a private TMPDIR, and fail on a skipped or missing test. -->
+```sh
+# AC-1
+# BC-1
+```
 
 ## Gates
-| Gate | Comando ou job | Onde | Passa quando |
+| Gate | Command or job | Where | Passes when |
 |---|---|---|---|
 
-## Decisão (A/B)
-<!-- quando há medida: o que é A, o que é B, quantas repetições, qual métrica decide,
-qual regressão bloqueia. A decisão final vai no PR, com os números e o link dos runs. -->
+## Decision (A/B)
+<!-- When there is a measure: what A and B are, repetitions, the metric that decides, the
+regression that blocks. The final decision goes in the PR with the numbers and run links. -->
 
-## Riscos e rollback
-<!-- o que pode dar errado; flag LLMH_* ou revert. -->
+## Dependencies and order
 
-## Perguntas para o owner
-| # | Pergunta | Bloqueante | Resposta |
-|---|---|---|---|
+Front matter: depends_on: none; needs_mac: false; priority: 2.
+
+<!-- The line above must match the front matter (the pre-check compares them). Then the SPECs
+and open PRs this one needs or collides with, and the order. -->
+
+## Size and risk
+
+- Risk class: **<low | medium | high | critical>**.
+- <n> slices, the largest about <n> diff lines (limit 300, tests included).
+
+Touch files:
+
+- `path/to/file`
+
+## Risks and rollback
+| Risk | What limits it |
+|---|---|
+
+Rollback: <how to revert>.
+
+## Questions for the owner
+<!-- Every question gets an answer, evidence and the section that now carries it before the
+SPEC goes to `judging`. Evidence: `chat:<id>, "<the owner's exact words>"` or a PR comment URL
+that starts `ANSWER <spec-id> Q<n>:`, then the words. -->
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
+| Q1 | | (a) ; (b) | | | chat:<id> or comment URL, then "the owner's exact words" | section or AC |
