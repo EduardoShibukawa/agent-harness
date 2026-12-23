@@ -30,6 +30,7 @@ mod mutation;
 mod otel_tests;
 mod output;
 mod post_quality;
+mod ratchet_base;
 mod scoped_receipts;
 mod slop_scope;
 mod stop_quality;

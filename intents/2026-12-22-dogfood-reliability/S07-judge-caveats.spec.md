@@ -4,7 +4,7 @@ id: AH-I002-S07
 intent: AH-I002
 milestone: A3
 title: "Close the open caveats of the fail-closed judge"
-state: approved
+state: done
 priority: 3
 depends_on: [AH-I002-S06]
 needs_mac: false
@@ -24,7 +24,7 @@ judge:
   spec_hash: 7939a8d0b70a245979e45d97121a1e5372a518efb0f1b4eb94b294407407e160
   at: 2026-12-22T22:11:52.242Z
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51182961623
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/124
 updated: 2026-12-23
 ---
 
@@ -63,12 +63,12 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** The verdict carries the model the judge named. No name, the author's family or an unknown family escalates, with `openrouter/` in front too. A PASS from the author's family does not open the gate.
-- [ ] **AC-2** `depends: false` and `depends: null` are rejected before the judge starts; a missing `depends` is accepted.
-- [ ] **AC-3** A valid verdict survives noise on stderr. When the judge exits non-zero, times out or prints garbage, the reason has the last stderr line, is at most 500 characters and holds no planted key.
-- [ ] **AC-4** A demo run records the judge's real model as `validator_model`, and a packet that lies about its own model does not pass a judge of the same family.
-- [ ] **AC-5** `docs/INDEX.md` and `docs/apps/` no longer say that the judge always passes (dated reports keep their text), and the status index is up to date.
-- [ ] **BC-1** Boundary check: a real judge process that also writes to stderr passes for another family and escalates for the same one.
+- [x] **AC-1** The verdict carries the model the judge named. No name, the author's family or an unknown family escalates, with `openrouter/` in front too. A PASS from the author's family does not open the gate.
+- [x] **AC-2** `depends: false` and `depends: null` are rejected before the judge starts; a missing `depends` is accepted.
+- [x] **AC-3** A valid verdict survives noise on stderr. When the judge exits non-zero, times out or prints garbage, the reason has the last stderr line, is at most 500 characters and holds no planted key.
+- [x] **AC-4** A demo run records the judge's real model as `validator_model`, and a packet that lies about its own model does not pass a judge of the same family.
+- [x] **AC-5** `docs/INDEX.md` and `docs/apps/` no longer say that the judge always passes (dated reports keep their text), and the status index is up to date.
+- [x] **BC-1** Boundary check: a real judge process that also writes to stderr passes for another family and escalates for the same one.
 
 ## Verifier
 

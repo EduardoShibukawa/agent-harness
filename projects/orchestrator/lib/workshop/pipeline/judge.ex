@@ -4,17 +4,22 @@ defmodule Workshop.Pipeline.Judge do
 
   Deterministic checks run first (see `Workshop.Pipeline.Baseline`); this module is the cheap
   second tier: it runs a configured external judge command and only reports `:pass` when that
-  command produced a real, parsable verdict with enough confidence. Everything else escalates.
+  command produced a real, parsable verdict with enough confidence, from a model family other
+  than the author's. Everything else escalates.
 
-  The command comes from `opts[:command]` (a string or an argv list) or from the
-  `WORKSHOP_JUDGE_CMD` environment variable, e.g.:
+  Contract of the judge command (`opts[:command]`, a string or an argv list, or the
+  `WORKSHOP_JUDGE_CMD` environment variable):
 
-      codex exec --json ...
-      uv run --project data-ml hkit-judge pr --repo .
+    * its last argument is the path of a JSON file with the input;
+    * it prints one JSON object on stdout with `verdict` (`pass`, `fail` or `escalate`),
+      `confidence` (0..1), `reason` and `model` (the model that judged, e.g. `google/x`);
+    * stderr is free-form and is never parsed.
 
-  The judge command receives the path of a JSON input file as its last argument and prints
-  a JSON verdict on stdout. A missing command, a command error, a timeout, unparsable output,
-  an unknown verdict string or `confidence < 0.7` all yield `:escalate`.
+  `opts[:author_model]` names the model that wrote the input. The verdict escalates when the
+  judge names no model, when either family is unknown, or when both are the same family
+  (`Workshop.Intent.DesignPacket.family_of/1`). A missing command, an error, a timeout,
+  unparsable stdout, an unknown verdict or `confidence < 0.7` also escalate; the reason then
+  holds the end of the judge's stderr, redacted and cut to 500 characters.
   """
 
   @env_command "WORKSHOP_JUDGE_CMD"
@@ -46,8 +51,8 @@ defmodule Workshop.Pipeline.Judge do
 
         argv ->
           case run(argv, encode(input), timeout_ms(opts)) do
-            {:ok, output} -> parse(output, opts)
-            {:error, reason} -> escalate(reason, opts)
+            {:ok, stdout, stderr} -> parse(stdout, stderr, opts)
+            {:error, reason, stderr} -> escalate(with_stderr(reason, stderr), opts)
           end
       end
 
@@ -92,43 +97,50 @@ defmodule Workshop.Pipeline.Judge do
 
   # --- command execution ----------------------------------------------------------------
 
-  # The judge command receives the path of a JSON input file as its last argument and prints
-  # a JSON verdict on stdout. The input JSON is written to a temp file whose path is passed as
-  # the judge command's last argument; the temp file is removed in an `after` block regardless
-  # of outcome.
+  # The input JSON is written to a temp file whose path is the judge command's last argument;
+  # stderr goes to a second temp file, so only stdout is parsed. Both are removed afterwards.
   defp run(argv, input, timeout_ms) do
     executable = System.find_executable(hd(argv))
 
     if is_nil(executable) do
-      {:error, "judge command not found: #{hd(argv)}"}
+      {:error, "judge command not found: #{hd(argv)}", ""}
     else
-      # The VM pid keeps concurrent workshop runs from sharing an input file.
-      name = "judge_input_#{System.pid()}_#{System.unique_integer([:positive])}.json"
-      tmp = Path.join(System.tmp_dir!(), name)
+      # The VM pid keeps concurrent workshop runs from sharing a file.
+      base = "judge_#{System.pid()}_#{System.unique_integer([:positive])}"
+      tmp = Path.join(System.tmp_dir!(), base <> "_input.json")
+      err = Path.join(System.tmp_dir!(), base <> "_stderr.txt")
       File.write!(tmp, input)
 
-      result =
-        try do
-          run_with_timeout(executable, tl(argv), tmp, timeout_ms)
-        after
-          File.rm_rf!(tmp)
-        end
-
-      result
+      try do
+        result = run_with_timeout(executable, tl(argv), tmp, err, timeout_ms)
+        stderr = File.read(err) |> elem_or("")
+        Tuple.insert_at(result, tuple_size(result), stderr)
+      after
+        File.rm_rf!(tmp)
+        File.rm_rf!(err)
+      end
     end
   end
 
-  # The judge runs through a Port so its OS pid is known. Closing a port does not stop the
-  # external process, so on timeout the whole process group is killed (a port child leads its
-  # own group, which also covers processes the judge started).
-  defp run_with_timeout(executable, argv, tmp_path, timeout_ms) do
+  defp elem_or({:ok, value}, _default), do: value
+  defp elem_or(_, default), do: default
+
+  # The judge runs through a Port so its OS pid is known; `sh` only redirects stderr and then
+  # execs the judge, so that pid is the judge's. Closing a port does not stop the external
+  # process, so on timeout the whole process group is killed (a port child leads its own
+  # group, which also covers processes the judge started).
+  defp run_with_timeout(executable, argv, tmp_path, err_path, timeout_ms) do
     port =
-      Port.open({:spawn_executable, executable}, [
+      Port.open({:spawn_executable, System.find_executable("sh")}, [
         :binary,
         :exit_status,
-        :stderr_to_stdout,
         :hide,
-        args: argv ++ [tmp_path]
+        args: [
+          "-c",
+          ~s(exec "$0" "$@" 2>"$WORKSHOP_JUDGE_STDERR"),
+          executable | argv ++ [tmp_path]
+        ],
+        env: [{~c"WORKSHOP_JUDGE_STDERR", String.to_charlist(err_path)}]
       ])
 
     os_pid =
@@ -155,8 +167,7 @@ defmodule Workshop.Pipeline.Judge do
         {:ok, IO.iodata_to_binary(acc)}
 
       {^port, {:exit_status, code}} ->
-        output = IO.iodata_to_binary(acc)
-        {:error, "judge command exited #{code}: #{String.slice(output, 0, 200)}"}
+        {:error, "judge command exited #{code}"}
     after
       remaining ->
         kill_group(os_pid)
@@ -192,42 +203,66 @@ defmodule Workshop.Pipeline.Judge do
 
   # --- output parsing -------------------------------------------------------------------
 
-  defp parse(output, opts) do
-    case JSON.decode(output) do
+  defp parse(stdout, stderr, opts) do
+    with {:ok, map} <- decode(stdout, stderr),
+         {:ok, verdict} <- fetch_verdict(map),
+         {:ok, confidence} <- fetch_confidence(map),
+         {:ok, model} <- fetch_model(map),
+         :ok <- other_family(model, Keyword.get(opts, :author_model)) do
+      if confidence < @threshold do
+        escalate("confidence #{confidence} below threshold #{@threshold}", opts, model)
+      else
+        %{
+          verdict: verdict,
+          confidence: confidence,
+          escalated: verdict != :pass,
+          reason: clean(Map.get(map, "reason", "")),
+          source: :external,
+          model: model
+        }
+      end
+    else
+      {:error, reason} -> escalate(reason, opts, named_model(stdout))
+    end
+  end
+
+  defp decode(stdout, stderr) do
+    case JSON.decode(String.trim(stdout)) do
       {:ok, map} when is_map(map) ->
-        case fetch_verdict(map) do
-          {:ok, verdict} ->
-            case fetch_confidence(map) do
-              {:ok, confidence} ->
-                if confidence < @threshold do
-                  escalate("confidence #{confidence} below threshold #{@threshold}", opts)
-                else
-                  %{
-                    verdict: verdict,
-                    confidence: confidence,
-                    escalated: verdict != :pass,
-                    reason: Map.get(map, "reason", ""),
-                    source: :external,
-                    model: Keyword.get(opts, :model, "external")
-                  }
-                end
-
-              {:error, reason} ->
-                escalate(reason, opts)
-            end
-
-          {:error, reason} ->
-            escalate(reason, opts)
-        end
+        {:ok, map}
 
       {:ok, other} ->
-        escalate("judge output missing a verdict string (got #{inspect(other)})", opts)
+        {:error, "judge output missing a verdict string (got #{inspect(other)})"}
 
-      {:error, _reason} ->
-        escalate("judge output not parsable as JSON (got #{inspect(String.trim(output))})", opts)
+      _ ->
+        {:error, with_stderr("judge output not parsable as JSON", stderr)}
+    end
+  end
 
-      :error ->
-        escalate("judge output not parsable as JSON (got #{inspect(String.trim(output))})", opts)
+  defp fetch_model(map) do
+    case Map.get(map, "model") do
+      model when is_binary(model) and model != "" -> {:ok, model}
+      other -> {:error, "judge output does not name its model (got #{inspect(other)})"}
+    end
+  end
+
+  # The PASS of a judge counts only from a known family other than the author's.
+  defp other_family(model, author_model) do
+    judge = Workshop.Intent.DesignPacket.family_of(model)
+    author = Workshop.Intent.DesignPacket.family_of(author_model)
+
+    cond do
+      is_nil(judge) -> {:error, "judge model #{inspect(model)} has no known family"}
+      is_nil(author) -> {:error, "author model #{inspect(author_model)} has no known family"}
+      judge == author -> {:error, "judge and author are the same family (#{judge})"}
+      true -> :ok
+    end
+  end
+
+  defp named_model(stdout) do
+    case JSON.decode(String.trim(stdout)) do
+      {:ok, %{"model" => model}} when is_binary(model) and model != "" -> model
+      _ -> "unknown"
     end
   end
 
@@ -262,14 +297,32 @@ defmodule Workshop.Pipeline.Judge do
 
   # --- escalation -----------------------------------------------------------------------
 
-  defp escalate(reason, opts, verdict \\ :escalate) do
+  @max_reason 500
+
+  defp with_stderr(reason, stderr) do
+    case stderr |> String.split("\n", trim: true) |> List.last() do
+      nil -> reason
+      line -> "#{reason}; stderr: #{line}"
+    end
+  end
+
+  # Every reason is redacted (the environment key and known key shapes) and cut.
+  defp clean(reason) when is_binary(reason) do
+    reason
+    |> Cavaco.Secrets.redact(System.get_env("OPENAI_API_KEY"))
+    |> String.slice(0, @max_reason)
+  end
+
+  defp clean(reason), do: reason |> inspect() |> clean()
+
+  defp escalate(reason, opts, model \\ "unknown") do
     %{
-      verdict: verdict,
+      verdict: :escalate,
       confidence: 0.0,
       escalated: true,
-      reason: reason,
+      reason: clean(reason),
       source: source(opts),
-      model: Keyword.get(opts, :model, "external")
+      model: model
     }
   end
 

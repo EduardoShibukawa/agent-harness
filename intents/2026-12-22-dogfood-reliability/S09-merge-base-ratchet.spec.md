@@ -4,7 +4,7 @@ id: AH-I002-S09
 intent: AH-I002
 milestone: A4
 title: "The ratchet compares with the merge-base"
-state: approved
+state: done
 priority: 2
 depends_on: [AH-I002-S01]
 needs_mac: false
@@ -24,7 +24,7 @@ judge:
   spec_hash: bdbff96e63d94e3a2afd4a09964ddd431f86cd2a7083356cab3f2ae61e49e463
   at: 2026-12-23T01:32:21.200Z
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51219195181
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/121
 updated: 2026-12-23
 ---
 
@@ -62,14 +62,14 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** Two worktrees at the same commit give the same decision and the same reference sha, whatever their local baseline and `branch.<name>.base` say.
-- [ ] **AC-2** A regression against the merge-base fails even when the local baseline already accepted it.
-- [ ] **AC-3** Without a merge-base the output names the stored baseline as the reference; with one it names the short sha.
-- [ ] **AC-4** With a stale local `main`, debt that came in by merging `origin/main` is not counted as new.
-- [ ] **AC-5** A change of the scan roots on the branch does not let a regression pass, and old debt in a newly scanned folder is not counted as new.
-- [ ] **AC-6** When the merge-base tree cannot be read, `--ratchet` fails instead of using the stored baseline.
-- [ ] **AC-7** No ratchet hint tells the user to remove the baseline file.
-- [ ] **BC-1** Boundary check: the built `hkit` binary on a temporary git repo with two worktrees. The same new suppression is denied with an honest baseline, with a baseline that already accepts it, and with none.
+- [x] **AC-1** Two worktrees at the same commit give the same decision and the same reference sha, whatever their local baseline and `branch.<name>.base` say.
+- [x] **AC-2** A regression against the merge-base fails even when the local baseline already accepted it.
+- [x] **AC-3** Without a merge-base the output names the stored baseline as the reference; with one it names the short sha.
+- [x] **AC-4** With a stale local `main`, debt that came in by merging `origin/main` is not counted as new.
+- [x] **AC-5** A change of the scan roots on the branch does not let a regression pass, and old debt in a newly scanned folder is not counted as new.
+- [x] **AC-6** When the merge-base tree cannot be read, `--ratchet` fails instead of using the stored baseline.
+- [x] **AC-7** No ratchet hint tells the user to remove the baseline file.
+- [x] **BC-1** Boundary check: the built `hkit` binary on a temporary git repo with two worktrees. The same new suppression is denied with an honest baseline, with a baseline that already accepts it, and with none.
 
 ## Verifier
 

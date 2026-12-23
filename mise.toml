@@ -55,9 +55,9 @@ run = [
 ]
 
 [tasks.spec-check]
-description = "SPEC pre-check, judge and pr-artifacts tests (AH-I006-S01, AH-I010-S01), then the state rules on every intents/ SPEC"
+description = "SPEC pre-check, judge, judge cascade and pr-artifacts tests (AH-I006-S01, AH-I010-S01, AH-I002-S08), then the state rules on every intents/ SPEC"
 run = [
-  "bun test scripts/spec_check.test.ts scripts/spec_judge.test.ts scripts/pr_artifacts_check.test.ts",
+  "bun test scripts/spec_check.test.ts scripts/spec_judge.test.ts scripts/pr_artifacts_check.test.ts scripts/judge_cascade.test.ts",
   "bun scripts/spec_check.ts --all",
 ]
 
@@ -129,6 +129,10 @@ run = "hkit hook stop --repo ."
 [tasks.judge]
 description = "Run PR Scorecard & opt-in JEV/System-2 judge cascade (local advisory mode)"
 run = "uv run --project data-ml hkit-judge pr --repo ."
+
+[tasks."judge:cascade"]
+description = "Cheap judge for long diffs (AH-I002-S08): chunks of <= 300 lines, a free NVIDIA model each, fail-closed; usable as WORKSHOP_JUDGE_CMD (input file is the last argument, key from OPENAI_API_KEY)"
+run = "bun scripts/judge_cascade.ts"
 
 [tasks."workshop:deps"]
 description = "Fetch Elixir dependencies for workshop app"
