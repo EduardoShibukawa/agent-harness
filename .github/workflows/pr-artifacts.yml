@@ -44,7 +44,10 @@ jobs:
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: bun
+      # Until this workflow's own PR merges, main has no script: then no status is set, and a
+      # missing status never counts as `success`.
       - name: Set the status
+        if: hashFiles('scripts/pr_artifacts_check.ts') != ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
