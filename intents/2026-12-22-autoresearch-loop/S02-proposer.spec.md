@@ -62,7 +62,8 @@ In:
    block, a block equal to the current best) is `NOPROPOSAL` with reason `parse` or
    `unchanged`. The supervisor writes the block to `target_file` only; the model's text is never
    passed to a shell, never used as a path and never written anywhere else.
-4. **Call (CLI).** Per iteration: run `start_cmd` if set; wait up to `timeout_s` for
+4. **Call (CLI).** Hooks run without a shell-expanded model text and with `AR_OUT_DIR` set to
+   `--out`, so the fixture hooks write `hooks.log` there. Per iteration: run `start_cmd` if set; wait up to `timeout_s` for
    `GET <base_url>/models` to answer; send `POST <base_url>/chat/completions` (temperature 0,
    `max_tokens` = `max_output_tokens`) with `curl` from `PATH` as a child process in its own
    process group, the request body in a temporary file; run `stop_cmd` if set, and check that
@@ -110,8 +111,9 @@ Out:
 - [ ] **AC-5** Model text never reaches a shell: one scripted answer carries `$(touch
       /tmp/ar-s02-pwned)` and backticks in both the hypothesis and the file block; after the run
       that file does not exist, and the ledger holds the hypothesis text as data.
-- [ ] **AC-6** Unit tests in `hkit-core` cover the answer parser (valid; no hypothesis; two
-      fenced blocks; empty block; unchanged), the size estimate and the loopback check.
+- [ ] **AC-6** Unit tests in `hkit-core::autoresearch_proposer` named `parse_valid`,
+      `parse_no_hypothesis`, `parse_two_blocks`, `parse_empty_block`, `parse_unchanged`,
+      `size_estimate_rounds_up` and `loopback_only` pass.
 - [ ] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
       (`KEEP REVERT SCOPE TIMEOUT REVERT`).
 - [ ] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
@@ -127,26 +129,29 @@ cargo build -q -p hkit-cli || exit 1
 H=./target/debug/hkit
 F=tests/fixtures/autoresearch
 P=$F/proposer
+D=$(mktemp -d) || exit 1
 rm -f /tmp/ar-s02-pwned
 # AC-1 BC-1
 $H autoresearch check $P/program-llm.md || exit 1
 $H autoresearch check $P/bad-remote-host.md; test $? -eq 2 || exit 1
 $H autoresearch check $P/bad-context-cap.md; test $? -eq 2 || exit 1
 # AC-2 AC-3 AC-4 AC-5 BC-1
-rm -rf /tmp/ars02 && $H autoresearch run $P/program-llm.md --repo $F/repo --out /tmp/ars02 || exit 1
-cut -f4 /tmp/ars02/results.tsv | tail -n +2 | tr '\n' ' ' > /tmp/ars02.v
-test "$(cat /tmp/ars02.v)" = "KEEP NOPROPOSAL NOPROPOSAL NOPROPOSAL REVERT REVERT " || exit 1
-cut -f5 /tmp/ars02/results.tsv | tail -n +2 | sed -n '2p;3p;4p;5p' | tr '\n' ' ' | grep -Eq 'parse.*timeout.*unchanged.*min_gain' || exit 1
-python3 $P/check_prompts.py /tmp/ars02 $P/program-llm.md || exit 1
-! grep -q 'proposer port open' /tmp/ars02/results.tsv || exit 1
-test "$(grep -c '^start' /tmp/ars02/hooks.log)" -eq 6 && test "$(grep -c '^stop' /tmp/ars02/hooks.log)" -eq 6 || exit 1
+$H autoresearch run $P/program-llm.md --repo $F/repo --out $D/llm || exit 1
+cut -f4 $D/llm/results.tsv | tail -n +2 | tr '\n' ' ' > $D/llm.v
+test "$(cat $D/llm.v)" = "KEEP NOPROPOSAL NOPROPOSAL NOPROPOSAL REVERT REVERT " || exit 1
+cut -f5 $D/llm/results.tsv | tail -n +2 | sed -n '2p;3p;4p;5p' | tr '\n' ' ' | grep -Eq 'parse.*timeout.*unchanged.*min_gain' || exit 1
+python3 $P/check_prompts.py $D/llm $P/program-llm.md || exit 1
+! grep -q 'proposer port open' $D/llm/results.tsv || exit 1
+test "$(grep -c '^start' $D/llm/hooks.log)" -eq 6 && test "$(grep -c '^stop' $D/llm/hooks.log)" -eq 6 || exit 1
 test ! -e /tmp/ar-s02-pwned || exit 1
-grep -q 'ar-s02-pwned' /tmp/ars02/results.tsv || exit 1
+grep -q 'ar-s02-pwned' $D/llm/results.tsv || exit 1
 # AC-6
-cargo test -q -p hkit-core autoresearch || exit 1
+for t in parse_valid parse_no_hypothesis parse_two_blocks parse_empty_block parse_unchanged size_estimate_rounds_up loopback_only; do
+  cargo test -q -p hkit-core "autoresearch_proposer::tests::$t" -- --exact | grep -q '1 passed' || exit 1
+done
 # AC-7 BC-1
-rm -rf /tmp/ars02p && $H autoresearch run $F/repo/program.md --repo $F/repo --candidates $F/candidates --out /tmp/ars02p || exit 1
-test "$(cut -f4 /tmp/ars02p/results.tsv | tail -n +2 | tr '\n' ' ')" = "KEEP REVERT SCOPE TIMEOUT REVERT " || exit 1
+$H autoresearch run $F/repo/program.md --repo $F/repo --candidates $F/candidates --out $D/patches || exit 1
+test "$(cut -f4 $D/patches/results.tsv | tail -n +2 | tr '\n' ' ')" = "KEEP REVERT SCOPE TIMEOUT REVERT " || exit 1
 ```
 
 `check_prompts.py` (fixture, standard library only) reads `<out>/prompts/*.json` and asserts
