@@ -1,6 +1,87 @@
 defmodule Cavaco.LoopTest do
   use ExUnit.Case, async: true
 
+  # AH-I002-S06: a provider error or an empty final message is an error, never a success.
+  @msgs [
+    %{"role" => "system", "content" => "You are helpful."},
+    %{"role" => "user", "content" => "Hi"}
+  ]
+  @ctx %{worktree: "/tmp", actor: "agent", task_id: "s06"}
+
+  defp tool_call do
+    %{
+      "role" => "assistant",
+      "tool_calls" => [
+        %{
+          "id" => "c1",
+          "type" => "function",
+          "function" => %{"name" => "terminal", "arguments" => %{}}
+        }
+      ]
+    }
+  end
+
+  defp reply(message), do: {:ok, %{"choices" => [%{"message" => message}]}, %{}}
+
+  test "AH-I002-S06:AC-1 a provider error in the first step returns the provider's text" do
+    http = fn _body -> {:error, "request failed (HTTP 401)"} end
+
+    assert {:error, "request failed (HTTP 401)"} =
+             Cavaco.Loop.run(@msgs, [], @ctx, http: http, max_steps: 3)
+  end
+
+  test "AH-I002-S06:AC-1 a provider error in the last call after the step limit returns the provider's text" do
+    Process.put(:s06_calls, 0)
+
+    http = fn _body ->
+      n = Process.put(:s06_calls, Process.get(:s06_calls) + 1) + 1
+      if n <= 2, do: reply(tool_call()), else: {:error, "request failed (HTTP 503)"}
+    end
+
+    assert {:error, "request failed (HTTP 503)"} =
+             Cavaco.Loop.run(@msgs, [], @ctx, http: http, max_steps: 2)
+
+    assert Process.get(:s06_calls) == 3
+  end
+
+  test "AH-I002-S06:AC-2 missing, null, empty and blank content are empty answers with the reasoning flag" do
+    cases = [
+      {%{"role" => "assistant"}, false},
+      {%{"role" => "assistant", "content" => nil}, false},
+      {%{"role" => "assistant", "content" => ""}, false},
+      {%{"role" => "assistant", "content" => "  \n "}, false},
+      {%{"role" => "assistant", "content" => nil, "reasoning_content" => "secret plan"}, true},
+      {%{"role" => "assistant", "content" => "", "reasoning" => "secret plan"}, true},
+      {%{"role" => "assistant", "content" => " ", "reasoning" => "  "}, false}
+    ]
+
+    for {message, reasoning} <- cases do
+      http = fn _body -> reply(message) end
+      result = Cavaco.Loop.run(@msgs, [], @ctx, http: http, max_steps: 3)
+      assert {:error, {:empty_answer, %{reasoning: ^reasoning}}} = result
+      refute inspect(result) =~ "secret plan"
+    end
+  end
+
+  test "AH-I002-S06:AC-2 empty content after the step limit is an empty answer" do
+    Process.put(:s06_calls, 0)
+
+    http = fn _body ->
+      n = Process.put(:s06_calls, Process.get(:s06_calls) + 1) + 1
+      if n <= 2, do: reply(tool_call()), else: reply(%{"role" => "assistant", "content" => ""})
+    end
+
+    assert {:error, {:empty_answer, %{reasoning: false}}} =
+             Cavaco.Loop.run(@msgs, [], @ctx, http: http, max_steps: 2)
+  end
+
+  test "AH-I002-S06:AC-2 a normal answer is still ok" do
+    http = fn _body -> reply(%{"role" => "assistant", "content" => "All done."}) end
+
+    assert {:ok, "All done.", 1, [], _messages, _usage} =
+             Cavaco.Loop.run(@msgs, [], @ctx, http: http, max_steps: 3)
+  end
+
   defmodule Cavaco.LoopTest do
     use ExUnit.Case, async: true
 
@@ -35,20 +116,19 @@ defmodule Cavaco.LoopTest do
             }
         end
 
-        {:ok, _final, steps, tool_names, new_messages, usage} =
-          Elixir.Cavaco.Loop.run(
-            [
-              %{"role" => "system", "content" => "You are a helpful agent."},
-              %{"role" => "user", "content" => "Say hello"}
-            ],
-            [],
-            %{worktree: "/tmp", actor: "agent", task_id: "test_1"},
-            http: fake_http,
-            max_steps: 4
-          )
-
-        assert steps > 0
-        assert is_list(tool_names)
+        # The fake never gives a final text: after the step limit the loop reports an
+        # empty answer instead of inventing one (AH-I002-S06).
+        assert {:error, {:empty_answer, %{reasoning: false}}} =
+                 Elixir.Cavaco.Loop.run(
+                   [
+                     %{"role" => "system", "content" => "You are a helpful agent."},
+                     %{"role" => "user", "content" => "Say hello"}
+                   ],
+                   [],
+                   %{worktree: "/tmp", actor: "agent", task_id: "test_1"},
+                   http: fake_http,
+                   max_steps: 4
+                 )
       end
 
       test "run/4 near-limit nudge forces final answer" do
@@ -212,20 +292,18 @@ defmodule Cavaco.LoopTest do
             }
         end
 
-        {:ok, _final, steps, tool_names, new_messages, usage} =
-          Elixir.Cavaco.Loop.run(
-            [
-              %{"role" => "system", "content" => "You are helpful."},
-              %{"role" => "user", "content" => "Read a file"}
-            ],
-            [],
-            %{worktree: "/tmp", actor: "agent", task_id: "test_5"},
-            http: fake_http,
-            max_steps: 3
-          )
-
-        assert is_integer(steps)
-        assert tool_names == ["read_file"] || is_list(tool_names)
+        # The fake only ever calls a tool, so the run ends with an empty answer.
+        assert {:error, {:empty_answer, %{reasoning: false}}} =
+                 Elixir.Cavaco.Loop.run(
+                   [
+                     %{"role" => "system", "content" => "You are helpful."},
+                     %{"role" => "user", "content" => "Read a file"}
+                   ],
+                   [],
+                   %{worktree: "/tmp", actor: "agent", task_id: "test_5"},
+                   http: fake_http,
+                   max_steps: 3
+                 )
       end
     end
   end

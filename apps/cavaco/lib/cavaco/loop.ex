@@ -3,8 +3,11 @@ defmodule Cavaco.Loop do
   Bounded step loop with tool-call dispatch, near-limit final answer nudge,
   and usage accumulation.
 
-  Returns `{:ok, final_text, steps, tool_names, new_messages, usage}` or
-  `{:error, reason}` when the step budget is exhausted without a final answer.
+  Returns `{:ok, final_text, steps, tool_names, new_messages, usage}`, or
+  `{:error, reason}` with the provider's text when a call fails, or
+  `{:error, {:empty_answer, %{reasoning: boolean()}}}` when the final message has
+  no text (missing, null, empty or blank `content`). `reasoning` says whether the
+  message carried reasoning text; that text itself is never returned or logged.
 
   Public functions have `@spec`. The `:observe` callback is injected via `opts`
   and defaults to a no-op. Events emitted carry name, status, trace/span IDs
@@ -40,12 +43,14 @@ defmodule Cavaco.Loop do
     * `:observe` — override the default observe callback
     * `:http` — injected HTTP boundary (see `Cavaco.Provider/1`)
 
-  Returns `{:ok, final_text, steps, tool_names, new_messages, usage}` or
-  `{:error, reason}`.
+  Returns `{:ok, final_text, steps, tool_names, new_messages, usage}`,
+  `{:error, reason}` for a provider error, or
+  `{:error, {:empty_answer, %{reasoning: boolean()}}}` for a final message
+  without text.
   """
   @spec run([map()], [map()], map(), keyword()) ::
           {:ok, String.t(), step(), tool_names(), [map()], usage_map()}
-          | {:error, String.t()}
+          | {:error, String.t() | {:empty_answer, %{reasoning: boolean()}}}
 
   def run(messages, tools, ctx, opts \\ []) do
     max_steps = Keyword.get(opts, :max_steps, @default_max_steps)
@@ -53,10 +58,13 @@ defmodule Cavaco.Loop do
 
     observe = Keyword.get(opts, :observe, fn _event -> :ok end)
 
-    {final, steps, tool_names, new_messages, usage} =
-      loop(messages, tools, ctx, opts, model, observe, max_steps, 0, [], [], messages, %{})
+    case loop(messages, tools, ctx, opts, model, observe, max_steps, 0, [], [], messages, %{}) do
+      {:ok, {final, steps, tool_names, new_messages, usage}} ->
+        {:ok, final, steps, tool_names, new_messages, usage}
 
-    {:ok, final, steps, tool_names, new_messages, usage}
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   # Core recursive loop
@@ -77,8 +85,6 @@ defmodule Cavaco.Loop do
     if step >= max_steps do
       # Step budget exhausted: make one last tool-free call so the model
       # must return a final answer instead of ending the run with no output.
-      _final_text = final_text_from_message(messages)
-
       new_messages =
         messages ++
           [
@@ -90,15 +96,13 @@ defmodule Cavaco.Loop do
           ]
 
       case Cavaco.Provider.chat_completion(%{messages: new_messages}, opts) do
-        {:ok, %{"content" => content}, usage} when is_binary(content) and content != "" ->
-          {content, step + 1, acc_tools, new_messages, add_usage(acc_usage, usage)}
-
         {:ok, msg, usage} ->
-          {final_text_from_message(msg), step + 1, acc_tools, new_messages,
-           add_usage(acc_usage, usage)}
+          with {:ok, text} <- final_text(msg) do
+            {:ok, {text, step + 1, acc_tools, new_messages, add_usage(acc_usage, usage)}}
+          end
 
-        {:error, _reason} ->
-          {nil, step, acc_tools, new_messages, acc_usage}
+        {:error, reason} ->
+          {:error, reason}
       end
     else
       near_limit = step >= max_steps - @near_limit_threshold and step > 0
@@ -147,14 +151,14 @@ defmodule Cavaco.Loop do
           # Emit final answer event
           emit_final_event(observe, msg, step)
 
-          final_text = final_text_from_message(msg)
-          new_step = step + 1
+          with {:ok, text} <- final_text(msg) do
+            {:ok,
+             {text, step + 1, acc_tools,
+              messages ++ [%{"role" => "assistant", "content" => text}], acc_usage}}
+          end
 
-          {final_text, new_step, acc_tools,
-           messages ++ [%{"role" => "assistant", "content" => final_text}], acc_usage}
-
-        {:error, _reason} ->
-          {nil, step, acc_tools, new_messages, acc_usage}
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -255,8 +259,26 @@ defmodule Cavaco.Loop do
   defp tool_dispatch_event(_observe, _tool_calls, _step), do: :ok
 
   # Helpers
-  defp final_text_from_message(%{"content" => content}), do: content
-  defp final_text_from_message(_), do: "Done (model returned no final text)."
+
+  # The final answer is the message's text; a missing, null, empty or blank
+  # `content` is an empty answer, not a success. Reasoning text is only detected.
+  defp final_text(msg) do
+    case Map.get(msg, "content") do
+      content when is_binary(content) ->
+        if String.trim(content) == "", do: empty_answer(msg), else: {:ok, content}
+
+      _ ->
+        empty_answer(msg)
+    end
+  end
+
+  defp empty_answer(msg) do
+    reasoning = Enum.any?(["reasoning_content", "reasoning"], &non_blank?(Map.get(msg, &1)))
+    {:error, {:empty_answer, %{reasoning: reasoning}}}
+  end
+
+  defp non_blank?(text) when is_binary(text), do: String.trim(text) != ""
+  defp non_blank?(_), do: false
 
   defp add_usage(acc, usage) when is_map(usage) do
     %{

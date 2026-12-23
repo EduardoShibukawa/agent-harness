@@ -306,32 +306,56 @@ defmodule Workshop.DemoTest do
     end
   end
 
-  test "--real model returns no text -> invalid_design_packet error", %{
-    fixture: fixture,
-    opts: opts
-  } do
+  # A judge script that records that it ran; the design failures below must never start it.
+  defp marking_judge(name) do
     dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    judge = Path.join(dir, "fake_judge_never_reached_nil_text.exs")
+    judge = Path.join(dir, name)
+    marker = Path.join(dir, "judge_ran")
 
     File.write!(judge, """
     #!/usr/bin/env elixir
+    File.write!(#{inspect(marker)}, "ran")
     IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
     """)
 
     File.chmod!(judge, 0o755)
-
     on_exit(fn -> File.rm_rf!(dir) end)
-    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+    {judge, marker}
+  end
 
-    http =
-      fn _body ->
-        {:ok, %{"choices" => [%{"message" => %{"content" => nil}}]}, %{}}
-      end
+  test "AH-I002-S06:AC-3 --real provider error -> design_model_failed with the reason, judge not run",
+       %{fixture: fixture, opts: opts} do
+    {judge, marker} = marking_judge("fake_judge_provider_error.exs")
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+    http = fn _body -> {:error, "request failed (HTTP 401)"} end
 
     try do
-      assert {:error, {:invalid_design_packet, "model returned no text"}} =
+      assert {:error, {:design_model_failed, "request failed (HTTP 401)"}} =
                Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+
+      refute File.exists?(marker)
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "AH-I002-S06:AC-3 --real empty answer -> design_model_failed :empty_answer, judge not run",
+       %{fixture: fixture, opts: opts} do
+    {judge, marker} = marking_judge("fake_judge_empty_answer.exs")
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    http = fn _body ->
+      {:ok,
+       %{"choices" => [%{"message" => %{"content" => nil, "reasoning_content" => "hidden"}}]},
+       %{}}
+    end
+
+    try do
+      assert {:error, {:design_model_failed, {:empty_answer, %{reasoning: true}}}} =
+               Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: http))
+
+      refute File.exists?(marker)
     after
       System.delete_env("OPENAI_API_KEY")
     end
