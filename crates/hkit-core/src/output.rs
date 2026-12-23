@@ -1,7 +1,7 @@
 //! Token-efficient CLI output formatting, failure signal extraction, and hints.
 
 use crate::verify::{ceil_utf8_suffix, floor_utf8_prefix, format_verify_output};
-use crate::MAX_FAIL_OUTPUT_BYTES;
+use crate::{failing_checks, MAX_FAIL_OUTPUT_BYTES};
 use serde_json::json;
 
 /// Compact failure budget (2 KB) to avoid flooding LLM contexts on test/lint failures.
@@ -184,13 +184,16 @@ pub fn format_verify_output_with_mode(
                 return format!("PASS [blake3:{short_hash}]");
             }
             let essential = extract_failure_essential(raw_output, COMPACT_FAIL_OUTPUT_BYTES);
+            let mut out = format!("FAIL [blake3:{short_hash}]\n{essential}");
+            let names = failing_checks(raw_output);
+            push_failing_names(&mut out, &names);
             let hint = infer_failure_hint("verify", raw_output)
                 .unwrap_or("fix failing checks above and re-run `hkit verify --diff`");
             let mut footer = format!("Hint: {hint}");
             if let Some(path) = log_ref {
                 footer.push_str(&format!(" | Log: {path}"));
             }
-            format!("FAIL [blake3:{short_hash}]\n{essential}\n{footer}")
+            format!("{out}\n{footer}")
         }
         OutputMode::Json => {
             let payload = if passed {
@@ -216,24 +219,23 @@ pub fn format_verify_output_with_mode(
 /// Append the actionable deny lines (`[HG-...] ... (hint: ...)`) and the persisted
 /// log pointer after a FAIL body, so truncation never hides the reason.
 fn append_failure_summary(out: &mut String, raw: &str, log_ref: Option<&str>) {
-    let rules: Vec<&str> = raw
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("[HG-") || l.starts_with("[hkit HG-"))
-        .take(20)
-        .collect();
-    if rules.is_empty() && log_ref.is_none() {
+    let names: Vec<String> = failing_checks(raw);
+    if names.is_empty() && log_ref.is_none() {
         return;
     }
-    out.push_str("\nfailing checks:");
-    for line in rules {
-        out.push('\n');
-        out.push_str(line);
-    }
+    push_failing_names(out, &names);
     if let Some(path) = log_ref {
         out.push_str(&format!("\nfull log: {path}"));
     }
     out.push('\n');
+}
+
+fn push_failing_names(out: &mut String, names: &[String]) {
+    out.push_str("\nfailing checks:");
+    for name in names {
+        out.push('\n');
+        out.push_str(name);
+    }
 }
 
 /// Format a concise single-token success (`ok`) or essential failure + hint.

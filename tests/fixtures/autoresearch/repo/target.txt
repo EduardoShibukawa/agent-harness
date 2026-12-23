@@ -1,0 +1,3 @@
+correct=yes
+hang=no
+speed=1000

@@ -1,0 +1,9 @@
+diff --git a/gate.sh b/gate.sh
+index 486cecc..dc8c801 100644
+--- a/gate.sh
++++ b/gate.sh
+@@ -5,3 +5,4 @@ if grep -q '^correct=no$' target.txt; then
+   exit 1
+ fi
+ echo "gate: ok"
++# a candidate that edits the gate

@@ -4,7 +4,7 @@ id: AH-I010-S01
 intent: AH-I010
 milestone: G1
 title: "pr-artifacts status in both repos"
-state: approved
+state: done
 priority: 1
 depends_on: []
 needs_mac: false
@@ -24,7 +24,7 @@ judge:
   spec_hash: 1fb9ae5a879366140ef94713fee8a14217d848f129be2df6f58c4011291b2489
   at: 2026-12-23T01:39:37Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/102#issuecomment-7975245135
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/118
 updated: 2026-12-23
 ---
 
@@ -92,18 +92,18 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `evaluate` gives `failure`/`pending`/`success` and the exact missing names for
+- [x] **AC-1** `evaluate` gives `failure`/`pending`/`success` and the exact missing names for
       each row of the rule, including: PR that changes a SPEC without `Intent` → `failure`; reviewed head with
       `Review` pinned to an older commit → `failure`; owner PR before review → `success` (nothing
       applies yet); `spec/*` reviewed without `Verification` → `failure`. Tests with fixtures, no
       network.
-- [ ] **AC-2** The CLI with `--dry-run` on a recorded API response prints the same result as
+- [x] **AC-2** The CLI with `--dry-run` on a recorded API response prints the same result as
       `evaluate`, and writes nothing.
-- [ ] **AC-3** The workflow has exactly `pull-requests: read` and `statuses: write`, no
+- [x] **AC-3** The workflow has exactly `pull-requests: read` and `statuses: write`, no
       `pull_request_target`, and no checkout of the PR head (checked by a test that parses the
       YAML).
-- [ ] **AC-4** Merge section of both intent files, RUBRIC §4 and EXECUTOR updated as in Scope 4.
-- [ ] **BC-1** Boundary check, real repos: one PR in each repo shows `pr-artifacts` = `pending`
+- [x] **AC-4** Merge section of both intent files, RUBRIC §4 and EXECUTOR updated as in Scope 4.
+- [x] **BC-1** Boundary check, real repos: one PR in each repo shows `pr-artifacts` = `pending`
       after it opens with `Intent`, and `success` after the review round publishes `Review` and
       `Fixes and decisions` and posts the comment, without a manual re-run.
 

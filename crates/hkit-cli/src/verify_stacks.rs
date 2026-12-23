@@ -75,6 +75,15 @@ pub(crate) fn is_no_tests_output(out: &str) -> bool {
     out.contains("no tests ran") || out.contains("collected 0 items")
 }
 
+pub(crate) fn push_failed_command(logs: &mut String, command: &str) {
+    if !logs.ends_with('\n') {
+        logs.push('\n');
+    }
+    logs.push_str(&format!(
+        "[hkit HG-VERIFY-CHECK-FAILED] '{command}' failed\n"
+    ));
+}
+
 /// Run all verify commands for the detected stacks.
 pub(crate) fn run_stacks(
     repo_abs: &Path,
@@ -114,6 +123,9 @@ pub(crate) fn run_stacks(
                 let (ok, out) = run_command_string(&work_dir, fc);
                 logs.push_str(&out);
                 all_ok &= ok;
+                if !ok {
+                    push_failed_command(&mut logs, fc);
+                }
             }
         }
         for command in commands {
@@ -123,17 +135,19 @@ pub(crate) fn run_stacks(
             let (p, f) = count_test_outcomes(&out, "failed");
             total_passed += p;
             total_failed += f;
+            let is_no_tests_case = !ok && p == 0 && f == 0 && is_no_tests_output(&out);
             if !ok {
                 all_ok = false;
-                if p == 0 && f == 0 {
-                    if is_no_tests_output(&out) {
-                        no_tests.push(command.clone());
-                    } else {
-                        total_failed += 1;
-                    }
+                if is_no_tests_case {
+                    no_tests.push(command.clone());
+                } else if p == 0 && f == 0 {
+                    total_failed += 1;
                 }
             } else if pack.outcome_counting == OutcomeCounting::ExitCode && p == 0 && f == 0 {
                 total_passed += 1;
+            }
+            if !ok && !is_no_tests_case {
+                push_failed_command(&mut logs, command);
             }
         }
     }

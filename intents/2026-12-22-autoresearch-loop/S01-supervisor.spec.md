@@ -4,7 +4,7 @@ id: AH-I011-S01
 intent: AH-I011
 milestone: R0
 title: "Autoresearch supervisor: contract, scope check, time budget, paired keep-or-revert, ledger"
-state: approved
+state: done
 priority: 3
 depends_on: []
 needs_mac: false
@@ -24,7 +24,7 @@ judge:
   spec_hash: a578790e9bba38f1ba9fab0bd56335eb1fcf237b419322189442741c8bc90410
   at: 2026-12-23T01:35:13Z
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51219399678
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/117
 updated: 2026-12-23
 ---
 
@@ -94,25 +94,25 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `hkit autoresearch check` accepts the fixture contract (exit 0, prints a
+- [x] **AC-1** `hkit autoresearch check` accepts the fixture contract (exit 0, prints a
       64-hex hash) and rejects both invalid contracts (unknown key; `target_file` inside
       `frozen`) with exit 2.
-- [ ] **AC-2** A run of the fixture over the five candidates writes five ledger rows with
+- [x] **AC-2** A run of the fixture over the five candidates writes five ledger rows with
       verdicts `KEEP`, `REVERT`, `SCOPE`, `TIMEOUT`, `REVERT` in that order, and the reasons
       name `min_gain`, the edited frozen path, the budget and the failing gate.
-- [ ] **AC-3** The `TIMEOUT` row's `seconds` is at most `iteration_budget_s + 10`, and no
+- [x] **AC-3** The `TIMEOUT` row's `seconds` is at most `iteration_budget_s + 10`, and no
       process from that iteration is left running after the run ends.
-- [ ] **AC-4** `kept/` holds exactly one patch, it touches only `target.txt`, and the final
+- [x] **AC-4** `kept/` holds exactly one patch, it touches only `target.txt`, and the final
       tree of the run differs from the fixture only by that patch.
-- [ ] **AC-5** Three runs in a row give the same verdict column.
-- [ ] **AC-6** A contract edited after the run started stops the run with exit 2 before the
+- [x] **AC-5** Three runs in a row give the same verdict column.
+- [x] **AC-6** A contract edited after the run started stops the run with exit 2 before the
       next iteration.
-- [ ] **AC-7** Unit tests in `hkit-core` cover the decision rule (a median gain over
+- [x] **AC-7** Unit tests in `hkit-core` cover the decision rule (a median gain over
       `min_gain` with one lost pair is `REVERT`; `minimize` inverts the ratio) and the scope
       verdict (untracked file is `SCOPE`).
-- [ ] **AC-8** The schema accepts the fixture contract's front matter and rejects the two
+- [x] **AC-8** The schema accepts the fixture contract's front matter and rejects the two
       invalid ones.
-- [ ] **BC-1** Boundary check: AC-1 to AC-6 run the real `hkit` binary built from this tree as
+- [x] **BC-1** Boundary check: AC-1 to AC-6 run the real `hkit` binary built from this tree as
       separate processes against a copy of the fixture, not library calls.
 
 ## Verifier
