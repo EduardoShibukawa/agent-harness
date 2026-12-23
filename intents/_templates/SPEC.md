@@ -10,7 +10,7 @@ depends_on: []         # SPEC ids that must be done first
 needs_mac: false       # true when a gate runs on the Mac runner
 draft: S01-<slug>.draft.md
 source: null           # path of the SPEC-Hnn when it lives in docs/.../specs/
-approval:              # filled only from the owner's own words (README, "Aprovação")
+approval:              # filled only from the owner's own words (README, "Approval")
   by: null
   at: null
   spec_hash: null      # sha256 of the SPEC and DRAFT text (command in the README)
