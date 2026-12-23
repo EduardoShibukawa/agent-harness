@@ -4,7 +4,7 @@ id: AH-I007-S01
 intent: AH-I007
 milestone: P0
 title: "One model config per repo, checked in CI"
-state: approved
+state: running
 priority: 2
 depends_on: []
 needs_mac: false
