@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I011
 title: "Time-budgeted autoresearch loop: one file, a frozen contract, keep or revert"
-state: aligning        # open | aligning | active | done | dropped
+state: active          # open | aligning | active | done | dropped
 priority: 3            # the cloud supervisor (S01) competes with nothing; the Mac part is LH-I003 (priority 4)
 requested_at: 2026-12-22
 source: "owner draft INTENT pasted in the chat on 2026-12-22 (cmsg_01UxSukBWj4nVfUtqr2oC2zEFYxD84Jm3H7vuGmf9wuuTw), with 'nao assuma como verdade e sim intents e se fazem sentido' (cmsg_01UxSukBWj4nVfUtqr2oC2zELJfWD4Q1M45ypgFX1iYTMa) and 'ambos intents sao para os 2 repos' (cmsg_01UxSukBWj4nVfUtqr2oC2zECqTLgPoosAxiN28Aesi5LL); checked against both repos and narrowed by Claude for the owner to confirm"
@@ -187,6 +187,6 @@ recommendations in the order AH-I011 Q1, Q2, Q3, LH-I003 Q1).
 
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
-| [AH-I011-S01](S01-supervisor.spec.md) | Contract schema, supervisor, scope and frozen-file check, per-iteration kill, ledger; fixture suite in the cloud | draft | — |
+| [AH-I011-S01](S01-supervisor.spec.md) | Contract schema, supervisor, scope and frozen-file check, per-iteration kill, ledger; fixture suite in the cloud | approved | — |
 | AH-I011-S02 | Local model as proposer: prompt assembly within the context cap, proposal parsing, fallback to "no proposal" | sketch | S01, AH-I008 entry gate, the Q2 exception written in AH-I008 |
 | AH-I011-S03 | Eval set and frozen scorer for one skill or prompt file, then a cloud run of the loop on it | sketch | S01, AH-I008 entry gate |
