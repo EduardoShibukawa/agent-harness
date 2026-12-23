@@ -1,0 +1,147 @@
+{
+  "pr": 81,
+  "sha": "b02bc8e011111111111111111111111111111111",
+  "risk_class": "critical",
+  "reviewer": "Claude, same model family as the author",
+  "ci": "green",
+  "verdict": "Ready to merge",
+  "criteria": {
+    "E1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:10 shows it"
+    },
+    "E2": {
+      "score": 2,
+      "evidence": "scripts/example.ts:11 shows it"
+    },
+    "E3": {
+      "score": 2,
+      "evidence": "scripts/example.ts:12 shows it"
+    },
+    "E4": {
+      "score": 2,
+      "evidence": "scripts/example.ts:13 shows it"
+    },
+    "E5": {
+      "score": 2,
+      "evidence": "scripts/example.ts:14 shows it"
+    },
+    "PA1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:15 shows it"
+    },
+    "PA2": {
+      "score": "n/a",
+      "evidence": "no new doc"
+    },
+    "PA3": {
+      "score": 1,
+      "evidence": "scripts/example.ts:17 shows it"
+    },
+    "PD1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:18 shows it"
+    },
+    "PD2": {
+      "score": 2,
+      "evidence": "scripts/example.ts:19 shows it"
+    },
+    "PD3": {
+      "score": 2,
+      "evidence": "scripts/example.ts:20 shows it"
+    },
+    "PD4": {
+      "score": 2,
+      "evidence": "scripts/example.ts:21 shows it"
+    },
+    "PT1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:22 shows it"
+    },
+    "PT2": {
+      "score": 2,
+      "evidence": "scripts/example.ts:23 shows it"
+    },
+    "PT3": {
+      "score": 2,
+      "evidence": "scripts/example.ts:24 shows it"
+    },
+    "PT4": {
+      "score": 1,
+      "evidence": "scripts/example.ts:25 shows it"
+    },
+    "PS1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:26 shows it"
+    },
+    "PS2": {
+      "score": 2,
+      "evidence": "scripts/example.ts:27 shows it"
+    },
+    "PS3": {
+      "score": 1,
+      "evidence": "scripts/example.ts:28 shows it"
+    },
+    "PS4": {
+      "score": 2,
+      "evidence": "scripts/example.ts:29 shows it"
+    },
+    "PS5": {
+      "score": 2,
+      "evidence": "scripts/example.ts:30 shows it"
+    },
+    "SG1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:31 shows it"
+    },
+    "PDo1": {
+      "score": 2,
+      "evidence": "scripts/example.ts:32 shows it"
+    },
+    "PDo2": {
+      "score": "n/a",
+      "evidence": "no new doc"
+    },
+    "PAI1": {
+      "score": "n/a",
+      "evidence": "no new doc"
+    },
+    "PAI2": {
+      "score": 1,
+      "evidence": "scripts/example.ts:35 shows it"
+    },
+    "PAI3": {
+      "score": 2,
+      "evidence": "scripts/example.ts:36 shows it"
+    },
+    "PAI4": {
+      "score": 2,
+      "evidence": "scripts/example.ts:37 shows it"
+    }
+  },
+  "findings": [
+    "PA3: says nothing about #80, which edits the same workflow",
+    "PT4: the Mac path has not run yet",
+    "PS3: the bench pattern copies llm-homelab machine_state.sh",
+    "PAI2: fourth finding, left out of the comment"
+  ],
+  "subtraction": [
+    "Nothing found.",
+    "MAC_LIGHT_RUNNER has one reader; it is the rollback.",
+    "The bench pattern duplicates llm-homelab machine_state.sh.",
+    "Not applicable to one CI job."
+  ],
+  "suggestions": [
+    "Name the PR that edits the same workflow."
+  ],
+  "risks": [
+    "Merges after #80."
+  ],
+  "fixes": [
+    {
+      "what": "Pinned actions by SHA",
+      "why": "a tag can move",
+      "criterion": "PD4"
+    }
+  ]
+}

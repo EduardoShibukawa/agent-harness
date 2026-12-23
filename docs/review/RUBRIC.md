@@ -260,6 +260,21 @@ Reviewed SHA `<sha>` · risk class `<class>` · overall **<x.x>** · CI `<state 
 Full review: Artifacts tab → `Review` and `Fixes and decisions`. Record: `docs/review/<date>-pr-<n>.md`
 ```
 
+### 4.3 Publishing
+
+Every reviewer publishes with the two scripts in agent-harness (AH-I007-S02), so the comment and
+the artifacts come from one scorecard and each name gets the same request every round:
+
+```bash
+bun scripts/review_render.ts scorecard.json --out review/      # review.md, fixes.md, comment.md
+bun scripts/pr_artifacts.ts whoami                             # the identity that will publish
+bun scripts/pr_artifacts.ts publish --repo <owner/name> --pr <n> --sha <reviewed sha> --name Review --file review/review.md
+bun scripts/pr_artifacts.ts publish --repo <owner/name> --pr <n> --sha <reviewed sha> --name "Fixes and decisions" --file review/fixes.md
+```
+
+Then post `review/comment.md` as the PR comment. The scorecard format is in the header of
+`scripts/review_render.ts`.
+
 ## 5. Record in `docs/review/`
 
 Artifacts can be deleted and have no stated retention, so a short record stays in git at
