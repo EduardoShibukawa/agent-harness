@@ -93,8 +93,8 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
       Duet and local execution says where SPECs should run (S06).
 - [ ] The SPEC judge has a daily health check and a tested fallback model, so a retired model
       does not stop the SPEC queue (S08).
-- [ ] The approval rules in `intents/README.md` match the owner's delegation of 2026-12-22, with
-      evidence and limits a script checks (S09).
+- [ ] A SPEC that passes the judge is approved automatically, as the owner asked on 2026-12-23,
+      with evidence and limits a script checks (S09).
 - [ ] Every PR merged by the review round has a `Metrics` artifact with its time to `main` and the
       tokens and cost of each source, and a weekly report covers every merged PR (S07).
 
@@ -167,7 +167,7 @@ taken by default" in S01 and S03; the owner can change any of them before approv
 | [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | draft | S05 |
 | [AH-I007-S07](S07-pr-metrics.spec.md) | Cost, tokens and time to main for every PR | medium | draft | S03, S06 |
 | [AH-I007-S08](S08-judge-fallback.spec.md) | The SPEC judge keeps working when a model goes away | critical | draft | S01 |
-| [AH-I007-S09](S09-delegated-approval.spec.md) | Delegated approval of SPECs that pass the judge (owner approves this one) | critical | draft | — |
+| [AH-I007-S09](S09-delegated-approval.spec.md) | SPECs that pass the judge are approved automatically (owner approves this one) | critical | draft | — |
 
 Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05;
 S07 after S03 and S06; S08 right after S01.
