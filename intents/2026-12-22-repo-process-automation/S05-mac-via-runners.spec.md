@@ -4,7 +4,7 @@ id: AH-I007-S05
 intent: AH-I007
 milestone: P2
 title: "Mac work only through the self-hosted runners"
-state: draft
+state: aligned
 priority: 1
 depends_on: []
 needs_mac: true
@@ -16,8 +16,17 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 11ff3e2887ed80fb8ab93a64bb466ef3d0cac176b5d3aaad703ce1828f8c6845
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: true
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S05 — Mac work only through the self-hosted runners

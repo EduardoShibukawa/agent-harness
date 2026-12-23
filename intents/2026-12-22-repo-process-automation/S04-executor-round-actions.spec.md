@@ -4,20 +4,31 @@ id: AH-I007-S04
 intent: AH-I007
 milestone: P1
 title: "SPEC executor round as a scheduled workflow"
-state: draft
+state: approved
 priority: 1
 depends_on: [AH-I007-S03, AH-I007-S05]
 needs_mac: true
 draft: S04-executor-round-actions.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator
+  at: 2026-12-23T06:50:00Z
+  spec_hash: 5c4cbf6fcdfea266eb37bea95ad2fcf778a477763dcc9d128ec4d8a6add84ac8
+  evidence: run:51267247969
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 5c4cbf6fcdfea266eb37bea95ad2fcf778a477763dcc9d128ec4d8a6add84ac8
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: false
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S04 — SPEC executor round as a scheduled workflow

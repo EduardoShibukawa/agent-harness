@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I007
 title: "Repo process automation: rounds run inside GitHub, the Mac only through runners"
-state: aligning
+state: active
 priority: 1
 requested_at: 2026-12-22
 source: "owner request of 2026-12-22 in the chat (relayed by the coordinator), drafted by Claude for the owner to confirm"
@@ -19,7 +19,7 @@ milestones:
   - id: P3
     title: "Local orchestration that keeps context small, and what each PR costs"
     specs: [AH-I007-S06, AH-I007-S07]
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007 — Repo process automation
@@ -160,15 +160,15 @@ taken by default" in S01 and S03; the owner can change any of them before approv
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I007-S01](S01-model-config.spec.md) | One model config per repo, checked in CI (NVIDIA only) | critical | draft | — |
-| [AH-I007-S02](S02-review-artifacts.spec.md) | Review artifacts from a repo script | high | draft | — |
-| [AH-I007-S03](S03-review-round-actions.spec.md) | Review and merge round as a scheduled workflow | critical | draft | S01, S02 |
-| [AH-I007-S04](S04-executor-round-actions.spec.md) | SPEC executor round as a scheduled workflow | critical | draft | S03, S05 |
-| [AH-I007-S05](S05-mac-via-runners.spec.md) | Mac work only through the runners | critical | draft | — |
-| [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | draft | S05 |
-| [AH-I007-S07](S07-pr-metrics.spec.md) | Cost, tokens and time to main for every PR | medium | draft | S03, S06 |
-| [AH-I007-S08](S08-judge-fallback.spec.md) | The SPEC judge keeps working when a model goes away | critical | draft | S01 |
-| [AH-I007-S09](S09-delegated-approval.spec.md) | SPECs that pass the judge are approved automatically (owner approves this one) | critical | draft | — |
+| [AH-I007-S01](S01-model-config.spec.md) | One model config per repo, checked in CI (NVIDIA only) | critical | approved | — |
+| [AH-I007-S02](S02-review-artifacts.spec.md) | Review artifacts from a repo script | high | approved | — |
+| [AH-I007-S03](S03-review-round-actions.spec.md) | Review and merge round as a scheduled workflow | critical | approved | S01, S02 |
+| [AH-I007-S04](S04-executor-round-actions.spec.md) | SPEC executor round as a scheduled workflow | critical | approved | S03, S05 |
+| [AH-I007-S05](S05-mac-via-runners.spec.md) | Mac work only through the runners | critical | aligned | — |
+| [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | aligned | S05 |
+| [AH-I007-S07](S07-pr-metrics.spec.md) | Cost, tokens and time to main for every PR | medium | approved | S03, S06 |
+| [AH-I007-S08](S08-judge-fallback.spec.md) | The SPEC judge keeps working when a model goes away | critical | approved | S01 |
+| [AH-I007-S09](S09-delegated-approval.spec.md) | SPECs that pass the judge are approved automatically (owner approves this one) | critical | approved | — |
 
 Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05;
 S07 after S03 and S06; S08 right after S01.

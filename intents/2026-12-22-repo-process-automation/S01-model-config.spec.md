@@ -4,20 +4,31 @@ id: AH-I007-S01
 intent: AH-I007
 milestone: P0
 title: "One model config per repo, checked in CI"
-state: draft
+state: approved
 priority: 2
 depends_on: []
 needs_mac: false
 draft: S01-model-config.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator
+  at: 2026-12-23T06:50:00Z
+  spec_hash: cebb4d4bb53b6372bb2f2bc03d9717a1e6d782ce804e54019c6ffe8ae42aad3c
+  evidence: run:51181188542
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: cebb4d4bb53b6372bb2f2bc03d9717a1e6d782ce804e54019c6ffe8ae42aad3c
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: false
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S01 — One model config per repo, checked in CI

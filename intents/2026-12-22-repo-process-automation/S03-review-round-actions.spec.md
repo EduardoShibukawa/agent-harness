@@ -4,20 +4,31 @@ id: AH-I007-S03
 intent: AH-I007
 milestone: P1
 title: "Review and merge round as a scheduled workflow"
-state: draft
+state: approved
 priority: 1
 depends_on: [AH-I007-S01, AH-I007-S02]
 needs_mac: false
 draft: S03-review-round-actions.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator
+  at: 2026-12-23T06:50:00Z
+  spec_hash: a943ec3b8e7dd9bd9306a9e36322a5ca198234e6531afee8f6d6bea11a9e73e8
+  evidence: run:51221563056
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: a943ec3b8e7dd9bd9306a9e36322a5ca198234e6531afee8f6d6bea11a9e73e8
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: false
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S03 — Review and merge round as a scheduled workflow

@@ -4,20 +4,31 @@ id: AH-I007-S07
 intent: AH-I007
 milestone: P3
 title: "Cost, tokens and time to main for every PR"
-state: draft
+state: approved
 priority: 2
 depends_on: [AH-I007-S03, AH-I007-S06]
 needs_mac: true
 draft: S07-pr-metrics.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator
+  at: 2026-12-23T06:50:00Z
+  spec_hash: f8e7687ceb736af19fc9f638bbd97e687f229df3ba93809d6602b6ffce645bae
+  evidence: run:51268147061
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: f8e7687ceb736af19fc9f638bbd97e687f229df3ba93809d6602b6ffce645bae
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: false
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S07 — Cost, tokens and time to main for every PR

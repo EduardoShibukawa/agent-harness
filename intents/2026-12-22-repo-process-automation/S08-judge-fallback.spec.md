@@ -4,20 +4,31 @@ id: AH-I007-S08
 intent: AH-I007
 milestone: P0
 title: "The SPEC judge keeps working when a model goes away"
-state: draft
+state: approved
 priority: 1
 depends_on: [AH-I007-S01]
 needs_mac: false
 draft: S08-judge-fallback.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: coordinator
+  at: 2026-12-23T06:50:00Z
+  spec_hash: 1640da1c24a37c14c284a9934d7df62568a6b587cd197be332f2ca77ceb5e97d
+  evidence: run:51180646648
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 1640da1c24a37c14c284a9934d7df62568a6b587cd197be332f2ca77ceb5e97d
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: false
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S08 — The SPEC judge keeps working when a model goes away

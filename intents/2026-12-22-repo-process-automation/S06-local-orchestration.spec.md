@@ -4,7 +4,7 @@ id: AH-I007-S06
 intent: AH-I007
 milestone: P3
 title: "Three-layer local orchestration with a context supervisor"
-state: draft
+state: aligned
 priority: 1
 depends_on: [AH-I007-S05]
 needs_mac: true
@@ -16,8 +16,17 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 658ceb8d77d5fccd6508fb386159ea33db0acf092102637aa0f5c1ec1dc07faa
+  at: 2026-12-23T06:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
+owner_only: true
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I007-S06 — Three-layer local orchestration with a context supervisor
