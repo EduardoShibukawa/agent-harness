@@ -28,6 +28,8 @@
 │   │   ├── verify.rs         # Output cap, budget-aware anti-slop ratchet, ETL/UI-API layers, symbols, packs
 │   │   ├── contract.rs       # Pure doc-chain, AC-coverage, RED-proof and task-diff contract gates
 │   │   ├── comment.rs        # Pure comment-slop classifier feeding the ratchet
+│   │   ├── failing_checks.rs # Pure extraction of failing test and check names from command output (AH-I002-S01)
+│   │   ├── autoresearch.rs   # Autoresearch supervisor core: program contract, scope verdict, keep-or-revert decision, ledger row (AH-I011-S01)
 │   │   └── output.rs         # Output modes, compact failure signals, hints, `DREAM_CONTRACT_MAJOR`
 │   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 750L per file formatted)
 │       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
@@ -111,7 +113,7 @@
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
 ├── intents/                  # Work queue: INTENT, SPEC and DRAFT per owner request; executor in `intents/EXECUTOR.md`
 ├── plugins/                  # Orca plugin `harness-observer` (TS sidebar panel and worker)
-├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `mac_runner_job.ts`, `guardrails.ts`) and `agent.sh`
+├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `spec_check.ts`, `spec_judge.ts`, `pr_artifacts_check.ts`, `mac_runner_job.ts`, `guardrails.ts`) and `agent.sh`
 ├── apps/
 │   └── cavaco/               # Elixir Mix app `cavaco` (agent core, SPEC-H73/SPEC-R1); no dependency on hkit or Workshop
 ├── projects/                 # Vertical-slice projects (ADR-H08, ADR-H09)
