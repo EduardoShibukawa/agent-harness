@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/models_config.json",
+  "title": "ModelsConfig",
+  "description": "One entry per use of a model in a repo's CI (.github/models.yaml, AH-I007-S01). Secret names only, never values. No OpenAI provider (owner decision Q6).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "uses"],
+  "properties": {
+    "version": { "const": 1 },
+    "uses": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/$defs/use" }
+    }
+  },
+  "$defs": {
+    "use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "base_url", "model", "secret", "environment", "why"],
+      "properties": {
+        "provider": { "enum": ["nvidia", "local", "anthropic"] },
+        "base_url": { "type": ["string", "null"], "pattern": "^https?://" },
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9._/:-]+$" },
+        "secret": { "type": ["string", "null"], "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "environment": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "why": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
