@@ -4,7 +4,7 @@ id: AH-I011-S01
 intent: AH-I011
 milestone: R0
 title: "Autoresearch supervisor: contract, scope check, time budget, paired keep-or-revert, ledger"
-state: approved
+state: running
 priority: 3
 depends_on: []
 needs_mac: false
