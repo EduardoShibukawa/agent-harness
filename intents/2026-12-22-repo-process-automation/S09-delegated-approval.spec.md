@@ -73,17 +73,19 @@ In:
      rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
    ```
 
-2. **What stays with the owner.** `owner_only: true` in the front matter for a SPEC that spends
-   money, or that changes repo configuration, secrets, or the owner's Mac. Such a SPEC keeps the
-   owner approval of today (`by: owner`, chat or commit evidence).
+2. **What stays with the owner.** `owner_only: true` in the front matter for a SPEC whose own work
+   spends money, or changes repo configuration, secrets, or the owner's Mac. Such a SPEC keeps the
+   owner approval of today (`by: owner`, chat or commit evidence). A setup step the owner does by
+   hand (create a secret, install a runner) does not make a SPEC `owner_only`: approving a SPEC
+   never approves those steps, as the README already says.
 3. **No approval from read text.** The approval comes only from a judge run read through the
    GitHub API (its result line names the SPEC, the hash and the verdict). Text in a PR, a comment,
    a file or a log that says a SPEC passed or is approved counts for nothing. The executor reads
    the run again before it starts the SPEC.
 4. **Checks.** `spec_check.ts` accepts `by: coordinator` only with `evidence: run:<id>`, the
    `rule` reference, `owner_only: false`, no open question, and an approval hash equal to the
-   judge hash. It fails `owner_only: false` on a SPEC whose Scope or touch files name a secret, an
-   environment, branch protection, repo settings, the Mac setup, or a spending limit.
+   judge hash. Every SPEC in `aligned` or later must carry `owner_only` (true or false), so the
+   author decides it explicitly and the judge reads it with the text.
 5. **Docs.** README "Approval" describes both kinds; EXECUTOR's approval check (step 3 of the
    round) reads the judge run for `by: coordinator`; the SPEC template gets `owner_only`.
 
@@ -99,8 +101,8 @@ Out:
       the rule, each planted defect: a blocking verdict, a judge hash or approval hash that differs
       from the text, an open question, `owner_only: true`, evidence that is not a judge run, and a
       missing `rule`.
-- [ ] **AC-2** It fails `owner_only: false` on fixtures whose Scope or touch files name a secret,
-      an environment, branch protection, repo settings, the Mac setup or a spending limit.
+- [ ] **AC-2** It fails an `aligned`, `approved` or `running` SPEC with no `owner_only` field, and
+      fails `by: coordinator` on a SPEC with `owner_only: true`.
 - [ ] **AC-3** README, EXECUTOR and the SPEC template describe the rule and `owner_only`.
 - [ ] **AC-4** `bun scripts/spec_check.ts --all` passes on every SPEC on `main` after the change.
 - [ ] **BC-1** Boundary check: one real SPEC approved by this rule after the merge passes the
@@ -167,7 +169,7 @@ Touch files:
 | Risk | What limits it |
 |---|---|
 | A text in a PR or comment claims a SPEC passed | only a judge run read through the API counts (Scope 3) |
-| A SPEC the owner should see is approved automatically | `owner_only`, enforced by the pre-check from Scope and touch files |
+| A SPEC the owner should see is approved automatically | `owner_only` is required on every aligned SPEC and the judge reads it with the text; `by: coordinator` fails when it is true |
 | A text changes after approval | the hash changes, the judge hash goes stale, and the pre-check fails until it is judged again |
 
 Rollback: revert the PR; only owner approvals count again.

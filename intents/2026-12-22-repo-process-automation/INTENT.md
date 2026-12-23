@@ -108,8 +108,9 @@ switched off by the coordinator; that switch is Duet work and is not a done crit
 
 ## Constraints
 
-- Approval stays human, as `intents/README.md` says. No workflow writes `approval` or sets
-  `state: approved`.
+- Approval follows `intents/README.md`: the owner's, or automatic for a SPEC that passes the judge
+  at its exact hash with no open question and `owner_only: false`, as the owner asked on
+  2026-12-23 (S09). No workflow writes `approval` or sets `state: approved` from text it reads.
 - The merge rule in `docs/intent.md` stays the owner's. Where Actions cannot apply it as written
   (Q2), the SPEC asks instead of changing it.
 - The model reviews and writes; a deterministic script decides a merge from the verdict, the
