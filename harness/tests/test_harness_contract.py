@@ -80,7 +80,7 @@ def test_alti_product_snapshot_truly_deleted() -> None:
         path
         for path in paths
         if path.startswith(
-            ("tests/fixtures/hooks/", "tests/fixtures/intents/", "tests/fixtures/autoresearch/", "tests/fixtures/pr_artifacts/")
+            ("tests/fixtures/hooks/", "tests/fixtures/intents/", "tests/fixtures/autoresearch/", "tests/fixtures/pr_artifacts/", "tests/fixtures/model_config/")
         )
         or path == "tests/fixtures/tui/demo.py"
     }

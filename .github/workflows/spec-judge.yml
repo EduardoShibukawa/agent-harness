@@ -35,8 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  JUDGE_MODEL: nvidia/nemotron-3-ultra-550b-a55b
-  JUDGE_BASE_URL: https://integrate.api.nvidia.com/v1
+  # The judge's model and endpoint come from .github/models.yaml (use `spec_judge`, AH-I007-S01).
   # Last codex release with chat completions; NVIDIA's hosted API has no /v1/responses.
   CODEX_VERSION: 0.94.0
 
@@ -54,6 +53,15 @@ jobs:
           persist-credentials: false
       - name: Setup mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Read the model config
+        run: |
+          set -euo pipefail
+          model=$(bun scripts/model_config.ts get spec_judge model)
+          base=$(bun scripts/model_config.ts get spec_judge base_url)
+          secret=$(bun scripts/model_config.ts get spec_judge secret)
+          [ "$secret" = OPENAI_API_KEY ] || { echo "::error::spec_judge names secret $secret in .github/models.yaml; this workflow passes OPENAI_API_KEY"; exit 1; }
+          { echo "JUDGE_MODEL=$model"; echo "JUDGE_BASE_URL=$base"; } >> "$GITHUB_ENV"
+          echo "AH_MODEL_CONFIG use=spec_judge provider=$(bun scripts/model_config.ts get spec_judge provider) model=$model"
       - name: Install codex
         run: npm install --global "@openai/codex@${CODEX_VERSION}"
       - name: Fetch the SPEC from the PR head

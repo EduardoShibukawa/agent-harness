@@ -4,7 +4,7 @@ id: AH-I007-S01
 intent: AH-I007
 milestone: P0
 title: "One model config per repo, checked in CI"
-state: approved
+state: running
 priority: 2
 depends_on: []
 needs_mac: false
@@ -27,7 +27,7 @@ judge:
   at: 2026-12-23T06:50:00Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: false
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/136
 updated: 2026-12-23
 ---
 

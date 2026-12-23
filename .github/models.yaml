@@ -1,0 +1,35 @@
+# Every model this repo's CI calls, one entry per use (AH-I007-S01). Workflows read a value with
+#   bun scripts/model_config.ts get <use> <field>
+# and the CI Lint job runs `bun scripts/model_config.ts check`, which fails on an endpoint, a model
+# or an *_API_KEY secret written into a workflow instead of here. `secret` is the secret's name,
+# never its value. No OpenAI: every hosted call goes to NVIDIA's OpenAI-compatible API (Q6).
+version: 1
+uses:
+  workshop_live:
+    provider: nvidia
+    base_url: https://integrate.api.nvidia.com/v1
+    model: nvidia/nvidia/nemotron-3.5-lightning-30b-a3b
+    secret: OPENAI_API_KEY
+    environment: openai-integration
+    why: Workshop live test, one short chat call after a push to main (workshop-live.yml)
+  spec_judge:
+    provider: nvidia
+    base_url: https://integrate.api.nvidia.com/v1
+    model: nvidia/nemotron-3-ultra-550b-a55b
+    secret: OPENAI_API_KEY
+    environment: openai-integration
+    why: SPEC judge, a model family other than the Claude author (spec-judge.yml, AH-I006)
+  review:
+    provider: anthropic
+    base_url: null
+    model: TBD-AH-I007-S03
+    secret: CLAUDE_CODE_OAUTH_TOKEN
+    environment: null
+    why: Review round in Actions; the owner names the model at setup (AH-I007-S03, Q1 and Q8)
+  executor:
+    provider: anthropic
+    base_url: null
+    model: TBD-AH-I007-S04
+    secret: CLAUDE_CODE_OAUTH_TOKEN
+    environment: null
+    why: Executor round in Actions; the owner names the model at setup (AH-I007-S04, Q1 and Q8)

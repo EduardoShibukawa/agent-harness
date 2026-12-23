@@ -1,0 +1,24 @@
+# Fixture for scripts/model_config.test.ts (AH-I007-S01): a config and a workflow that pass `check`.
+version: 1
+uses:
+  live:
+    provider: nvidia
+    base_url: https://integrate.api.nvidia.com/v1
+    model: nvidia/nemotron-3-ultra-550b-a55b
+    secret: OPENAI_API_KEY
+    environment: openai-integration
+    why: a live test
+  dogfood_local:
+    provider: local
+    base_url: http://127.0.0.1:8011/v1
+    model: llmh
+    secret: null
+    environment: null
+    why: a local model on the runner
+  spec_judge:
+    provider: nvidia
+    base_url: https://integrate.api.nvidia.com/v1
+    model: TBD-AH-I006
+    secret: OPENAI_API_KEY
+    environment: openai-integration
+    why: placeholder until AH-I006 picks the judge model

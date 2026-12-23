@@ -1,0 +1,19 @@
+# Fixture: reads every model value from .github/models.yaml.
+name: Live
+on: workflow_dispatch
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    environment: openai-integration
+    steps:
+      - uses: actions/checkout@v4
+      - id: cfg
+        run: |
+          echo "base_url=$(bun scripts/model_config.ts get live base_url)" >> "$GITHUB_OUTPUT"
+          echo "model=$(bun scripts/model_config.ts get live model)" >> "$GITHUB_OUTPUT"
+      - env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          BASE: ${{ steps.cfg.outputs.base_url }}
+          MODEL: ${{ steps.cfg.outputs.model }}
+          REPORT: https://github.com/EduardoShibukawa/agent-harness/actions
+        run: ./live.sh --model "$MODEL" --base-url "$BASE"
