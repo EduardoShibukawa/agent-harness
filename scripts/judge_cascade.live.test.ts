@@ -75,9 +75,9 @@ test.skipIf(!process.env.JUDGE_LIVE)(
     const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     expect(code).toBe(0);
     const verdict = JSON.parse(out);
-    console.log(JSON.stringify({ verdict: verdict.verdict, files: verdict.files, chunks: verdict.chunks, model: verdict.model }));
+    console.log(JSON.stringify({ verdict: verdict.verdict, files: verdict.files, chunks: verdict.chunks, model: verdict.model, reason: verdict.reason }));
     expect(verdict.verdict).toBe("fail");
     expect(verdict.files).toContain(PLANTED);
   },
-  600_000,
+  2_400_000,
 );

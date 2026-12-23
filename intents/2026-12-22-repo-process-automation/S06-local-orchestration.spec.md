@@ -4,18 +4,19 @@ id: AH-I007-S06
 intent: AH-I007
 milestone: P3
 title: "Three-layer local orchestration with a context supervisor"
-state: aligned
+state: approved
 priority: 1
 depends_on: [AH-I007-S05]
 needs_mac: true
 draft: S06-local-orchestration.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-23T12:16:02Z
+  spec_hash: 658ceb8d77d5fccd6508fb386159ea33db0acf092102637aa0f5c1ec1dc07faa
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:931c1377-d6e7-4e96-bffd-b0d028cb9614   # the owner's standing rule (origin: human) in a Claude Code session on the owner's Mac, 2026-12-23 12:09:21 UTC; readable with list_events
+  confirmed: session:session_01JM3DuUbCPyjfrfV17YHniW/event:7375abba-dc3c-461e-9645-263c6cf5a801   # 12:16:02 UTC, answering whether the rule covers owner_only SPECs: "eu nao quero que me preocupar com isso se não preciso altera esssas regras e avisa o DUET"
+  quote: "se não tem nenhum pending question NAS SPECS, e FOI APROVADA pelo JUDGE, PODE APROVAR TUDO"
 judge:
   verdict: ready
   family: nvidia

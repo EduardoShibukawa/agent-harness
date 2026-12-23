@@ -11,11 +11,12 @@ needs_mac: false
 draft: S01-alignment-step.draft.md
 source: null
 approval:
-  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
-  at: 2026-12-22T21:56:01Z
+  by: owner
+  at: 2026-12-23T11:42:26Z
   spec_hash: c330e21f677813001a44a8e3cf9f82326f92b01db6d197d0d176c3ccd4d37de8
-  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
-  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge. A primeira deve ser a AH-I006-S01 (c330e21…)" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
+  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
 judge:
   verdict: ready
   family: nvidia
