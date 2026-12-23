@@ -150,14 +150,17 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
   mkdirSync(join(root, dir), { recursive: true });
   for (const f of ["S01-alignment-step.spec.md", "S01-alignment-step.draft.md"]) copyFileSync(join(ROOT, dir, f), join(root, dir, f));
   const rel = `${dir}/S01-alignment-step.spec.md`;
-  // Whatever state the repo copy is in now, rebuild the text at the listed hash: done criteria
-  // unticked (closing ticks them, which changes the hash). It may wait in aligned with no
-  // approval; approved needs the owner's approval of that same hash.
+  // Whatever state the repo copy is in now, rebuild the text at the listed hash with no judge
+  // block: done criteria unticked (closing ticks them, which changes the hash). It may wait in
+  // aligned with no approval; approved needs an approval of that same hash.
   const approvedText = readFileSync(join(root, rel), "utf8").replaceAll("- [x] **", "- [ ] **");
   const withState = (state: string, approval: string) =>
     writeFileSync(
       join(root, rel),
-      approvedText.replace(/^state: \w+/m, `state: ${state}`).replace(/^approval:[^\n]*\n(?: {2}.*\n)+/m, `approval:\n  spec_hash: ${approval}\n`),
+      approvedText
+        .replace(/^state: \w+/m, `state: ${state}`)
+        .replace(/^approval:[^\n]*\n(?: {2}.*\n)+/m, `approval:\n  spec_hash: ${approval}\n`)
+        .replace(/^judge:[^\n]*\n(?: {2}.*\n)+/m, ""),
     );
   withState("aligned", "null");
   const doc = loadSpec(root, rel);
