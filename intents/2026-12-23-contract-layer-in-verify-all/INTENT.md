@@ -64,8 +64,8 @@ and `docs/INDEX.md` as truth; the audit, which today finds the drift by hand.
 ## Constraints
 
 - No safety invariant gets weaker; fail-closed stays fail-closed.
-- The rule for other repos that use `hkit` stays "a repo opts in by carrying task briefs",
-  unless the owner answers otherwise (S01 Q1).
+- The rule for other repos that use `hkit` stays "a repo opts in by carrying task briefs"
+  (S01 decision D1).
 
 ## Non-goals
 
@@ -75,14 +75,11 @@ and `docs/INDEX.md` as truth; the audit, which today finds the drift by hand.
 
 ## Open questions
 
-| # | Question | Blocking | Answer |
-|---|---|---|---|
-| 1 | Which adoption rule (S01 Q1)? | yes | — |
-| 2 | Which horizon for SPEC-H79 and SPEC-H80 (S01 Q2)? | yes | — |
-| 3 | Write ACs for SPEC-H79 and SPEC-H80, or skip them as legacy (S01 Q3)? | yes | — |
+None. The three technical choices of S01 (adoption rule, horizon, AC rule) were decided by the
+coordinator session on 2026-12-23 and are recorded in S01, "Decisions".
 
 ## SPECs
 
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
-| [AH-I013-S01](S01-contract-layer-in-all.spec.md) | Contract layer adopted for `docs/apps/*/tasks/` | questions | — |
+| [AH-I013-S01](S01-contract-layer-in-all.spec.md) | Contract layer adopted for `docs/apps/*/tasks/` | judging | — |

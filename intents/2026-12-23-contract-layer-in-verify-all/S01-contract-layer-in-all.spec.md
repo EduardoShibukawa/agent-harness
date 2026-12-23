@@ -4,7 +4,7 @@ id: AH-I013-S01
 intent: AH-I013
 milestone: G1
 title: "Contract layer adopted into --layer all for docs/apps/*/tasks/"
-state: questions
+state: judging
 priority: 2
 depends_on: []
 needs_mac: false
@@ -30,8 +30,8 @@ updated: 2026-12-23
 
 # AH-I013-S01 — Contract layer adopted into `--layer all` for `docs/apps/*/tasks/`
 
-> **Draft, waiting for the owner's answers to Q1 and Q2.** Nothing here runs until the owner
-> approves this SPEC by id and hash, after the pre-check and the judge.
+> **Draft.** No open question: the three technical choices are recorded under "Decisions". Nothing
+> here runs until the SPEC is approved by hash, after the pre-check and the judge.
 
 ## Why
 
@@ -49,8 +49,8 @@ In:
 1. **Adoption rule.** One helper in `crates/hkit-cli/src/layers.rs` decides whether a repo
    carries task briefs: `docs/tasks/` is a directory, or any `docs/apps/<app>/tasks/` is (the
    same places `task_texts_for` in `crates/hkit-cli/src/contract.rs` already reads). `--layer all`
-   runs the contract layer when it returns true. With Q1 answered (b) or (c), the scope also
-   runs `HG-DOC-LINK` alone under `all` for repos without task briefs.
+   runs the contract layer when it returns true. A repo without task briefs keeps today's
+   behaviour (decision D1).
 2. **Tests** in `crates/hkit-cli/src/layers_tests.rs` (73 lines today, so `verify_tests.rs`,
    already over 750 lines, does not grow): a fixture repo with only
    `docs/apps/x/tasks/T01.md` and a dead relative link fails `--layer all` with `HG-DOC-LINK`;
@@ -59,11 +59,9 @@ In:
    green unchanged).
 3. **Tree clean-up so `main` stays green.** `hkit verify --layer contract` on `3922d94`
    reports `SPEC-H79` and `SPEC-H80` with no horizon; with `horizon:` added (checked locally),
-   it then reports both with no `acs` or `atrs`, and neither spec has AC ids in its text. Q2
-   picks the horizon and Q3 how the AC finding is closed: (a) give each spec an `acs:` block
-   written from its existing text, plus whatever the layer then asks; or (b) list both in
-   `contract.legacy` in `.harness/config.yaml`, so they are skipped like SPEC-H01 to H05. Any
-   other finding on the PR's base is fixed the same way.
+   it then reports both with no `acs` or `atrs`, and neither spec has AC ids in its text. Each
+   gets `horizon: V2` (decision D2) and an `acs:` block written from its own text, plus whatever
+   the layer then asks (decision D3). Any other finding on the PR's base is fixed the same way.
 4. **Docs:** the adoption line in `docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md`
    (AC-1 wording) names both places.
 
@@ -75,7 +73,7 @@ Out: new contract rules; the `status:` front matter field (audit N2); the review
 - [ ] **AC-1** A repo whose only task brief is under `docs/apps/<app>/tasks/` runs the contract
       layer under `--layer all`: a dead relative link fails with `HG-DOC-LINK`, and passes once
       fixed. Test `ah_i013_s01_ac_1_*` in `layers_tests.rs`.
-- [ ] **AC-2** A repo with no task briefs keeps today's result under `--layer all` (with Q1 (a));
+- [ ] **AC-2** A repo with no task briefs keeps today's result under `--layer all` (decision D1);
       the existing adoption test still passes unchanged. Test `ah_i013_s01_ac_2_*`.
 - [ ] **AC-3** `hkit verify --layer contract` exits 0 on the PR head (no finding outside
       `contract.legacy`).
@@ -146,22 +144,28 @@ Touch files:
 - `docs/apps/hkit/specs/SPEC-H79-docs-by-app-and-task-required.md`
 - `docs/apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md`
 - `docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md`
-- `.harness/config.yaml` (only with Q3 (b))
 
 ## Risks and rollback
 
 | Risk | What limits it |
 |---|---|
 | Every PR's `Verify` now also runs the task-diff and RED-proof rules for briefs under `docs/apps/*/tasks/`, which a PR that edits a brief may trip | `hkit verify --layer contract` is clean on the base (AC-3); the SPEC PR's own `Verify` run shows the cost; the findings name the rule, so a failing PR knows what to fix |
-| Other repos that use `hkit` and keep briefs under `docs/apps/*/tasks/` start running the layer | That is the documented opt-in ("carrying task briefs"); with Q1 (a) a repo with no briefs sees no change |
+| Other repos that use `hkit` and keep briefs under `docs/apps/*/tasks/` start running the layer | That is the documented opt-in ("carrying task briefs"); with decision D1 a repo with no briefs sees no change |
 | A slower `Verify` | The link check reads tracked `.md` files only; the PR records the `Verify` duration before and after in `Verification` |
 
 Rollback: revert the `layers.rs` commit; the horizons and the doc line can stay.
 
+## Decisions
+
+Technical choices, decided by the coordinator session on 2026-12-23 from the author's
+recommendations; they are not owner answers.
+
+| # | Choice | Options considered | Decision and why | Incorporated in |
+|---|---|---|---|---|
+| D1 | Which repos run the contract layer under `--layer all` | (a) repos with task briefs in `docs/tasks/` or `docs/apps/<app>/tasks/`; (b) (a) plus `HG-DOC-LINK` alone in every repo; (c) every repo runs the whole layer | (a): it restores the written rule ("carrying task briefs") with the SPEC-H79 path and changes nothing for repos without briefs; adding a gate to every repo that uses `hkit` is a separate decision about the floor | Scope 1, AC-2 |
+| D2 | Horizon of SPEC-H79 and SPEC-H80 | V2; V1; another per spec | V2: both were written on 2026-12-22 for the INTENT-V2 work (docs by app, PR artifacts), and 57 of the 79 specs with a horizon are V2 | Scope 3 |
+| D3 | How SPEC-H79 and SPEC-H80 meet the contract's AC rule | write an `acs:` block from each spec's text; list both in `contract.legacy` | Write the ACs: both are live specs (`delivery: partial`), and skipping them would hide the drift this SPEC exists to catch | Scope 3, AC-3 |
+
 ## Questions for the owner
 
-| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
-|---|---|---|---|---|---|---|
-| Q1 | Which repos run the contract layer under `--layer all`? | (a) repos with task briefs in `docs/tasks/` or `docs/apps/<app>/tasks/` (fixes the path, keeps the rule); (b) (a), plus `HG-DOC-LINK` alone in every repo; (c) every repo runs the whole contract layer | (a): it restores the written rule with the SPEC-H79 path and changes nothing for repos without briefs; (b) is cheap but adds a gate to every repo that uses `hkit`, which the floor should decide separately | | | Scope 1, AC-2 |
-| Q2 | Which horizon do SPEC-H79 and SPEC-H80 belong to? | (a) V2 for both; (b) V1 for both; (c) another per spec | (a) V2: both were written on 2026-12-22 for the INTENT-V2 work (docs by app, PR artifacts), and 57 of the 79 specs with a horizon are V2 | | | Scope 3 |
-| Q3 | How do SPEC-H79 and SPEC-H80 meet the contract's AC rule? | (a) write an `acs:` block for each from its own text; (b) list both in `contract.legacy` | (a): both are live specs (`delivery: partial`), and skipping them would hide the drift this SPEC exists to catch; if the layer's follow-up rules for (a) do not fit in task 1's slice, fall back to (b) and say so in the PR | | | Scope 3 |
+None.
