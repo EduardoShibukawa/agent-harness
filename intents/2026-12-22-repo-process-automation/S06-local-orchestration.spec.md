@@ -4,18 +4,18 @@ id: AH-I007-S06
 intent: AH-I007
 milestone: P3
 title: "Three-layer local orchestration with a context supervisor"
-state: approved
+state: aligned
 priority: 1
 depends_on: [AH-I007-S05]
 needs_mac: true
 draft: S06-local-orchestration.draft.md
 source: null
 approval:
-  by: owner
-  at: 2026-12-23
-  spec_hash: 658ceb8d77d5fccd6508fb386159ea33db0acf092102637aa0f5c1ec1dc07faa
-  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
-  quote: "se não tem nenhum pending question NAS SPECS, e FOI APROVADA pelo JUDGE, PODE APROVAR TUDO"
+  by: null
+  at: null
+  spec_hash: null
+  evidence: null
+  quote: null
 judge:
   verdict: ready
   family: nvidia
