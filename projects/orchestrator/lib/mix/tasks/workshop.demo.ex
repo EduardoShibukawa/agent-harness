@@ -427,9 +427,7 @@ defmodule Mix.Tasks.Workshop.Demo do
             {:error, {:invalid_design_packet, "model output is not a JSON object"}}
         end
 
-      {:ok, _non_binary, _, _, _, _} ->
-        {:error, {:invalid_design_packet, "model returned no text"}}
-
+      # A provider error and an empty answer both come back from the loop as errors.
       {:error, reason} ->
         {:error, {:design_model_failed, reason}}
 
