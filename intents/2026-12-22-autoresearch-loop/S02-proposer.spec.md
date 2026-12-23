@@ -1,0 +1,208 @@
+---
+kind: spec
+id: AH-I011-S02
+intent: AH-I011
+milestone: R2
+title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
+state: judging
+priority: 3
+depends_on: [AH-I011-S01]
+needs_mac: false
+draft: S02-proposer.draft.md
+source: null
+approval:
+  by: null
+  at: null
+  spec_hash: null
+  evidence: null
+  quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
+pr: null
+updated: 2026-12-23
+---
+
+# AH-I011-S02 — Model proposer for the supervisor
+
+## Why
+
+Covers the proposer half of AH-I011's R2 done criterion: the supervisor of S01 takes candidates
+only from a fixed list of patches; R2 needs it to ask a model for one edit per iteration. This
+SPEC builds and tests that path in the cloud against a scripted stand-in server, with no real
+model, no GPU and no Mac. The first run with the local Qwen4 model is LH-I003-S03, on the Mac,
+which still waits for the AH-I008 entry gate and runs under exception E1 of AH-I008 (one job,
+one lock, the proposer `serve` and the bench alternate, never together). Building the plumbing
+before that gate follows AH-I008 D6: nothing here routes real work to the local model.
+
+## Scope
+
+In:
+
+1. **Contract.** `program.md` gains an optional `proposer` block. `kind: patches` (default)
+   keeps S01's behavior. `kind: openai_compatible` needs `base_url`, `model`,
+   `max_context_tokens`, `max_output_tokens`, `timeout_s`, and takes optional `start_cmd` and
+   `stop_cmd`. `base_url` must be `http://127.0.0.1:<port>/v1` or `http://localhost:<port>/v1`:
+   any other host is an error, so the loop can never call a hosted or paid API (owner's NG2).
+   The schema `schemas/autoresearch_program.schema.json` documents the block.
+2. **Prompt (core, Sans-IO).** One user message built from, in this order: the contract body
+   (prose), the current best `target_file` in one fenced block, the last 15 ledger rows (fewer
+   at the start), and fixed answer instructions. Size estimate: bytes divided by 3, rounded up.
+   `check` fails with exit 2 when the prompt at iteration 1 plus `max_output_tokens` exceeds
+   `max_context_tokens`; during a run the same overflow gives a `NOPROPOSAL` row with reason
+   `context`.
+3. **Answer format (core, Sans-IO).** The model answers with one line `HYPOTHESIS: <text>`
+   (at most 200 characters, kept in the ledger) and exactly one fenced block holding the whole
+   new `target_file`. Anything else (no hypothesis line, zero or two fenced blocks, an empty
+   block, a block equal to the current best) is `NOPROPOSAL` with reason `parse` or
+   `unchanged`. The supervisor writes the block to `target_file` only; the model's text is never
+   passed to a shell, never used as a path and never written anywhere else.
+4. **Call (CLI).** Per iteration: run `start_cmd` if set; wait up to `timeout_s` for
+   `GET <base_url>/models` to answer; send `POST <base_url>/chat/completions` (temperature 0,
+   `max_tokens` = `max_output_tokens`) with `curl` from `PATH` as a child process in its own
+   process group, the request body in a temporary file; run `stop_cmd` if set, and check that
+   `<base_url>/models` no longer answers before gates and bench start. A call past `timeout_s`
+   is killed and gives `NOPROPOSAL` with reason `timeout`. A `stop_cmd` that leaves the server
+   answering stops the run with exit 2 (the proposer and the bench must never run together).
+5. **Ledger.** `NOPROPOSAL` joins the S01 verdicts; the `candidate` column holds `model:<n>`
+   and a new last column `hypothesis` holds the model's line (tabs and newlines replaced by
+   spaces). Each request body is saved as `<out>/prompts/<iter>.json` for audit.
+6. **Fixture** `tests/fixtures/autoresearch/proposer/`: `fake_server.py` (Python standard
+   library, binds 127.0.0.1 on a given port, answers `/v1/models` and `/v1/chat/completions`
+   from a scripted list of answers, appends each request body to a log), `answers.jsonl` with
+   six scripted answers, `program-llm.md` using the S01 fixture repo with
+   `start_cmd`/`stop_cmd` that start and stop the fake server, and a `bench.sh` variant that
+   fails when the fake server's port answers. The six answers, in order: a gain; no hypothesis line; a delay past
+   `timeout_s`; the current file unchanged; a gain under `min_gain` whose hypothesis and file
+   block carry the AC-5 text; an edit that makes `gate.sh` fail.
+
+Out:
+
+- Running the local Qwen4 model, any Mac job, the GPU lock and the E1 alternation on the real
+  runner: LH-I003-S03.
+- Choosing the model, the context cap or the `serve` preset: those come from AH-I008 and
+  LH-I001-S04.
+- Patch-format answers, multi-file proposals, tool calls, streaming, retries on a bad answer
+  (a bad answer costs one iteration, by design).
+- Any hosted API: the contract rejects non-loopback hosts.
+
+## Done when
+
+- [ ] **AC-1** `hkit autoresearch check` accepts `program-llm.md` (exit 0) and rejects, with
+      exit 2, a copy whose `base_url` host is not loopback and a copy whose
+      `max_context_tokens` is smaller than the first prompt plus `max_output_tokens`.
+- [ ] **AC-2** A run of `program-llm.md` against the scripted answers writes six rows with
+      verdicts `KEEP`, `NOPROPOSAL`, `NOPROPOSAL`, `NOPROPOSAL`, `REVERT`, `REVERT` and reasons
+      that name, in order: the gain, `parse`, `timeout`, `unchanged`, `min_gain`, and the failing
+      gate.
+- [ ] **AC-3** The saved prompts show: every prompt holds the contract body's marker line; the
+      prompt of iteration 2 holds the target file as kept by iteration 1; no prompt holds more
+      than 15 ledger rows; every prompt's size estimate is at most `max_context_tokens` minus
+      `max_output_tokens`.
+- [ ] **AC-4** The proposer and the bench never ran together: the fixture `bench.sh` fails when
+      the fake server's port answers and no row fails for that reason; `start_cmd` and
+      `stop_cmd` each ran once per iteration (fixture hook log has six lines of each).
+- [ ] **AC-5** Model text never reaches a shell: one scripted answer carries `$(touch
+      /tmp/ar-s02-pwned)` and backticks in both the hypothesis and the file block; after the run
+      that file does not exist, and the ledger holds the hypothesis text as data.
+- [ ] **AC-6** Unit tests in `hkit-core` cover the answer parser (valid; no hypothesis; two
+      fenced blocks; empty block; unchanged), the size estimate and the loopback check.
+- [ ] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
+      (`KEEP REVERT SCOPE TIMEOUT REVERT`).
+- [ ] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
+      tree and the real fake server as separate processes over HTTP on 127.0.0.1, not library
+      calls or in-process mocks.
+
+## Verifier
+
+Run from the repo root in bash. Every command must exit 0.
+
+```sh
+cargo build -q -p hkit-cli || exit 1
+H=./target/debug/hkit
+F=tests/fixtures/autoresearch
+P=$F/proposer
+rm -f /tmp/ar-s02-pwned
+# AC-1 BC-1
+$H autoresearch check $P/program-llm.md || exit 1
+$H autoresearch check $P/bad-remote-host.md; test $? -eq 2 || exit 1
+$H autoresearch check $P/bad-context-cap.md; test $? -eq 2 || exit 1
+# AC-2 AC-3 AC-4 AC-5 BC-1
+rm -rf /tmp/ars02 && $H autoresearch run $P/program-llm.md --repo $F/repo --out /tmp/ars02 || exit 1
+cut -f4 /tmp/ars02/results.tsv | tail -n +2 | tr '\n' ' ' > /tmp/ars02.v
+test "$(cat /tmp/ars02.v)" = "KEEP NOPROPOSAL NOPROPOSAL NOPROPOSAL REVERT REVERT " || exit 1
+cut -f5 /tmp/ars02/results.tsv | tail -n +2 | sed -n '2p;3p;4p;5p' | tr '\n' ' ' | grep -Eq 'parse.*timeout.*unchanged.*min_gain' || exit 1
+python3 $P/check_prompts.py /tmp/ars02 $P/program-llm.md || exit 1
+! grep -q 'proposer port open' /tmp/ars02/results.tsv || exit 1
+test "$(grep -c '^start' /tmp/ars02/hooks.log)" -eq 6 && test "$(grep -c '^stop' /tmp/ars02/hooks.log)" -eq 6 || exit 1
+test ! -e /tmp/ar-s02-pwned || exit 1
+grep -q 'ar-s02-pwned' /tmp/ars02/results.tsv || exit 1
+# AC-6
+cargo test -q -p hkit-core autoresearch || exit 1
+# AC-7 BC-1
+rm -rf /tmp/ars02p && $H autoresearch run $F/repo/program.md --repo $F/repo --candidates $F/candidates --out /tmp/ars02p || exit 1
+test "$(cut -f4 /tmp/ars02p/results.tsv | tail -n +2 | tr '\n' ' ')" = "KEEP REVERT SCOPE TIMEOUT REVERT " || exit 1
+```
+
+`check_prompts.py` (fixture, standard library only) reads `<out>/prompts/*.json` and asserts
+the AC-3 items: the marker line of the contract body in every prompt, iteration 1's kept file in
+iteration 2's prompt, at most 15 ledger rows, and the size estimate under the cap.
+
+## Gates
+
+| Gate | Command or job | Where | Passes when |
+|---|---|---|---|
+| AC verifier | block above | cloud | every command exits 0 |
+| Rust | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q` | cloud | exit 0 |
+| Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS on the final tree |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I011-S01; needs_mac: false; priority: 3.
+
+- Starts after AH-I011-S01 is `done`: it extends that supervisor, its fixture and its schema.
+- Exception E1 is written in AH-I008 (merged in #90). This SPEC does not use it; LH-I003-S03
+  does, after the AH-I008 entry gate.
+- No open PR touches the `autoresearch` modules.
+
+## Size and risk
+
+- Risk class: **medium** (the supervisor now writes model text into a repo file; the text is
+  confined to `target_file`, the endpoint to loopback, and no model text reaches a shell).
+- 3 slices, the largest about 260 diff lines. New Rust code goes in its own module so every
+  file stays under 750 formatted lines.
+
+Touch files:
+
+- `crates/hkit-core/src/autoresearch.rs`
+- `crates/hkit-core/src/autoresearch_proposer.rs`
+- `crates/hkit-core/src/lib.rs`
+- `crates/hkit-cli/src/autoresearch.rs`
+- `crates/hkit-cli/src/autoresearch_proposer.rs`
+- `schemas/autoresearch_program.schema.json`
+- `data-ml/tests/test_autoresearch_program_schema.py`
+- `tests/fixtures/autoresearch/proposer/` (new: `fake_server.py`, `answers.jsonl`,
+  `program-llm.md`, `bad-remote-host.md`, `bad-context-cap.md`, `bench.sh`, `check_prompts.py`)
+
+## Risks and rollback
+
+| Risk | What limits it |
+|---|---|
+| The loop calls a hosted or paid API | `base_url` must be loopback; `check` rejects anything else (AC-1) |
+| Model text runs as a command | the text only becomes the content of `target_file`; requests go through a body file, never through a shell line (AC-5) |
+| The proposer server and the bench overlap on the GPU | `stop_cmd` must leave the endpoint silent before gates and bench, else exit 2; the fixture bench fails if it answers (AC-4) |
+| The prompt grows past the model's window | size estimate checked before the run and per iteration (AC-1, AC-3) |
+| A weak model wastes iterations | a bad answer is one `NOPROPOSAL` row; the job budget bounds the total |
+
+Rollback: revert the PR; `kind: patches` contracts keep working and nothing else calls the
+proposer.
+
+## Questions for the owner
+
+None. The architecture questions of AH-I011 (Q1 to Q3) were answered on 2026-12-22, and E1 is
+recorded in AH-I008.
