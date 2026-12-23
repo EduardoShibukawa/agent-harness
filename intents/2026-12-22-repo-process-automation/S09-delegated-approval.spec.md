@@ -4,7 +4,7 @@ id: AH-I007-S09
 intent: AH-I007
 milestone: P0
 title: "SPECs that pass the judge are approved automatically"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
