@@ -4,7 +4,7 @@ id: AH-I009-S04
 intent: AH-I009
 milestone: O3
 title: "A GitHub App with minimal permissions for the Actions rounds"
-state: draft
+state: judging
 priority: 3
 depends_on: [AH-I009-S01, AH-I009-S03]
 needs_mac: true
@@ -124,7 +124,9 @@ check scripts/app_token_check.test.ts AC-1 AC-2 || exit 1
 bun scripts/app_token_check.ts --repo . || exit 1
 # LH is a checkout of llm-homelab at the delivery commit
 bun scripts/app_token_check.ts --repo "$LH" || exit 1
+# AC-3: the runbook section names the rotation and the revocation
 grep -q '^## GitHub App' docs/reference/xbuka-org.md || exit 1
+sed -n '/^## GitHub App/,/^## /p' docs/reference/xbuka-org.md | grep -qi 'rotate' || exit 1
 # BC-1
 inst=$(gh api orgs/Xbuka/installations --jq '.installations[] | select(.app_slug == env.APP_SLUG)') || exit 1
 echo "$inst" | jq -e '.repository_selection == "selected"' >/dev/null || exit 1
@@ -134,6 +136,12 @@ repos=$(gh api "orgs/Xbuka/installations" --jq '.installations[] | select(.app_s
 [ "$repos" = "agent-harness,llm-homelab" ] || exit 1
 # BC-2: SMOKE_RUN is the run id recorded in the PR
 gh run view "$SMOKE_RUN" -R Xbuka/agent-harness --json conclusion --jq .conclusion | grep -qx success || exit 1
+# BC-3: the mac-dispatch environment is gone, or AH-I007-S04 never created it
+if grep -q '^state: done' intents/2026-12-22-repo-process-automation/S04-executor-round-actions.spec.md 2>/dev/null; then
+  if gh api repos/Xbuka/agent-harness/environments/mac-dispatch >/dev/null 2>&1; then exit 1; fi
+else
+  sed -n '/^## GitHub App/,/^## /p' docs/reference/xbuka-org.md | grep -q 'mac-dispatch' || exit 1
+fi
 ```
 
 ## Gates
@@ -194,4 +202,4 @@ SPEC, and chat sessions are unaffected.
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
 | Q1 | Chat sessions cannot hold an App key. Does the App sign only the rounds in Actions, with chat sessions acting through your account? | (a) App for Actions rounds only; (b) also give chat sessions the key | (a): the key never leaves GitHub; chat work keeps the trailer the merge rule already reads | (a), taken by default under the owner's standing instruction; architecture decision, the owner confirms it when approving | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre, nao me pergunte coisa que não tem haver com blocker real, ou decisões arquiteturais" | Scope 1, Out |
-| Q3 | Reopen AH-I007's Q5 (fine-grained `mac-dispatch` token) to use the App? | (a) no, swap the token here after the move; (b) reopen AH-I007-S04 | (a): AH-I007 does not wait for the migration | (a), taken by default under the owner's standing instruction; the owner confirms it when approving | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, same quote | Scope 6, Dependencies and order |
+| Q3 | Reopen AH-I007's Q5 (fine-grained `mac-dispatch` token) to use the App? | (a) no, swap the token here after the move; (b) reopen AH-I007-S04 | (a): AH-I007 does not wait for the migration | (a), taken by default under the owner's standing instruction; the owner confirms it when approving | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEMtwiDaWYccN2eckFNtyUwK, "Vamos com suas sugestõe sempre, nao me pergunte coisa que não tem haver com blocker real, ou decisões arquiteturais" | Scope 6, Dependencies and order |

@@ -4,7 +4,7 @@ id: AH-I009-S01
 intent: AH-I009
 milestone: O1
 title: "Inventory, transfer both repos and rename the owner references"
-state: draft
+state: judging
 priority: 3
 depends_on: [AH-I006-S01]
 needs_mac: false
@@ -119,11 +119,14 @@ check() {
 }
 check scripts/org_inventory.test.ts AC-1 AC-2 || exit 1
 check scripts/owner_refs.test.ts AC-3 || exit 1
-bun scripts/owner_refs.ts --repo . || exit 1
+# AC-3: the check is wired into both repos (LH is a checkout of llm-homelab at the delivery commit)
 grep -q 'owner_refs.ts' .github/workflows/ci.yml || exit 1
-# LH is a checkout of llm-homelab at the delivery commit
 grep -q 'owner_refs.ts' "$LH/.github/workflows/secret-scan.yml" || exit 1
+# AC-4: the runbook section and its steps
 grep -q '^## Transfer' docs/reference/xbuka-org.md || exit 1
+for step in 'pause: true' 'quiet window' 'snapshot' 'diff' 'pause: false'; do
+  sed -n '/^## Transfer/,/^## /p' docs/reference/xbuka-org.md | grep -qi "$step" || exit 1
+done
 # BC-1
 for r in agent-harness llm-homelab; do
   new=$(gh api "repos/Xbuka/$r" --jq .id) || exit 1
@@ -133,6 +136,13 @@ done
 # BC-2: BEFORE_* and AFTER_* are the snapshot files attached to the PR
 bun scripts/org_inventory.ts diff "$BEFORE_AH" "$AFTER_AH" || exit 1
 bun scripts/org_inventory.ts diff "$BEFORE_LH" "$AFTER_LH" || exit 1
+# BC-3: the check passes on main of both repos, and the first PR after the move merged green
+bun scripts/owner_refs.ts --repo . || exit 1
+bun scripts/owner_refs.ts --repo "$LH" || exit 1
+for p in "agent-harness $FIRST_PR_AH" "llm-homelab $FIRST_PR_LH"; do
+  set -- $p
+  gh api "repos/Xbuka/$1/pulls/$2" --jq .merged | grep -qx true || exit 1
+done
 ```
 
 ## Gates

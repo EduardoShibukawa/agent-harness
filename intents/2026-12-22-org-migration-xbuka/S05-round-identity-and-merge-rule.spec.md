@@ -4,7 +4,7 @@ id: AH-I009-S05
 intent: AH-I009
 milestone: O3
 title: "Rounds sign as the App; the merge rule recognises it"
-state: draft
+state: judging
 priority: 3
 depends_on: [AH-I009-S04, AH-I007-S03]
 needs_mac: false
@@ -106,9 +106,11 @@ check() {
   for ac in "$@"; do grep -q "name=\"AH-I009-S05:$ac " "$d/r.xml" || return 1; done
 }
 check scripts/opened_by_claude.test.ts AC-1 AC-2 || exit 1
+# AC-3: the identities are written in the rule, the ADR and EXECUTOR.md
 grep -q 'XBUKA_APP_SLUG' intents/EXECUTOR.md || exit 1
 grep -q 'Xbuka' docs/intent.md || exit 1
 grep -q 'amended_by' docs/adr/ADR-H13-claude-opened-prs-merge-after-rubric-review.md || exit 1
+# AC-4: the round workflows use only the App token to write
 bun scripts/app_token_check.ts --repo . --rounds || exit 1
 # BC-1, BC-2: APP_PR and CHAT_PR are PR numbers recorded in the PR
 for p in "$APP_PR" "$CHAT_PR"; do

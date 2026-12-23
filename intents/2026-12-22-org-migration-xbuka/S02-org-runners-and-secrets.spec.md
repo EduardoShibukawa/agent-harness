@@ -4,7 +4,7 @@ id: AH-I009-S02
 intent: AH-I009
 milestone: O2
 title: "Org runners, one runner group and org secrets for both repos"
-state: draft
+state: judging
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: true
@@ -125,6 +125,7 @@ check scripts/selfhosted_guard.test.ts AC-2 || exit 1
 bun scripts/selfhosted_guard.ts --repo . || exit 1
 # LH is a checkout of llm-homelab at the delivery commit
 bun scripts/selfhosted_guard.ts --repo "$LH" || exit 1
+# AC-3: the runbook section and the llm-homelab runner doc
 grep -q '^## Runners and secrets' docs/reference/xbuka-org.md || exit 1
 grep -q 'runnergroup' "$LH/docs/ci-self-hosted-runner.md" || exit 1
 # BC-1

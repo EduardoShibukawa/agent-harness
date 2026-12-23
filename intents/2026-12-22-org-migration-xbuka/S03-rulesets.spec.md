@@ -4,7 +4,7 @@ id: AH-I009-S03
 intent: AH-I009
 milestone: O1
 title: "Rulesets on main with the same required checks, admins included"
-state: draft
+state: judging
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: false
@@ -99,7 +99,9 @@ check() {
   for ac in "$@"; do grep -q "name=\"AH-I009-S03:$ac " "$d/r.xml" || return 1; done
 }
 check scripts/rulesets_check.test.ts AC-1 AC-2 || exit 1
+# AC-3: the runbook section, with the import before the deletion of classic protection
 grep -q '^## Rulesets' docs/reference/xbuka-org.md || exit 1
+sed -n '/^## Rulesets/,/^## /p' docs/reference/xbuka-org.md | grep -qi 'import' || exit 1
 # BC-1: BEFORE_AH and BEFORE_LH are S01's before snapshots; LH is a checkout of llm-homelab
 bun scripts/rulesets_check.ts --repo Xbuka/agent-harness --file .github/rulesets/main.json --snapshot "$BEFORE_AH" || exit 1
 bun scripts/rulesets_check.ts --repo Xbuka/llm-homelab --file "$LH/.github/rulesets/main.json" --snapshot "$BEFORE_LH" || exit 1

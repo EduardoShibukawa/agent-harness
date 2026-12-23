@@ -23,7 +23,8 @@ updated: 2026-12-22
 
 > Read with [`docs/intent.md`](../../docs/intent.md) (direction, merge rule, `pause`, secrets
 > rule), [`intents/README.md`](../README.md) and [`intents/EXECUTOR.md`](../EXECUTOR.md).
-> **Every SPEC here is a draft; only the owner approves a SPEC.** This INTENT
+> **Every SPEC here is in `judging`; a SPEC is approved by the owner, or under his delegation of
+> 2026-12-22 once it passes the judge.** This INTENT
 > covers both repos; each SPEC that touches llm-homelab delivers one PR there too. Nothing in
 > it transfers a repo or changes an org, runner, secret or App until its SPEC is approved and
 > the owner gives the go for that step.
@@ -169,11 +170,11 @@ confirms each one when he approves the SPEC that carries it.
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I009-S01](S01-transfer-and-references.spec.md) | Inventory, transfer both repos and rename the owner references | critical | draft | AH-I006-S01, start gate |
-| [AH-I009-S02](S02-org-runners-and-secrets.spec.md) | Org runners, one runner group and org secrets | critical | draft | S01 |
-| [AH-I009-S03](S03-rulesets.spec.md) | Rulesets on `main` with the same required checks, admins included | high | draft | S01 |
-| [AH-I009-S04](S04-rounds-github-app.spec.md) | A GitHub App with minimal permissions for the Actions rounds | critical | draft | S01, S03 |
-| [AH-I009-S05](S05-round-identity-and-merge-rule.spec.md) | Rounds sign as the App; the merge rule recognises it | high | draft | S04, AH-I007-S03 |
+| [AH-I009-S01](S01-transfer-and-references.spec.md) | Inventory, transfer both repos and rename the owner references | critical | judging | AH-I006-S01, start gate |
+| [AH-I009-S02](S02-org-runners-and-secrets.spec.md) | Org runners, one runner group and org secrets | critical | judging | S01 |
+| [AH-I009-S03](S03-rulesets.spec.md) | Rulesets on `main` with the same required checks, admins included | high | judging | S01 |
+| [AH-I009-S04](S04-rounds-github-app.spec.md) | A GitHub App with minimal permissions for the Actions rounds | critical | judging | S01, S03 |
+| [AH-I009-S05](S05-round-identity-and-merge-rule.spec.md) | Rounds sign as the App; the merge rule recognises it | high | judging | S04, AH-I007-S03 |
 
 Order: S01 first (its code, check and runbook may start before the gate; the transfer waits for
 it). Then S02 and S03 in parallel, S04 after S03, S05 last. Each SPEC goes through the judge of
