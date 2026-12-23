@@ -31,7 +31,8 @@ verify_commands:
   rust:
     - cargo fmt --all -- --check
     - cargo clippy --all-targets -- -D warnings
-    - cargo test
+    - cargo nextest run --workspace
+    - cargo test --workspace --doc
   python:
     - uv run ruff format --check .
     - uv run ruff check .

@@ -25,3 +25,10 @@ Not measured: flake rate, CI behavior, model tokens (test runs use none).
 No CI change in this PR.
 
 Repeat check: 3 runs each on the same base. `cargo test` 3/3 green, `cargo nextest` 3/3 green (exit 0, 898 tests). No flakes seen in 6 runs; this is a small sample, not a flake-rate estimate.
+
+## Decision (owner, 2026-12-22)
+
+The owner said CI may use nextest.
+
+- **agent-harness: adopted.** `mise run test` (CI job `Test`) and the Rust `verify_commands` (CI job `Verify`) run `cargo nextest run --workspace`, then `cargo test --workspace --doc`, because nextest does not run doctests. Retries stay at 0, so a flaky test still fails.
+- **llm-homelab: stays on `cargo test`.** In its Linux job the build takes about 6 min and the tests about 10 s, none of the CPU crates changes env vars in tests, and 20 of the last 23 runs passed with the other 3 cancelled. Its Mac lib tests share one GPU, which one process per test would make contend.
