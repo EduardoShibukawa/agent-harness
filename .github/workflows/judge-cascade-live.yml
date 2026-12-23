@@ -1,0 +1,47 @@
+# Judge cascade boundary check (AH-I002-S08, BC-1): the real free model on NVIDIA's API judges
+# a diff of 900+ lines with one planted defect, three times, and each run must answer `fail`
+# naming the planted file. Started only by hand, and only from main, because the key lives in
+# the `openai-integration` environment (NVIDIA's key, OpenAI-compatible API). Free models only,
+# so a run spends nothing.
+name: Judge cascade live
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: judge-cascade-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Judge cascade live (BC-1)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: openai-integration
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # Only this step gets the key. Each of the three runs must pass, and the JUnit report
+      # must show the BC-1 test ran and was not skipped.
+      - name: Run BC-1 three times
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          JUDGE_LIVE: "1"
+        run: |
+          set -euo pipefail
+          if [ -z "$OPENAI_API_KEY" ]; then echo "::error::OPENAI_API_KEY is empty in the openai-integration environment"; exit 1; fi
+          for i in 1 2 3; do
+            d=$(mktemp -d)
+            TMPDIR=$d bun test ./scripts/judge_cascade.live.test.ts --reporter=junit --reporter-outfile="$d/r.xml"
+            if grep -q '<skipped' "$d/r.xml"; then echo "::error::BC-1 was skipped in run $i"; exit 1; fi
+            grep -q 'name="AH-I002-S08:BC-1 ' "$d/r.xml" || { echo "::error::BC-1 did not run in run $i"; exit 1; }
+            echo "BC-1 run $i passed"
+          done
