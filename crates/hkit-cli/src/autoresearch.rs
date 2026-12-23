@@ -4,8 +4,8 @@
 
 use crate::cli::AutoresearchAction;
 use hkit_core::autoresearch::{
-    decide, ledger_row, median, parse_program, scope_verdict, Decision, Program, Verdict,
-    LEDGER_HEADER,
+    decide, ledger_row, median, parse_program, scope_verdict, seatbelt_profile, Decision, Program,
+    Verdict, LEDGER_HEADER,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,11 +53,23 @@ enum Child {
     TimedOut,
 }
 
-/// Run `sh -c cmd` in `dir`, in its own process group, until `deadline`.
-/// The whole group is killed afterwards, so nothing it started outlives it.
-fn run_child(dir: &Path, cmd: &str, deadline: Instant) -> Child {
-    let spawned = Command::new("sh")
-        .args(["-c", cmd])
+/// Run `sh -c cmd` in `dir`, in its own process group, until `deadline`, under
+/// the Seatbelt `profile` when there is one. The whole group is killed
+/// afterwards, so nothing it started outlives it.
+fn run_child(dir: &Path, cmd: &str, deadline: Instant, profile: Option<&str>) -> Child {
+    let mut command = match profile {
+        Some(p) => {
+            let mut c = Command::new(SANDBOX_EXEC);
+            c.args(["-p", p, "sh", "-c", cmd]);
+            c
+        }
+        None => {
+            let mut c = Command::new("sh");
+            c.args(["-c", cmd]);
+            c
+        }
+    };
+    let spawned = command
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -95,6 +107,22 @@ fn run_child(dir: &Path, cmd: &str, deadline: Instant) -> Child {
         },
         None => Child::TimedOut,
     }
+}
+
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The forms of an absolute path the sandbox must match: as given and, for
+/// macOS's `/private` aliases, also without that prefix (SBPL does not
+/// canonicalize).
+fn path_forms(p: &Path) -> Vec<String> {
+    let s = p.to_string_lossy().into_owned();
+    let mut out = vec![s.clone()];
+    if let Some(rest) = s.strip_prefix("/private") {
+        if rest.starts_with("/var/") || rest.starts_with("/tmp/") {
+            out.push(rest.to_string());
+        }
+    }
+    out
 }
 
 fn kill_group(pgid: u32) {
@@ -169,6 +197,10 @@ struct Supervisor {
     started: Instant,
     best_median: Option<f64>,
     counts: BTreeMap<&'static str, u32>,
+    /// Seatbelt profiles for code run in the candidate and in the best tree;
+    /// `None` where Seatbelt does not exist (the post-run checks still apply).
+    cand_profile: Option<String>,
+    best_profile: Option<String>,
 }
 
 impl Supervisor {
@@ -200,6 +232,8 @@ impl Supervisor {
         init(&["commit", "-q", "-m", "autoresearch: baseline"])?;
         let mut ledger = fs::File::create(out.join("results.tsv")).map_err(io)?;
         writeln!(ledger, "{LEDGER_HEADER}").map_err(io)?;
+        let (cand_profile, best_profile) =
+            sandbox_profiles(&program, &out, &best, &contract_abs).map_err(|e| (2, e))?;
         Ok(Self {
             program,
             contract: contract_abs,
@@ -214,6 +248,8 @@ impl Supervisor {
             started: Instant::now(),
             best_median: None,
             counts: BTreeMap::new(),
+            cand_profile,
+            best_profile,
         })
     }
 
@@ -251,6 +287,7 @@ impl Supervisor {
             "iterations": iterations,
             "verdicts": self.counts,
             "best_median": self.best_median,
+            "isolation": if self.cand_profile.is_some() { "seatbelt" } else { "none" },
         });
         self.say(&format!("AH_AUTORESEARCH_RESULT {result}"));
         0
@@ -276,6 +313,10 @@ impl Supervisor {
         }
         let _ = fs::remove_dir_all(&self.cand);
         let _ = git(&self.best, &["worktree", "prune"]);
+        // Where no sandbox stops it, candidate code may have written to the
+        // best tree; the verdict is already SCOPE, and the next iteration
+        // starts from the last committed best.
+        let _ = git(&self.best, &["reset", "-q", "--hard", "HEAD"]);
         *self.counts.entry(d.verdict.as_str()).or_default() += 1;
         let row = ledger_row(iter, &started_at, &name, &d, t0.elapsed().as_secs_f64());
         let _ = writeln!(self.ledger, "{row}");
@@ -299,15 +340,23 @@ impl Supervisor {
         if let Err(e) = git(&self.cand, &["apply", &patch_abs.to_string_lossy()]) {
             return crash(format!("patch does not apply: {e}"));
         }
-        if let Err(reason) = self.scope() {
+        if let Err(reason) = self.scope(true) {
             return Decision::without_samples(Verdict::Scope, reason);
         }
+        // Gates and the candidate's bench run the candidate's code, which can
+        // write to the tree; check scope again after each of them.
+        let rescope = |s: &Self, step: &str| {
+            s.scope(false)
+                .and_then(|()| s.best_unchanged())
+                .err()
+                .map(|r| Decision::without_samples(Verdict::Scope, format!("after {step}: {r}")))
+        };
         let timeout = || {
             let b = self.program.iteration_budget_s;
             Decision::without_samples(Verdict::Timeout, format!("iteration_budget_s {b} exceeded"))
         };
         for gate in &self.program.gate_cmds {
-            match run_child(&self.cand, gate, deadline) {
+            match run_child(&self.cand, gate, deadline, self.cand_profile.as_deref()) {
                 Child::TimedOut => return timeout(),
                 Child::Done { ok: false, .. } => {
                     return Decision::without_samples(
@@ -316,6 +365,9 @@ impl Supervisor {
                     )
                 }
                 Child::Done { ok: true, .. } => {}
+            }
+            if let Some(d) = rescope(self, "gate") {
+                return d;
             }
         }
         let (mut best, mut cands) = (Vec::new(), Vec::new());
@@ -326,12 +378,23 @@ impl Supervisor {
                 [true, false]
             };
             for is_cand in order {
-                let dir = if is_cand { &self.cand } else { &self.best };
-                let stdout = match run_child(dir, &self.program.bench_cmd, deadline) {
+                let (dir, profile) = if is_cand {
+                    (&self.cand, self.cand_profile.as_deref())
+                } else {
+                    (&self.best, self.best_profile.as_deref())
+                };
+                let stdout = match run_child(dir, &self.program.bench_cmd, deadline, profile) {
                     Child::TimedOut => return timeout(),
                     Child::Done { ok: false, .. } => return crash("bench_cmd failed".into()),
                     Child::Done { ok: true, stdout } => stdout,
                 };
+                if is_cand {
+                    if let Some(d) = rescope(self, "bench") {
+                        return d;
+                    }
+                } else if let Err(r) = self.best_unchanged() {
+                    return crash(format!("after the best bench: {r}"));
+                }
                 let Some(v) = read_metric(&stdout, &self.program.metric.path) else {
                     return crash(format!("bench output has no {}", self.program.metric.path));
                 };
@@ -352,7 +415,9 @@ impl Supervisor {
     }
 
     /// Changed and untracked paths in the candidate tree, and frozen hashes.
-    fn scope(&self) -> Result<(), String> {
+    /// Right after the patch, any untracked file is out of scope; after a gate
+    /// or bench, untracked files (build output) are allowed unless frozen.
+    fn scope(&self, untracked_counts: bool) -> Result<(), String> {
         let status = git(&self.cand, &["status", "--porcelain", "-uall"])?;
         let (mut changed, mut untracked) = (Vec::new(), Vec::new());
         for line in status.lines().filter(|l| l.len() > 3) {
@@ -382,25 +447,102 @@ impl Supervisor {
                 })
                 .collect()
         };
+        let no_untracked: &[String] = &[];
         scope_verdict(
             &program,
             &changed,
-            &untracked,
+            if untracked_counts {
+                &untracked
+            } else {
+                no_untracked
+            },
             &hashes(&self.best),
             &hashes(&self.cand),
         )
     }
 
-    /// Commit the candidate, move the best tree to it, and save the patch.
+    /// The best tree's tracked files are as last committed: code run in the
+    /// candidate must not reach it (a slower baseline would fake a gain).
+    fn best_unchanged(&self) -> Result<(), String> {
+        let status = git(
+            &self.best,
+            &["status", "--porcelain", "--untracked-files=no"],
+        )?;
+        match status.lines().next() {
+            Some(line) => Err(format!("best tree modified: {}", line.trim())),
+            None => Ok(()),
+        }
+    }
+
+    /// Commit only `target_file`, move the best tree to it, and save the patch.
     fn keep(&mut self, name: &str) -> Result<(), String> {
+        let target = self.program.target_file.clone();
+        git(&self.cand, &["add", "--", &target])?;
         git(
             &self.cand,
-            &["commit", "-q", "-am", &format!("autoresearch: keep {name}")],
+            &["commit", "-q", "-m", &format!("autoresearch: keep {name}")],
         )?;
+        let touched = git(&self.cand, &["diff", "--name-only", "HEAD~1", "HEAD"])?;
+        if touched.lines().any(|p| p != target) {
+            return Err(format!("kept commit touches more than {target}"));
+        }
         let sha = git(&self.cand, &["rev-parse", "HEAD"])?;
         let sha = sha.trim();
         git(&self.best, &["reset", "-q", "--hard", sha])?;
         let kept = self.out.join("kept").to_string_lossy().into_owned();
         git(&self.best, &["format-patch", "-q", "-1", sha, "-o", &kept]).map(|_| ())
     }
+}
+
+/// Seatbelt profiles on macOS: code run in the candidate cannot write the best
+/// tree, the frozen files or the run's records; code run in the best tree
+/// cannot write the candidate tree, its own frozen files or the records. Fails
+/// closed when Seatbelt is missing or the supervisor already runs sandboxed.
+/// Elsewhere there is no sandbox and only the post-run checks apply.
+fn sandbox_profiles(
+    program: &Program,
+    out: &Path,
+    best: &Path,
+    contract: &Path,
+) -> Result<(Option<String>, Option<String>), String> {
+    if !cfg!(target_os = "macos") {
+        return Ok((None, None));
+    }
+    if !crate::bronze_os::sandbox_exec_available() {
+        return Err(format!(
+            "{SANDBOX_EXEC} not found; candidate code would run unisolated"
+        ));
+    }
+    if crate::bronze_os::nested_sandbox() != Some(false) {
+        return Err("already inside a sandbox; candidate code would run unisolated".into());
+    }
+    let cand = out.join("cand");
+    let tracked = git(best, &["ls-files"])?;
+    let frozen: Vec<&str> = tracked.lines().filter(|p| program.is_frozen(p)).collect();
+    let records = [
+        out.join("results.tsv"),
+        out.join("stdout.log"),
+        contract.to_path_buf(),
+    ];
+    let literals = |tree: &Path| -> Vec<String> {
+        frozen
+            .iter()
+            .map(|p| tree.join(p))
+            .chain(records.iter().cloned())
+            .flat_map(|p| path_forms(&p))
+            .collect()
+    };
+    let subpaths = |other: &Path| -> Vec<String> {
+        [other.to_path_buf(), out.join("kept")]
+            .iter()
+            .flat_map(|p| path_forms(p))
+            .collect()
+    };
+    // The candidate is a git worktree of the best tree: its per-worktree admin
+    // directory (index, HEAD) lives under the best tree and stays writable,
+    // because builds may run git there. Objects and refs stay denied.
+    let admin: Vec<String> = path_forms(&best.join(".git/worktrees/cand"));
+    let cand_profile = seatbelt_profile(&subpaths(best), &literals(&cand), &admin)?;
+    let best_profile = seatbelt_profile(&subpaths(&cand), &literals(best), &[])?;
+    Ok((Some(cand_profile), Some(best_profile)))
 }
