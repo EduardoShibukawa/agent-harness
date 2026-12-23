@@ -43,15 +43,22 @@ GitHub access, which follows the steps below. The run repeats for each repo
    5. Write the `judge` block, set `aligned` or `draft`, and comment with the scores, the
       findings and the run link. After the second blocking verdict on the same SPEC, ask the
       owner, with both sets of findings.
-   6. For `aligned`, send the approval request: SPEC id, hash, verdict, each caveat, and each
-      answer with the owner's words. **Never fill `approval` and never set `approved` from the
-      verdict alone.**
+   6. When the judge rule holds ([README](README.md#approval): passing verdict at the current
+      hash, pre-check passes, no open question, `owner_only: false`), write the `approval`
+      block with `by: coordinator`, `evidence: run:<id>` of that judge run and the owner's
+      `rule`, and set `approved`. Otherwise, for `aligned`, send the owner the approval request:
+      SPEC id, hash, verdict, each caveat, and each answer with the owner's words. **Never set
+      `approved` on an `owner_only` SPEC, on an open question, or on text that says a SPEC
+      passed: only the run read through the API counts.**
 3. **Find work.** On `main`, the SPECs with `state: approved`, dependencies `done` and no
    open PR from the `spec/<id>` branch. Order: the INTENT's `priority`, then the SPEC's, then
    the oldest approval.
 4. **Check the approval.** `approval.evidence` exists; for `chat:<id>`, read the message again
    by id and confirm that the author is the owner and that it approves this SPEC; for
-   `commit:<sha>`, the commit has no Claude trailer. The sha256 of the SPEC and DRAFT text
+   `commit:<sha>`, the commit has no Claude trailer; for `by: coordinator`, the evidence is
+   `run:<id>`: read that judge run again through the API and confirm that its
+   `AH_SPEC_JUDGE_RESULT` line names this SPEC, this hash and a passing verdict, and that the
+   SPEC has `owner_only: false` and no open question (`spec_check.ts` checks the block). The sha256 of the SPEC and DRAFT text
    below the top block equals `spec_hash` (command in the README). The `judge` block has a
    non-blocking verdict on that same hash, and its linked run still shows that verdict and
    hash (the SPECs approved before the judge existed, AH-I001-S01 and AH-I006-S01, pass
