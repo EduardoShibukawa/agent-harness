@@ -4,18 +4,18 @@ id: AH-I007-S09
 intent: AH-I007
 milestone: P0
 title: "SPECs that pass the judge are approved automatically"
-state: approved
+state: aligned
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S09-delegated-approval.draft.md
 source: null
 approval:
-  by: owner
-  at: 2026-12-23T06:50:00Z
-  spec_hash: 932af97238668fd57a1c21a12080040898440e6388096d7f13e50293e854683e
-  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
-  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
+  by: null
+  at: null
+  spec_hash: null
+  evidence: null
+  quote: null
 judge:
   verdict: ready
   family: nvidia

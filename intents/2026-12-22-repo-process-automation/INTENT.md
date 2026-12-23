@@ -168,7 +168,7 @@ taken by default" in S01 and S03; the owner can change any of them before approv
 | [AH-I007-S06](S06-local-orchestration.spec.md) | Three-layer local orchestration with a context supervisor | high | aligned | S05 |
 | [AH-I007-S07](S07-pr-metrics.spec.md) | Cost, tokens and time to main for every PR | medium | approved | S03, S06 |
 | [AH-I007-S08](S08-judge-fallback.spec.md) | The SPEC judge keeps working when a model goes away | critical | approved | S01 |
-| [AH-I007-S09](S09-delegated-approval.spec.md) | SPECs that pass the judge are approved automatically (owner approves this one) | critical | approved | — |
+| [AH-I007-S09](S09-delegated-approval.spec.md) | SPECs that pass the judge are approved automatically (owner approves this one) | critical | aligned | — |
 
 Order: S01, S02 and S05 can start in parallel; S03 after S01 and S02; S04 and S06 after S05;
 S07 after S03 and S06; S08 right after S01.
