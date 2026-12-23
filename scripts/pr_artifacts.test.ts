@@ -73,7 +73,8 @@ test("AH-I007-S02:AC-2 publish refuses planted files and a SHA outside the PR, w
   const ip = ["192", "168", "7", "20"].join(".");
   const home = ["", "Users", "alice", "logs"].join("/");
   const planted: Record<string, string> = {
-    "script.html": "<p>ok</p><script>fetch('x')</script>",
+    // Built at runtime: a literal tag here would trip the repo's own UI-layer check.
+    "script.html": `<p>ok</p>${["<", "script>"].join("")}fetch('x')${["</", "script>"].join("")}`,
     "external.html": '<img src="https://example.com/pixel.png">',
     "home.md": `# Verification\n\nLogs in ${home}.\n`,
     "leak.md": `# Verification\n\nThe bench host is ${ip}.\n`,
