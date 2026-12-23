@@ -20,7 +20,7 @@ jobs:
     name: Judge cascade live (BC-1)
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     environment: openai-integration
     steps:
       - name: Checkout main

@@ -22,7 +22,9 @@ export const DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
 /** Free models served by NVIDIA's API catalog; the first is the one the `Spec judge` workflow pins. */
 export const FREE_MODELS = ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-lightning-30b-a3b"] as const;
 export const DEFAULT_MODEL = FREE_MODELS[0];
-const DEFAULT_TIMEOUT_S = 180;
+/** The pinned model reasons before it answers; a call can take minutes and many tokens. */
+const DEFAULT_TIMEOUT_S = 600;
+const MAX_TOKENS = 16384;
 
 export interface Part {
   file: string;
@@ -195,7 +197,7 @@ async function callModel(opts: Options, chunk: Chunk): Promise<ChunkResult> {
     const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify({ model: opts.model, temperature: 0, max_tokens: 4096, messages: [{ role: "user", content: prompt(chunk) }] }),
+      body: JSON.stringify({ model: opts.model, temperature: 0, max_tokens: MAX_TOKENS, messages: [{ role: "user", content: prompt(chunk) }] }),
       signal: AbortSignal.timeout(opts.timeoutS * 1000),
     });
     if (!res.ok) {
@@ -203,7 +205,14 @@ async function callModel(opts: Options, chunk: Chunk): Promise<ChunkResult> {
       throw new Error(`API answered ${res.status}`);
     }
     const data: any = await res.json();
-    return parseChunk(chunk, String(data?.choices?.[0]?.message?.content ?? ""));
+    const choice = data?.choices?.[0];
+    const content = String(choice?.message?.content ?? "");
+    const result = parseChunk(chunk, content);
+    if (result.verdict === "escalate") {
+      const reasoning = String(choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? "").length;
+      result.reason += ` (finish_reason ${choice?.finish_reason ?? "none"}, ${content.length} answer chars, ${reasoning} reasoning chars)`;
+    }
+    return result;
   } catch (e) {
     const files = chunk.parts.map((p) => p.file);
     return { files, verdict: "escalate", confidence: 0, reason: redact(`call failed: ${(e as Error).message}`), findings: [] };
@@ -223,7 +232,7 @@ export async function judge(opts: Options) {
     reason: redact(reason).slice(0, 1000),
     model: opts.model,
     files,
-    chunks: results.map((r) => ({ files: r.files, verdict: r.verdict, confidence: r.confidence })),
+    chunks: results.map((r) => ({ files: r.files, verdict: r.verdict, confidence: r.confidence, reason: redact(r.reason) })),
   };
 }
 
