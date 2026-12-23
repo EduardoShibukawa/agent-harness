@@ -4,7 +4,7 @@ id: AH-I009-S01
 intent: AH-I009
 milestone: O1
 title: "Inventory, transfer both repos and rename the owner references"
-state: approved
+state: aligned
 priority: 3
 depends_on: [AH-I006-S01]
 needs_mac: false

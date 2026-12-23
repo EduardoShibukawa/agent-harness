@@ -4,7 +4,7 @@ id: AH-I009-S03
 intent: AH-I009
 milestone: O1
 title: "Rulesets on main with the same required checks, admins included"
-state: approved
+state: aligned
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: false
