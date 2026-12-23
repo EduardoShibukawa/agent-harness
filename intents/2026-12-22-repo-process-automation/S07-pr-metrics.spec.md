@@ -11,12 +11,12 @@ needs_mac: true
 draft: S07-pr-metrics.draft.md
 source: null
 approval:
-  by: coordinator
-  at: 2026-12-23T06:50:00Z
+  by: owner
+  at: 2026-12-23T11:42:26Z
   spec_hash: f8e7687ceb736af19fc9f638bbd97e687f229df3ba93809d6602b6ffce645bae
-  evidence: run:51268147061
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
+  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
   rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
-  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
   delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
 judge:
   verdict: ready

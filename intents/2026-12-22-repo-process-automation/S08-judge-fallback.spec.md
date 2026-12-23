@@ -11,12 +11,12 @@ needs_mac: false
 draft: S08-judge-fallback.draft.md
 source: null
 approval:
-  by: coordinator
-  at: 2026-12-23T06:50:00Z
+  by: owner
+  at: 2026-12-23T11:42:26Z
   spec_hash: 1640da1c24a37c14c284a9934d7df62568a6b587cd197be332f2ca77ceb5e97d
-  evidence: run:51180646648
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
+  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
   rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
-  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
   delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
 judge:
   verdict: ready
