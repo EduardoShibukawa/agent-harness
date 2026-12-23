@@ -12,9 +12,9 @@ draft: S02-review-artifacts.draft.md
 source: null
 approval:
   by: owner
-  at: 2026-12-23
+  at: 2026-12-23T11:42:26Z
   spec_hash: 26d2fcf5699a992d54e35091a0cbbf3b41d7998ab6ece8d208e1cae8f30ceda3
-  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
   quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
   rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
   delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
