@@ -27,6 +27,8 @@ jobs:
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Run lint
         run: mise run lint
+      - name: Model config (AH-I007-S01)
+        run: bun scripts/model_config.ts check --root .
 
   test:
     name: Test (test-all)
