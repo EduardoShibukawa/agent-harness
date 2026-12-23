@@ -118,6 +118,33 @@ pub fn scope_verdict(
     Ok(())
 }
 
+/// Seatbelt (macOS `sandbox-exec`) profile for a gate or bench: everything is
+/// allowed except writing under `deny_subpaths` or to `deny_literals`, so the
+/// code under test cannot touch the other tree, the frozen files or the run's
+/// own records. `allow_subpaths` re-open places inside a denied subpath (SBPL:
+/// the last matching rule wins). Paths must be absolute, with no quote,
+/// backslash or control character.
+pub fn seatbelt_profile(
+    deny_subpaths: &[String],
+    deny_literals: &[String],
+    allow_subpaths: &[String],
+) -> Result<String, String> {
+    let mut out = String::from("(version 1)\n(allow default)\n");
+    for (rule, kind, paths) in [
+        ("deny", "subpath", deny_subpaths),
+        ("deny", "literal", deny_literals),
+        ("allow", "subpath", allow_subpaths),
+    ] {
+        for p in paths {
+            if !p.starts_with('/') || p.chars().any(|c| c == '"' || c == '\\' || c.is_control()) {
+                return Err(format!("unsafe path for the sandbox profile: {p:?}"));
+            }
+            out.push_str(&format!("({rule} file-write* ({kind} \"{p}\"))\n"));
+        }
+    }
+    Ok(out)
+}
+
 /// Ledger verdicts, as written in `results.tsv`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -258,6 +285,25 @@ pub fn ledger_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seatbelt_profile_denies_given_paths_and_rejects_unsafe_ones() {
+        let p = seatbelt_profile(
+            &["/o/tree".into()],
+            &["/o/cand/bench.sh".into()],
+            &["/o/tree/.git/worktrees/cand".into()],
+        );
+        let p = p.unwrap_or_default();
+        let deny = p.find("(deny file-write* (subpath \"/o/tree\"))");
+        let allow = p.find("(allow file-write* (subpath \"/o/tree/.git/worktrees/cand\"))");
+        assert!(
+            deny.is_some() && allow > deny,
+            "allow must come after deny: {p}"
+        );
+        assert!(p.contains("(deny file-write* (literal \"/o/cand/bench.sh\"))"));
+        assert!(seatbelt_profile(&["rel".into()], &[], &[]).is_err());
+        assert!(seatbelt_profile(&[], &["/a\"b".into()], &[]).is_err());
+    }
 
     const GOOD: &str = "---
 target_file: target.txt
