@@ -4,7 +4,7 @@ id: AH-I002-S01
 intent: AH-I002
 milestone: A1
 title: "Every failed verification names the failing check"
-state: running
+state: done
 priority: 1
 depends_on: []
 needs_mac: false
@@ -79,12 +79,12 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** For cargo, pytest, ExUnit, bun, hkit rule lines and compiler errors, sample output copied from a real run, with one failure and one pass, gives a list equal to the failing name alone. There is one test per format.
-- [ ] **AC-2** A failing command with unrecognized output is reported by its command text.
-- [ ] **AC-3** With a cached FAIL receipt and no `last-fail.log`, the stop gate still names the failing test.
-- [ ] **AC-4** A receipt without the new field (older binary) is still accepted, and the field does not change the receipt hash.
-- [ ] **AC-5** A planted secret in a failure line does not reach the receipt or the stop message.
-- [ ] **BC-1** Boundary check: the built `hkit` binary runs on a temporary repo with one red test, one green test and one silent failing command. It exits 1 and lists the red test and the command, not the green test.
+- [x] **AC-1** For cargo, pytest, ExUnit, bun, hkit rule lines and compiler errors, sample output copied from a real run, with one failure and one pass, gives a list equal to the failing name alone. There is one test per format.
+- [x] **AC-2** A failing command with unrecognized output is reported by its command text.
+- [x] **AC-3** With a cached FAIL receipt and no `last-fail.log`, the stop gate still names the failing test.
+- [x] **AC-4** A receipt without the new field (older binary) is still accepted, and the field does not change the receipt hash.
+- [x] **AC-5** A planted secret in a failure line does not reach the receipt or the stop message.
+- [x] **BC-1** Boundary check: the built `hkit` binary runs on a temporary repo with one red test, one green test and one silent failing command. It exits 1 and lists the red test and the command, not the green test.
 
 ## Verifier
 
