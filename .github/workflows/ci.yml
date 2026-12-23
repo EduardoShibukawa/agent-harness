@@ -122,6 +122,11 @@ jobs:
     # 20 min of work plus up to 60 min waiting for a benchmark on the Mac.
     timeout-minutes: ${{ vars.MAC_LIGHT_RUNNER == 'self' && 90 || 20 }}
     steps:
+      # The repo is public: on the owner's Mac, the runner's home path shows as
+      # *** in the rest of this job's log.
+      - name: Mask the home path in the log (light Mac runner)
+        if: runner.environment == 'self-hosted'
+        run: echo "::add-mask::$HOME"
       - name: Checkout PR head
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
