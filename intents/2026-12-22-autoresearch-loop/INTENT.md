@@ -180,7 +180,7 @@ recommendations in the order AH-I011 Q1, Q2, Q3, LH-I003 Q1).
 | # | Question | Blocking | Recommendation | Answer |
 |---|---|---|---|---|
 | Q1 | Where does the supervisor live: the decision core in `hkit-core` (Rust, Sans-IO) with a thin `hkit autoresearch` command and the Mac glue in `scripts/mac_runner_job.ts`, or a standalone Bun runner shared by both repos? | yes, for S01 | Rust core plus the existing TS glue: gate policy stays in Rust (`AGENTS.md`), and the dogfood job already has the glue | Yes, as recommended ("1. Sim") |
-| Q2 | The proposer and the bench need the same GPU. AH-I008 bars the local model from GPU-gated work. Allow one exception for this loop, alternating inside one job under one lock (proposer `serve` up, edit, `serve` down, gates and bench, repeat), never two servers at once? | yes, for R2 | Yes, as a named exception in AH-I008, only after its entry gate | Yes, as recommended ("2. Sim"). AH-I008 must name this exception before AH-I011-S02 is approved |
+| Q2 | The proposer and the bench need the same GPU. AH-I008 bars the local model from GPU-gated work. Allow one exception for this loop, alternating inside one job under one lock (proposer `serve` up, edit, `serve` down, gates and bench, repeat), never two servers at once? | yes, for R2 | Yes, as a named exception in AH-I008, only after its entry gate | Yes, as recommended ("2. Sim"). Written in AH-I008 as exception E1 (#90, 2026-12-23) |
 | Q3 | Scheduling: one bounded job (at most 60 min, at most N iterations) dispatched only when no other Mac job is queued and no M2b job is pending, or a longer overnight job? | yes, for LH-I003-S02 | Bounded job, at most one a night, so engine CI and M2b benches never wait behind it | Yes, as recommended ("3. Sim") |
 
 ## SPECs
@@ -188,5 +188,5 @@ recommendations in the order AH-I011 Q1, Q2, Q3, LH-I003 Q1).
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
 | [AH-I011-S01](S01-supervisor.spec.md) | Contract schema, supervisor, scope and frozen-file check, per-iteration kill, ledger; fixture suite in the cloud | approved | — |
-| AH-I011-S02 | Local model as proposer: prompt assembly within the context cap, proposal parsing, fallback to "no proposal" | sketch | S01, AH-I008 entry gate, the Q2 exception written in AH-I008 |
+| [AH-I011-S02](S02-proposer.spec.md) | Model proposer: loopback endpoint, prompt within the context cap, full-file proposals, `NOPROPOSAL` rows, serve hooks; tested in the cloud against a scripted server (the first real local-model run is LH-I003-S03, after the AH-I008 entry gate, under E1) | approved | S01 |
 | AH-I011-S03 | Eval set and frozen scorer for one skill or prompt file, then a cloud run of the loop on it | sketch | S01, AH-I008 entry gate |
