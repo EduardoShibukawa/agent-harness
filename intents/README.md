@@ -62,7 +62,9 @@ para cá; uma mudança no formato entra aqui.
 | Estado | Quer dizer | O executor |
 |---|---|---|
 | `draft` | em alinhamento | não toca |
-| `aligned` | SPEC e DRAFT prontos, esperando a aprovação do owner | não toca |
+| `questions` | the text is complete, the owner still has questions to answer | does not touch it |
+| `judging` | all answers are in the text, waiting for the pre-check and the judge | judges it ([EXECUTOR](EXECUTOR.md)) |
+| `aligned` | judged with no blocking verdict, waiting for the owner's approval | does not touch it |
 | `approved` | o owner aprovou ("aberto" na fila) | pega, se as dependências estão `done` |
 | `running` | tem PR aberto do branch `spec/<id>` | continua |
 | `blocked` | precisa de resposta do owner (a pergunta está na SPEC e no chat) | para |
@@ -71,6 +73,47 @@ para cá; uma mudança no formato entra aqui.
 
 Uma SPEC `approved` que já tem PR aberto do branch `spec/<id>` conta como `running`, mesmo
 antes de o arquivo no `main` mudar. Assim duas rodadas nunca pegam a mesma SPEC.
+
+## Alignment before approval (AH-I006-S01)
+
+A SPEC reaches the owner only after its questions are answered in the text and a judge of
+another model family has read that exact text.
+
+| From | To | When |
+|---|---|---|
+| `draft` | `questions` | the text is complete and at least one question has no answer |
+| `draft` | `judging` | the text is complete and no question is open |
+| `questions` | `judging` | every question has an owner answer with evidence, incorporated in the text |
+| `judging` | `aligned` | the pre-check passes and the verdict does not block |
+| `judging` | `draft` | the pre-check fails or the verdict blocks |
+| `aligned`, `approved` | `judging` | the text changed after it was judged |
+| `approved` | `aligned` | the text is the judged one, but the approval evidence does not hold |
+
+- **Question table** (in the SPEC and the INTENT): `# | Question | Options | Recommendation |
+  Answer | Evidence | Incorporated in`. Evidence is `chat:<id>, "<the owner's exact words>"`
+  or the URL of a PR comment that starts `ANSWER <spec-id> Q<n>:`, has no Claude Code marker
+  and is posted by the owner, then the words. "Incorporated in" names the section or AC that
+  now carries the answer. The author writes the answer in English; the evidence keeps the
+  owner's words.
+- **Pre-check:** `bun scripts/spec_check.ts --root <repo> <spec> [--attest <cmsg_id>]...`,
+  deterministic and fail-closed: sections, a verifier command for each AC, a real boundary
+  check, touch files, slices of at most 300 diff lines, English outside owner quotes, no
+  secret, address, machine name, port or home path (gitleaks with the repo's rules), every
+  question answered with evidence, and the "Front matter:" line under "Dependencies and order"
+  equal to the front matter. `--attest` lists the chat ids the session read again and
+  confirmed as the owner's. `bun scripts/spec_check.ts --all` (in `mise run test-all`) checks
+  the state rules of every SPEC here.
+- **Judge:** the `Spec judge` workflow on `main` runs `scripts/spec_judge.ts` (codex,
+  `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA's API by default) with
+  [RUBRIC Part C](../docs/review/RUBRIC.md) (SC1 to SC10). The script computes the verdict
+  from the scores; the judge's own verdict can only make it stricter. A timeout or unreadable
+  output is not a verdict. One run per `spec_hash`.
+- **`judge` block** in the front matter, written by the executor from the run: `verdict`,
+  `family`, `model`, `rubric`, `spec_hash`, `at`, `findings` (link to the PR comment, which
+  links the run).
+- **An approval counts only when** `approval.spec_hash`, `judge.spec_hash` and the hash of the
+  current text are equal. While a SPEC is `running`, its text does not change; progress and a
+  `blocked` question live in the PR.
 
 ## Aprovação (sempre humana)
 
@@ -102,7 +145,7 @@ approval:
   ```
 
   Se o texto mudar depois da aprovação, o hash não bate e a aprovação cai: a SPEC volta para
-  `aligned` e Claude pede a aprovação de novo, mostrando o que mudou.
+  `judging` (text changed after it was judged) and goes to the owner again once judged.
 - The executor checks `spec_hash` only before it starts a SPEC. Closing a SPEC (`state: done`
   with its done criteria checked) changes the text and therefore the hash; that is expected
   and does not reopen the approval.
