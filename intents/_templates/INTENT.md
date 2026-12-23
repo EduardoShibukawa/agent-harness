@@ -16,7 +16,7 @@ updated: YYYY-MM-DD
 # <title>
 
 > Read with the repo's general intent, the `pause` key and the secrets rule
-> ([intents/README.md](../README.md#leia-junto)).
+> ([intents/README.md](../README.md#read-with)).
 
 ## Goal
 <!-- One or two sentences, in the owner's words. -->
