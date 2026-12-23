@@ -165,7 +165,8 @@ impl Decision {
     }
 }
 
-fn median(v: &[f64]) -> f64 {
+/// Median of the samples (0.0 for none).
+pub fn median(v: &[f64]) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(f64::total_cmp);
     let n = s.len();

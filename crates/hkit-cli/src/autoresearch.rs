@@ -4,7 +4,8 @@
 
 use crate::cli::AutoresearchAction;
 use hkit_core::autoresearch::{
-    decide, ledger_row, parse_program, scope_verdict, Decision, Program, Verdict, LEDGER_HEADER,
+    decide, ledger_row, median, parse_program, scope_verdict, Decision, Program, Verdict,
+    LEDGER_HEADER,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -152,16 +153,6 @@ fn read_metric(stdout: &str, path: &str) -> Option<f64> {
     path.split('.')
         .try_fold(&json, |v, key| v.get(key))?
         .as_f64()
-}
-
-fn median(v: &[f64]) -> f64 {
-    let mut s = v.to_vec();
-    s.sort_by(f64::total_cmp);
-    match s.len() {
-        0 => 0.0,
-        n if n % 2 == 1 => s[n / 2],
-        n => (s[n / 2 - 1] + s[n / 2]) / 2.0,
-    }
 }
 
 struct Supervisor {
