@@ -4,26 +4,27 @@ id: AH-I011-S04
 intent: AH-I011
 milestone: R2
 title: "Autoresearch sandbox: loopback-only network, no reads of keys and credentials, a cleaned environment"
-state: judging
+state: approved
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false
 draft: S04-sandbox-network-secrets.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-23T20:05:00Z
+  spec_hash: 83904febc575ef406be2763c40775d63966848be98115cd58f7d2c92004576ee
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
+  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 83904febc575ef406be2763c40775d63966848be98115cd58f7d2c92004576ee
+  at: 2026-12-23T18:43:47Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51405445743
 pr: null
 updated: 2026-12-23
 ---
