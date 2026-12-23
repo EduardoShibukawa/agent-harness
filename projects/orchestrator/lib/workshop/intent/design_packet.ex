@@ -123,11 +123,28 @@ defmodule Workshop.Intent.DesignPacket do
         t.acs != [] and Enum.all?(t.acs, &Map.has_key?(&1, "id"))
       end)
 
-  @spec family(t()) :: String.t()
-  def family(p) do
-    case String.split(p.design_agent_model, "/") do
-      [fam | _] -> fam
-      _ -> "unknown"
+  @doc """
+  The model family of the packet's `design_agent_model`; `nil` when unknown.
+  """
+  @spec family(t()) :: String.t() | nil
+  def family(p), do: family_of(p.design_agent_model)
+
+  @doc """
+  The family of a model name: the path segment before the last one, so a router prefix does not
+  count (`openrouter/nvidia/x` and `nvidia/nvidia/x` are both `nvidia`). A name without `/` (or
+  not a string) has no known family and gives `nil`. The judge, the gate and the packet all use
+  this one function.
+  """
+  @spec family_of(term()) :: String.t() | nil
+  def family_of(model) when is_binary(model) do
+    case String.split(model, "/") do
+      [_single] -> nil
+      parts -> parts |> Enum.at(-2) |> String.downcase() |> blank_to_nil()
     end
   end
+
+  def family_of(_), do: nil
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(value), do: value
 end

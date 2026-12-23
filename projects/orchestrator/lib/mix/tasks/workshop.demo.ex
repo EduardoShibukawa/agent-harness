@@ -23,6 +23,7 @@ defmodule Mix.Tasks.Workshop.Demo do
 
   @intent_id "demo-intent"
   @demo_edit "lib/demo_edit.ex"
+  @default_model "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 
   @impl Mix.Task
   def run(args) do
@@ -45,7 +46,6 @@ defmodule Mix.Tasks.Workshop.Demo do
   """
   @spec run(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def run(fixture, opts) do
-    _model = Keyword.get(opts, :model, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")
     real = Keyword.get(opts, :real, false)
 
     if real do
@@ -403,25 +403,16 @@ defmodule Mix.Tasks.Workshop.Demo do
       }
     ]
 
-    :erlang.put(
-      :cavaco_raw,
-      CavacoLoop.run(
-        messages,
-        [],
-        %{},
-        Keyword.merge([model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"], opts)
-      )
-    )
+    model = Keyword.get(opts, :model, @default_model)
 
-    result = :erlang.get(:cavaco_raw)
-
-    case result do
+    case CavacoLoop.run(messages, [], %{}, Keyword.put(opts, :model, model)) do
       {:ok, text, _, _, _, _} when is_binary(text) ->
         text = strip_json_fence(text)
 
         case JSON.decode(text) do
+          # The author is the model that was really called, not the packet's own claim.
           {:ok, parsed} when is_map(parsed) ->
-            validate_and_normalize_packet(parsed)
+            parsed |> Map.put("design_agent_model", model) |> validate_and_normalize_packet()
 
           _ ->
             {:error, {:invalid_design_packet, "model output is not a JSON object"}}
@@ -513,7 +504,8 @@ defmodule Mix.Tasks.Workshop.Demo do
     id = task_task[:id]
     title = task_task[:title]
     acs = task_task[:acs]
-    depends = task_task[:depends] || []
+    # A missing `depends` is no dependency; a present one must be a list (`null` too is invalid).
+    depends = Map.get(task_task, :depends, [])
 
     cond do
       not is_binary(id) ->
@@ -565,7 +557,10 @@ defmodule Mix.Tasks.Workshop.Demo do
   # fails closed: anything but :pass stops the slice at the judge stage.
   defp judge_gate(packet, real, opts, log) do
     if real do
-      result = Judge.judge(packet, Keyword.take(opts, [:command, :timeout_ms, :model]))
+      judge_opts =
+        [author_model: packet.design_agent_model] ++ Keyword.take(opts, [:command, :timeout_ms])
+
+      result = Judge.judge(packet, judge_opts)
 
       if result.verdict == :pass do
         {:ok, result}
@@ -578,15 +573,23 @@ defmodule Mix.Tasks.Workshop.Demo do
   end
 
   defp stub_verdict_result do
-    %{verdict: :pass, confidence: 1.0, escalated: false, reason: "stub", source: :stub}
+    %{
+      verdict: :pass,
+      confidence: 1.0,
+      escalated: false,
+      reason: "stub",
+      source: :stub,
+      model: "google/stub-judge"
+    }
   end
 
-  defp validation_verdict(%{verdict: verdict, source: source}) do
+  # The verdict carries the model the judge named, whatever it is.
+  defp validation_verdict(%{verdict: verdict, source: source, model: model}) do
     %{
       "schema_version" => "validation_verdict/1",
       "task_id" => "demo",
       "gate" => "G1",
-      "validator_model" => "google/judge",
+      "validator_model" => model,
       "verdict" => if(verdict == :pass, do: "PASS", else: "FAIL"),
       "findings" => [],
       "scope_ok" => verdict == :pass,

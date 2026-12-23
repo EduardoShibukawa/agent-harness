@@ -118,4 +118,22 @@ defmodule Workshop.Intent.JudgeGateTest do
     assert {:needs_changes, ["validation_verdict missing validator_model"]} =
              JudgeGate.decide(p, [verdict], 0, false)
   end
+
+  # AH-I002-S07: the family is the segment before the model name, so a router prefix is ignored.
+  test "AH-I002-S07:AC-1 a PASS from the author's family does not open the gate", %{packet: p} do
+    assert DesignPacket.family_of("openrouter/nvidia/x") == "nvidia"
+    assert DesignPacket.family_of("nvidia/nvidia/x") == "nvidia"
+    assert DesignPacket.family_of("judge") == nil
+
+    # A PASS from the author's family beside a FAIL from another family is not a pass.
+    assert {:needs_changes, ["no PASS verdict"]} = JudgeGate.decide(p, [@sa, @fa], 0, false)
+
+    routed = Map.put(@pa, "validator_model", "openrouter/nvidia/judge")
+    assert {:needs_changes, [same]} = JudgeGate.decide(p, [routed], 0, false)
+    assert same =~ "different model family"
+
+    unknown = Map.put(@pa, "validator_model", "judge")
+    assert {:needs_changes, _} = JudgeGate.decide(p, [unknown], 0, false)
+    assert JudgeGate.decide(p, [@sa, @ga], 0, false) == :pass
+  end
 end

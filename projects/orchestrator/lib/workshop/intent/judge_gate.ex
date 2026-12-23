@@ -61,6 +61,8 @@ defmodule Workshop.Intent.JudgeGate do
   defp c(v, n) when is_list(v), do: if(v != [], do: [], else: ["#{n}: must be non-empty list"])
   defp c(_, n), do: ["#{n}: must be non-empty"]
 
+  # The PASS itself must come from a known family other than the design agent's; a PASS from
+  # the author's own family does not count, even beside a verdict from another family.
   defp sys2(p, vs) do
     design_fam = Workshop.Intent.DesignPacket.family(p)
 
@@ -71,14 +73,12 @@ defmodule Workshop.Intent.JudgeGate do
       Enum.any?(vs, &(is_nil(&1["validator_model"]) or &1["validator_model"] == "")) ->
         ["validation_verdict missing validator_model"]
 
-      not Enum.any?(vs, fn v ->
-        family(v["validator_model"]) != design_fam
-      end) ->
+      not Enum.any?(vs, &other_family?(&1, design_fam)) ->
         [
-          "System-2 verdict must come from a different model family than design agent (#{design_fam})"
+          "System-2 verdict must come from a different model family than design agent (#{design_fam || "unknown"})"
         ]
 
-      not Enum.any?(vs, &(&1["verdict"] == "PASS")) ->
+      not Enum.any?(vs, &(&1["verdict"] == "PASS" and other_family?(&1, design_fam))) ->
         ["no PASS verdict"]
 
       Enum.any?(vs, fn v ->
@@ -91,11 +91,9 @@ defmodule Workshop.Intent.JudgeGate do
     end
   end
 
-  defp family(model) when is_binary(model) do
-    case String.split(model, "/") do
-      [fam | _] -> fam
-      _ -> "unknown"
-    end
+  defp other_family?(verdict, design_fam) do
+    fam = Workshop.Intent.DesignPacket.family_of(verdict["validator_model"])
+    not is_nil(fam) and not is_nil(design_fam) and fam != design_fam
   end
 
   defp hum(p, a) do
