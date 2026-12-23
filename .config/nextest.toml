@@ -1,0 +1,8 @@
+# cargo-nextest runs each test in its own process, so a test that changes PATH or
+# another env var cannot affect a test running beside it.
+# Retries stay at 0 (the default): a flaky test fails and gets fixed.
+[profile.default]
+fail-fast = false
+# Print only slow and failing tests, plus the summary line that `hkit verify` counts.
+status-level = "slow"
+final-status-level = "fail"
