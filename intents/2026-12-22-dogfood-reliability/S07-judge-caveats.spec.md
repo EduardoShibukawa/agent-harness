@@ -4,7 +4,7 @@ id: AH-I002-S07
 intent: AH-I002
 milestone: A3
 title: "Close the open caveats of the fail-closed judge"
-state: approved
+state: running
 priority: 3
 depends_on: [AH-I002-S06]
 needs_mac: false
