@@ -4,7 +4,7 @@ id: AH-I010-S01
 intent: AH-I010
 milestone: G1
 title: "pr-artifacts status in both repos"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
