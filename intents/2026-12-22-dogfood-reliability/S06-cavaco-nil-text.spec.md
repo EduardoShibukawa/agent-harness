@@ -4,7 +4,7 @@ id: AH-I002-S06
 intent: AH-I002
 milestone: A3
 title: "Cavaco never returns an empty answer as success"
-state: approved
+state: running
 priority: 2
 depends_on: []
 needs_mac: false
