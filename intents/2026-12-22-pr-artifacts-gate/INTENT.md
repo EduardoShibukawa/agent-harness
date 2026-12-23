@@ -79,4 +79,4 @@ there; the review and merge rounds, which need a mechanical yes or no instead of
 
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
-| [AH-I010-S01](S01-pr-artifacts-status.spec.md) | `pr-artifacts` status in both repos | draft | — |
+| [AH-I010-S01](S01-pr-artifacts-status.spec.md) | `pr-artifacts` status in both repos | judging | — |

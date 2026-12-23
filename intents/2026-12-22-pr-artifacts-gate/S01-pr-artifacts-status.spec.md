@@ -4,7 +4,7 @@ id: AH-I010-S01
 intent: AH-I010
 milestone: G1
 title: "pr-artifacts status in both repos"
-state: draft
+state: judging
 priority: 1
 depends_on: []
 needs_mac: false
@@ -16,8 +16,16 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I010-S01 — `pr-artifacts` status in both repos
