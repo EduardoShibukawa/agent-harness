@@ -443,7 +443,7 @@ pub fn run_baseline(action: crate::cli::BaselineAction, repo: &Path) -> u8 {
     use crate::verify::{
         collect_slop_metrics, load_active_packs, run_verify_with_mode, LayerInputs, VerifyOptions,
     };
-    use hkit_core::{EvidenceReceipt, OutputMode};
+    use hkit_core::OutputMode;
 
     let packs = match load_active_packs(repo) {
         Ok(p) => p,
@@ -455,26 +455,7 @@ pub fn run_baseline(action: crate::cli::BaselineAction, repo: &Path) -> u8 {
 
     let current_metrics = collect_slop_metrics(repo, &packs);
 
-    // Create a minimal receipt for baseline operations
-    let receipt = EvidenceReceipt {
-        receipt_id: format!("rcpt-baseline-{}", crate::now_epoch_secs()),
-        git_sha: crate::git_head_sha(repo),
-        working_tree_hash: crate::hook::compute_working_tree_hash(repo),
-        receipt_hash: String::new(),
-        verdict: "PASS".to_string(),
-        tests_run: 0,
-        tests_passed: 0,
-        tests_failed: 0,
-        stacks_checked: packs.iter().map(|p| p.language.clone()).collect(),
-        layers_checked: vec!["all".to_string()],
-        ratchet_status: "SKIPPED".to_string(),
-        timestamp_utc: crate::format_utc_iso(crate::now_epoch_secs()),
-        epoch_secs: crate::now_epoch_secs(),
-        command: "hkit baseline seed".to_string(),
-        summary: "baseline seed".to_string(),
-        failing_checks: vec![],
-        features_profile: None,
-    };
+    let receipt = baseline_receipt(repo, &packs);
 
     match action {
         crate::cli::BaselineAction::Seed => {
@@ -605,13 +586,7 @@ pub fn handle_baseline_gate_outcome(
     // Recompute the final verdict after the baseline gate so the span,
     // receipt, JSON, and exit code all agree.
     let verdict = if *passed { "PASS" } else { "FAIL" };
-    receipt.verdict = verdict.to_string();
-    receipt.receipt_hash = compute_canonical_receipt_hash(receipt);
-    let receipt_hash = receipt.receipt_hash.clone();
-    let _ = fs::write(
-        receipt_path,
-        serde_json::to_string_pretty(receipt).unwrap_or_default(),
-    );
+    let receipt_hash = finalize_receipt(receipt, *passed, logs, receipt_path);
     emit_verify_span(
         verdict,
         tests_run as i64,
@@ -634,5 +609,51 @@ pub fn handle_baseline_gate_outcome(
         0
     } else {
         1
+    }
+}
+
+fn finalize_receipt(
+    receipt: &mut EvidenceReceipt,
+    passed: bool,
+    logs: &str,
+    receipt_path: &Path,
+) -> String {
+    let verdict = if passed { "PASS" } else { "FAIL" };
+    receipt.verdict = verdict.to_string();
+    if !passed {
+        receipt.failing_checks = hkit_core::failing_checks(logs);
+    }
+    receipt.receipt_hash = compute_canonical_receipt_hash(receipt);
+    let receipt_hash = receipt.receipt_hash.clone();
+    let _ = fs::write(
+        receipt_path,
+        serde_json::to_string_pretty(receipt).unwrap_or_default(),
+    );
+    receipt_hash
+}
+
+/// A minimal receipt for baseline operations.
+fn baseline_receipt(
+    repo: &Path,
+    packs: &[crate::verify::ActivePack],
+) -> hkit_core::EvidenceReceipt {
+    hkit_core::EvidenceReceipt {
+        receipt_id: format!("rcpt-baseline-{}", crate::now_epoch_secs()),
+        git_sha: crate::git_head_sha(repo),
+        working_tree_hash: crate::hook::compute_working_tree_hash(repo),
+        receipt_hash: String::new(),
+        verdict: "PASS".to_string(),
+        tests_run: 0,
+        tests_passed: 0,
+        tests_failed: 0,
+        stacks_checked: packs.iter().map(|p| p.language.clone()).collect(),
+        layers_checked: vec!["all".to_string()],
+        ratchet_status: "SKIPPED".to_string(),
+        timestamp_utc: crate::format_utc_iso(crate::now_epoch_secs()),
+        epoch_secs: crate::now_epoch_secs(),
+        command: "hkit baseline seed".to_string(),
+        summary: "baseline seed".to_string(),
+        failing_checks: vec![],
+        features_profile: None,
     }
 }

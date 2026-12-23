@@ -1,7 +1,10 @@
 //! End-of-run gate: run `hkit verify --diff` inline on auto hosts, then re-check.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use hkit_core::{compute_canonical_receipt_hash, Decision, EvidenceReceipt, HookDecision};
+use hkit_core::{
+    compute_canonical_receipt_hash, failing_checks, Decision, EvidenceReceipt, HookDecision,
+};
+use serde_json::json;
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -107,19 +110,89 @@ fn tail_lines(path: &Path, limit: usize) -> Vec<String> {
         .collect()
 }
 
-/// Append one JSON line per stop resolution to end-gate.log (append, never truncate).
+/// Append one JSON line per stop resolution to end-gate.log.
 pub(crate) fn append_end_gate_log(repo: &Path, outcome: &str, auto_verify_s: u64, tree_hash: &str) {
     let path = repo.join(END_GATE_LOG_REL);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let line = format!(
-        "{{\"outcome\":\"{}\",\"auto_verify_s\":{},\"tree_hash\":\"{}\"}}\n",
-        outcome, auto_verify_s, tree_hash
-    );
+    let mut payload = json!({
+        "outcome": outcome,
+        "auto_verify_s": auto_verify_s,
+        "tree_hash": tree_hash,
+    });
+    if let Some(names) = read_failing_checks(repo, outcome) {
+        if let Some(map) = payload.as_object_mut() {
+            map.insert("failing_checks".to_string(), json!(names));
+        }
+    }
+    let line = payload.to_string();
     use std::io::Write;
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(line.as_bytes());
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+/// Parse latest.json's failing_checks; empty when unreadable.
+fn latest_failing_checks(repo: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(repo.join(LATEST_RECEIPT_REL)) else {
+        return Vec::new();
+    };
+    let Ok(r) = serde_json::from_str::<EvidenceReceipt>(&raw) else {
+        return Vec::new();
+    };
+    r.failing_checks
+}
+
+/// Read failing_checks from the latest receipt, falling back to scanning
+/// last-fail.log when the receipt has none (older binary).
+fn read_failing_checks(repo: &Path, outcome: &str) -> Option<Vec<String>> {
+    if !matches!(outcome, "HG-STOP-VERDICT-FAIL" | "HG-STOP-ZERO-TESTS") {
+        return None;
+    }
+    let names = latest_failing_checks(repo);
+    if !names.is_empty() {
+        return Some(names);
+    }
+    let fail_log = repo.join(FAIL_LOG_REL);
+    if let Ok(raw) = fs::read_to_string(&fail_log) {
+        let names = failing_checks(&raw);
+        if !names.is_empty() {
+            return Some(names);
+        }
+    }
+    None
+}
+
+/// Whether latest.json carries failing_checks names.
+fn receipt_has_names(repo: &Path) -> bool {
+    !latest_failing_checks(repo).is_empty()
+}
+
+/// Pushes failure-line suffix onto `reason` when there are no receipt names and
+/// there are failure lines to report. Returns early otherwise.
+fn push_failure_lines(repo: &Path, reason: &mut String) {
+    let lines = failure_lines(repo);
+    if lines.is_empty() {
+        return;
+    }
+    reason.push(' ');
+    reason.push_str(&lines.join("; "));
+}
+
+/// Returns the decision with older-receipt names appended when applicable.
+/// Returns early when the receipt already has names or there are no names.
+fn with_older_receipt_names(repo: &Path, decision: HookDecision) -> HookDecision {
+    if receipt_has_names(repo) {
+        return decision;
+    }
+    let Some(names) = read_failing_checks(repo, &decision.rule_id) else {
+        return decision;
+    };
+    let reason = format!("{}. {}", decision.reason, names.join("; "));
+    HookDecision {
+        reason: capped(&reason, 2000),
+        ..decision
     }
 }
 
@@ -191,6 +264,7 @@ pub(crate) fn resolve(
     };
     if !auto || !auto_verifiable {
         append_end_gate_log(repo, &decision.rule_id, 0, &tree_hash_now);
+        let decision = with_older_receipt_names(repo, decision);
         return if auto_verifiable {
             HookDecision::deny(
                 &decision.rule_id,
@@ -200,7 +274,7 @@ pub(crate) fn resolve(
         } else {
             decision
         };
-    }
+    };
     let started = Instant::now();
     let run = runner(repo);
     let elapsed_secs = started.elapsed().as_secs();
@@ -249,14 +323,13 @@ pub(crate) fn resolve(
                 if !reason.ends_with('.') {
                     reason.push('.');
                 }
-                let lines = failure_lines(repo);
-                if !lines.is_empty() {
-                    reason.push(' ');
-                    reason.push_str(&lines.join("; "));
+                if !receipt_has_names(repo) {
+                    push_failure_lines(repo, &mut reason);
                 }
+                append_end_gate_log(repo, &after.rule_id, elapsed_secs, &tree_hash_now);
                 return HookDecision::deny(
                     &after.rule_id,
-                    capped(&reason, 800),
+                    capped(&reason, 2000),
                     remediation("fail-remedy", prefix, true),
                 );
             }

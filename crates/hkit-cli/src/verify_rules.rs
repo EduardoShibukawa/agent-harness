@@ -4,6 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::verify::ActivePack;
+use crate::verify_stacks::push_failed_command;
 use crate::{collect_changed_paths, run_cmd_in};
 use hkit_core::{HarnessConfig, PathCommandRule};
 use std::path::Path;
@@ -305,6 +306,9 @@ pub(crate) fn execute_rules(
         }
         run.commands.push((*cmd).to_string());
         run.logs.push_str(&out);
+        if !ok {
+            push_failed_command(&mut run.logs, cmd);
+        }
     }
     run
 }
