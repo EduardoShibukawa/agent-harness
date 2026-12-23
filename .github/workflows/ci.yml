@@ -210,6 +210,12 @@ jobs:
           {"git_sha":"$PR_SHA","tree_hash":"$tree_hash","branch_counts":{"seatbelt":$tests_run,"fail_closed":$fail_closed},"tests_run":$tests_run,"verdict":"PASS"}
           JSON
           cat .storage/receipts/sandbox_real.json
+      # AH-I011: the autoresearch supervisor runs candidate code under Seatbelt
+      # on macOS. Its isolation test runs here, where Seatbelt really applies.
+      - name: Autoresearch isolation test (Seatbelt)
+        run: |
+          command -v cargo >/dev/null || export PATH="$HOME/.cargo/bin:$PATH"
+          cargo test -q -p hkit-cli --test autoresearch_frozen
       - name: Upload receipt artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

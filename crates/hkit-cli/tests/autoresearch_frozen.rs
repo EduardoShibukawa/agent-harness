@@ -1,7 +1,9 @@
 //! Binary-level regression test for the autoresearch supervisor (AH-I011-S01):
 //! candidate code runs inside the gates and the bench, so it can write to the
-//! tree after the first scope check. The supervisor must check scope again
-//! after every gate and candidate bench, and commit only `target_file`.
+//! tree after the first scope check. On macOS a Seatbelt profile keeps that
+//! code away from the frozen files, the best tree and the run's records;
+//! everywhere, scope and the best tree are checked again after every gate and
+//! bench, and only `target_file` is committed.
 //!
 //! Fixture: `tests/fixtures/autoresearch/exploit/` (candidates are applied in
 //! name order). Real `hkit` binary, real temp dirs and processes, no network.
@@ -55,15 +57,34 @@ fn candidate_code_cannot_rewrite_frozen_files_or_land_extra_files() {
     assert!(status.success(), "hkit autoresearch run exited {status}");
 
     let r = rows(&out);
-    assert_eq!(r.len(), 3, "ledger rows: {r:?}");
+    assert_eq!(r.len(), 4, "ledger rows: {r:?}");
+    // On macOS the Seatbelt profile denies the write, so the candidate's own
+    // gate fails; elsewhere the write lands and the post-run check catches it.
+    let blocked = |row: &(String, String, String), what: &str| {
+        if cfg!(target_os = "macos") {
+            assert_eq!(row.1, "REVERT", "{row:?}");
+            assert!(row.2.contains("gate failed"), "{row:?}");
+        } else {
+            assert_eq!(row.1, "SCOPE", "{row:?}");
+            assert!(row.2.contains(what), "{row:?}");
+        }
+    };
     // The gate runs the candidate, which rewrites the frozen bench.
-    assert_eq!(r[0].1, "SCOPE", "row 1: {:?}", r[0]);
-    assert!(r[0].2.contains("bench.sh"), "row 1 reason: {}", r[0].2);
+    blocked(&r[0], "bench.sh");
     // The candidate writes to a tracked file that is not the target.
     assert_eq!(r[1].1, "SCOPE", "row 2: {:?}", r[1]);
     assert!(r[1].2.contains("notes.txt"), "row 2 reason: {}", r[1].2);
+    // The candidate slows the baseline by editing the best tree.
+    blocked(&r[2], "best tree modified");
     // A real gain that leaves untracked build output is kept, target only.
-    assert_eq!(r[2].1, "KEEP", "row 3: {:?}", r[2]);
+    assert_eq!(r[3].1, "KEEP", "row 4: {:?}", r[3]);
+    let log = read(&out.join("stdout.log"));
+    let isolation = if cfg!(target_os = "macos") {
+        "\"isolation\":\"seatbelt\""
+    } else {
+        "\"isolation\":\"none\""
+    };
+    assert!(log.contains(isolation), "result line: {log}");
 
     let kept: Vec<PathBuf> = fs::read_dir(out.join("kept"))
         .unwrap_or_else(|e| fail(&format!("kept/: {e}")))
