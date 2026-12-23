@@ -28,35 +28,56 @@ com acesso ao GitHub, que segue os passos abaixo. A rodada repete para cada repo
 1. **Ler as regras.** Intent geral do repo (`docs/intent.md` no agent-harness,
    `docs/INTENT.md` no llm-homelab), `AGENTS.md`, este arquivo e o README. Com
    `pause: true`: não começa nada, não dispara o runner, não faz merge; só relata.
-2. **Achar trabalho.** No `main`, as SPECs com `state: approved`, dependências `done` e sem
+2. **Judge SPECs in `judging`** ([README](README.md#alignment-before-approval-ah-i006-s01)).
+   Look at open PRs from this repo (never from a fork) that contain a `.spec.md` with
+   `state: judging`, and at such SPECs on `main`. With `pause: true`, skip this step. For each:
+   1. Read every `chat:<id>` in the question table again. Attest it only if the author is the
+      owner and the words answer that question.
+   2. Run `bun scripts/spec_check.ts --root . <spec> --attest <id>...`. If it fails:
+      `state: draft`, comment the failed rules on the PR, stop.
+   3. If the `judge` block already has this `spec_hash`, use that verdict. Otherwise dispatch
+      `Spec judge` on `main` with the SPEC path and, for a PR, its number, and read the
+      `AH_SPEC_JUDGE_RESULT {json}` line from the log.
+   4. No verdict (timeout, unreadable output): leave it in `judging`, try once more, then tell
+      the owner.
+   5. Write the `judge` block, set `aligned` or `draft`, and comment with the scores, the
+      findings and the run link. After the second blocking verdict on the same SPEC, ask the
+      owner, with both sets of findings.
+   6. For `aligned`, send the approval request: SPEC id, hash, verdict, each caveat, and each
+      answer with the owner's words. **Never fill `approval` and never set `approved` from the
+      verdict alone.**
+3. **Achar trabalho.** No `main`, as SPECs com `state: approved`, dependências `done` e sem
    PR aberto do branch `spec/<id>`. Ordem: `priority` do INTENT, depois da SPEC, depois a
    aprovação mais antiga.
-3. **Conferir a aprovação.** `approval.evidence` existe; para `chat:<id>`, reler a mensagem
+4. **Conferir a aprovação.** `approval.evidence` existe; para `chat:<id>`, reler a mensagem
    pelo id e confirmar que o autor é o owner e que ela aprova esta SPEC; para `commit:<sha>`,
    o commit não tem trailer de Claude. O sha256 do texto da SPEC e do DRAFT abaixo do bloco
-   do topo é igual ao `spec_hash` (comando no README). Falhou qualquer item: a SPEC volta para `aligned`, a rodada
+   do topo é igual ao `spec_hash` (comando no README). The `judge` block has a non-blocking
+   verdict on that same hash, and its linked run still shows that verdict and hash (the
+   SPECs approved before the judge existed, AH-I001-S01 and AH-I006-S01, pass without it only
+   at their listed hashes). Falhou qualquer item: a SPEC volta para `aligned`, a rodada
    avisa o owner e não executa.
-4. **Código na nuvem.** Branch `spec/<id>` a partir do `main`. O primeiro commit muda a SPEC
+5. **Código na nuvem.** Branch `spec/<id>` a partir do `main`. O primeiro commit muda a SPEC
    para `state: running` e preenche `pr`. As tarefas do DRAFT viram commits; o PR traz o
    DRAFT como checklist e segue o template do repo. Gates `cloud` rodam no CI do PR.
-5. **O que precisa do Mac vai para o runner** (seção abaixo), por `workflow_dispatch`, uma
+6. **O que precisa do Mac vai para o runner** (seção abaixo), por `workflow_dispatch`, uma
    execução por vez. A rodada lê o resultado e anota no PR o run e os números.
-6. **A/B e decisão.** Quando a SPEC pede medida: no mesmo branch, A e B diferem só nas
+7. **A/B e decisão.** Quando a SPEC pede medida: no mesmo branch, A e B diferem só nas
    flags `LLMH_*` (o `llmh bench` mede assim); para comparar o `main` com `spec/<id>`, são
    disparos intercalados, um por branch. Por padrão 3 repetições de cada lado, na mesma
    máquina, com o estado inicial registrado. A seção **Decisão** do PR traz a tabela A × B, a regra da SPEC, o
    veredito (promover, ficar atrás da flag, descartar) e os links dos runs. Sem regressão
    fora do limite da SPEC.
-7. **Fechar.** Com todos os critérios de pronto batidos, o último commit muda a SPEC para
+8. **Fechar.** Com todos os critérios de pronto batidos, o último commit muda a SPEC para
    `state: done` e marca os critérios. O PR passa pela revisão com a rubrica e pela regra
    de merge do intent geral. Ao entrar no `main`, a SPEC está feita e o resumo do milestone
    anda.
-8. **Travou.** Pergunta que só o owner responde, gate que não passa depois de duas
+9. **Travou.** Pergunta que só o owner responde, gate que não passa depois de duas
    tentativas com causa diferente, ou algo que contradiz o intent geral: a SPEC vai para
    `state: blocked` com a pergunta na seção "Perguntas para o owner", o PR fica aberto, e a
    rodada avisa o owner. A rodada nunca afrouxa um gate, pula teste ou muda a SPEC para
    caber no resultado; mudar a SPEC pede nova aprovação.
-9. **INTENT pronto.** Quando todas as SPECs estão `done` e os critérios do INTENT batem, a
+10. **INTENT pronto.** Quando todas as SPECs estão `done` e os critérios do INTENT batem, a
    rodada abre um PR que muda o INTENT para `done` com a evidência, e pede a confirmação do
    owner.
 
@@ -70,10 +91,10 @@ homelab hostname, IP or port, user name or home path ([SPEC-H80 §4](../docs/app
 
 | When | Name | Pinned to (`commit_oid`) | Content |
 |---|---|---|---|
-| Step 4, when the PR opens | `Intent` | none (leave it out) | The SPEC and DRAFT text as approved, the `spec_hash`, the approval date and the owner's quote |
-| Steps 4 and 5, after the gates | `Verification` | the SHA the gates ran on | One row per gate: command, where it ran (`cloud` or `mac`), result, run link; then what was not verified and why |
-| Step 6, SPECs with a bench | `Bench A-B` (`type: embedded_html`) | side B's SHA | The page `scripts/bench_report.py` (llm-homelab) renders from the bench job's `LLMH_BENCH_SUMMARY` and `LLMH_MACHINE_STATE` annotations, with the SPEC's rule and the verdict as `--decision` |
-| Step 8, blocked | `Verification` | the SHA that failed | What failed, the two attempts and the question for the owner |
+| Step 5, when the PR opens | `Intent` | none (leave it out) | The SPEC and DRAFT text as approved, the `spec_hash`, the approval date and the owner's quote |
+| Steps 5 and 6, after the gates | `Verification` | the SHA the gates ran on | One row per gate: command, where it ran (`cloud` or `mac`), result, run link; then what was not verified and why |
+| Step 7, SPECs with a bench | `Bench A-B` (`type: embedded_html`) | side B's SHA | The page `scripts/bench_report.py` (llm-homelab) renders from the bench job's `LLMH_BENCH_SUMMARY` and `LLMH_MACHINE_STATE` annotations, with the SPEC's rule and the verdict as `--decision` |
+| Step 9, blocked | `Verification` | the SHA that failed | What failed, the two attempts and the question for the owner |
 
 The PR body follows `.github/pull_request_template.md`: Intent and Result in a few lines, and a
 Verification table whose rows point to check runs or to these artifacts. The review round

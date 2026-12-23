@@ -1,14 +1,15 @@
 ---
 kind: draft
 spec: AH-I000-S01
-updated: AAAA-MM-DD
+updated: YYYY-MM-DD
 ---
 
-# DRAFT de <id da SPEC>
+# DRAFT of <SPEC id>
 
-Tarefas na ordem. Cada uma vira um ou mais commits no PR `spec/<id>`; o PR repete esta
-lista como checklist.
+Tasks in order. Each becomes one or more commits in the `spec/<id>` PR, which repeats this
+list as a checklist. The SPEC pre-check reads the size column: each task at most 300 diff
+lines, tests included.
 
-| # | Tarefa | Critério de aceite | Onde roda | Depende de |
-|---|---|---|---|---|
-| 1 |  |  | cloud |  |
+| # | Task | Acceptance | Size (diff lines) | Where | Depends on |
+|---|---|---|---|---|---|
+| 1 |  |  | ~ | cloud |  |
