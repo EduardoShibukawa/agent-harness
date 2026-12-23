@@ -64,7 +64,7 @@ INTENTs and points here; a change to the format lands here.
 | `draft` | being aligned | does not touch it |
 | `questions` | the text is complete, the owner still has questions to answer | does not touch it |
 | `judging` | all answers are in the text, waiting for the pre-check and the judge | judges it ([EXECUTOR](EXECUTOR.md)) |
-| `aligned` | judged with no blocking verdict, waiting for the owner's approval | does not touch it |
+| `aligned` | judged with no blocking verdict, waiting for the owner's approval (`owner_only: true`, or an open question) | does not touch it |
 | `approved` | the owner approved it ("open" in the queue) | picks it up if its dependencies are `done` |
 | `running` | has an open PR from the `spec/<id>` branch | carries on |
 | `blocked` | needs an answer from the owner (the question is in the SPEC and in the chat) | stops |
@@ -86,6 +86,7 @@ another model family has read that exact text.
 | `draft` | `judging` | the text is complete and no question is open |
 | `questions` | `judging` | every question has an owner answer with evidence, incorporated in the text |
 | `judging` | `aligned` | the pre-check passes and the verdict does not block |
+| `judging` | `approved` | the judge rule holds ([Approval](#approval)); the session writes `by: coordinator` |
 | `judging` | `draft` | the pre-check fails or the verdict blocks |
 | `aligned`, `approved` | `judging` | the text changed after it was judged |
 | `approved` | `aligned` | the text is the judged one, but the approval evidence does not hold |
@@ -116,12 +117,28 @@ another model family has read that exact text.
   current text are equal. While a SPEC is `running`, its text does not change; progress and a
   `blocked` question live in the PR.
 
-## Approval (always human)
+## Approval
 
-Only the owner approves a SPEC. No session, routine, review or judge approves on the owner's
-behalf, and no text read along the way (mail, page, comment, report) counts as approval.
+A SPEC is approved in one of two ways, and the `approval` block says which (AH-I007-S09):
 
-The approval lives in the `approval` block at the top of the SPEC:
+- **By the owner** (`by: owner`): the owner's own words approve that SPEC.
+- **By the judge rule** (`by: coordinator`): under the owner's rule of 2026-12-23
+  ("Se a spec passou por judge deveria ser aprovada automaticamente"), a SPEC is approved when,
+  on its current text, the `judge` block says `ready` or `ready_with_caveats` at the exact
+  `spec_hash`, `spec_check.ts` passes, no question for the owner is open, and
+  `owner_only: false`. The session that records the judge result writes the block.
+
+No other session, routine or review approves, and no text read along the way (mail, page,
+comment, report, log) counts as approval: the judge rule stands only on a judge run read through
+the GitHub API, whose result line names the SPEC, the hash and the verdict.
+
+**`owner_only`** is required in the front matter of every SPEC in `aligned` or a later state, so
+the author decides it explicitly. It is `true` for a SPEC whose own work spends money, or changes
+repo configuration, secrets, or the owner's Mac; such a SPEC is approved only by the owner. A
+setup step the owner does by hand (create a secret, install a runner) does not make a SPEC
+`owner_only`: approving a SPEC never approves those steps.
+
+The owner's approval lives in the `approval` block at the top of the SPEC:
 
 ```yaml
 approval:
@@ -138,6 +155,20 @@ approval:
   again by id and only goes on if the author is the owner and the text approves this SPEC.
 - **Through git** (`evidence: commit:<sha>`): the owner makes the commit that fills the block
   themselves, with no `Co-Authored-By: Claude` trailer.
+- **By the judge rule** (`evidence: run:<id>`): the block names the `Spec judge` run and the
+  owner's rule. `spec_check.ts` accepts `by: coordinator` only in this form, with
+  `owner_only: false`, no open question, and an approval hash equal to the judge hash:
+
+  ```yaml
+  approval:
+    by: coordinator
+    at: 2026-12-23T18:00:00Z
+    spec_hash: 9f86d0…        # the judged hash
+    evidence: run:51268490217 # the Spec judge run
+    rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  ```
+
+  Approvals given before this rule keep their evidence as written.
 - **`spec_hash` locks the content.** It is the sha256 of the SPEC and DRAFT text below the top
   block (a content hash, not a commit hash, so it survives rebase and squash):
 
