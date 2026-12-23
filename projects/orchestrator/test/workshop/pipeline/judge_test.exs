@@ -5,6 +5,9 @@ defmodule Workshop.Pipeline.JudgeTest do
 
   @moduletag timeout: 120_000
 
+  # The author of the judged input; the fake judges name a model of another family.
+  @author "openrouter/nvidia/nemotron-design"
+
   # Fake judge commands are real Elixir escripts written at runtime (never bash), so the judge
   # exercises the same argv/stdout path it uses in production.
   setup do
@@ -32,9 +35,13 @@ defmodule Workshop.Pipeline.JudgeTest do
 
   test "a judge command returning pass yields :pass with source :external", %{dir: dir} do
     script =
-      json_judge(dir, "judge_pass.exs", ~s|{"verdict":"pass","confidence":0.95,"reason":"fake"}|)
+      json_judge(
+        dir,
+        "judge_pass.exs",
+        ~s|{"verdict":"pass","confidence":0.95,"reason":"fake","model":"google/judge-x"}|
+      )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :pass
     assert result.source == :external
@@ -45,9 +52,13 @@ defmodule Workshop.Pipeline.JudgeTest do
 
   test "a judge command returning fail yields :fail, never :pass", %{dir: dir} do
     script =
-      json_judge(dir, "judge_fail.exs", ~s|{"verdict":"fail","confidence":0.95,"reason":"bad"}|)
+      json_judge(
+        dir,
+        "judge_fail.exs",
+        ~s|{"verdict":"fail","confidence":0.95,"reason":"bad","model":"google/judge-x"}|
+      )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :fail
     assert result.source == :external
@@ -59,10 +70,10 @@ defmodule Workshop.Pipeline.JudgeTest do
       json_judge(
         dir,
         "judge_escalate.exs",
-        ~s|{"verdict":"escalate","confidence":0.95,"reason":"?"}|
+        ~s|{"verdict":"escalate","confidence":0.95,"reason":"?","model":"google/judge-x"}|
       )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.source == :external
@@ -74,10 +85,10 @@ defmodule Workshop.Pipeline.JudgeTest do
       json_judge(
         dir,
         "judge_low_confidence.exs",
-        ~s|{"verdict":"pass","confidence":0.4,"reason":"unsure"}|
+        ~s|{"verdict":"pass","confidence":0.4,"reason":"unsure","model":"google/judge-x"}|
       )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.source == :external
@@ -89,10 +100,10 @@ defmodule Workshop.Pipeline.JudgeTest do
       json_judge(
         dir,
         "judge_confidence_above_one.exs",
-        ~s|{"verdict":"pass","confidence":5,"reason":"too much"}|
+        ~s|{"verdict":"pass","confidence":5,"reason":"too much","model":"google/judge-x"}|
       )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.source == :external
@@ -104,10 +115,10 @@ defmodule Workshop.Pipeline.JudgeTest do
       json_judge(
         dir,
         "judge_negative_confidence.exs",
-        ~s|{"verdict":"pass","confidence":-0.1,"reason":"negative"}|
+        ~s|{"verdict":"pass","confidence":-0.1,"reason":"negative","model":"google/judge-x"}|
       )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.source == :external
@@ -119,10 +130,10 @@ defmodule Workshop.Pipeline.JudgeTest do
       json_judge(
         dir,
         "judge_nonnumeric_confidence.exs",
-        ~s|{"verdict":"pass","confidence":"high","reason":"vague"}|
+        ~s|{"verdict":"pass","confidence":"high","reason":"vague","model":"google/judge-x"}|
       )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.source == :external
@@ -148,7 +159,7 @@ defmodule Workshop.Pipeline.JudgeTest do
   test "garbage output escalates", %{dir: dir} do
     script = script(dir, "judge_garbage.exs", "IO.puts(\"not json at all\")\n")
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.source == :external
@@ -158,7 +169,7 @@ defmodule Workshop.Pipeline.JudgeTest do
   test "a non-zero judge exit escalates", %{dir: dir} do
     script = script(dir, "judge_crash.exs", "System.halt(3)\n")
 
-    result = Judge.judge(%{"packet" => "design"}, command: script)
+    result = Judge.judge(%{"packet" => "design"}, command: script, author_model: @author)
 
     assert result.verdict == :escalate
     assert result.reason =~ "exited 3"
@@ -174,7 +185,12 @@ defmodule Workshop.Pipeline.JudgeTest do
         "File.write!(#{inspect(pid_file)}, List.to_string(:os.getpid()) <> \"\\n\")\nProcess.sleep(10_000)\n"
       )
 
-    result = Judge.judge(%{"packet" => "design"}, command: script, timeout_ms: 3000)
+    result =
+      Judge.judge(%{"packet" => "design"},
+        command: script,
+        author_model: @author,
+        timeout_ms: 3000
+      )
 
     assert result.verdict == :escalate
     assert result.reason =~ "timed out"
@@ -213,7 +229,12 @@ defmodule Workshop.Pipeline.JudgeTest do
     File.write!(script, "#!/bin/sh\nsleep 30 &\necho $! > #{pid_file}\nwait\n")
     File.chmod!(script, 0o755)
 
-    result = Judge.judge(%{"packet" => "design"}, command: script, timeout_ms: 1000)
+    result =
+      Judge.judge(%{"packet" => "design"},
+        command: script,
+        author_model: @author,
+        timeout_ms: 1000
+      )
 
     assert result.verdict == :escalate
     assert result.reason =~ "timed out"
@@ -223,16 +244,104 @@ defmodule Workshop.Pipeline.JudgeTest do
 
   test "WORKSHOP_JUDGE_CMD is used when no command is passed", %{dir: dir} do
     script =
-      json_judge(dir, "judge_env.exs", ~s|{"verdict":"fail","confidence":0.9,"reason":"e"}|)
+      json_judge(
+        dir,
+        "judge_env.exs",
+        ~s|{"verdict":"fail","confidence":0.9,"reason":"e","model":"google/judge-x"}|
+      )
 
     System.put_env("WORKSHOP_JUDGE_CMD", script)
 
     try do
-      result = Judge.judge(%{"packet" => "design"})
+      result = Judge.judge(%{"packet" => "design"}, author_model: @author)
       assert result.verdict == :fail
       assert result.source == :external
     after
       System.delete_env("WORKSHOP_JUDGE_CMD")
+    end
+  end
+
+  # --- AH-I002-S07 ------------------------------------------------------------------------
+
+  defp verdict_json(model),
+    do: ~s|{"verdict":"pass","confidence":0.9,"reason":"ok"#{model}}|
+
+  test "AH-I002-S07:AC-1 the verdict carries the judge's model; no name or the same or an unknown family escalates",
+       %{dir: dir} do
+    named = json_judge(dir, "named.exs", verdict_json(~s|,"model":"google/judge-x"|))
+    ok = Judge.judge(%{}, command: named, author_model: "openrouter/nvidia/a")
+    assert %{verdict: :pass, model: "google/judge-x", escalated: false} = ok
+
+    nameless = json_judge(dir, "nameless.exs", verdict_json(""))
+    no_name = Judge.judge(%{}, command: nameless, author_model: "nvidia/a")
+    assert no_name.verdict == :escalate and no_name.reason =~ "does not name its model"
+
+    same = json_judge(dir, "same.exs", verdict_json(~s|,"model":"openrouter/nvidia/judge"|))
+
+    for author <- ["nvidia/a", "openrouter/nvidia/a"] do
+      result = Judge.judge(%{}, command: same, author_model: author)
+      assert result.verdict == :escalate and result.reason =~ "same family (nvidia)"
+      assert result.model == "openrouter/nvidia/judge"
+    end
+
+    bare = json_judge(dir, "bare.exs", verdict_json(~s|,"model":"judge"|))
+    assert Judge.judge(%{}, command: bare, author_model: "nvidia/a").reason =~ "no known family"
+    assert Judge.judge(%{}, command: named, author_model: "nvidia").reason =~ "no known family"
+    assert Judge.judge(%{}, command: named).verdict == :escalate
+  end
+
+  test "AH-I002-S07:AC-3 a valid verdict survives noise on stderr", %{dir: dir} do
+    noisy =
+      script(
+        dir,
+        "noisy.exs",
+        "IO.puts(:stderr, \"Resolved 3 packages\")\nIO.puts(#{inspect(verdict_json(~s|,"model":"google/judge-x"|))})\n"
+      )
+
+    assert %{verdict: :pass} = Judge.judge(%{}, command: noisy, author_model: @author)
+  end
+
+  test "AH-I002-S07:AC-3 failure reasons hold the last stderr line, at most 500 chars, no key",
+       %{dir: dir} do
+    planted = "planted-env-key-7Qz9"
+    System.put_env("OPENAI_API_KEY", planted)
+
+    try do
+      long = String.duplicate("x", 900)
+
+      crash =
+        script(
+          dir,
+          "crash.exs",
+          "IO.puts(:stderr, \"first line\")\nIO.puts(:stderr, \"boom key=#{planted} sk-ABCDEFGH123 #{long}\")\nSystem.halt(4)\n"
+        )
+
+      garbage =
+        script(
+          dir,
+          "garbage.exs",
+          "IO.puts(:stderr, \"warn #{planted}\")\nIO.puts(\"not json\")\n"
+        )
+
+      slow = Path.join(dir, "slow.sh")
+      File.write!(slow, "#!/bin/sh\necho \"still thinking #{planted}\" >&2\nsleep 30\n")
+      File.chmod!(slow, 0o755)
+
+      for {cmd, opts, want} <- [
+            {crash, [], "exited 4; stderr: boom"},
+            {garbage, [], "not parsable as JSON; stderr: warn"},
+            {slow, [timeout_ms: 1500], "timed out after 1500ms; stderr: still thinking"}
+          ] do
+        result = Judge.judge(%{}, [command: cmd, author_model: @author] ++ opts)
+        assert result.verdict == :escalate
+        assert result.reason =~ want
+        assert String.length(result.reason) <= 500
+        refute result.reason =~ planted
+        refute result.reason =~ "sk-ABCDEFGH123"
+        refute result.reason =~ "first line"
+      end
+    after
+      System.delete_env("OPENAI_API_KEY")
     end
   end
 end

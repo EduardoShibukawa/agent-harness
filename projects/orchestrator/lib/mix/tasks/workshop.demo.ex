@@ -565,7 +565,10 @@ defmodule Mix.Tasks.Workshop.Demo do
   # fails closed: anything but :pass stops the slice at the judge stage.
   defp judge_gate(packet, real, opts, log) do
     if real do
-      result = Judge.judge(packet, Keyword.take(opts, [:command, :timeout_ms, :model]))
+      judge_opts =
+        [author_model: packet.design_agent_model] ++ Keyword.take(opts, [:command, :timeout_ms])
+
+      result = Judge.judge(packet, judge_opts)
 
       if result.verdict == :pass do
         {:ok, result}
@@ -578,15 +581,23 @@ defmodule Mix.Tasks.Workshop.Demo do
   end
 
   defp stub_verdict_result do
-    %{verdict: :pass, confidence: 1.0, escalated: false, reason: "stub", source: :stub}
+    %{
+      verdict: :pass,
+      confidence: 1.0,
+      escalated: false,
+      reason: "stub",
+      source: :stub,
+      model: "google/stub-judge"
+    }
   end
 
-  defp validation_verdict(%{verdict: verdict, source: source}) do
+  # The verdict carries the model the judge named, whatever it is.
+  defp validation_verdict(%{verdict: verdict, source: source, model: model}) do
     %{
       "schema_version" => "validation_verdict/1",
       "task_id" => "demo",
       "gate" => "G1",
-      "validator_model" => "google/judge",
+      "validator_model" => model,
       "verdict" => if(verdict == :pass, do: "PASS", else: "FAIL"),
       "findings" => [],
       "scope_ok" => verdict == :pass,

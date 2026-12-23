@@ -205,7 +205,7 @@ defmodule Workshop.DemoTest do
     File.write!(judge, """
     #!/usr/bin/env elixir
     System.argv() |> List.last() |> File.read!()
-    IO.puts(~s|{"verdict":"fail","confidence":0.9,"reason":"nope"}|)
+    IO.puts(~s|{"verdict":"fail","confidence":0.9,"reason":"nope","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
@@ -257,7 +257,7 @@ defmodule Workshop.DemoTest do
     File.write!(judge, """
     #!/usr/bin/env elixir
     System.argv() |> List.last() |> File.read!()
-    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok"}|)
+    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
@@ -316,7 +316,7 @@ defmodule Workshop.DemoTest do
     File.write!(judge, """
     #!/usr/bin/env elixir
     File.write!(#{inspect(marker)}, "ran")
-    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
+    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
@@ -372,7 +372,7 @@ defmodule Workshop.DemoTest do
     File.write!(judge, """
     #!/usr/bin/env elixir
     System.argv() |> List.last() |> File.read!()
-    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok"}|)
+    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
@@ -435,7 +435,7 @@ defmodule Workshop.DemoTest do
 
     File.write!(judge, """
     #!/usr/bin/env elixir
-    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
+    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
@@ -483,7 +483,7 @@ defmodule Workshop.DemoTest do
 
     File.write!(judge, """
     #!/usr/bin/env elixir
-    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run"}|)
+    IO.puts(~s|{"verdict":"pass","confidence":1.0,"reason":"should not run","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
@@ -523,7 +523,7 @@ defmodule Workshop.DemoTest do
     File.write!(judge, """
     #!/usr/bin/env elixir
     System.argv() |> List.last() |> File.read!()
-    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok"}|)
+    IO.puts(~s|{"verdict":"pass","confidence":0.95,"reason":"ok","model":"google/judge-x"}|)
     """)
 
     File.chmod!(judge, 0o755)
