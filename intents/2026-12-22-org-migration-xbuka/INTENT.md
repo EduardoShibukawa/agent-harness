@@ -171,9 +171,9 @@ confirms each one when he approves the SPEC that carries it.
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I009-S01](S01-transfer-and-references.spec.md) | Inventory, transfer both repos and rename the owner references | critical | approved | AH-I006-S01, start gate |
-| [AH-I009-S02](S02-org-runners-and-secrets.spec.md) | Org runners, one runner group and org secrets | critical | approved | S01 |
-| [AH-I009-S03](S03-rulesets.spec.md) | Rulesets on `main` with the same required checks, admins included | high | approved | S01 |
+| [AH-I009-S01](S01-transfer-and-references.spec.md) | Inventory, transfer both repos and rename the owner references | critical | aligned | AH-I006-S01, start gate |
+| [AH-I009-S02](S02-org-runners-and-secrets.spec.md) | Org runners, one runner group and org secrets | critical | aligned | S01 |
+| [AH-I009-S03](S03-rulesets.spec.md) | Rulesets on `main` with the same required checks, admins included | high | aligned | S01 |
 | [AH-I009-S04](S04-rounds-github-app.spec.md) | A GitHub App with minimal permissions for the Actions rounds | critical | aligned | S01, S03 |
 | [AH-I009-S05](S05-round-identity-and-merge-rule.spec.md) | Rounds sign as the App; the merge rule recognises it | high | aligned | S04, AH-I007-S03 |
 
