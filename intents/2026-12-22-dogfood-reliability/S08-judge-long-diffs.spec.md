@@ -4,7 +4,7 @@ id: AH-I002-S08
 intent: AH-I002
 milestone: A3
 title: "The cheap judge gives a verdict on long diffs"
-state: approved
+state: running
 priority: 3
 depends_on: [AH-I002-S07]
 needs_mac: false
