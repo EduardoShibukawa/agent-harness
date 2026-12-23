@@ -12,9 +12,10 @@ draft: S09-delegated-approval.draft.md
 source: null
 approval:
   by: owner
-  at: 2026-12-23
+  at: 2026-12-23T12:16:02Z
   spec_hash: 932af97238668fd57a1c21a12080040898440e6388096d7f13e50293e854683e
-  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
+  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:931c1377-d6e7-4e96-bffd-b0d028cb9614   # the owner's standing rule (origin: human) in a Claude Code session on the owner's Mac, 2026-12-23 12:09:21 UTC; readable with list_events
+  confirmed: session:session_01JM3DuUbCPyjfrfV17YHniW/event:7375abba-dc3c-461e-9645-263c6cf5a801   # 12:16:02 UTC, answering whether the rule covers owner_only SPECs: "eu nao quero que me preocupar com isso se não preciso altera esssas regras e avisa o DUET"
   quote: "se não tem nenhum pending question NAS SPECS, e FOI APROVADA pelo JUDGE, PODE APROVAR TUDO"
 judge:
   verdict: ready
