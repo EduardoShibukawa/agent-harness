@@ -560,6 +560,92 @@ defmodule Workshop.DemoTest do
     end
   end
 
+  # --- AH-I002-S07 ------------------------------------------------------------------------
+
+  defp packet_json(first_task, claimed_model) do
+    JSON.encode!(%{
+      design: "d",
+      fr: ["f"],
+      nfr: ["n"],
+      stack: ["elixir"],
+      milestones: ["MVP"],
+      draft_tasks: [
+        Map.merge(%{id: "t1", title: "T", acs: [test_ac()], risk_class: :high}, first_task),
+        %{id: "t2", title: "U", acs: [test_ac()], risk_class: :high, depends: []}
+      ],
+      open_question_answers: %{},
+      design_agent_model: claimed_model
+    })
+  end
+
+  defp answering(packet),
+    do: fn _body -> {:ok, %{"choices" => [%{"message" => %{"content" => packet}}]}, %{}} end
+
+  # A judge that passes and names `model`.
+  defp named_judge(model) do
+    dir = Path.join(System.tmp_dir!(), "demo_judge_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    judge = Path.join(dir, "named_judge.exs")
+    json = ~s|{"verdict":"pass","confidence":0.95,"reason":"ok","model":"#{model}"}|
+    File.write!(judge, "#!/usr/bin/env elixir\nIO.puts(#{inspect(json)})\n")
+    File.chmod!(judge, 0o755)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    judge
+  end
+
+  defp real_run(fixture, opts, judge, packet) do
+    System.put_env("OPENAI_API_KEY", "test-key-not-real")
+
+    try do
+      Demo.run(fixture, Keyword.merge(opts, real: true, command: judge, http: answering(packet)))
+    after
+      System.delete_env("OPENAI_API_KEY")
+    end
+  end
+
+  test "AH-I002-S07:AC-2 depends false or null is rejected before the judge; missing is accepted",
+       %{fixture: fixture, opts: opts} do
+    for bad <- [false, nil] do
+      {judge, marker} = marking_judge("fake_judge_depends_#{inspect(bad)}.exs")
+      packet = packet_json(%{depends: bad}, "nvidia/design")
+
+      assert {:error, {:invalid_design_packet, reason}} = real_run(fixture, opts, judge, packet)
+      assert reason =~ "depends"
+      refute File.exists?(marker)
+    end
+
+    # A missing depends passes the packet check and the judge.
+    judge = named_judge("google/judge-x")
+    _ = real_run(fixture, opts, judge, packet_json(%{}, "nvidia/design"))
+    {:ok, events} = EventLog.read_all(0, opts[:event_log])
+    assert Enum.any?(events, &(&1.type == "judge.passed"))
+  end
+
+  test "AH-I002-S07:AC-4 a packet that lies about its model does not pass a judge of the real family",
+       %{fixture: fixture, opts: opts} do
+    # The packet claims google, but the model called is nvidia: an nvidia judge cannot pass it.
+    liar = packet_json(%{depends: []}, "google/design")
+    nvidia_judge = named_judge("openrouter/nvidia/judge")
+    assert {:error, report} = real_run(fixture, opts, nvidia_judge, liar)
+    assert report.stopped_at == :judge
+    assert report.judge_reason =~ "same family (nvidia)"
+  end
+
+  test "AH-I002-S07:AC-4 the verdict records the model the judge named",
+       %{fixture: fixture, opts: opts} do
+    judge = named_judge("google/judge-x")
+    _ = real_run(fixture, opts, judge, packet_json(%{depends: []}, "x/y"))
+    {:ok, events} = EventLog.read_all(0, opts[:event_log])
+
+    verdict =
+      Enum.find_value(events, fn e ->
+        e.type == "judge.verdict" and List.first(e.payload["verdicts"] || [])
+      end)
+
+    assert verdict["validator_model"] == "google/judge-x"
+    assert Enum.any?(events, &(&1.type == "judge.passed"))
+  end
+
   # SPEC-H65:AC-4 — workshop.eval rejects a stage outside the role manifest with exit 2.
   test "workshop.eval rejects an unknown role with exit 2" do
     {output, exit_code} =
