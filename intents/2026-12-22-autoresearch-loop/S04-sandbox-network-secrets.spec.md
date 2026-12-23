@@ -11,12 +11,11 @@ needs_mac: false
 draft: S04-sandbox-network-secrets.draft.md
 source: null
 approval:
-  by: owner
+  by: coordinator
   at: 2026-12-23T20:05:00Z
   spec_hash: 83904febc575ef406be2763c40775d63966848be98115cd58f7d2c92004576ee
-  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
-  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
-  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  evidence: run:51405445743
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
 judge:
   verdict: ready
   family: nvidia
@@ -25,6 +24,7 @@ judge:
   spec_hash: 83904febc575ef406be2763c40775d63966848be98115cd58f7d2c92004576ee
   at: 2026-12-23T18:43:47Z
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51405445743
+owner_only: false
 pr: null
 updated: 2026-12-23
 ---
