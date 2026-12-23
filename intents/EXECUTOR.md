@@ -101,9 +101,13 @@ posting the rubric comment, so the `pr-artifacts` status (AH-I010-S01) turns `su
 comment event. The run sets the `bench` label on the PR of a SPEC with an A/B decision; the
 status then also requires `Bench A-B`. The merge rule reads `pr-artifacts`: it must be `success`.
 
+Publish with `scripts/pr_artifacts.ts publish` from an agent-harness checkout (AH-I007-S02):
+it sets `type` and `commit_oid`, refuses a file with a script, an external source, a home path or
+a gitleaks finding, and marks a SHA that is not the head as history.
+
 ```bash
-jq -n --rawfile b verification.md --arg c "$SHA" '{body:$b, commit_oid:$c}' \
-  | gh api -X PUT repos/EduardoShibukawa/<repo>/pulls/<n>/artifacts/Verification --input -
+bun scripts/pr_artifacts.ts publish --repo EduardoShibukawa/<repo> --pr <n> --sha "$SHA" \
+  --name Verification --file verification.md     # Intent: leave --sha out
 ```
 
 ## Mac runner
