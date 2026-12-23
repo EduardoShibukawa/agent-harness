@@ -11,7 +11,7 @@ needs_mac: false
 draft: S01-transfer-and-references.draft.md
 source: null
 approval:
-  by: owner-delegation   # the owner delegated approval of SPECs that pass the judge
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
   at: 2026-12-23T01:40:00Z
   spec_hash: 085e4cd4ed1a5d9b819340090c11e68fbc51e32dd7fa242cf8a77b91c8002e79
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA

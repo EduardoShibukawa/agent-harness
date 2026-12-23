@@ -11,7 +11,7 @@ needs_mac: true
 draft: S02-org-runners-and-secrets.draft.md
 source: null
 approval:
-  by: owner-delegation   # the owner delegated approval of SPECs that pass the judge
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
   at: 2026-12-23T01:38:49Z
   spec_hash: cb7d76d2e099bda1003666da39ae8a9742006f79076da497b4ab6457e214e774
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA

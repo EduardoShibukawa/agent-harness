@@ -11,7 +11,7 @@ needs_mac: false
 draft: S03-rulesets.draft.md
 source: null
 approval:
-  by: owner-delegation   # the owner delegated approval of SPECs that pass the judge
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
   at: 2026-12-23T01:40:56Z
   spec_hash: a06903b3e5d4a580f533c104e1191b984ea37c7d9b1ca924a93ccc1bb98ace4a
   evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
