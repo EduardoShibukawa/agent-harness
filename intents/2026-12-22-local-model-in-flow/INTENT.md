@@ -19,7 +19,7 @@ milestones:
   - id: L3
     title: "Second use: CI failure summaries for the executor round"
     specs: [AH-I008-S04]
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I008 — The local model in the repo flow
@@ -65,13 +65,14 @@ cloud model, then for real, with every round measured and an automatic way back.
 - **LH-I002 (Qwen4 on the free Colab T4) is not a production path for this flow.** Its own
   constraints rule out a server inside Colab and anything scheduled; jobs run on demand and the
   runtime stops at the end of each job. It does not gate this INTENT (decision D1 below).
-- **Model calls move into one file per repo.** AH-I007-S01 (draft, #86) creates
+- **Model calls move into one file per repo.** AH-I007-S01 (approved, #86) creates
   `.github/models.yaml`, with a `dogfood_local` entry of provider `local`; its schema allows
   `nvidia`, `local` and, for `review` and `executor` only, `anthropic`.
 - **Pieces this INTENT reuses rather than builds:** the run record of AH-I002-S04 (one record
   per goal run), the provider health check and fallback list of AH-I002-S05 (`--fallback`,
   switch on `auth`, `rate_limit`, `transport`, `http`), the executor round of AH-I007-S04 and
-  the Mac-only-through-runners rule of AH-I007-S05. All are drafts today (#82, #86).
+  the Mac-only-through-runners rule of AH-I007-S05. AH-I002-S04 and S05 are approved on `main`;
+  AH-I007-S04 is approved and S05 aligned in #86 (checked 2026-12-23).
 - **The judge stays elsewhere.** The SPEC judge of AH-I006 must be a model family other than
   the writer's and runs on NVIDIA's hosted API (AH-I007 Q6).
 
@@ -227,7 +228,11 @@ those recommendations; the owner can change any of them here.
 
 ## Open questions
 
-None. Every choice so far is a default above (D1 to D7).
+No question is open. Every choice so far is a default above (D1 to D7) or the owner's answer
+recorded with its evidence (E1).
+
+| # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
+|---|---|---|---|---|---|---|
 
 ## SPECs
 
