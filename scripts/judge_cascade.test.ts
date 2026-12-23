@@ -102,6 +102,7 @@ test(
     const garbled = JSON.parse((await run(`${clean}\n${fileDiff("src/x.ts", 30, "GARBLE_ME")}`)).out);
     expect(garbled).toMatchObject({ verdict: "escalate", confidence: 0 });
     expect(garbled.reason).toContain("src/x.ts");
+    expect(garbled.reason).toContain("finish_reason");
   },
   TIMEOUT,
 );
