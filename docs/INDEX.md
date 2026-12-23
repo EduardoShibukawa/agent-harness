@@ -35,7 +35,7 @@ Task-scope fields — `touch`, `tests_frozen` and `done_when` — have one autho
 - [ARQ-H03 — Adaptive Harness and Multi-Project Intent](architecture/ARQ-H03-adaptive-harness-intent.md): Adaptive per-project harness (setup interview, profiles `frontier`/`middle`/`local`, evolution loop, deferred LoRA) and the harness/orchestrator/ADLC split, with the external references and AI Engineer talks used as sources.
 - [ARQ-H04 — Workshop Interfaces and Local Server](architecture/ARQ-H04-workshop-interfaces-and-server.md): how owner, agents and CI use the Workshop today (`mix workshop.*`) and the proposed path: single `workshop` CLI, then a local Unix-socket daemon; keeps the fail-closed, local-only and no-auto-merge rules.
 - Stack best practices: [README](best-practices/README.md) — short source-based rules for [Rust](best-practices/rust.md), [Python](best-practices/python.md), [TypeScript](best-practices/typescript.md) and [Elixir](best-practices/elixir.md); vertical slices everywhere (ADR-H09); guidance for planning/setup, gates stay in packs and `verify`.
-- Review rubric: [RUBRIC](review/RUBRIC.md) — rubrica v2 da auditoria diária e da revisão de PR, com a referência de cada critério; registros por PR em `docs/review/`.
+- Review rubric: [RUBRIC](review/RUBRIC.md) — version 3 (English): daily audit (Part A), PR review (Part B) and SPEC review (Part C), with the reference for each criterion; per-PR records in `docs/review/`.
 
 ## 2. Decisions (`docs/adr/`)
 
@@ -159,7 +159,7 @@ Status has one source: the `delivery` field in each spec's frontmatter, with the
 
 ## 5. Verification Reports (`docs/reports/`)
 
-- Daily repository audits (`docs/audit/`): one report per round, [HISTORY](audit/HISTORY.md) with the scores of every round; latest: [2026-12-22, second round](audit/2026-12-22.md).
+- Daily repository audits (`docs/audit/`): one report per round, [HISTORY](audit/HISTORY.md) with the scores of every round; latest: [2026-12-23](audit/2026-12-23.md).
 - cargo test vs cargo-nextest (2026-12-22): [warm 54 s vs 30 s on 898 tests, 3/3 green each; adopted in this repo's CI](reports/2026-12-22-nextest-measure.md).
 - Repository audit (2026-12-22): [scores 0–10 for architecture, code, tests, vision, docs and AI readiness, with rubric, evidence and prioritized suggestions](reports/2026-12-22-repo-audit.md).
 - Specs/tasks JUDGE (2026-12-21): [SPEC-H73..H75 + 21 tasks round 1 BLOCK, fixes and round 2 PASS](reports/2026-12-21-specs-tasks-judge.md).
