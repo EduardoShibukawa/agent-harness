@@ -4,7 +4,7 @@ id: AH-I007-S02
 intent: AH-I007
 milestone: P0
 title: "Review artifacts from a repo script"
-state: approved
+state: running
 priority: 2
 depends_on: []
 needs_mac: false
