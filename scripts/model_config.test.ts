@@ -51,6 +51,8 @@ test("AH-I007-S01:AC-1 check passes a good repo and names file and line for each
   fails(repo(undefined, step("          BASE2: https://integrate.api.nvidia.com/v1")), `${WF}:18`, "inline-endpoint");
   fails(repo(undefined, step("          JUDGE_MODEL: nvidia/nemotron-3-ultra-550b-a55b")), `${WF}:18`, "inline-model");
   fails(repo(undefined, (s) => s.replace('--model "$MODEL"', "--model qwen/qwen4-35b-a3b")), `${WF}:19`, "inline-model: --model");
+  // A shell default that names a model variable is not an inline model.
+  expect(run(repo(undefined, (s) => s.replace('--model "$MODEL"', '--model "${MODEL:-$FALLBACK}"')), ["check"]).code).toBe(0);
   fails(repo(undefined, step("          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}")), `${WF}:18`, "unnamed-secret: GROQ_API_KEY");
   // Loopback URL on a non-local provider, provider openai, an api.openai.com endpoint.
   fails(repo((s) => s.replace("base_url: https://integrate.api.nvidia.com/v1\n    model: nvidia/nemotron-3-ultra", "base_url: http://localhost:8011/v1\n    model: nvidia/nemotron-3-ultra")), `${CFG}:6`, "loopback endpoint on a non-local provider");
