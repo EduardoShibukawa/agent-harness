@@ -4,7 +4,7 @@ id: AH-I009-S02
 intent: AH-I009
 milestone: O2
 title: "Org runners, one runner group and org secrets for both repos"
-state: approved
+state: aligned
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: true
