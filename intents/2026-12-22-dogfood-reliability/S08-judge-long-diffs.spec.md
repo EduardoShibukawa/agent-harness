@@ -4,7 +4,7 @@ id: AH-I002-S08
 intent: AH-I002
 milestone: A3
 title: "The cheap judge gives a verdict on long diffs"
-state: running
+state: done
 priority: 3
 depends_on: [AH-I002-S07]
 needs_mac: false
@@ -58,11 +58,11 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** Chunks never exceed 300 lines and lose no diff line, for a diff of one file over 300 lines and for many small files.
-- [ ] **AC-2** One failing chunk fails the whole; one unparsable or missing chunk verdict escalates; confidence is the minimum of the chunks.
-- [ ] **AC-3** A planted key in `OPENAI_API_KEY` appears in no argv of a child process, no output and no error message, also when the API answers 401.
-- [ ] **AC-4** The adapter refuses to start without a model id that names a free model in its allowlist, and the allowlist holds no paid model.
-- [ ] **BC-1** Boundary check, the real model on NVIDIA's API from the manual workflow on `main`: a diff of at least 900 lines with one planted defect gets `fail` and names the planted file, in 3 of 3 runs.
+- [x] **AC-1** Chunks never exceed 300 lines and lose no diff line, for a diff of one file over 300 lines and for many small files.
+- [x] **AC-2** One failing chunk fails the whole; one unparsable or missing chunk verdict escalates; confidence is the minimum of the chunks.
+- [x] **AC-3** A planted key in `OPENAI_API_KEY` appears in no argv of a child process, no output and no error message, also when the API answers 401.
+- [x] **AC-4** The adapter refuses to start without a model id that names a free model in its allowlist, and the allowlist holds no paid model.
+- [x] **BC-1** Boundary check, the real model on NVIDIA's API from the manual workflow on `main`: a diff of at least 900 lines with one planted defect gets `fail` and names the planted file, in 3 of 3 runs.
 
 ## Verifier
 
