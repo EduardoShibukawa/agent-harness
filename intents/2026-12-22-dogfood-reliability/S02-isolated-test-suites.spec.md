@@ -4,7 +4,7 @@ id: AH-I002-S02
 intent: AH-I002
 milestone: A1
 title: "Test suites run in parallel without sharing state"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
