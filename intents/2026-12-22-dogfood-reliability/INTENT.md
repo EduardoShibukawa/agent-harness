@@ -81,13 +81,13 @@ The executor and the workers that run approved SPECs, and the owner who reads th
 
 | SPEC | Title | Risk | State | Depends on |
 |---|---|---|---|---|
-| [AH-I002-S01](S01-verify-names-failing-check.spec.md) | Every failed verification names the failing check | critical | draft | — |
-| [AH-I002-S02](S02-isolated-test-suites.spec.md) | Test suites run in parallel without sharing state | high | draft | — |
-| [AH-I002-S03](S03-goal-loop-provider-errors.spec.md) | The goal loop reports the real provider error | high | draft | AH-I002-S02, AH-I001-S01 |
-| [AH-I002-S04](S04-per-run-record.spec.md) | One record per goal run | critical | draft | AH-I002-S03 |
-| [AH-I002-S05](S05-provider-health-fallback.spec.md) | Provider health check and automatic fallback | critical | draft | AH-I002-S03, AH-I002-S04 |
-| [AH-I002-S06](S06-cavaco-nil-text.spec.md) | Cavaco never returns an empty answer as success | high | draft | — |
-| [AH-I002-S07](S07-judge-caveats.spec.md) | Close the open caveats of the fail-closed judge | critical | draft | AH-I002-S06 |
-| [AH-I002-S08](S08-judge-long-diffs.spec.md) | The cheap judge gives a verdict on long diffs | critical | draft | AH-I002-S07 |
-| [AH-I002-S09](S09-merge-base-ratchet.spec.md) | The ratchet compares with the merge-base | critical | draft | AH-I002-S01 |
-| [AH-I002-S10](S10-claude-real-launcher.spec.md) | `install-user` keeps the newest Claude version | high | draft | AH-I002-S02 |
+| [AH-I002-S01](S01-verify-names-failing-check.spec.md) | Every failed verification names the failing check | critical | approved | — |
+| [AH-I002-S02](S02-isolated-test-suites.spec.md) | Test suites run in parallel without sharing state | high | approved | — |
+| [AH-I002-S03](S03-goal-loop-provider-errors.spec.md) | The goal loop reports the real provider error | high | approved | AH-I002-S02, AH-I001-S01 |
+| [AH-I002-S04](S04-per-run-record.spec.md) | One record per goal run | critical | approved | AH-I002-S03 |
+| [AH-I002-S05](S05-provider-health-fallback.spec.md) | Provider health check and automatic fallback | critical | approved | AH-I002-S03, AH-I002-S04 |
+| [AH-I002-S06](S06-cavaco-nil-text.spec.md) | Cavaco never returns an empty answer as success | high | approved | — |
+| [AH-I002-S07](S07-judge-caveats.spec.md) | Close the open caveats of the fail-closed judge | critical | approved | AH-I002-S06 |
+| [AH-I002-S08](S08-judge-long-diffs.spec.md) | The cheap judge gives a verdict on long diffs | critical | approved | AH-I002-S07 |
+| [AH-I002-S09](S09-merge-base-ratchet.spec.md) | The ratchet compares with the merge-base | critical | approved | AH-I002-S01 |
+| [AH-I002-S10](S10-claude-real-launcher.spec.md) | `install-user` keeps the newest Claude version | high | approved | AH-I002-S02 |
