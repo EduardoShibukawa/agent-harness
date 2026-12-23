@@ -4,7 +4,7 @@ id: AH-I002-S01
 intent: AH-I002
 milestone: A1
 title: "Every failed verification names the failing check"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
