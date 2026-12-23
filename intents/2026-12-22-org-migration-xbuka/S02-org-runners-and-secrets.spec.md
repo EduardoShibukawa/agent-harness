@@ -4,20 +4,28 @@ id: AH-I009-S02
 intent: AH-I009
 milestone: O2
 title: "Org runners, one runner group and org secrets for both repos"
-state: judging
+state: approved
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: true
 draft: S02-org-runners-and-secrets.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner-delegation   # the owner delegated approval of SPECs that pass the judge
+  at: 2026-12-23T01:38:49Z
+  spec_hash: cb7d76d2e099bda1003666da39ae8a9742006f79076da497b4ab6457e214e774
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+judge:
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: cb7d76d2e099bda1003666da39ae8a9742006f79076da497b4ab6457e214e774
+  at: 2026-12-23T01:38:32Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51220140571
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I009-S02 — Org runners, one runner group and org secrets for both repos

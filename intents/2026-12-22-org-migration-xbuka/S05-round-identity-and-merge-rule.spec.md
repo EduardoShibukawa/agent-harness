@@ -4,7 +4,7 @@ id: AH-I009-S05
 intent: AH-I009
 milestone: O3
 title: "Rounds sign as the App; the merge rule recognises it"
-state: judging
+state: aligned
 priority: 3
 depends_on: [AH-I009-S04, AH-I007-S03]
 needs_mac: false
@@ -16,8 +16,16 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 29b06926a08445c68d726686ad5e38675d9eabb3818f59bd7be0a5ed6508f23d
+  at: 2026-12-23T01:50:19Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51221634423
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I009-S05 — Rounds sign as the App; the merge rule recognises it

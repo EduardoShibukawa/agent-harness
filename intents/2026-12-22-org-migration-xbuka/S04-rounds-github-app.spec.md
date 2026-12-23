@@ -4,7 +4,7 @@ id: AH-I009-S04
 intent: AH-I009
 milestone: O3
 title: "A GitHub App with minimal permissions for the Actions rounds"
-state: judging
+state: aligned
 priority: 3
 depends_on: [AH-I009-S01, AH-I009-S03]
 needs_mac: true
@@ -16,8 +16,16 @@ approval:
   spec_hash: null
   evidence: null
   quote: null
+judge:
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: ddabd75bc3e5201454ba85b753bec6824bb8d5a49da9d50082963b7aa1755bd3
+  at: 2026-12-23T01:46:06Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51220894056
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I009-S04 — A GitHub App with minimal permissions for the Actions rounds

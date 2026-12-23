@@ -4,20 +4,28 @@ id: AH-I009-S03
 intent: AH-I009
 milestone: O1
 title: "Rulesets on main with the same required checks, admins included"
-state: judging
+state: approved
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: false
 draft: S03-rulesets.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner-delegation   # the owner delegated approval of SPECs that pass the judge
+  at: 2026-12-23T01:40:56Z
+  spec_hash: a06903b3e5d4a580f533c104e1191b984ea37c7d9b1ca924a93ccc1bb98ace4a
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+judge:
+  verdict: ready_with_caveats
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: a06903b3e5d4a580f533c104e1191b984ea37c7d9b1ca924a93ccc1bb98ace4a
+  at: 2026-12-23T01:40:40Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51220353548
 pr: null
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # AH-I009-S03 — Rulesets on main with the same required checks, admins included
