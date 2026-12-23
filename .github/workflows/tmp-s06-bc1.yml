@@ -1,0 +1,47 @@
+# TEMPORARY (AH-I002-S06, BC-1 only): runs the SPEC's boundary-check lines on a GitHub-hosted
+# runner, which can reach OpenRouter. The key is made up ("invalid"); no repo secret is used.
+# Removed before this PR merges; the run link is kept in the PR's Verification artifact.
+name: tmp AH-I002-S06 BC-1
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bc1:
+    name: AH-I002-S06 BC-1 (invalid key, real provider)
+    if: github.head_ref == 'spec/ah-i002-s06'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Deps
+        run: |
+          (cd apps/cavaco && mix deps.get)
+          (cd projects/orchestrator && mix deps.get)
+      - name: BC-1 (lines copied from the SPEC verifier)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TMPDIR; TMPDIR=$(mktemp -d /tmp/ah.XXXXXX)
+          O=projects/orchestrator
+          C=apps/cavaco
+          (cd $C && OPENAI_API_KEY=invalid mix run -e '
+            {:error, reason} = Cavaco.Loop.run([%{"role" => "user", "content" => "hi"}], [], %{},
+              model: "openrouter/openai/gpt-4o-mini")
+            IO.puts("loop reason: #{inspect(reason)}")
+            true = reason =~ "HTTP 401"')
+          mkdir "$TMPDIR/fixture"
+          rc=0; (cd $O && OPENAI_API_KEY=invalid mix workshop.demo --real --model openrouter/openai/gpt-4o-mini --fixture "$TMPDIR/fixture") \
+            > "$TMPDIR/demo.log" 2>&1 || rc=$?
+          grep -E 'design_model_failed|HTTP' "$TMPDIR/demo.log" | head -5 || true
+          test "$rc" -ne 0
+          grep -q 'design_model_failed.*HTTP 401' "$TMPDIR/demo.log"
+          echo "BC-1 passed: the loop and the demo both name HTTP 401"
