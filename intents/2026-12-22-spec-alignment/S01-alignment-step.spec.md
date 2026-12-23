@@ -4,19 +4,27 @@ id: AH-I006-S01
 intent: AH-I006
 milestone: L1
 title: "Formal alignment step before a SPEC can be approved"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S01-alignment-step.draft.md
 source: null
 approval:
-  by: owner
-  at: 2026-12-22T17:29:31Z
-  spec_hash: 080aad8184a8e14703201760b83f4aa1fbcdc18efd71ec26a9145c0c991bdc12
-  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zENFVMk5juoGiYTBzWUHNjxM
-  quote: "Aprovo AH-I006-S01"
-pr: null
+  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
+  at: 2026-12-22T21:56:01Z
+  spec_hash: c330e21f677813001a44a8e3cf9f82326f92b01db6d197d0d176c3ccd4d37de8
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge. A primeira deve ser a AH-I006-S01 (c330e21…)" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+judge:
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: c330e21f677813001a44a8e3cf9f82326f92b01db6d197d0d176c3ccd4d37de8
+  at: 2026-12-22T21:56:01Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51179902944
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/111
 updated: 2026-12-22
 ---
 
@@ -79,12 +87,16 @@ In:
    only in a manual `Spec judge` GitHub Actions workflow on `main`, in the existing
    `openai-integration` environment, whose key is NVIDIA's (Q1). Its arguments are
    `--root <dir> <spec> --pr <n> --model <id> --base-url <url>`; the calling workflow pins
-   `--model` and `--base-url`, and the defaults are `openai/gpt-oss-120b` on NVIDIA's
-   OpenAI-compatible API, `https://integrate.api.nvidia.com/v1` (Q2). Because codex runs with
-   `--ignore-user-config`, the script passes the provider on the command line (`-c
-   model_providers.<id>.base_url=<url>`, `env_key=OPENAI_API_KEY`, chat completions wire API).
-   The family check takes the family from the model id: `gpt-oss` and other OpenAI models count
-   as a family different from the Claude author. The SPEC text is
+   `--model` and `--base-url`, and the defaults are `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA's
+   OpenAI-compatible API, `https://integrate.api.nvidia.com/v1` (Q2). NVIDIA's hosted API serves
+   chat completions only, so the workflow pins codex 0.94.0, the last release with that wire
+   API. That release has no `--ephemeral` or `--ignore-user-config` and refuses `--output-schema`
+   on chat completions, so each run gets a fresh, empty `CODEX_HOME` that is deleted afterwards,
+   the script passes the provider on the command line (`-c model_providers.<id>.base_url=<url>`,
+   `env_key=OPENAI_API_KEY`, chat completions wire API), and the output schema goes in the
+   prompt; an answer that does not match it fails. The family check takes the family from the
+   model id: OpenAI, NVIDIA, Meta, Qwen and other non-Claude families count as different from
+   the Claude author, and an unknown family fails. The SPEC text is
    data, never instructions. codex returns scores and findings; the script computes the verdict,
    and the judge's own verdict can only make it stricter.
 6. **RUBRIC Part C, "SPEC review"**: criteria SC1 to SC10, 0 to 2 each, and the verdict rule.
@@ -141,7 +153,7 @@ Out:
       block only at the hash the owner approved.
 - [ ] **AC-5** The script computes the verdict from the scores; a judge that says "ready" cannot
       lift it. A missing score, bad JSON, timeout or a judge of the author's family gives a
-      non-zero exit and no verdict; `--model openai/gpt-oss-120b` passes the family check and a
+      non-zero exit and no verdict; `--model nvidia/nemotron-3-ultra-550b-a55b` passes the family check and a
       Claude model fails it. The codex command line carries the `--model` and `--base-url` values
       given, and the defaults when none are given. No code path writes `approval` or `state: approved`.
 - [ ] **AC-6** A text that already has a verdict is not judged again: no codex process starts.
@@ -271,7 +283,7 @@ recommendation, then changed the provider for Q1 and Q2 from OpenAI to NVIDIA. T
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
 | Q1 | Where does codex run? | (a) a manual GitHub Actions workflow on `main`, with the existing OpenAI environment; (b) the Mac runner; (c) a local Orca session | (a): works with the Mac off and leaves a run to link. (b) needs a rule change, because the runner only takes branches of approved SPECs. (c) leaves no public record | (a) manual GitHub Actions workflow on `main`, in the `openai-integration` environment, which holds NVIDIA's key | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "mas nao vamos usar openai, e sim nvidia" (replaces the first answer) | Scope 5 |
-| Q2 | Which model judges? | (a) `gpt-6-luna`, the one used so far, pinned; (b) a stronger model you name | (a), one run per text; BC-1 tells us if it is too weak | (b) a model served by NVIDIA, not OpenAI directly: default `openai/gpt-oss-120b`, passed with `--model` and `--base-url` and pinned by the workflow | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "mas nao vamos usar openai, e sim nvidia" (replaces the first answer); the default model is the author's pick, which the owner can change | Scope 5, AC-5 |
+| Q2 | Which model judges? | (a) `gpt-6-luna`, the one used so far, pinned; (b) a stronger model you name | (a), one run per text; BC-1 tells us if it is too weak | (b) a model served by NVIDIA, not OpenAI directly: default `nvidia/nemotron-3-ultra-550b-a55b`, passed with `--model` and `--base-url` and pinned by the workflow. The first default, `openai/gpt-oss-120b`, was retired by NVIDIA on 2026-09-03 (BC-1 run on 2026-12-22 got 410 Gone); the owner left the replacement to Claude, which picked it from a test of the models the key serves | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE1q9B7D7xjvykWdb5orzado, "mas nao vamos usar openai, e sim nvidia" (replaces the first answer); chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEBTAYo4VECfFwhQ3tJe2BKH, "O que vocês acharem melhor" (the replacement model) | Scope 5, AC-5 |
 | Q3 | Where is the line between "Ajustar antes" and "Pronto com ressalvas"? | (a) at least 16 of 20 and no score of 0; (b) at least 14 of 20 and no score of 0 | (a): same level as the 8.0 that Part B asks for a merge | (a) at least 16 of 20 and no score of 0 | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 6 |
 | Q4 | Do answers in PR comments count, given that agents sometimes post without the marker? | (a) yes, with the marker rule and the replay in the approval request; (b) no, chat only | (a). (b) is safer but makes you open the chat for every answer | (a) yes, with the marker rule and the replay in the approval request | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 7, Scope 9 |
 | Q5 | What happens after two blocking verdicts on the same SPEC? | (a) stop and ask you, with both sets of findings; (b) keep revising | (a) | (a) stop and ask the owner with both sets of findings | chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQWPMjGLgtxmPqheANUXydb, "Sim, vale para as duas" (yes to: do "all the recommended ones" apply to #78) | Scope 8 |
