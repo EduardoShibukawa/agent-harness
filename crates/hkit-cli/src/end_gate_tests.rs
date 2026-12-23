@@ -208,6 +208,101 @@ fn fail_receipt_for_current_tree_skips_runner() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// AH-I002-S01:AC-2 — a command that fails without output is named by its
+// configured command text in the receipt.
+#[test]
+fn failed_command_is_named() {
+    let dir = gate_repo("silent-fail", "silent.sh", "#!/bin/sh\nexit 1\n");
+    dirty(&dir);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    let raw = fs::read_to_string(dir.join(".storage/receipts/latest.json")).unwrap_or_default();
+    let receipt: Value = serde_json::from_str(&raw).unwrap_or_default();
+    let names: Vec<&str> = receipt["failing_checks"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    assert_eq!(receipt["verdict"], "FAIL", "{raw}");
+    assert!(
+        names.iter().any(|n| n.contains("'./silent.sh' failed")),
+        "receipt must name the silent command: {names:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// AH-I002-S01:AC-3 — cached FAIL names come from the receipt itself; last-fail.log is
+// removed to prove the names are read from the receipt, not the log.
+#[test]
+fn cached_fail_names_the_test() {
+    let dir = gate_repo("current-fail-cached", FAIL_SCRIPT, FAIL_BODY);
+    dirty(&dir);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    // Remove last-fail.log to prove names come from the receipt.
+    let _ = fs::remove_file(dir.join(".storage/receipts/last-fail.log"));
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
+    assert_eq!(calls.get(), 0, "runner must not be called for current tree");
+    assert!(
+        decision.reason.contains("tests/test_x.py::test_y"),
+        "reason must name the failing test: {}",
+        decision.reason
+    );
+    let log = fs::read_to_string(dir.join(".storage/receipts/end-gate.log")).unwrap_or_default();
+    let last_line = log
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    assert!(
+        last_line.contains("tests/test_x.py::test_y"),
+        "last end-gate.log line must name the failing test: {last_line}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// SPEC-H28:AC-4 — cached FAIL from an older receipt (no failing_checks key) uses
+// last-fail.log names; runner not called.
+#[test]
+fn cached_fail_from_older_receipt_uses_fail_log() {
+    let dir = gate_repo("older-receipt-cached", FAIL_SCRIPT, FAIL_BODY);
+    dirty(&dir);
+    let _ = crate::verify::run_verify_with(opts(), &dir);
+    // Strip the "failing_checks" key from latest.json to simulate an older receipt,
+    // but keep last-fail.log so names can still be recovered from it.
+    let receipt_path = dir.join(".storage/receipts/latest.json");
+    let raw = fs::read_to_string(&receipt_path).unwrap_or_default();
+    let mut value: Value = serde_json::from_str(&raw).unwrap_or_default();
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("failing_checks");
+    }
+    let _ = fs::write(
+        &receipt_path,
+        serde_json::to_string(&value).unwrap_or_default(),
+    );
+    let calls = Cell::new(0);
+    let decision = resolve(
+        &dir,
+        run_hook_stop(&dir, 3600),
+        "HG-STOP",
+        true,
+        &in_process(&calls),
+    );
+    assert_eq!(decision.rule_id, "HG-STOP-VERDICT-FAIL");
+    assert_eq!(calls.get(), 0, "runner must not be called for current tree");
+    assert!(
+        decision.reason.contains("tests/test_x.py::test_y"),
+        "reason must name the failing test: {}",
+        decision.reason
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // SPEC-H26:AC-1
 #[test]
 fn fail_receipt_for_older_tree_runs_runner() {

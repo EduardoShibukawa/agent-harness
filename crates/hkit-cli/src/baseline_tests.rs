@@ -242,6 +242,7 @@ fn test_gate_verify_baseline_seeds_on_pass_only() {
         epoch_secs: 1000,
         command: "hkit verify".to_string(),
         summary: "test".to_string(),
+        failing_checks: vec![],
         features_profile: None,
     };
     let current = SlopMetrics {
@@ -299,6 +300,7 @@ fn test_gate_verify_baseline_update_on_pass() {
         epoch_secs: 1000,
         command: "hkit verify".to_string(),
         summary: "test".to_string(),
+        failing_checks: vec![],
         features_profile: None,
     };
     // Seed with higher slop
@@ -518,6 +520,7 @@ fn test_baseline_gate_error_rule_id() {
         epoch_secs: 1000,
         command: "hkit verify".to_string(),
         summary: "test".to_string(),
+        failing_checks: vec![],
         features_profile: None,
     };
     let current = SlopMetrics {
