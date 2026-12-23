@@ -4,7 +4,7 @@ id: AH-I002-S09
 intent: AH-I002
 milestone: A4
 title: "The ratchet compares with the merge-base"
-state: approved
+state: running
 priority: 2
 depends_on: [AH-I002-S01]
 needs_mac: false
