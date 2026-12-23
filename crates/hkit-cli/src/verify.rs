@@ -133,7 +133,7 @@ pub(crate) fn detect_repo_stacks(repo: &Path) -> Vec<String> {
 }
 
 /// Check the slop ratchet; returns (ok, log). `enforce == false` never fails.
-fn check_slop_ratchet(
+pub(crate) fn check_slop_ratchet(
     repo: &Path,
     packs: &[ActivePack],
     budget: &SlopBudget,
@@ -169,8 +169,14 @@ fn check_slop_ratchet(
         .then(|| fs::read_to_string(&baseline_path).ok())
         .flatten()
         .and_then(|s| serde_json::from_str::<SlopMetrics>(&s).ok());
-    let decision = evaluate_slop_ratchet_with_budget(&metrics, baseline.as_ref(), budget);
-    let scope_changed = is_scope_changed(baseline.as_ref(), &metrics);
+    // With --ratchet the reference is the merge-base tree (AH-I002-S09).
+    let Ok(merge_base) = crate::ratchet_base::ratchet_reference(repo, packs, enforce, &mut log)
+    else {
+        return (false, log);
+    };
+    let reference = merge_base.as_ref().map(|(_, m)| m).or(baseline.as_ref());
+    let decision = evaluate_slop_ratchet_with_budget(&metrics, reference, budget);
+    let scope_changed = merge_base.is_none() && is_scope_changed(baseline.as_ref(), &metrics);
     // A scope change re-ratifies only when no hard cap denied; a hard-cap deny
     // still leaves the old baseline untouched.
     let rebase = scope_changed && decision.decision == Decision::Allow;
@@ -257,11 +263,29 @@ pub(crate) fn is_slop_scan_path(repo: &Path, path: &Path, roots: &[String]) -> b
 }
 
 /// Collect slop metrics, counting suppression markers defined by active packs.
-pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMetrics {
-    let roots = match crate::config::load_harness_config(repo) {
+/// The configured slop scan roots of `repo` (empty: built-in roots).
+pub(crate) fn slop_scan_roots(repo: &Path) -> Vec<String> {
+    match crate::config::load_harness_config(repo) {
         Ok(Some(cfg)) => cfg.slop_budget.scan_roots,
         _ => Vec::new(),
-    };
+    }
+}
+
+/// Scope hash of `repo` with its own roots and these packs.
+pub(crate) fn current_scope_hash(repo: &Path, packs: &[ActivePack]) -> String {
+    compute_scope_hash(repo, &slop_scan_roots(repo), packs)
+}
+
+pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMetrics {
+    collect_slop_metrics_with_roots(repo, packs, &slop_scan_roots(repo))
+}
+
+/// Slop metrics of the tree at `repo`, scanned with the given roots.
+pub(crate) fn collect_slop_metrics_with_roots(
+    repo: &Path,
+    packs: &[ActivePack],
+    roots: &[String],
+) -> SlopMetrics {
     let claude_md_lines = ["AGENTS.md", "CLAUDE.md"]
         .iter()
         .filter_map(|name| fs::read_to_string(repo.join(name)).ok())
@@ -283,7 +307,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
     let mut max_nesting_depth = 0u32;
     let mut sources: Vec<(String, String)> = Vec::new();
     for path in collect_repo_source_files(repo) {
-        if !is_slop_scan_path(repo, &path, &roots) {
+        if !is_slop_scan_path(repo, &path, roots) {
             continue;
         }
         let Ok(src) = fs::read_to_string(&path) else {
@@ -337,7 +361,7 @@ pub(crate) fn collect_slop_metrics(repo: &Path, packs: &[ActivePack]) -> SlopMet
         metrics_version: SLOP_METRICS_VERSION,
         comment_slop,
         tree_hash,
-        scope_hash: compute_scope_hash(repo, &roots, packs),
+        scope_hash: compute_scope_hash(repo, roots, packs),
     }
 }
 

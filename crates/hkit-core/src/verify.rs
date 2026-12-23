@@ -242,7 +242,8 @@ pub fn evaluate_slop_ratchet_with_budget(
                 "max_file_lines={} exceeds budget {}",
                 current.max_file_lines, budget.max_file_lines
             ),
-            "Split oversized file into cohesive submodules within budget; remove .storage/slop-baseline.json and re-run verify twice to re-ratify",        );
+            "Split oversized file into cohesive submodules within budget.",
+        );
     }
     // A changed scan scope re-ratifies instead of comparing metrics: the new
     // scope legitimately changes every count. Hard caps above still deny.
@@ -273,7 +274,8 @@ pub fn evaluate_slop_ratchet_with_budget(
                         "max_function_lines increased from {} to {}",
                         base.max_function_lines, current.max_function_lines
                     ),
-                    "Split the oversized function into smaller cohesive helpers; remove .storage/slop-baseline.json and re-run verify twice to re-ratify",                );
+                    "Split the oversized function into smaller cohesive helpers.",
+                );
             }
             if current.max_nesting_depth > base.max_nesting_depth {
                 return HookDecision::deny(
@@ -627,6 +629,7 @@ pub fn validate_struct_decision(filename: &str, raw: &str) -> HookDecision {
 mod tests {
     use super::*;
     use crate::Decision;
+    type Bump = fn(&mut SlopMetrics);
 
     fn v2_baseline() -> SlopMetrics {
         SlopMetrics {
@@ -647,24 +650,29 @@ mod tests {
     #[test]
     fn test_new_metrics_deny_with_v2_baseline() {
         let base = v2_baseline();
-        let mut cur = base.clone();
-        cur.max_function_lines = 61;
-        assert_eq!(
-            evaluate_slop_ratchet(&cur, Some(&base)).rule_id,
-            "HG-RATCHET-FUNCTION-LINES"
-        );
-        let mut cur = base.clone();
-        cur.max_nesting_depth = 9;
-        assert_eq!(
-            evaluate_slop_ratchet(&cur, Some(&base)).rule_id,
-            "HG-RATCHET-NESTING"
-        );
-        let mut cur = base.clone();
-        cur.duplicate_blocks = 2;
-        assert_eq!(
-            evaluate_slop_ratchet(&cur, Some(&base)).rule_id,
-            "HG-RATCHET-DUPLICATE-BLOCKS"
-        );
+        let bump: [(Bump, &str); 3] = [
+            (|m| m.max_function_lines = 61, "HG-RATCHET-FUNCTION-LINES"),
+            (|m| m.max_nesting_depth = 9, "HG-RATCHET-NESTING"),
+            (|m| m.duplicate_blocks = 2, "HG-RATCHET-DUPLICATE-BLOCKS"),
+        ];
+        for (f, rule) in bump {
+            let mut cur = base.clone();
+            f(&mut cur);
+            assert_eq!(evaluate_slop_ratchet(&cur, Some(&base)).rule_id, rule);
+        }
+    }
+
+    // AH-I002-S09:AC-7 — no deny tells the user to delete the stored baseline.
+    #[test]
+    fn ratchet_hints_keep_the_baseline() {
+        let base = v2_baseline();
+        let bump: [Bump; 2] = [|m| m.max_file_lines = 9_999, |m| m.max_function_lines = 61];
+        for f in bump {
+            let mut cur = base.clone();
+            f(&mut cur);
+            let hint = evaluate_slop_ratchet(&cur, Some(&base)).remediation;
+            assert!(!hint.unwrap_or_default().contains("slop-baseline"));
+        }
     }
 
     #[test]
@@ -686,20 +694,15 @@ mod tests {
             Decision::Allow
         );
         let base = v2_baseline();
-        let equal = base.clone();
-        assert_eq!(
-            evaluate_slop_ratchet(&equal, Some(&base)).decision,
-            Decision::Allow
-        );
+        let equal = evaluate_slop_ratchet(&base, Some(&base));
+        assert_eq!(equal.decision, Decision::Allow);
     }
 
     #[test]
     fn test_is_stale_tree_backwards_compat_and_diff() {
-        // Empty baseline hash (pre-tree_hash baselines) is never stale.
+        // An empty (pre-tree_hash) or equal hash is never stale; a different one is.
         assert!(!is_stale_tree("", "blake3:current"));
-        // Equal hashes are not stale.
         assert!(!is_stale_tree("blake3:same", "blake3:same"));
-        // Differing hashes are stale.
         assert!(is_stale_tree("blake3:old", "blake3:new"));
     }
 
