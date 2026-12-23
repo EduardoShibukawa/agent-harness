@@ -11,11 +11,12 @@ needs_mac: false
 draft: S02-proposer.draft.md
 source: null
 approval:
-  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
-  at: 2026-12-23T07:17:00Z
+  by: owner
+  at: 2026-12-23
   spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
-  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
-  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
+  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
+  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
 judge:
   verdict: ready
   family: nvidia

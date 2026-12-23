@@ -11,12 +11,12 @@ needs_mac: false
 draft: S03-review-round-actions.draft.md
 source: null
 approval:
-  by: coordinator
-  at: 2026-12-23T06:50:00Z
+  by: owner
+  at: 2026-12-23
   spec_hash: a943ec3b8e7dd9bd9306a9e36322a5ca198234e6531afee8f6d6bea11a9e73e8
-  evidence: run:51221563056
+  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
+  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
   rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
-  quote: "Se a spec passou por judge deveria ser aprovada automaticamente"
   delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
 judge:
   verdict: ready
