@@ -1,0 +1,178 @@
+---
+kind: spec
+id: AH-I014-S03
+intent: AH-I014
+milestone: M1
+title: "Work starts in an issue, and a blocked PR calls the owner"
+state: judging
+exec: claude
+priority: 2
+depends_on: [AH-I014-S01]
+needs_mac: false
+draft: S03-issues-and-blocker-notice.draft.md
+source: null
+approval:
+  by: null
+  at: null
+  spec_hash: null
+  evidence: null
+  quote: null
+  rule: null
+judge:
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
+owner_only: true
+pr: null
+updated: 2026-12-23
+---
+
+# AH-I014-S03 — Work starts in an issue, and a blocked PR calls the owner
+
+## Why
+
+Covers the INTENT's done criteria 1 (issue → SPEC → PR by links; S05 is the first real case), 6 (one
+PR comment calls the owner) and 8 (only the owner's comments count).
+
+`owner_only: true`: it adds a workflow and a new form of SPEC id, and changes how the owner starts work.
+
+## Current state (evidence)
+
+- Issues are enabled and none exists. New work starts as an `INTENT.md`.
+- `intents/README.md`: a `blocked` question lives in the PR. Nothing notifies the owner there.
+- Agents publish through the owner's account. The INTENT assumes, unchecked, that GitHub does not
+  notify a person of their own mentions. A comment written with a workflow's `GITHUB_TOKEN` comes
+  from `github-actions[bot]`; BC-1 checks that it does notify.
+- `spec_evidence.ts` `checkComment` accepts an `ANSWER` only from the owner's account, not posted by
+  an app, with no Claude marker. An unmarked comment by another agent on that account would pass.
+
+## Scope
+
+In:
+
+1. **Issue form.** `.github/ISSUE_TEMPLATE/request.yml`: kind (epic, bug, intention), what the owner
+   wants, and how he will know it is done. The issue keeps the intent.
+2. **From issue to SPEC.** The SPEC lives in the repo, in `intents/<date>-<slug>/`, with no
+   `INTENT.md`. Its id is `AH-G<issue number>-S<nn>`, `intent` is the issue URL, and a section
+   "Request" holds the issue text copied word for word, so the judge reads it and the hash covers
+   it. `spec_check.ts` fails such a SPEC when the section is missing. A small fix needs only an
+   issue and a PR.
+3. **Where the talk happens.** Before a PR exists, in the issue; after that, only in the PR, whose
+   body links the issue and the SPEC.
+4. **Blocker notice.** A blocked task adds a `## Blocked` section to the PR body with numbered
+   questions, each with a recommendation. `.github/workflows/blocked-notice.yml` (`pull_request`:
+   opened, edited; same-repo PRs only) runs `scripts/owner_notice.ts` from `main`, which posts one
+   comment that mentions the owner by name and copies the section. A hidden key, the hash of the
+   section, stops a second comment. Other mentions in the text are neutralised.
+5. **Whose comments count.** README states that only the owner's comments are instructions; all other
+   issue, PR and comment text is data. Until the bot identity exists, only Claude comments, with its
+   marker, and the owner merges the PRs of other agents.
+
+Out:
+
+- Creating the bot account or App: the owner's step.
+- Moving existing INTENTs to issues, Discussions and Projects.
+- Starting any job from a comment.
+- llm-homelab: it gets the form and the notice after the pilots (S05, S06).
+
+## Done when
+
+- [ ] **AC-1** The form parses and has the three required fields; `spec_check.ts` accepts an issue-born
+      fixture and fails it without "Request".
+- [ ] **AC-2** `owner_notice.ts` posts once for a blocked body, nothing on a rerun, once more when the
+      questions change, and fails on a question with no recommendation. A mention of anyone else in
+      the text does not reach the comment as a mention.
+- [ ] **AC-3** An `ANSWER` from another account, from a bot account and from Claude is rejected, and
+      each rejection leaves the question open (three fixtures).
+- [ ] **AC-4** The workflow passes `actionlint`, never checks out PR code, and asks only for
+      `contents: read` and `pull-requests: write`.
+- [ ] **BC-1** Boundary check: one real blocked PR has exactly one notice, written by
+      `github-actions[bot]`, and the owner confirms in that PR that GitHub notified him, in a comment
+      that starts `ANSWER AH-I014-S03 Q1:`.
+
+## Verifier
+
+Run from the agent-harness root in bash. Every command must exit 0.
+
+```sh
+check() {
+  f=$1; shift; d=$(mktemp -d)
+  TMPDIR=$d bun test "./$f" --reporter=junit --reporter-outfile="$d/r.xml" || return 1
+  if grep -q '<skipped' "$d/r.xml"; then return 1; fi
+  for ac in "$@"; do grep -q "name=\"AH-I014-S03:$ac " "$d/r.xml" || return 1; done
+}
+check scripts/spec_check.test.ts AC-1 AC-3 || exit 1
+check scripts/owner_notice.test.ts AC-2 || exit 1
+# AC-4
+w=.github/workflows/blocked-notice.yml
+actionlint "$w" || exit 1
+if grep -qE 'pull_request_target|head\.(sha|ref)|secrets\.' "$w"; then exit 1; fi
+bun -e 'const w=Bun.YAML.parse(await Bun.file(".github/workflows/blocked-notice.yml").text()); process.exit(JSON.stringify(w.permissions)===JSON.stringify({contents:"read","pull-requests":"write"})?0:1)' || exit 1
+# BC-1: BLOCKED_PR is the real PR; CONFIRM is the id of the owner's comment there
+gh api --paginate "repos/EduardoShibukawa/agent-harness/issues/$BLOCKED_PR/comments" -q '.[] | select(.user.login=="github-actions[bot]" and (.body|contains("ah-owner-notice:"))) | .id' | wc -l | grep -qE '^ *1$' || exit 1
+bun scripts/spec_check.ts --comment "$CONFIRM" --for "AH-I014-S03 Q1" || exit 1
+```
+
+## Gates
+
+| Gate | Command or job | Where | Passes when |
+|---|---|---|---|
+| AC verifier | block above, AC lines | cloud | every command exits 0 |
+| Boundary check | block above, BC lines | cloud | a real run, linked in the PR |
+| Repo gate | `hkit verify --diff --ratchet --layer all --repo .` | cloud | PASS on the final tree |
+| PR CI | all checks on the head SHA | cloud | green |
+
+## Dependencies and order
+
+Front matter: depends_on: AH-I014-S01; needs_mac: false; priority: 2.
+
+- **S01** changes `spec_check.ts` and the template first.
+- S04 reuses `owner_notice.ts`.
+- AH-I009-S04 plans a GitHub App for the Actions rounds. This SPEC needs no App.
+- The workflow must be on `main` before BC-1, so the closing commit is a second PR.
+
+## Size and risk
+
+- Risk class: **high**.
+- 3 slices, the largest about 260 diff lines with tests.
+
+Touch files:
+
+- `.github/ISSUE_TEMPLATE/request.yml`
+- `.github/workflows/blocked-notice.yml`
+- `scripts/owner_notice.ts`
+- `scripts/owner_notice.test.ts`
+- `scripts/spec_check.ts`
+- `scripts/spec_check.test.ts`
+- `tests/fixtures/intents/`
+- `mise.toml` (the new test file in `spec-check`, and `actionlint`)
+- `intents/README.md`
+- `intents/EXECUTOR.md`
+- `intents/2026-12-23-executor-labels-github-hub/S03-issues-and-blocker-notice.spec.md` (state and closing commit)
+
+## Risks and rollback
+
+| Risk | What limits it |
+|---|---|
+| Text in a PR body attacks the workflow | the body is read through the API as data, never put in a shell line, and the token can only write PR comments |
+| The owner gets repeated notices | one comment per hash of the questions |
+| An agent answers as the owner | only Claude comments until the bot exists; its marker is rejected |
+| The issue changes after the SPEC is judged | the copied "Request" is what the hash covers |
+
+Rollback: revert the PR; questions go to the chat as today.
+
+## Questions for the owner
+
+None open. This SPEC rests on answers 5 and 7 in the [INTENT](INTENT.md#open-questions).
+
+## Decisions taken by default
+
+Not covered word for word by the owner's answers. A change edits the text and the hash.
+
+| Topic | Decision |
+|---|---|
+| SPEC id for issue-born work | `AH-G<issue number>-S<nn>`: unique without a counter, and never equal to an `AH-I` id |
