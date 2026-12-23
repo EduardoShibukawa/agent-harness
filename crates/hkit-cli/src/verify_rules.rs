@@ -78,7 +78,7 @@ fn validate_base_ref(cur_branch: &str, candidate: &str) -> Option<String> {
 
 /// Resolve a candidate ref to the merge-base commit OID with HEAD.
 /// Returns the 40-char (SHA-1) or 64-char (SHA-256) hex OID of the merge base.
-fn resolve_base_commit(repo: &Path, candidate: &str) -> Option<String> {
+pub(crate) fn resolve_base_commit(repo: &Path, candidate: &str) -> Option<String> {
     // First validate the candidate ref exists and is a commit-ish.
     let (ok, out) = run_cmd_in(
         repo,
