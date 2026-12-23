@@ -211,7 +211,7 @@ fn classify_file_change(c: &FileChange, prot: &[String]) -> Vec<RiskReason> {
     }]
 }
 
-fn glob_match_path(pat: &str, path: &str) -> bool {
+pub(crate) fn glob_match_path(pat: &str, path: &str) -> bool {
     let ps: Vec<_> = pat.split('/').collect();
     let ss: Vec<_> = path.split('/').collect();
     if !pat.contains("**") {
