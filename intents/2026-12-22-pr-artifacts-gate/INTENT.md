@@ -2,7 +2,7 @@
 kind: intent
 id: AH-I010
 title: "Every PR carries its artifacts, checked by a status on the PR"
-state: aligning
+state: active
 priority: 1
 requested_at: 2026-12-22
 source: "owner request of 2026-12-22 in the chat, relayed by the coordinator; drafted by Claude"
@@ -79,4 +79,4 @@ there; the review and merge rounds, which need a mechanical yes or no instead of
 
 | SPEC | Title | State | Depends on |
 |---|---|---|---|
-| [AH-I010-S01](S01-pr-artifacts-status.spec.md) | `pr-artifacts` status in both repos | judging | — |
+| [AH-I010-S01](S01-pr-artifacts-status.spec.md) | `pr-artifacts` status in both repos | approved | — |

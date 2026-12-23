@@ -4,26 +4,26 @@ id: AH-I010-S01
 intent: AH-I010
 milestone: G1
 title: "pr-artifacts status in both repos"
-state: judging
+state: approved
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S01-pr-artifacts-status.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-22T21:54:09Z
+  spec_hash: 1fb9ae5a879366140ef94713fee8a14217d848f129be2df6f58c4011291b2489
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready
+  family: nvidia
+  model: nvidia/nemotron-3-ultra-550b-a55b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 1fb9ae5a879366140ef94713fee8a14217d848f129be2df6f58c4011291b2489
+  at: 2026-12-23T01:39:37Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/102#issuecomment-7975245135
 pr: null
 updated: 2026-12-23
 ---
