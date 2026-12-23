@@ -4,7 +4,7 @@ id: AH-I007-S05
 intent: AH-I007
 milestone: P2
 title: "Mac work only through the self-hosted runners"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: true
@@ -26,7 +26,7 @@ judge:
   at: 2026-12-23T06:50:00Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: true
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/133
 updated: 2026-12-23
 ---
 
