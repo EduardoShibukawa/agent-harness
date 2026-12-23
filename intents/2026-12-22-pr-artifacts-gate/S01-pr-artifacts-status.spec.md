@@ -11,11 +11,11 @@ needs_mac: false
 draft: S01-pr-artifacts-status.draft.md
 source: null
 approval:
-  by: coordinator      # delegated by the owner: SPECs that pass the judge are approved without him
-  at: 2026-12-23T01:40:15Z
+  by: owner
+  at: 2026-12-23T01:48:14Z
   spec_hash: 1fb9ae5a879366140ef94713fee8a14217d848f129be2df6f58c4011291b2489
-  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
-  quote: "2. Apeove sozinho se eles passarem no hudge nao precisa de mim"   # answer to item 2 of the coordinator's list: "Aprovar por hash as SPECs que passarem no judge" (cmsg_01UxSukBWj4nVfUtqr2oC2zE3EBHazPcm3vt6xGZ7uiJFM)
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEDNNpoc2Z9qENj3AZ6RrpvB
+  quote: "Aprovo as 12 SPECs"   # reply to "Você aprova as 12 SPECs que passaram no judge: AH-I002-S01 a S10, AH-I010-S01 e AH-I011-S01?" (cmsg_01UxSukBWj4nVfUtqr2oC2zEMrQXqwXpAXVWvEsbBWYxQD)
 judge:
   verdict: ready
   family: nvidia
