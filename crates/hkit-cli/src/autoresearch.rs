@@ -299,9 +299,16 @@ impl Supervisor {
         if let Err(e) = git(&self.cand, &["apply", &patch_abs.to_string_lossy()]) {
             return crash(format!("patch does not apply: {e}"));
         }
-        if let Err(reason) = self.scope() {
+        if let Err(reason) = self.scope(true) {
             return Decision::without_samples(Verdict::Scope, reason);
         }
+        // Gates and the candidate's bench run the candidate's code, which can
+        // write to the tree; check scope again after each of them.
+        let rescope = |s: &Self, step: &str| {
+            s.scope(false)
+                .err()
+                .map(|r| Decision::without_samples(Verdict::Scope, format!("after {step}: {r}")))
+        };
         let timeout = || {
             let b = self.program.iteration_budget_s;
             Decision::without_samples(Verdict::Timeout, format!("iteration_budget_s {b} exceeded"))
@@ -316,6 +323,9 @@ impl Supervisor {
                     )
                 }
                 Child::Done { ok: true, .. } => {}
+            }
+            if let Some(d) = rescope(self, "gate") {
+                return d;
             }
         }
         let (mut best, mut cands) = (Vec::new(), Vec::new());
@@ -332,6 +342,11 @@ impl Supervisor {
                     Child::Done { ok: false, .. } => return crash("bench_cmd failed".into()),
                     Child::Done { ok: true, stdout } => stdout,
                 };
+                if is_cand {
+                    if let Some(d) = rescope(self, "bench") {
+                        return d;
+                    }
+                }
                 let Some(v) = read_metric(&stdout, &self.program.metric.path) else {
                     return crash(format!("bench output has no {}", self.program.metric.path));
                 };
@@ -352,7 +367,9 @@ impl Supervisor {
     }
 
     /// Changed and untracked paths in the candidate tree, and frozen hashes.
-    fn scope(&self) -> Result<(), String> {
+    /// Right after the patch, any untracked file is out of scope; after a gate
+    /// or bench, untracked files (build output) are allowed unless frozen.
+    fn scope(&self, untracked_counts: bool) -> Result<(), String> {
         let status = git(&self.cand, &["status", "--porcelain", "-uall"])?;
         let (mut changed, mut untracked) = (Vec::new(), Vec::new());
         for line in status.lines().filter(|l| l.len() > 3) {
@@ -382,21 +399,32 @@ impl Supervisor {
                 })
                 .collect()
         };
+        let no_untracked: &[String] = &[];
         scope_verdict(
             &program,
             &changed,
-            &untracked,
+            if untracked_counts {
+                &untracked
+            } else {
+                no_untracked
+            },
             &hashes(&self.best),
             &hashes(&self.cand),
         )
     }
 
-    /// Commit the candidate, move the best tree to it, and save the patch.
+    /// Commit only `target_file`, move the best tree to it, and save the patch.
     fn keep(&mut self, name: &str) -> Result<(), String> {
+        let target = self.program.target_file.clone();
+        git(&self.cand, &["add", "--", &target])?;
         git(
             &self.cand,
-            &["commit", "-q", "-am", &format!("autoresearch: keep {name}")],
+            &["commit", "-q", "-m", &format!("autoresearch: keep {name}")],
         )?;
+        let touched = git(&self.cand, &["diff", "--name-only", "HEAD~1", "HEAD"])?;
+        if touched.lines().any(|p| p != target) {
+            return Err(format!("kept commit touches more than {target}"));
+        }
         let sha = git(&self.cand, &["rev-parse", "HEAD"])?;
         let sha = sha.trim();
         git(&self.best, &["reset", "-q", "--hard", sha])?;
