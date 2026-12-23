@@ -55,10 +55,10 @@ run = [
 ]
 
 [tasks.spec-check]
-description = "SPEC pre-check, judge, judge cascade, pr-artifacts and publishing tests (AH-I006-S01, AH-I010-S01, AH-I002-S08, AH-I007-S02), then the state rules on every intents/ SPEC"
+description = "SPEC pre-check, judge, judge cascade, pr-artifacts and publishing tests (AH-I006-S01, AH-I010-S01, AH-I002-S08, AH-I007-S01, AH-I007-S02), then the state rules on every intents/ SPEC"
 run = [
   "bun test scripts/spec_check.test.ts scripts/spec_judge.test.ts scripts/pr_artifacts_check.test.ts scripts/judge_cascade.test.ts",
-  "bun test scripts/pr_artifacts.test.ts scripts/review_render.test.ts",
+  "bun test scripts/pr_artifacts.test.ts scripts/review_render.test.ts scripts/model_config.test.ts",
   "bun scripts/spec_check.ts --all",
 ]
 
