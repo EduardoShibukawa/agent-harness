@@ -230,6 +230,11 @@ pub(crate) enum Commands {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Autoresearch supervisor: validate a contract or run candidates (AH-I011-S01).
+    Autoresearch {
+        #[command(subcommand)]
+        action: AutoresearchAction,
+    },
     /// Unknown subcommands dispatch to `hkit-<name>` plugins.
     #[command(external_subcommand)]
     External(Vec<String>),
@@ -419,6 +424,22 @@ pub(crate) enum BaselineAction {
     Seed,
     /// Check the baseline against current metrics; fail if regression detected.
     Check,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AutoresearchAction {
+    /// Validate a contract and print its hash; exit 2 when invalid.
+    Check { program: PathBuf },
+    /// Try each candidate patch in a disposable copy; keep or revert; write the ledger.
+    Run {
+        program: PathBuf,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long)]
+        candidates: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 pub(crate) use crate::run::RunAgent;

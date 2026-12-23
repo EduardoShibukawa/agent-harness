@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/autoresearch_program.schema.json",
+  "title": "AutoresearchProgram",
+  "description": "Front matter of an autoresearch program.md (AH-I011-S01). `hkit autoresearch check` is the authority; it also rejects a target_file matched by any frozen glob, which a schema cannot relate. A frozen entry of `**` freezes every path, so it is rejected here too.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "target_file",
+    "frozen",
+    "gate_cmds",
+    "bench_cmd",
+    "metric",
+    "reps",
+    "min_gain",
+    "iteration_budget_s",
+    "job_budget_s",
+    "max_iterations"
+  ],
+  "properties": {
+    "target_file": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))(?!.*//)[^\\n]+$"
+    },
+    "frozen": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "not": { "const": "**" } }
+    },
+    "gate_cmds": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "bench_cmd": { "type": "string", "minLength": 1 },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "direction"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "direction": { "enum": ["maximize", "minimize"] }
+      }
+    },
+    "reps": { "type": "integer", "minimum": 1, "maximum": 9 },
+    "min_gain": { "type": "number", "minimum": 0 },
+    "iteration_budget_s": { "type": "integer", "minimum": 1 },
+    "job_budget_s": { "type": "integer", "minimum": 1 },
+    "max_iterations": { "type": "integer", "minimum": 1 }
+  }
+}

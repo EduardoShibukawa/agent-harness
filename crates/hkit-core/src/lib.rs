@@ -6,6 +6,7 @@ use std::fmt;
 
 pub mod allowlist;
 pub mod atr;
+pub mod autoresearch;
 pub mod bronze;
 pub mod bronze_dynamic;
 mod bronze_heredoc;

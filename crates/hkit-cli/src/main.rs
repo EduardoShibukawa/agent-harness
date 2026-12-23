@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod autoresearch;
 mod baseline;
 mod bots;
 mod bronze_os;
@@ -279,6 +280,7 @@ fn run_command(cli: Cli, mode: hkit_core::OutputMode) -> u8 {
         Commands::Setup(args) => setup::run_setup(&args),
         Commands::Run { action } => run_action(action),
         Commands::Baseline { action, repo } => baseline::run_baseline(action, &repo),
+        Commands::Autoresearch { action } => autoresearch::run(action),
         Commands::External(args) => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hkit"));
