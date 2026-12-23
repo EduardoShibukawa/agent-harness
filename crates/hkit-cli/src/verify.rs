@@ -651,6 +651,7 @@ pub(crate) fn run_verify_with_mode(options: VerifyOptions, repo: &Path, mode: Ou
         epoch_secs,
         command,
         summary,
+        failing_checks: Vec::new(),
         features_profile: Some(crate::loop_guard_state::shadow_state::profile(&repo_abs)),
     };
     receipt.receipt_hash = compute_canonical_receipt_hash(&receipt);

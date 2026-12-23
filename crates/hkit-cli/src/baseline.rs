@@ -472,6 +472,7 @@ pub fn run_baseline(action: crate::cli::BaselineAction, repo: &Path) -> u8 {
         epoch_secs: crate::now_epoch_secs(),
         command: "hkit baseline seed".to_string(),
         summary: "baseline seed".to_string(),
+        failing_checks: vec![],
         features_profile: None,
     };
 

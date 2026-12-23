@@ -19,6 +19,7 @@ pub mod context_budget;
 pub mod contract;
 pub mod correlate;
 pub mod doc_links;
+pub mod failing_checks;
 pub mod features;
 pub mod hook_payload;
 pub mod hooks;
@@ -45,6 +46,7 @@ pub use comment::*;
 pub use complexity::*;
 pub use config::*;
 pub use correlate::*;
+pub use failing_checks::*;
 pub use features::FeatureModes;
 pub use hook_payload::*;
 pub use hooks::*;
@@ -140,6 +142,9 @@ pub struct EvidenceReceipt {
     pub epoch_secs: u64,
     pub command: String,
     pub summary: String,
+    /// Names of the failing tests or checks; diagnostic only, not part of the receipt hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failing_checks: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features_profile: Option<String>,
 }
@@ -480,6 +485,7 @@ mod tests {
             epoch_secs: 1000,
             command: "hkit verify --diff".to_string(),
             summary: "5 passed".to_string(),
+            failing_checks: Vec::new(),
             features_profile: None,
         };
         r.receipt_hash = compute_canonical_receipt_hash(&r);
