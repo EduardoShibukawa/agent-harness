@@ -12,10 +12,16 @@ erlang = "29.2"
 elixir = "1.20.5-otp-29"
 # The SPEC pre-check (scripts/spec_check.ts) runs gitleaks with .gitleaks.toml and fails without it.
 gitleaks = "8.28.0"
+# Runs the Rust tests, one process per test (.config/nextest.toml).
+cargo-nextest = "0.9.154"
 
 [tasks.test]
 description = "Rust workspace tests (hkit-core, hkit-cli)"
-run = "cargo test --workspace -q"
+# nextest does not run doctests, so `cargo test --doc` does.
+run = [
+  "cargo nextest run --workspace",
+  "cargo test --workspace --doc -q",
+]
 
 [tasks.test-data-ml]
 description = "Medallion/ETL tests (data-ml)"

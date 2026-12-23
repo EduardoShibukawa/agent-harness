@@ -44,9 +44,9 @@
 
 ## Verification Commands (`Wave 8`)
 ```bash
-mise run test-all        # cargo test + pytest (harness/tests) + data-ml + catalogs + adapters (bun)
+mise run test-all        # cargo nextest + doctests + pytest (harness/tests) + data-ml + catalogs + adapters (bun)
 mise run ci-gate         # eval pipeline + PASS/FAIL gate (mise run eval-pipeline)
-cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test -q
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && mise run test
 cd data-ml && uv run ruff format --check . && uv run ruff check . && uv run pytest -q
 mise run judge                # E1 opt-in deterministic PR scorecard (+ opt-in JEV/System-2 cascade)
 uv run --project data-ml hkit-harness2 --repo . --dry-run   # E3 Prove->Compose optimizer (opt-in)
