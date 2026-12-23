@@ -31,6 +31,8 @@ export const REQUIRED_SECTIONS = [
 export const STATES = ["draft", "questions", "judging", "aligned", "approved", "running", "blocked", "done", "dropped"];
 export const PASSING_VERDICTS = ["ready", "ready_with_caveats"];
 export const MAX_SLICE = 300;
+/** The owner's rule that lets a passing judge run approve a SPEC (AH-I007-S09, Scope 1). */
+export const AUTO_APPROVAL_RULE = "chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8";
 /** Approved before the judge existed: they pass with no `judge` block only at these hashes (AC-4). */
 export const GRANDFATHERED: Record<string, string> = {
   "AH-I001-S01": "a1eafa207d07ba18d8f9f7a3b29b521898aa435573a1641bd39ebb0c744bdd7e",
@@ -231,21 +233,51 @@ export async function questionRules(doc: SpecDoc, opts: QuestionOpts = {}): Prom
   return errors;
 }
 
-/** aligned/approved/running need a non-blocking verdict on the current text, and an approval of that text. */
+/** Questions for the owner with no answer or no evidence, from the table alone (no API call). */
+export function openQuestions(doc: SpecDoc): string[] {
+  const text = section(doc.body, "Questions for the owner");
+  if (text === null) return [];
+  const rows = tableRows(text, "Incorporated in");
+  if (!rows) return /\bNone\b/.test(text) ? [] : ["table"];
+  const [head, ...body] = rows;
+  const col = (n: string) => head.indexOf(n);
+  return body.filter((r) => !r[col("Answer")] || !r[col("Evidence")]).map((r) => r[col("#")]);
+}
+
+/**
+ * An approval by the coordinator stands only on a judge run, under the owner's rule, for a SPEC
+ * that is not the owner's alone and has no open question (AH-I007-S09, Scope 4).
+ */
+export function approvalRules(doc: SpecDoc): string[] {
+  const approval = doc.front.approval ?? {};
+  if (approval.by !== "coordinator") return [];
+  const errors: string[] = [];
+  if (doc.front.owner_only !== false) errors.push("auto-approval-owner-only");
+  if (!/^run:\d+$/.test(String(approval.evidence ?? ""))) errors.push("auto-approval-evidence-not-run");
+  if (approval.rule !== AUTO_APPROVAL_RULE) errors.push("auto-approval-rule-missing");
+  for (const q of openQuestions(doc)) errors.push(`auto-approval-open-question: ${q}`);
+  return errors;
+}
+
+/**
+ * aligned/approved/running need `owner_only`, a non-blocking verdict on the current text, and
+ * (approved/running) an approval of that text; an approval by the coordinator meets approvalRules.
+ */
 export function stateRules(doc: SpecDoc): string[] {
   const { state, id } = doc.front;
   if (!STATES.includes(state)) return [`unknown-state: ${state}`];
   if (!["aligned", "approved", "running"].includes(state)) return [];
+  const errors: string[] = typeof doc.front.owner_only === "boolean" ? [] : ["owner-only-missing"];
   const judge = doc.front.judge && doc.front.judge.verdict ? doc.front.judge : null;
   const approvalHash = doc.front.approval?.spec_hash ?? null;
   // The bootstrap SPEC cannot be judged by the judge it builds: at its listed hash it may wait
   // in aligned for the owner's approval, and later states need that approval of the same hash.
-  if (!judge && GRANDFATHERED[id] === doc.hash && (state === "aligned" || approvalHash === doc.hash)) return [];
-  if (!judge) return ["judge-missing"];
-  const errors: string[] = [];
+  if (!judge && GRANDFATHERED[id] === doc.hash && (state === "aligned" || approvalHash === doc.hash)) return errors;
+  if (!judge) return [...errors, "judge-missing"];
   if (!PASSING_VERDICTS.includes(judge.verdict)) errors.push(`judge-blocking: ${judge.verdict}`);
   if (judge.spec_hash !== doc.hash) errors.push("judge-stale-hash");
   if (state !== "aligned" && approvalHash !== judge.spec_hash) errors.push("approval-hash-mismatch");
+  if (state !== "aligned") errors.push(...approvalRules(doc));
   return errors;
 }
 

@@ -4,7 +4,7 @@ id: AH-I007-S09
 intent: AH-I007
 milestone: P0
 title: "SPECs that pass the judge are approved automatically"
-state: approved
+state: running
 priority: 1
 depends_on: []
 needs_mac: false
@@ -26,7 +26,7 @@ judge:
   at: 2026-12-23T06:50:00Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: true
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/135
 updated: 2026-12-23
 ---
 

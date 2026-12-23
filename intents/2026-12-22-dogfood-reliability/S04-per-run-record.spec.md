@@ -24,6 +24,7 @@ judge:
   spec_hash: d59cfee26008df27b5a9d0535a7063c86de5c40446c172e1dc3df802b851d4c0
   at: 2026-12-22T22:07:15.006Z
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51182150792
+owner_only: false
 pr: null
 updated: 2026-12-23
 ---

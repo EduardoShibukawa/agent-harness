@@ -24,6 +24,7 @@ judge:
   spec_hash: null
   at: null
   findings: null
+owner_only: false
 pr: null
 updated: 2026-12-22
 ---

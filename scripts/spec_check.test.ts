@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GRANDFATHERED, loadSpec, questionRules, specHash, stateRules } from "./spec_check";
+import { AUTO_APPROVAL_RULE, GRANDFATHERED, loadSpec, questionRules, specHash, stateRules } from "./spec_check";
 import { checkComment } from "./spec_evidence";
 
 /** Each test starts several processes (bun, gitleaks); CI runs suites in parallel. */
@@ -119,11 +119,17 @@ test("AH-I006-S01:AC-3 fails on missing answers, bad comment evidence, an API er
 }, TIMEOUT);
 
 /** The good fixture moved to `state`, with a judge block on `judgeHash` and an approval on `approvalHash`. */
-function judged(state: string, verdict: string, judgeHash: (h: string) => string, approvalHash: (h: string) => string = (h) => h): string[] {
-  const base = repo();
+function judged(
+  state: string,
+  verdict: string,
+  judgeHash: (h: string) => string,
+  approvalHash: (h: string) => string = (h) => h,
+  edit: (s: string) => string = (s) => s,
+): string[] {
+  const base = repo(edit);
   const hash = specHash(join(base, SPEC), join(base, "intents/x/good.draft.md"));
   const root = repo((s) =>
-    s
+    edit(s)
       .replace("state: judging", `state: ${state}`)
       .replace("  verdict: null", `  verdict: ${verdict}`)
       .replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${judgeHash(hash)}`)
@@ -180,5 +186,38 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
   writeFileSync(join(root, r1), readFileSync(join(root, r1), "utf8").replace("state: done", "state: approved"));
   const doc1 = loadSpec(root, r1);
   expect(doc1.hash).not.toBe(GRANDFATHERED["AH-I001-S01"]);
-  expect(stateRules(doc1)).toEqual(["judge-missing"]);
+  expect(stateRules(doc1)).toEqual(["owner-only-missing", "judge-missing"]);
+}, TIMEOUT);
+
+/** The good fixture approved by the coordinator under the owner's rule (AH-I007-S09, Scope 1). */
+const coordinator = (s: string): string =>
+  s.replace("  by: null", "  by: coordinator").replace("  evidence: null", `  evidence: run:51268490217\n  rule: ${AUTO_APPROVAL_RULE}`);
+
+test("AH-I007-S09:AC-1 accepts an automatic approval and names the rule for each planted defect", () => {
+  const auto = (verdict = "ready", judgeHash = (h: string) => h, approvalHash = (h: string) => h, edit = (s: string) => s) =>
+    judged("approved", verdict, judgeHash, approvalHash, (s) => edit(coordinator(s)));
+  expect(auto()).toEqual([]);
+  expect(judged("running", "ready_with_caveats", (h) => h, (h) => h, coordinator)).toEqual([]);
+  expect(auto("adjust")).toEqual(["judge-blocking: adjust"]);
+  expect(auto("ready", () => "0".repeat(64))).toEqual(["judge-stale-hash", "approval-hash-mismatch"]);
+  expect(auto("ready", (h) => h, () => "1".repeat(64))).toEqual(["approval-hash-mismatch"]);
+  expect(auto("ready", (h) => h, (h) => h, (s) => s.replace("| (a) same code |", "|  |"))).toEqual(["auto-approval-open-question: Q1"]);
+  expect(auto("ready", (h) => h, (h) => h, (s) => s.replace("owner_only: false", "owner_only: true"))).toEqual(["auto-approval-owner-only"]);
+  expect(auto("ready", (h) => h, (h) => h, (s) => s.replace("run:51268490217", "chat:cmsg_01FixtureGoodQ1"))).toEqual(["auto-approval-evidence-not-run"]);
+  expect(auto("ready", (h) => h, (h) => h, (s) => s.replace(/\n {2}rule: .*/, ""))).toEqual(["auto-approval-rule-missing"]);
+  // An approval in the owner's name is not held to the coordinator's rules.
+  expect(judged("approved", "ready", (h) => h, (h) => h, (s) => s.replace("owner_only: false", "owner_only: true"))).toEqual([]);
+}, TIMEOUT);
+
+test("AH-I007-S09:AC-2 needs owner_only from aligned on and refuses the coordinator on an owner_only SPEC", () => {
+  const noField = (s: string) => s.replace("owner_only: false\n", "");
+  expect(judged("aligned", "ready", (h) => h, (h) => h, noField)).toEqual(["owner-only-missing"]);
+  expect(judged("approved", "ready", (h) => h, (h) => h, noField)).toEqual(["owner-only-missing"]);
+  expect(judged("running", "ready", (h) => h, (h) => h, noField)).toEqual(["owner-only-missing"]);
+  expect(judged("aligned", "ready", (h) => h, (h) => h, (s) => s.replace("owner_only: false", "owner_only: maybe"))).toEqual(["owner-only-missing"]);
+  // judging and earlier states do not need it yet.
+  expect(stateRules(loadSpec(repo(noField), SPEC))).toEqual([]);
+  const owners = (s: string) => coordinator(s).replace("owner_only: false", "owner_only: true");
+  expect(judged("approved", "ready", (h) => h, (h) => h, owners)).toEqual(["auto-approval-owner-only"]);
+  expect(judged("running", "ready", (h) => h, (h) => h, owners)).toEqual(["auto-approval-owner-only"]);
 }, TIMEOUT);
