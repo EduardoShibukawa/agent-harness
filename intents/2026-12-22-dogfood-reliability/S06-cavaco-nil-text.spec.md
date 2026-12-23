@@ -4,7 +4,7 @@ id: AH-I002-S06
 intent: AH-I002
 milestone: A3
 title: "Cavaco never returns an empty answer as success"
-state: running
+state: done
 priority: 2
 depends_on: []
 needs_mac: false
@@ -58,10 +58,10 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** A provider error in the first step, and one in the last call after the step limit, come back as `{:error, reason}` with the provider's text.
-- [ ] **AC-2** Missing, null, empty and blank content each give `:empty_answer`, with the right `reasoning` flag, and the reasoning text is not in the result. A normal answer still gives `{:ok, ...}`.
-- [ ] **AC-3** `workshop.demo --real` returns the reason for both cases, and the judge command never starts.
-- [ ] **BC-1** Boundary check: real calls with an invalid key report HTTP 401, from the loop and from the demo.
+- [x] **AC-1** A provider error in the first step, and one in the last call after the step limit, come back as `{:error, reason}` with the provider's text.
+- [x] **AC-2** Missing, null, empty and blank content each give `:empty_answer`, with the right `reasoning` flag, and the reasoning text is not in the result. A normal answer still gives `{:ok, ...}`.
+- [x] **AC-3** `workshop.demo --real` returns the reason for both cases, and the judge command never starts.
+- [x] **BC-1** Boundary check: real calls with an invalid key report HTTP 401, from the loop and from the demo.
 
 ## Verifier
 
