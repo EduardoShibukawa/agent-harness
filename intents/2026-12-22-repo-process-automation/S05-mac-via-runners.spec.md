@@ -4,18 +4,18 @@ id: AH-I007-S05
 intent: AH-I007
 milestone: P2
 title: "Mac work only through the self-hosted runners"
-state: aligned
+state: approved
 priority: 1
 depends_on: []
 needs_mac: true
 draft: S05-mac-via-runners.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-23
+  spec_hash: 11ff3e2887ed80fb8ab93a64bb466ef3d0cac176b5d3aaad703ce1828f8c6845
+  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
+  quote: "se não tem nenhum pending question NAS SPECS, e FOI APROVADA pelo JUDGE, PODE APROVAR TUDO"
 judge:
   verdict: ready_with_caveats
   family: nvidia

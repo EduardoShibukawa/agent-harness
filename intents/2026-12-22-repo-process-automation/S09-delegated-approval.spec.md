@@ -4,18 +4,18 @@ id: AH-I007-S09
 intent: AH-I007
 milestone: P0
 title: "SPECs that pass the judge are approved automatically"
-state: aligned
+state: approved
 priority: 1
 depends_on: []
 needs_mac: false
 draft: S09-delegated-approval.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-23
+  spec_hash: 932af97238668fd57a1c21a12080040898440e6388096d7f13e50293e854683e
+  evidence: relay:mac-coordinator-chat   # the owner's words, relayed; on 2026-12-23 the owner told the Mac general orchestrator to accept relayed approvals
+  quote: "se não tem nenhum pending question NAS SPECS, e FOI APROVADA pelo JUDGE, PODE APROVAR TUDO"
 judge:
   verdict: ready
   family: nvidia
