@@ -27,7 +27,7 @@ judge:
   at: 2026-12-23T06:50:00Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: false
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/137
 updated: 2026-12-23
 ---
 
