@@ -1,0 +1,9 @@
+{
+  "money": {"category": "money", "reason": "Scope 1 buys runner minutes."},
+  "config": {"category": "config", "reason": "Scope 1 edits the ruleset of main."},
+  "secrets": {"category": "secrets", "reason": "Scope 1 creates a key and Scope 2 deletes a secret."},
+  "mac": {"category": "mac", "reason": "Scope 1 installs a launch agent on the owner's Mac."},
+  "architecture": {"category": "architecture", "reason": "Scope 1 adds a data store and a dependency, and Scope 2 an ADR."},
+  "product": {"category": "product", "reason": "Scope 2 changes the human output, which the request does not ask for."},
+  "unsure": {"category": "unsure", "reason": "Scope 2 leaves open whether the public helpers are a contract."}
+}

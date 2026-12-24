@@ -4,8 +4,8 @@ id: AH-I014-S02
 intent: AH-I014
 milestone: M1
 title: "The judge checks that owner decisions stay with the owner"
-state: approved
-exec: claude
+state: running
+exec: duet
 priority: 1
 depends_on: [AH-I014-S01]
 needs_mac: false
@@ -27,7 +27,7 @@ judge:
   at: 2026-12-24T01:57:49Z
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51486256584
 owner_only: true
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/146
 updated: 2026-12-24
 ---
 

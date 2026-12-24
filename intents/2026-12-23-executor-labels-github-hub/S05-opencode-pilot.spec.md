@@ -12,12 +12,11 @@ needs_mac: false
 draft: S05-opencode-pilot.draft.md
 source: null
 approval:
-  by: coordinator
-  at: 2026-12-24T11:45:00Z
+  by: owner
+  at: 2026-12-24T22:36:26Z
   spec_hash: e31314915a69b98462179fa05b5bce6425d7c18015ef61c395d3c485f0037116
-  evidence: run:51490024846
-  quote: null
-  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEQq1YAc8X5WjBQQsiodQyWb
+  quote: "Aprove"   # reply to "Aprova a S04 e a S05 assim mesmo?" (cmsg_01UxSukBWj4nVfUtqr2oC2zER51ho8hh82m8vF2Airfocv)
 judge:
   verdict: ready_with_caveats
   family: qwen

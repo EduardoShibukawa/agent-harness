@@ -36,8 +36,8 @@ updated: 2026-12-22
 
 ## Why
 
-Covers the only done criterion of AH-I900: scripts read the result of `hkit doctor` without
-parsing its human text.
+Covers the only done criterion of AH-I900, the flag the owner asked for: scripts read the result
+of `hkit doctor` without parsing its human text.
 
 ## Scope
 
@@ -45,7 +45,7 @@ In:
 
 1. `hkit doctor --json` prints one JSON object with `ok` (boolean) and `checks` (a list of
    `{name, ok, detail}`), and exits with the same code as without the flag.
-2. The JSON shape is a schema, `schemas/doctor_report.schema.json`.
+2. The JSON follows the existing `schemas/doctor_report.schema.json`, which does not change.
 
 Out:
 
@@ -97,7 +97,6 @@ Front matter: depends_on: none; needs_mac: false; priority: 2.
 Touch files:
 
 - `crates/hkit-cli/src/main.rs`
-- `schemas/doctor_report.schema.json`
 - `tests/fixtures/doctor/healthy/.harness/config.yaml`
 
 ## Risks and rollback

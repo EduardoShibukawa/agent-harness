@@ -386,4 +386,10 @@ stricter.
 | `ready_with_caveats` | Ready with caveats | total 16 of 20 or more, no score of 0, at least one score of 1 | `aligned` |
 | `ready` | Ready | every score is 2 | `aligned` |
 
-A timeout or unreadable output is not a verdict: the SPEC stays in `judging`.
+**Owner decision** (AH-I014-S02). Beside the scores, the judge answers `owner_decision`: the
+category of the [`owner_only` definition](../../intents/README.md#approval) that the SPEC's own work
+falls in, `unsure` or `none`, with a reason. It changes no score and no verdict. Any value but
+`none` stops the automatic approval, and the owner decides.
+
+A timeout, unreadable output or an answer with no known `owner_decision` is not a verdict: the SPEC
+stays in `judging`.

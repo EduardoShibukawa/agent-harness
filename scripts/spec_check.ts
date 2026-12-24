@@ -260,13 +260,16 @@ export function openQuestions(doc: SpecDoc): string[] {
 
 /**
  * An approval by the coordinator stands only on a judge run, under the owner's rule, for a SPEC
- * that is not the owner's alone and has no open question (AH-I007-S09, Scope 4).
+ * that is not the owner's alone, by its author and by the judge (AH-I014-S02, Scope 4), and has no
+ * open question (AH-I007-S09, Scope 4).
  */
 export function approvalRules(doc: SpecDoc): string[] {
   const approval = doc.front.approval ?? {};
   if (approval.by !== "coordinator") return [];
   const errors: string[] = [];
   if (doc.front.owner_only !== false) errors.push("auto-approval-owner-only");
+  const decision = doc.front.judge?.owner_decision ?? "missing";
+  if (decision !== "none") errors.push(`auto-approval-owner-decision: ${decision}`);
   if (!/^run:\d+$/.test(String(approval.evidence ?? ""))) errors.push("auto-approval-evidence-not-run");
   if (approval.rule !== AUTO_APPROVAL_RULE) errors.push("auto-approval-rule-missing");
   for (const q of openQuestions(doc)) errors.push(`auto-approval-open-question: ${q}`);
