@@ -25,7 +25,7 @@ judge:
   at: null
   findings: null
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I013-S01 — Contract layer adopted into `--layer all` for `docs/apps/*/tasks/`
@@ -90,16 +90,18 @@ named test that ran is a failure.
 
 ```sh
 d=$(mktemp -d)
-# AC-1 AC-2: the named tests run and pass (nextest prints PASS lines for each test it ran)
+# AC-1 AC-2: every named test passes (nextest exits non-zero if any fails), and each AC has
+# a PASS line (nextest prints one for each test it ran); no pipe, so a failure is not masked
 TMPDIR=$d cargo nextest run -p hkit-cli --no-fail-fast -E 'test(/ah_i013_s01_/)' \
-  --status-level pass 2>&1 | tee "$d/n.log"
+  --status-level pass > "$d/n.log" 2>&1 || { cat "$d/n.log"; exit 1; }
 grep -q 'PASS.*ah_i013_s01_ac_1_' "$d/n.log" || exit 1
 grep -q 'PASS.*ah_i013_s01_ac_2_' "$d/n.log" || exit 1
 TMPDIR=$d cargo nextest run -p hkit-cli -E 'test(test_verify_all_adopts_contract_only_when_task_briefs_exist)' || exit 1
 # AC-3
 cargo build -q -p hkit-cli && ./target/debug/hkit verify --layer contract || exit 1
-# AC-4
-grep -q 'docs/apps/<app>/tasks/' docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md || exit 1
+# AC-4: one line of SPEC-H06 (the adoption rule) names both places
+grep -F 'docs/tasks/' docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md \
+  | grep -qF 'docs/apps/<app>/tasks/' || exit 1
 # BC-1: PLANTED and FIXED are the two head SHAs recorded in the Verification artifact
 for s in "$PLANTED failure" "$FIXED success"; do
   set -- $s
