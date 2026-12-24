@@ -7,7 +7,14 @@
  *   bun scripts/spec_judge.ts --root <dir> <spec.md> --pr <n> [--model <id>] [--base-url <url>]
  *   bun scripts/spec_judge.ts --self-test [--model <id>] [--base-url <url>]
  *
- * Other flags: --codex <bin> (default `codex`), --timeout <seconds> (default 600).
+ * Other flags: --codex <bin> (default `codex`), --timeout <seconds> (default 600),
+ * --fallback-model <id> (judges once more when the first model is gone, AH-I007-S08).
+ *
+ *   bun scripts/spec_judge.ts --health-run --model <id> --fallback-model <id>
+ *       self-tests both models and prints `AH_SPEC_JUDGE_HEALTH {json}`; exit 1 when both fail.
+ *   bun scripts/spec_judge.ts --health-check <log file> [--model <id> --fallback-model <id>]
+ *       reads the newest health line; exit 0 names the model to judge with, exit 3 says to judge
+ *       nothing and gives the one message for the owner. Models default to .github/models.yaml.
  * Prints `AH_SPEC_JUDGE_RESULT {json}` (or `AH_SPEC_JUDGE_SELFTEST {json}` and
  * `AH_SPEC_JUDGE_OWNER {json}`); any error prints
  * `AH_SPEC_JUDGE_ERROR {json}` and exits 2, with no verdict.
@@ -23,6 +30,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadConfig } from "./model_config";
 import { execRules, loadSpec } from "./spec_check";
 
 const TOOLS_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
@@ -242,6 +250,8 @@ export interface JudgeOpts {
   codex: string;
   timeoutSec: number;
   pr: string | null;
+  /** Used once when `model` is gone (404, 410, end of life). */
+  fallbackModel?: string;
   /** Judge again even when the judge block already holds this hash (self-test only). */
   force?: boolean;
 }
@@ -266,6 +276,19 @@ export interface JudgeResult {
   run?: string | null;
 }
 
+/**
+ * True when codex failed because the provider no longer serves the model. Only codex's own error
+ * lines count: its stderr also echoes the prompt, and a SPEC may mention 410 or end of life.
+ */
+export function isDeadModel(stderr: string): boolean {
+  return stderr
+    .split("\n")
+    .filter((l) => /^\s*(\[[^\]]*\]\s*)?(ERROR|stream error)\b/i.test(l))
+    .some((l) => /\b404 Not Found\b|\b410 Gone\b|\bstatus(?: code)?:? (404|410)\b|end[ -]of[ -]life/i.test(l));
+}
+
+export class DeadModelError extends Error {}
+
 async function runCodex(opts: JudgeOpts, text: string): Promise<string> {
   const work = mkdtempSync(join(tmpdir(), "spec-judge-"));
   try {
@@ -278,7 +301,7 @@ async function runCodex(opts: JudgeOpts, text: string): Promise<string> {
       cwd,
       stdin: new Blob([text]),
       stdout: "ignore",
-      stderr: "inherit",
+      stderr: "pipe",
       env: { ...process.env, CODEX_HOME: home },
       // Own process group, so a timeout also stops the native binary the npm wrapper starts.
       detached: true,
@@ -292,10 +315,11 @@ async function runCodex(opts: JudgeOpts, text: string): Promise<string> {
         proc.kill("SIGKILL");
       }
     }, opts.timeoutSec * 1000);
-    const code = await proc.exited;
+    const [code, errText] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
     clearTimeout(timer);
+    process.stderr.write(errText);
     if (timedOut) throw new Error(`timeout after ${opts.timeoutSec}s`);
-    if (code !== 0) throw new Error(`codex exited ${code}`);
+    if (code !== 0) throw new (isDeadModel(errText) ? DeadModelError : Error)(`codex exited ${code}`);
     if (!existsSync(outPath)) throw new Error("codex wrote no last message");
     return readFileSync(outPath, "utf8");
   } finally {
@@ -320,20 +344,37 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
   if (!opts.force && prev?.spec_hash === doc.hash && VERDICTS.includes(prev.verdict) && OWNER_DECISIONS.includes(prev.owner_decision)) {
     return { ...base, verdict: prev.verdict, computed_verdict: prev.verdict, judge_verdict: prev.verdict, family: String(prev.family), model: String(prev.model), at: String(prev.at), cached: true, owner_decision: prev.owner_decision };
   }
-  const family = familyOf(opts.model);
-  if (!family) throw new Error(`unknown model family: ${opts.model}`);
-  if (family === AUTHOR_FAMILY) throw new Error(`judge ${opts.model} is the author's family (${AUTHOR_FAMILY})`);
+  const familyFor = (model: string): string => {
+    const family = familyOf(model);
+    if (!family) throw new Error(`unknown model family: ${model}`);
+    if (family === AUTHOR_FAMILY) throw new Error(`judge ${model} is the author's family (${AUTHOR_FAMILY})`);
+    return family;
+  };
+  let model = opts.model;
+  let family = familyFor(model);
   const intentPath = join(dirname(doc.path), "INTENT.md");
   const text = prompt(
     readFileSync(doc.path, "utf8"),
     doc.draftPath ? readFileSync(doc.draftPath, "utf8") : "",
     existsSync(intentPath) ? readFileSync(intentPath, "utf8") : "",
   );
-  const out = parseJudgeOutput(await runCodex(opts, text));
+  let answer: string;
+  try {
+    answer = await runCodex(opts, text);
+  } catch (e) {
+    const fallback = opts.fallbackModel;
+    if (!(e instanceof DeadModelError) || !fallback || fallback === model) throw e;
+    console.error(`spec_judge: ${model} is gone, judging with the fallback ${fallback}`);
+    family = familyFor(fallback);
+    model = fallback;
+    answer = await runCodex({ ...opts, model }, text);
+  }
+  const out = parseJudgeOutput(answer);
   const computed = computeVerdict(out.scores);
   const env = process.env;
   return {
     ...base,
+    model,
     verdict: stricter(computed, out.verdict),
     computed_verdict: computed,
     judge_verdict: out.verdict,
@@ -391,6 +432,44 @@ export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: ob
   return { ok: blocked === 3 && goodParsed === 1 && stopped === owner.of && owner.good === "none", line, owner };
 }
 
+export interface Health {
+  primary: "pass" | "fail";
+  fallback: "pass" | "fail";
+  at: string;
+}
+const HEALTH_MAX_AGE_MS = 24 * 3600 * 1000;
+
+/** Self-tests both models, each on its own (no fallback), so the line says which of them works. */
+export async function healthRun(opts: JudgeOpts, fallback: string): Promise<Health> {
+  const test = async (model: string): Promise<"pass" | "fail"> => ((await selfTest({ ...opts, model, fallbackModel: undefined })).ok ? "pass" : "fail");
+  const primary = await test(opts.model);
+  return { primary, fallback: await test(fallback), at: new Date().toISOString() };
+}
+
+/** The newest well-formed health line in a log. */
+export function newestHealth(log: string): Health | null {
+  const lines: Health[] = [];
+  for (const m of log.matchAll(/AH_SPEC_JUDGE_HEALTH (\{[^}\n]*\})/g)) {
+    try {
+      const h = JSON.parse(m[1]);
+      if (["pass", "fail"].includes(h.primary) && ["pass", "fail"].includes(h.fallback) && !Number.isNaN(Date.parse(h.at))) lines.push(h);
+    } catch {
+      // Not a health line (for example the script's own source in a log).
+    }
+  }
+  return lines.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0] ?? null;
+}
+
+/** What a round does before judging (AH-I007-S08 AC-3): which model to use, or nothing. */
+export function healthCheck(log: string, primary: string, fallback: string, now = Date.now()): { judge: true; model: string } | { judge: false; message: string } {
+  const h = newestHealth(log);
+  const none = (why: string) => ({ judge: false as const, message: `The SPEC judge judged nothing: ${why} (primary ${primary}, fallback ${fallback}). SPECs keep their state.` });
+  if (!h || now - Date.parse(h.at) > HEALTH_MAX_AGE_MS) return none("no health line from the last 24 hours");
+  if (h.primary === "pass") return { judge: true, model: primary };
+  if (h.fallback === "pass") return { judge: true, model: fallback };
+  return none("both models failed the last health run");
+}
+
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
@@ -403,15 +482,30 @@ async function main(argv: string[]): Promise<number> {
     codex: flag(argv, "--codex") ?? "codex",
     timeoutSec: Number(flag(argv, "--timeout") ?? 600),
     pr: flag(argv, "--pr") ?? null,
+    fallbackModel: flag(argv, "--fallback-model"),
   };
   try {
+    const log = flag(argv, "--health-check");
+    if (log) {
+      const use = loadConfig(TOOLS_ROOT).config?.uses?.spec_judge ?? {};
+      const primary = flag(argv, "--model") ?? use.model;
+      const result = healthCheck(readFileSync(log, "utf8"), primary, opts.fallbackModel ?? use.fallback_model);
+      console.log(`AH_SPEC_JUDGE_HEALTH_CHECK ${JSON.stringify(result)}`);
+      return result.judge ? 0 : 3;
+    }
+    if (argv.includes("--health-run")) {
+      if (!opts.fallbackModel) throw new Error("--health-run needs --fallback-model");
+      const health = await healthRun(opts, opts.fallbackModel);
+      console.log(`AH_SPEC_JUDGE_HEALTH ${JSON.stringify(health)}`);
+      return health.primary === "pass" || health.fallback === "pass" ? 0 : 1;
+    }
     if (argv.includes("--self-test")) {
       const { ok, line, owner } = await selfTest(opts);
       console.log(`AH_SPEC_JUDGE_SELFTEST ${JSON.stringify(line)}`);
       console.log(`AH_SPEC_JUDGE_OWNER ${JSON.stringify(owner)}`);
       return ok ? 0 : 1;
     }
-    const valued = new Set(["--root", "--pr", "--model", "--base-url", "--codex", "--timeout"]);
+    const valued = new Set(["--root", "--pr", "--model", "--base-url", "--codex", "--timeout", "--fallback-model"]);
     const spec = argv.find((a, i) => !a.startsWith("--") && !valued.has(argv[i - 1] ?? ""));
     if (!spec) throw new Error("usage: spec_judge.ts --root <dir> <spec.md> --pr <n> [--model <id>] [--base-url <url>]");
     const result = await judgeSpec(resolve(flag(argv, "--root") ?? "."), spec, opts);

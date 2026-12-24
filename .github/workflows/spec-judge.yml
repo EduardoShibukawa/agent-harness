@@ -8,9 +8,13 @@
 # number, the SPEC is judged as it is on main. `spec=self-test` judges the planted fixture
 # three times and the good one once (BC-1). `spec=list-models` only lists the model ids NVIDIA's
 # API serves to this key (GET /models), to pick a judge model; it never prints the key.
+# A daily schedule (AH-I007-S08) self-tests the pinned model and its fallback and prints
+# `AH_SPEC_JUDGE_HEALTH {json}`, which a round reads before it judges anything.
 name: Spec judge
 
 on:
+  schedule:
+    - cron: "23 8 * * *"
   workflow_dispatch:
     inputs:
       spec:
@@ -44,7 +48,7 @@ jobs:
     name: Spec judge
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     environment: openai-integration
     steps:
       - name: Checkout main
@@ -60,7 +64,8 @@ jobs:
           base=$(bun scripts/model_config.ts get spec_judge base_url)
           secret=$(bun scripts/model_config.ts get spec_judge secret)
           [ "$secret" = OPENAI_API_KEY ] || { echo "::error::spec_judge names secret $secret in .github/models.yaml; this workflow passes OPENAI_API_KEY"; exit 1; }
-          { echo "JUDGE_MODEL=$model"; echo "JUDGE_BASE_URL=$base"; } >> "$GITHUB_ENV"
+          fallback=$(bun scripts/model_config.ts get spec_judge fallback_model)
+          { echo "JUDGE_MODEL=$model"; echo "JUDGE_FALLBACK=$fallback"; echo "JUDGE_BASE_URL=$base"; } >> "$GITHUB_ENV"
           echo "AH_MODEL_CONFIG use=spec_judge provider=$(bun scripts/model_config.ts get spec_judge provider) model=$model"
       - name: Install codex
         run: npm install --global "@openai/codex@${CODEX_VERSION}"
@@ -91,15 +96,20 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PR: ${{ inputs.pr }}
-          SPEC: ${{ inputs.spec }}
+          SPEC: ${{ github.event_name == 'schedule' && 'health' || inputs.spec }}
           MODEL_INPUT: ${{ inputs.model }}
         run: |
           set -euo pipefail
           if [ -z "$OPENAI_API_KEY" ]; then echo "::error::OPENAI_API_KEY is empty in the openai-integration environment"; exit 1; fi
+          # A model named by hand is judged alone, with no fallback.
+          fallback=(--fallback-model "$JUDGE_FALLBACK")
+          if [ -n "$MODEL_INPUT" ]; then fallback=(); fi
           JUDGE_MODEL="${MODEL_INPUT:-$JUDGE_MODEL}"
           [[ "$JUDGE_MODEL" =~ ^[A-Za-z0-9._/:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
           echo "Judge model: $JUDGE_MODEL"
-          if [ "$SPEC" = "list-models" ]; then
+          if [ "$SPEC" = "health" ]; then
+            bun scripts/spec_judge.ts --health-run --model "$JUDGE_MODEL" "${fallback[@]}" --base-url "$JUDGE_BASE_URL"
+          elif [ "$SPEC" = "list-models" ]; then
             # The key goes in a header read from the environment; only model ids are printed.
             curl --silent --show-error --fail --header "Authorization: Bearer $OPENAI_API_KEY" "$JUDGE_BASE_URL/models" \
               | jq -r '.data[].id' | sort
@@ -107,7 +117,7 @@ jobs:
             bun scripts/spec_judge.ts --self-test --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
           elif [ -z "$PR" ]; then
             [[ "$SPEC" =~ ^intents/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.spec\.md$ ]] || { echo "::error::spec must be intents/<dir>/<file>.spec.md"; exit 1; }
-            bun scripts/spec_judge.ts --root . "$SPEC" --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
+            bun scripts/spec_judge.ts --root . "$SPEC" --model "$JUDGE_MODEL" "${fallback[@]}" --base-url "$JUDGE_BASE_URL"
           else
-            bun scripts/spec_judge.ts --root "$RUNNER_TEMP/pr" "$SPEC" --pr "$PR" --model "$JUDGE_MODEL" --base-url "$JUDGE_BASE_URL"
+            bun scripts/spec_judge.ts --root "$RUNNER_TEMP/pr" "$SPEC" --pr "$PR" --model "$JUDGE_MODEL" "${fallback[@]}" --base-url "$JUDGE_BASE_URL"
           fi

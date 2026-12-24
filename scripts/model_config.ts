@@ -104,6 +104,9 @@ function useRules(name: string, use: Json): string[] {
   if (/api\.openai\.com/.test(url)) errors.push(`uses.${name}.base_url: api.openai.com endpoint (no OpenAI, Q6)`);
   if (typeof use.model === "string" && use.model.startsWith("TBD-") && PLACEHOLDERS[name] !== use.model)
     errors.push(`uses.${name}.model: placeholder ${use.model} not allowed for ${name}`);
+  // The SPEC judge needs a second model for the day the first is retired (AH-I007-S08).
+  if (name === "spec_judge" && !use.fallback_model) errors.push(`uses.${name}.fallback_model: is required`);
+  if (name === "spec_judge" && use.fallback_model === use.model) errors.push(`uses.${name}.fallback_model: equals the primary model`);
   return errors;
 }
 

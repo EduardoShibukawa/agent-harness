@@ -238,3 +238,72 @@ test("AH-I014-S01:AC-1 refuses a missing, unknown or two-value exec before any m
     expect(existsSync(s.argvFile)).toBe(false);
   }
 }, TIMEOUT);
+
+/** A codex that fails for the models named in FAKE_DEAD, printing FAKE_ERROR on stderr. */
+const FAILING = `#!/usr/bin/env bun
+import { appendFileSync, writeFileSync } from "node:fs";
+const argv = process.argv.slice(2);
+const model = argv[argv.indexOf("-m") + 1];
+appendFileSync(process.env.FAKE_ARGV, model + "\\n");
+// Real codex echoes the prompt on stderr; a SPEC that mentions a retirement must not count.
+console.error("user\\nthe judge answered 410 Gone, its end of life");
+if (process.env.FAKE_DEAD === model) { console.error(process.env.FAKE_ERROR); process.exit(1); }
+writeFileSync(argv[argv.indexOf("-o") + 1], process.env.FAKE_OUT ?? "");
+`;
+
+const PRIMARY = "nvidia/nemotron-3-ultra-550b-a55b";
+const FALLBACK = "qwen/qwen4-35b-a3b";
+
+test("AH-I007-S08:AC-1 falls back on 404, 410 and end of life, not on a timeout or a 5xx, and names the model that judged", () => {
+  const attempt = (error: string) => {
+    const s = setup();
+    writeFileSync(s.codex, FAILING);
+    const r = judge(s, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE }, ["--model", PRIMARY, "--fallback-model", FALLBACK], { FAKE_DEAD: PRIMARY, FAKE_ERROR: error });
+    return { ...r, models: readFileSync(s.argvFile, "utf8").trim().split("\n") };
+  };
+  for (const error of [
+    "ERROR: unexpected status 404 Not Found: model not found",
+    "ERROR: unexpected status 410 Gone: retired",
+    "stream error: The model has reached its end of life",
+  ]) {
+    const r = attempt(error);
+    expect(r.code).toBe(0);
+    expect(r.models).toEqual([PRIMARY, FALLBACK]);
+    expect(r.result.model).toBe(FALLBACK);
+    expect(r.result.family).toBe("qwen");
+  }
+  for (const error of ["ERROR: unexpected status 500 Internal Server Error", "ERROR: stream disconnected"]) {
+    const r = attempt(error);
+    expect(r.code).toBe(2);
+    expect(r.models).toEqual([PRIMARY]);
+  }
+  const slow = setup();
+  const t = judge(slow, "", ["--model", PRIMARY, "--fallback-model", FALLBACK, "--timeout", "1"], { FAKE_SLEEP: "5" });
+  expect(t.code).toBe(2);
+  expect(t.text).toContain("timeout after 1s");
+  expect(argvOf(slow)).toContain(PRIMARY);
+}, TIMEOUT);
+
+test("AH-I007-S08:AC-3 judges nothing and gives one owner message on a stale or all-failing health line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "spec-judge-health-"));
+  const line = (primary: string, fallback: string, hoursAgo: number) =>
+    `2026 AH_SPEC_JUDGE_HEALTH {"primary":"${primary}","fallback":"${fallback}","at":"${new Date(Date.now() - hoursAgo * 3600_000).toISOString()}"}`;
+  const check = (log: string) => {
+    const file = join(dir, "log.txt");
+    writeFileSync(file, log);
+    const p = Bun.spawnSync(["bun", SCRIPT, "--health-check", file, "--model", PRIMARY, "--fallback-model", FALLBACK]);
+    const out = p.stdout.toString().trim().split("\n");
+    expect(out.length).toBe(1);
+    return { code: p.exitCode, ...JSON.parse(out[0].slice("AH_SPEC_JUDGE_HEALTH_CHECK ".length)) };
+  };
+  // The newest line wins, whatever the order in the log.
+  expect(check([line("pass", "pass", 1), line("fail", "fail", 3)].join("\n"))).toEqual({ code: 0, judge: true, model: PRIMARY });
+  expect(check(line("fail", "pass", 1))).toEqual({ code: 0, judge: true, model: FALLBACK });
+  for (const log of ["", line("pass", "pass", 25), line("fail", "fail", 1)]) {
+    const r = check(log);
+    expect(r.code).toBe(3);
+    expect(r.judge).toBe(false);
+    expect(r.message).toContain(PRIMARY);
+    expect(r.message).toContain(FALLBACK);
+  }
+}, TIMEOUT);
