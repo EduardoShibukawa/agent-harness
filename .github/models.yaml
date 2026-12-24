@@ -16,6 +16,8 @@ uses:
     provider: nvidia
     base_url: https://integrate.api.nvidia.com/v1
     model: nvidia/nemotron-3-ultra-550b-a55b
+    # Passed the self-test 3 of 3 on 2026-12-24 (Spec judge run 51481045473).
+    fallback_model: qwen/qwen4-35b-a3b
     secret: OPENAI_API_KEY
     environment: openai-integration
     why: SPEC judge, a model family other than the Claude author (spec-judge.yml, AH-I006)

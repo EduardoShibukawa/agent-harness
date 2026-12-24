@@ -4,7 +4,7 @@ id: AH-I007-S08
 intent: AH-I007
 milestone: P0
 title: "The SPEC judge keeps working when a model goes away"
-state: approved
+state: running
 exec: duet
 priority: 1
 depends_on: [AH-I007-S01]
@@ -28,8 +28,8 @@ judge:
   at: 2026-12-23T06:50:00Z
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: false
-pr: null
-updated: 2026-12-23
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/151
+updated: 2026-12-24
 ---
 
 # AH-I007-S08 — The SPEC judge keeps working when a model goes away

@@ -37,7 +37,8 @@ GitHub access, which follows the steps below. The run repeats for each repo
    2. Run `bun scripts/spec_check.ts --root . <spec> --attest <id>...`. If it fails:
       `state: draft`, comment the failed rules on the PR, stop.
    3. If the `judge` block already has this `spec_hash` and an `owner_decision`, use that
-      verdict. Otherwise dispatch `Spec judge` on `main` with the SPEC path and, for a PR, its number, and read the
+      verdict. Otherwise check the judge's health first ([The judge's owner](#the-judges-owner)),
+      then dispatch `Spec judge` on `main` with the SPEC path and, for a PR, its number, and read the
       `AH_SPEC_JUDGE_RESULT {json}` line from the log.
    4. No verdict (timeout, unreadable output, no known `owner_decision`): leave it in
       `judging`, try once more, then tell the owner.
@@ -163,6 +164,21 @@ cloud:
 
 With no local LLM up, the job fails in seconds (`llm-health`) and the slice goes back to the
 queue.
+
+## The judge's owner
+
+The coordinator of the Duet channel owns the judge (AH-I007-S08). Only that task dispatches
+`Spec judge` with `self-test` or `list-models`, and edits the judge's workflow or its entry in
+[`.github/models.yaml`](../.github/models.yaml). Any other session that sees a judge problem
+reports it to that task and does not edit or dispatch around it.
+
+- **Health before judging.** `spec-judge.yml` runs daily and prints
+  `AH_SPEC_JUDGE_HEALTH {"primary":"pass|fail","fallback":"pass|fail","at":…}`. Before a round
+  judges anything, it saves the log of the newest scheduled run on `main` and runs
+  `bun scripts/spec_judge.ts --health-check <log>`. Exit 0 names the model to use. Exit 3 means
+  judge nothing, leave the SPECs as they are and send the owner the printed message once.
+- **A model that fails.** The owner task runs `list-models`, self-tests candidates of a family
+  other than Claude and opens a PR that changes only `.github/models.yaml`.
 
 ## What the run never does
 

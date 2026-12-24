@@ -84,3 +84,8 @@ test("AH-I007-S01:AC-2 get prints the field for a known use and exits 2 for an u
   expect(field.err).toContain("unknown field: api_key");
   rmSync(root, { recursive: true, force: true });
 }, TIMEOUT);
+
+test("AH-I007-S08:AC-2 check fails when spec_judge has no fallback_model or one equal to the primary", () => {
+  fails(repo((s) => s.replace("    fallback_model: qwen/qwen4-35b-a3b\n", "")), `${CFG}:18`, "uses.spec_judge.fallback_model: is required");
+  fails(repo((s) => s.replace("fallback_model: qwen/qwen4-35b-a3b", "fallback_model: TBD-AH-I006")), `${CFG}:22`, "equals the primary model");
+}, TIMEOUT);

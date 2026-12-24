@@ -19,6 +19,7 @@ uses:
     provider: nvidia
     base_url: https://integrate.api.nvidia.com/v1
     model: TBD-AH-I006
+    fallback_model: qwen/qwen4-35b-a3b
     secret: OPENAI_API_KEY
     environment: openai-integration
     why: placeholder until AH-I006 picks the judge model
