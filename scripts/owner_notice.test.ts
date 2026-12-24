@@ -1,6 +1,6 @@
 /**
- * Blocked notice (AH-I014-S03, AC-2) against a fake GitHub that keeps its comments.
- * The real notice is BC-1.
+ * Blocked notice (AH-I014-S03, AC-2 and AC-5) against a fake GitHub that keeps its comments.
+ * The real notice and its withdrawal are BC-1 and BC-2.
  *
  * Run: bun test scripts/owner_notice.test.ts   (part of mise run spec-check)
  */
@@ -23,6 +23,7 @@ interface Row {
 class GitHub {
   rows: Row[] = [];
   writes: string[] = [];
+  failEdit = 0;
   state = "open";
   constructor(public prs: Record<number, string | null>) {}
 
@@ -38,6 +39,12 @@ class GitHub {
     if (method !== "GET") this.writes.push(`${method} ${path.replace(`repos/${REPO}/`, "")}`);
     const comments = path.match(/\/issues\/(\d+)\/comments/);
     if (method === "POST" && comments) return ok({ id: this.add(Number(comments[1]), text) });
+    if (method === "PATCH") {
+      const id = Number(path.match(/\/issues\/comments\/(\d+)$/)?.[1]);
+      if (id === this.failEdit) return { status: 403, body: "" };
+      this.rows[id - 1].body = text;
+      return ok({});
+    }
     const page = Number(path.match(/[?&]page=(\d+)/)?.[1] ?? 1);
     const slice = (all: unknown[]) => ok(all.slice((page - 1) * 100, page * 100));
     if (comments) return slice(this.rows.filter((r) => r.pr === Number(comments[1])));
@@ -115,4 +122,43 @@ test("AH-I014-S03:AC-2 posts once per set of questions, only the owner is mentio
   expect((await post()).code).toBe(0);
   expect(gh.writes).toHaveLength(writes);
   expect((await run(gh, "post", "--pr", "8")).code).toBe(2);
+});
+
+test("AH-I014-S03:AC-5 withdraw --all edits only live notices, asks for nothing, repeats nothing and reports a failed edit", async () => {
+  const live = noticeBody("EduardoShibukawa", "AH-I900-S01", QUESTIONS);
+  const repo = async () => {
+    const gh = new GitHub({ 7: blocked(), 8: blocked() });
+    gh.add(7, live);
+    // Questions that quote the withdrawn marker do not make a live notice look withdrawn.
+    gh.add(8, noticeBody("EduardoShibukawa", "AH-I900-S02", "1. Is ah-owner-notice-withdrawn right?\n   Recommendation: yes."));
+    gh.add(8, live);
+    await run(gh, "withdraw", "--pr", "8");
+    gh.rows[1].body = noticeBody("EduardoShibukawa", "AH-I900-S02", "1. Is ah-owner-notice-withdrawn right?\n   Recommendation: yes.");
+    gh.add(7, live, "EduardoShibukawa", "User");
+    gh.add(8, live, "other[bot]", "Bot");
+    gh.add(8, "a report by another workflow");
+    gh.writes = [];
+    return gh;
+  };
+  const gh = await repo();
+  const before = gh.rows.map((r) => r.body);
+  expect(await run(gh, "withdraw", "--all")).toEqual({ code: 0, out: 'AH_OWNER_NOTICE_WITHDRAW {"withdrawn":2,"live":0}' });
+  expect(gh.writes).toEqual(["PATCH issues/comments/1", "PATCH issues/comments/2"]);
+  expect(gh.rows.slice(2).map((r) => r.body)).toEqual(before.slice(2));
+  for (const id of [1, 2]) {
+    expect(gh.body(id).split("\n")[0]).toBe(before[id - 1].split("\n")[0]);
+    expect(gh.body(id)).toContain("ah-owner-notice-withdrawn");
+    expect(gh.body(id)).toMatch(/^Withdrawn: this notice no longer needs an answer here\. .* answer them in the chat\.$/m);
+    expect(gh.body(id)).not.toContain("@");
+  }
+  expect(await run(gh, "withdraw", "--all")).toEqual({ code: 0, out: 'AH_OWNER_NOTICE_WITHDRAW {"withdrawn":0,"live":0}' });
+  expect(gh.writes).toHaveLength(2);
+  // A withdrawn notice still holds its key, so an edit of the PR does not call the owner again.
+  expect((await run(gh, "post", "--pr", "7")).out).toContain('"posted":false');
+
+  const failing = await repo();
+  failing.failEdit = 1;
+  expect(await run(failing, "withdraw", "--all")).toEqual({ code: 1, out: 'AH_OWNER_NOTICE_WITHDRAW {"withdrawn":1,"live":1}' });
+  expect((await run(failing, "withdraw", "--all", "--pr", "7")).code).toBe(2);
+  expect((await run(failing, "withdraw")).code).toBe(2);
 });

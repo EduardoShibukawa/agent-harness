@@ -2,15 +2,20 @@
  * Notice that calls the owner to a blocked PR (AH-I014-S03).
  *
  *   bun scripts/owner_notice.ts post --pr <n>              comment the PR's `## Blocked` questions once
+ *   bun scripts/owner_notice.ts withdraw --pr <n> | --all  edit live notices so they ask for nothing
  *
  * Other flag: --repo <owner/name>. The PR body is data: read through the API, never executed.
- * Exits 1 when a question is malformed; an API answer it does not expect is an error (exit 2).
+ * `post` exits 1 when a question is malformed, `withdraw` when a notice is still live; an API
+ * answer neither expects is an error (exit 2).
  */
 import { createHash } from "node:crypto";
 import { type Api, ghApi } from "./exec_queue";
 import { repoOf } from "./spec_evidence";
 
 export const BOT = "github-actions[bot]";
+const WITHDRAWN_MARK = "<!-- ah-owner-notice-withdrawn -->";
+const WITHDRAWN_TEXT =
+  "Withdrawn: this notice no longer needs an answer here. The questions stay in the PR body; answer them in the chat.";
 
 interface Comment {
   id: number;
@@ -21,6 +26,7 @@ interface Comment {
 export interface Notice {
   id: number;
   key: string;
+  live: boolean;
 }
 
 /** Lines with whether each sits in a code fence, where a heading or a number is only text. */
@@ -81,8 +87,8 @@ export function noticeBody(owner: string, specId: string, section: string): stri
 /** A notice only when the Actions bot wrote it and the key opens it, so copied text cannot pose as one. */
 export function parseNotice(c: Comment): Notice | null {
   if (c.user?.login !== BOT || c.user.type !== "Bot") return null;
-  const m = c.body.match(/^<!-- ah-owner-notice:([0-9a-f]{64}) -->/);
-  return m && { id: c.id, key: m[1] };
+  const m = c.body.match(/^<!-- ah-owner-notice:([0-9a-f]{64}) -->\r?\n(.*)/);
+  return m && { id: c.id, key: m[1], live: m[2].trim() !== WITHDRAWN_MARK };
 }
 
 async function get(api: Api, path: string): Promise<any> {
@@ -107,6 +113,7 @@ const notices = async (api: Api, repo: string, pr: number): Promise<Notice[]> =>
 export async function post(api: Api, repo: string, pr: number): Promise<{ posted: boolean; errors: string[] }> {
   const { body, state, head } = await get(api, `repos/${repo}/pulls/${pr}`);
   const section = blockedSection(body ?? "");
+  // `withdraw --all` reads only open PRs, so a closed one must never get a notice.
   if (section === null || state !== "open") return { posted: false, errors: [] };
   const errors = questionErrors(section);
   if (errors.length) return { posted: false, errors };
@@ -117,19 +124,43 @@ export async function post(api: Api, repo: string, pr: number): Promise<{ posted
   return { posted: true, errors: [] };
 }
 
+/** `live` is read again from GitHub after the edits, so it does not rest on what the edits answered. */
+export async function withdraw(api: Api, repo: string, pr: number | "all"): Promise<{ withdrawn: number; live: number }> {
+  const prs: number[] = pr === "all" ? (await pages(api, `repos/${repo}/pulls?state=open`)).map((p) => p.number) : [pr];
+  let withdrawn = 0;
+  let live = 0;
+  for (const n of prs) {
+    for (const notice of (await notices(api, repo, n)).filter((x) => x.live)) {
+      const body = `${keyLine(notice.key)}\n${WITHDRAWN_MARK}\n\n${WITHDRAWN_TEXT}`;
+      const r = await api("PATCH", `repos/${repo}/issues/comments/${notice.id}`, { body }).catch((e: Error) => ({ status: 0, body: e.message }));
+      if (r.status === 200) withdrawn++;
+      else console.error(`comment ${notice.id} on #${n} not edited: HTTP ${r.status}`);
+    }
+    live += (await notices(api, repo, n)).filter((x) => x.live).length;
+  }
+  return { withdrawn, live };
+}
+
 export async function main(argv: string[], api: Api = ghApi): Promise<number> {
   const flag = (name: string): string | undefined => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
   const emit = (tag: string, o: object) => console.log(`${tag} ${JSON.stringify(o)}`);
   try {
     const repo = flag("--repo") ?? repoOf(".");
     if (!repo) throw new Error("no repository: pass --repo <owner/name>");
-    const pr = flag("--pr") ?? "";
-    if (argv[0] === "post" && /^[1-9]\d*$/.test(pr)) {
+    const all = argv.includes("--all");
+    const pr = flag("--pr");
+    const valid = all ? pr === undefined : /^[1-9]\d*$/.test(pr ?? "");
+    if (argv[0] === "post" && valid && !all) {
       const r = await post(api, repo, Number(pr));
       emit("AH_OWNER_NOTICE", { pr: Number(pr), ...r });
       return r.errors.length ? 1 : 0;
     }
-    throw new Error("usage: owner_notice.ts post --pr <n>");
+    if (argv[0] === "withdraw" && valid) {
+      const r = await withdraw(api, repo, all ? "all" : Number(pr));
+      emit("AH_OWNER_NOTICE_WITHDRAW", r);
+      return r.live === 0 ? 0 : 1;
+    }
+    throw new Error("usage: owner_notice.ts post --pr <n> | withdraw (--pr <n> | --all)");
   } catch (e) {
     emit("AH_OWNER_NOTICE_ERROR", { error: (e as Error).message });
     return 2;
