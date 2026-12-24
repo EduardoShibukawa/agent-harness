@@ -4,7 +4,7 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: aligned
+state: running
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
@@ -13,12 +13,11 @@ draft: S02-proposer.draft.md
 source: null
 # Earlier approval (owner, 2026-12-23T11:42:26Z, spec_hash 35dae14e4b48) fell when the text changed.
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
-  rule: null
+  by: owner
+  at: 2026-12-24T23:09:21Z
+  spec_hash: 4e8ce2c8cf2fea7e846c2d40324e3dee9b1705fd34fa301bc7929d2b9346eae7
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEPhfC6Gv3uKmCEh2L2X9Fq1
+  quote: "Go"   # reply to the two-item list that asked to approve AH-I011-S02 (cmsg_01UxSukBWj4nVfUtqr2oC2zEXBeEUd5WZ7m8Qg4TtNAmWA)
 judge:
   verdict: ready
   family: openai
