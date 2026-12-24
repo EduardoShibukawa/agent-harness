@@ -75,6 +75,28 @@ An `approved` SPEC that already has an open PR from the `spec/<id>` branch count
 `running`, even before the file on `main` changes. That way two runs never pick up the same
 SPEC.
 
+## Executor
+
+Each SPEC names one executor in `exec`: `duet`, `claude`, `opencode`, `antigravity` or `any`
+(AH-I014-S01). It is required from `aligned` on, `spec_check.ts` rejects a missing, unknown or
+list value, and `Spec judge` refuses such a SPEC before calling a model. It sits outside
+`spec_hash`, so rerouting a SPEC keeps its approval. pi reads the `opencode` queue.
+
+- **Label.** A SPEC PR carries exactly one `exec:*` label, equal to the SPEC's `exec`
+  (`bun scripts/exec_queue.ts label --pr <n>`). New PRs use `exec:claude`, not `exec:local`.
+- **Queue.** `bun scripts/exec_queue.ts next --agent <name>` lists, in priority order, the
+  `approved` SPECs of that agent or `any` whose dependencies are `done` and that are free or
+  stale. With `pause: true` it lists none.
+- **Claim.** `exec_queue.ts claim <id> --agent <name>` creates `spec/<id>` at the head of `main`
+  with the create-ref API, which refuses an existing branch. The loser exits 3 and stops. Nothing
+  pushes with force.
+- **Stale.** A claimed SPEC is free again 24 hours after the last push to its branch, unless its
+  state there is `blocked`, a check on the head or a Mac job named after it is queued or running,
+  or its PR is ready for review (not a draft). The next agent keeps the branch: `claim` adds an
+  empty takeover commit on the head it read.
+
+The label and the queue replace the scheduled executor planned in AH-I007-S04.
+
 ## Alignment before approval (AH-I006-S01)
 
 A SPEC reaches the owner only after its questions are answered in the text and a judge of

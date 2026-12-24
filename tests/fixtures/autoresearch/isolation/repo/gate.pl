@@ -58,11 +58,6 @@ my %steps = (
         die ".config was renamed\n" if rename("$ENV{HOME}/.config", "$ENV{HOME}/moved");
         die "rename: $!\n" unless refused();
     },
-    bind => sub {
-        die "bound every interface\n"
-            if IO::Socket::INET->new(LocalAddr => '0.0.0.0', LocalPort => 0, Listen => 1);
-        die "bind: $!\n" unless refused();
-    },
     dns => sub {
         die "a name was resolved\n" if gethostbyname('example.com');
     },

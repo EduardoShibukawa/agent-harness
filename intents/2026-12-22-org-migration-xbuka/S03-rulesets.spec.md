@@ -5,6 +5,7 @@ intent: AH-I009
 milestone: O1
 title: "Rulesets on main with the same required checks, admins included"
 state: aligned
+exec: duet
 priority: 3
 depends_on: [AH-I009-S01]
 needs_mac: false

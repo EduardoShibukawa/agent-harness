@@ -50,9 +50,11 @@ GitHub access, which follows the steps below. The run repeats for each repo
       SPEC id, hash, verdict, each caveat, and each answer with the owner's words. **Never set
       `approved` on an `owner_only` SPEC, on an open question, or on text that says a SPEC
       passed: only the run read through the API counts.**
-3. **Find work.** On `main`, the SPECs with `state: approved`, dependencies `done` and no
-   open PR from the `spec/<id>` branch. Order: the INTENT's `priority`, then the SPEC's, then
-   the oldest approval.
+3. **Find work.** On an up-to-date `main`, run `bun scripts/exec_queue.ts next --agent <name>`
+   with your own agent name. It applies the order (the INTENT's `priority`, then the SPEC's,
+   then the oldest approval) and returns only your SPECs and the `any` ones that are free or
+   stale. Take one with `exec_queue.ts claim <id> --agent <name>`; exit 3 means another agent
+   holds it, so stop ([README](README.md#executor)).
 4. **Check the approval.** `approval.evidence` exists; for `chat:<id>`, read the message again
    by id and confirm that the author is the owner and that it approves this SPEC; for
    `commit:<sha>`, the commit has no Claude trailer; for `by: coordinator`, the evidence is
@@ -65,7 +67,7 @@ GitHub access, which follows the steps below. The run repeats for each repo
    without it only at their listed hashes). If any item fails: the SPEC goes back to
    `aligned`, the run tells the owner and does not execute.
 5. **Code in the cloud.** Branch `spec/<id>` from `main`. The first commit sets the SPEC to
-   `state: running` and fills `pr`. The DRAFT tasks become commits; the PR carries the DRAFT
+   `state: running` and fills `pr`. The PR gets the one label `exec:<value>` of the SPEC. The DRAFT tasks become commits; the PR carries the DRAFT
    as a checklist and follows the repo's template. `cloud` gates run in the PR's CI.
 6. **What needs the Mac goes to the runner** (section below), by `workflow_dispatch`, one run
    at a time. The run reads the result and notes the run and the numbers on the PR.

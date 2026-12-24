@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P3
 title: "Cost, tokens and time to main for every PR"
 state: approved
+exec: duet
 priority: 2
 depends_on: [AH-I007-S03, AH-I007-S06]
 needs_mac: true

@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P1
 title: "SPEC executor round as a scheduled workflow"
 state: approved
+exec: duet
 priority: 1
 depends_on: [AH-I007-S03, AH-I007-S05]
 needs_mac: true

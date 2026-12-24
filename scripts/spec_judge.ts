@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadSpec } from "./spec_check";
+import { execRules, loadSpec } from "./spec_check";
 
 const TOOLS_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 export const DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
@@ -275,6 +275,9 @@ async function runCodex(opts: JudgeOpts, text: string): Promise<string> {
 
 export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Promise<JudgeResult> {
   const doc = loadSpec(root, rel);
+  // No verdict and no model call for a SPEC that names no single executor (AH-I014-S01, Scope 2).
+  const bad = execRules(doc.front);
+  if (bad.length) throw new Error(bad.join(", "));
   const base = {
     spec: String(doc.front.id),
     model: opts.model,

@@ -186,7 +186,7 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
   writeFileSync(join(root, r1), readFileSync(join(root, r1), "utf8").replace("state: done", "state: approved"));
   const doc1 = loadSpec(root, r1);
   expect(doc1.hash).not.toBe(GRANDFATHERED["AH-I001-S01"]);
-  expect(stateRules(doc1)).toEqual(["owner-only-missing", "judge-missing"]);
+  expect(stateRules(doc1)).toEqual(["owner-only-missing", "exec-missing", "judge-missing"]);
 }, TIMEOUT);
 
 /** The good fixture approved by the coordinator under the owner's rule (AH-I007-S09, Scope 1). */
@@ -220,4 +220,13 @@ test("AH-I007-S09:AC-2 needs owner_only from aligned on and refuses the coordina
   const owners = (s: string) => coordinator(s).replace("owner_only: false", "owner_only: true");
   expect(judged("approved", "ready", (h) => h, (h) => h, owners)).toEqual(["auto-approval-owner-only"]);
   expect(judged("running", "ready", (h) => h, (h) => h, owners)).toEqual(["auto-approval-owner-only"]);
+}, TIMEOUT);
+
+test("AH-I014-S01:AC-1 accepts each executor and names the rule for a missing, unknown or two-value exec", () => {
+  const rules = (line: string) => judged("approved", "ready", (h) => h, (h) => h, (s) => s.replace("exec: duet\n", line));
+  for (const exec of ["duet", "claude", "opencode", "antigravity", "any"]) expect(rules(`exec: ${exec}\n`)).toEqual([]);
+  expect(rules("")).toEqual(["exec-missing"]);
+  expect(rules("exec: codex\n")).toEqual(["exec-unknown: codex"]);
+  expect(rules("exec: [claude, duet]\n")).toEqual(["exec-multiple"]);
+  for (const state of ["aligned", "running"]) expect(judged(state, "ready", (h) => h, (h) => h, (s) => s.replace("exec: duet\n", ""))).toEqual(["exec-missing"]);
 }, TIMEOUT);

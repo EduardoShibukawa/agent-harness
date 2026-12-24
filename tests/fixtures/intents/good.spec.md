@@ -5,6 +5,7 @@ intent: AH-I900
 milestone: F1
 title: "Fixture: the doctor command prints JSON"
 state: judging
+exec: duet
 priority: 2
 depends_on: []
 needs_mac: false

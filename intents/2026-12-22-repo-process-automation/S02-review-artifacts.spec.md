@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P0
 title: "Review artifacts from a repo script"
 state: running
+exec: duet
 priority: 2
 depends_on: []
 needs_mac: false

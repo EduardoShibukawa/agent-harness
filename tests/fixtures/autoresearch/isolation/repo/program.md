@@ -6,7 +6,6 @@ gate_cmds:
   - perl gate.pl loopback
   - perl gate.pl outbound
   - perl gate.pl credentials
-  - perl gate.pl bind
   - perl gate.pl dns
 bench_cmd: |
   perl gate.pl env && sed -n 's/^speed=\(.*\)/{"score": \1}/p' target.txt

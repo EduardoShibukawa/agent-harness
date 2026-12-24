@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P2
 title: "Mac work only through the self-hosted runners"
 state: approved
+exec: claude
 priority: 1
 depends_on: []
 needs_mac: true

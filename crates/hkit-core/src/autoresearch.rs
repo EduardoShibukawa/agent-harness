@@ -191,7 +191,9 @@ pub fn credential_paths(home: &Path) -> Vec<PathBuf> {
 }
 
 /// Loopback only. DNS goes through mDNSResponder, whose Unix socket is
-/// `network*` but whose Mach service needs its own rule.
+/// `network*` but whose Mach service needs its own rule. Known limit, accepted by the owner
+/// (PR #144): Seatbelt's `localhost` filter also allows binding the wildcard address. Outbound
+/// stays loopback only; inbound from another host on such a socket is not tested.
 const NETWORK_RULES: &str = r#"(deny network*)
 (deny mach-lookup (global-name "com.apple.dnssd.service"))
 (allow network-bind (local ip "localhost:*"))
