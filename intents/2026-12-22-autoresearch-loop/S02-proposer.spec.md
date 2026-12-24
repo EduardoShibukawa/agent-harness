@@ -4,28 +4,29 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: blocked
+state: judging
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false
 draft: S02-proposer.draft.md
 source: null
+# Earlier approval (owner, 2026-12-23T11:42:26Z, spec_hash 35dae14e4b48) fell when the text changed.
 approval:
-  by: owner
-  at: 2026-12-23T11:42:26Z
-  spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
-  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
-  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
-  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  by: null
+  at: null
+  spec_hash: null
+  evidence: null
+  quote: null
+  rule: null
 judge:
-  verdict: ready
-  family: nvidia
-  model: nvidia/nemotron-3-ultra-550b-a55b
-  rubric: "RUBRIC v3 §C"
-  spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
-  at: 2026-12-23T07:15:20Z
-  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51273405422
+  verdict: null
+  family: null
+  model: null
+  rubric: null
+  spec_hash: null
+  at: null
+  findings: null
 owner_only: false
 pr: https://github.com/EduardoShibukawa/agent-harness/pull/147
 updated: 2026-12-24
@@ -53,6 +54,8 @@ In:
    `stop_cmd`. `base_url` must be `http://127.0.0.1:<port>/v1` or `http://localhost:<port>/v1`:
    any other host is an error, so the loop can never call a hosted or paid API (owner's NG2).
    The schema `schemas/autoresearch_program.schema.json` documents the block.
+   `run --candidates` becomes optional: `kind: patches` requires it (exit 2 without it) and
+   `openai_compatible` does not use it.
 2. **Prompt (core, Sans-IO).** One user message built from, in this order: the contract body
    (prose), the current best `target_file` in one fenced block, the last 15 ledger rows (fewer
    at the start), and fixed answer instructions. Size estimate: bytes divided by 3, rounded up.
@@ -118,7 +121,8 @@ Out:
       `parse_no_hypothesis`, `parse_two_blocks`, `parse_empty_block`, `parse_unchanged`,
       `size_estimate_rounds_up` and `loopback_only` pass.
 - [ ] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
-      (`KEEP REVERT SCOPE TIMEOUT REVERT`).
+      (`KEEP REVERT SCOPE TIMEOUT REVERT`), and the same run
+      without `--candidates` exits 2.
 - [ ] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
       tree and the real fake server as separate processes over HTTP on 127.0.0.1, not library
       calls or in-process mocks.
@@ -155,6 +159,7 @@ done
 # AC-7 BC-1
 $H autoresearch run $F/repo/program.md --repo $F/repo --candidates $F/candidates --out $D/patches || exit 1
 test "$(cut -f4 $D/patches/results.tsv | tail -n +2 | tr '\n' ' ')" = "KEEP REVERT SCOPE TIMEOUT REVERT " || exit 1
+$H autoresearch run $F/repo/program.md --repo $F/repo --out $D/none; test $? -eq 2 || exit 1
 ```
 
 `check_prompts.py` (fixture, standard library only) reads `<out>/prompts/*.json` and asserts
@@ -192,6 +197,7 @@ Touch files:
 - `crates/hkit-core/src/lib.rs`
 - `crates/hkit-cli/src/autoresearch.rs`
 - `crates/hkit-cli/src/autoresearch_proposer.rs`
+- `crates/hkit-cli/src/cli.rs` (`--candidates` optional)
 - `schemas/autoresearch_program.schema.json`
 - `data-ml/tests/test_autoresearch_program_schema.py`
 - `tests/fixtures/autoresearch/proposer/` (new: `fake_server.py`, `answers.jsonl`,
