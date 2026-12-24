@@ -2,6 +2,12 @@
 type: Spec
 id: SPEC-H80
 title: "English-only repos, Intent + Verified Result PRs, PR artifacts"
+horizon: V2
+acs:
+  AC-1: "Both repos have the PR template, the AGENTS.md lines and rubric v3 in English."
+  AC-2: "One review round and one SPEC PR show Intent, Verification and Review artifacts pinned as in §4.2, and one bench PR shows Bench A-B."
+  AC-3: "All docs in both repos are in English."
+  AC-4: "The routine prompts carry §7.6."
 delivery: partial
 delivery_note: "approved; §7 step 2 in both repos (PR template, AGENTS.md, rubric v3); renderer, intents and doc translation pending"
 approval:

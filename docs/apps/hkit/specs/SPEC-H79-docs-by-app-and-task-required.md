@@ -2,6 +2,11 @@
 type: Spec
 id: SPEC-H79
 title: "Docs by App, Flexible Epic/Spec, Required Task"
+horizon: V2
+acs:
+  AC-1: "Each app (agent, orchestrator, workshop, hkit, data-ml) has docs/apps/<app>/specs/ and docs/apps/<app>/tasks/ folders."
+  AC-2: "The worker template and worker_done require a task."
+  AC-3: "The roadmap links to the app folders."
 delivery: partial
 delivery_note: "no task; risk/docs globs miss docs/apps/*/specs"
 ---
