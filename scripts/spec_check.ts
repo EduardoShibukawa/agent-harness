@@ -31,6 +31,8 @@ export const REQUIRED_SECTIONS = [
 export const STATES = ["draft", "questions", "judging", "aligned", "approved", "running", "blocked", "done", "dropped"];
 export const PASSING_VERDICTS = ["ready", "ready_with_caveats"];
 export const MAX_SLICE = 300;
+/** Who may run a SPEC (AH-I014-S01). `exec` is outside `spec_hash`, so rerouting keeps the approval. */
+export const EXECUTORS = ["duet", "claude", "opencode", "antigravity", "any"];
 /** The owner's rule that lets a passing judge run approve a SPEC (AH-I007-S09, Scope 1). */
 export const AUTO_APPROVAL_RULE = "chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8";
 /** Approved before the judge existed: they pass with no `judge` block only at these hashes (AC-4). */
@@ -259,8 +261,16 @@ export function approvalRules(doc: SpecDoc): string[] {
   return errors;
 }
 
+/** Exactly one known executor (AH-I014-S01, Scope 1). */
+export function execRules(front: Record<string, any>): string[] {
+  const exec = front.exec;
+  if (exec === undefined || exec === null || exec === "") return ["exec-missing"];
+  if (Array.isArray(exec)) return ["exec-multiple"];
+  return EXECUTORS.includes(exec) ? [] : [`exec-unknown: ${exec}`];
+}
+
 /**
- * aligned/approved/running need `owner_only`, a non-blocking verdict on the current text, and
+ * aligned/approved/running need `owner_only`, `exec`, a non-blocking verdict on the current text, and
  * (approved/running) an approval of that text; an approval by the coordinator meets approvalRules.
  */
 export function stateRules(doc: SpecDoc): string[] {
@@ -268,6 +278,7 @@ export function stateRules(doc: SpecDoc): string[] {
   if (!STATES.includes(state)) return [`unknown-state: ${state}`];
   if (!["aligned", "approved", "running"].includes(state)) return [];
   const errors: string[] = typeof doc.front.owner_only === "boolean" ? [] : ["owner-only-missing"];
+  errors.push(...execRules(doc.front));
   const judge = doc.front.judge && doc.front.judge.verdict ? doc.front.judge : null;
   const approvalHash = doc.front.approval?.spec_hash ?? null;
   // The bootstrap SPEC cannot be judged by the judge it builds: at its listed hash it may wait

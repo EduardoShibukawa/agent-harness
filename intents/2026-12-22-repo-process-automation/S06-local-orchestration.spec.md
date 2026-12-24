@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P3
 title: "Three-layer local orchestration with a context supervisor"
 state: approved
+exec: duet
 priority: 1
 depends_on: [AH-I007-S05]
 needs_mac: true

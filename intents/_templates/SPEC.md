@@ -5,6 +5,7 @@ intent: AH-I000
 milestone: M1
 title: ""
 state: draft           # draft | questions | judging | aligned | approved | running | blocked | done | dropped
+exec: duet             # duet | claude | opencode | antigravity | any (who may run it)
 priority: 2            # 1 (highest) to 4
 depends_on: []         # SPEC ids that must be done first
 needs_mac: false       # true when a gate runs on the Mac runner

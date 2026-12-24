@@ -5,6 +5,7 @@ intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
 state: approved
+exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false

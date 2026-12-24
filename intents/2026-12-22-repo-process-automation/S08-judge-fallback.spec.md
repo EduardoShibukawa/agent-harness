@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P0
 title: "The SPEC judge keeps working when a model goes away"
 state: approved
+exec: duet
 priority: 1
 depends_on: [AH-I007-S01]
 needs_mac: false

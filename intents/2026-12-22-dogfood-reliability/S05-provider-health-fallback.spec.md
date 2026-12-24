@@ -5,6 +5,7 @@ intent: AH-I002
 milestone: A2
 title: "Provider health check and automatic fallback"
 state: approved
+exec: duet
 priority: 2
 depends_on: [AH-I002-S03, AH-I002-S04]
 needs_mac: false

@@ -5,6 +5,7 @@ intent: AH-I013
 milestone: G1
 title: "Contract layer adopted into --layer all for docs/apps/*/tasks/"
 state: approved
+exec: duet
 priority: 2
 depends_on: []
 needs_mac: false

@@ -5,6 +5,7 @@ intent: AH-I002
 milestone: A4
 title: "`install-user` keeps the newest Claude version"
 state: approved
+exec: duet
 priority: 3
 depends_on: [AH-I002-S02]
 needs_mac: false
