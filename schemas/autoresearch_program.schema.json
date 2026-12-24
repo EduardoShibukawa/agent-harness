@@ -54,6 +54,49 @@
         "type": "string",
         "pattern": "^(?!.*(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL))[A-Z][A-Z0-9_]*$"
       }
+    },
+    "proposer": {
+      "description": "Optional (AH-I011-S02). Where candidates come from: `patches` (default) takes the --candidates patch files; `openai_compatible` asks a loopback chat-completions server for one whole new target_file per iteration.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["patches", "openai_compatible"], "default": "patches" },
+        "base_url": {
+          "description": "Loopback only, so the loop can never call a hosted API. `hkit autoresearch check` also limits the port to 1-65535.",
+          "type": "string",
+          "pattern": "^http://(127\\.0\\.0\\.1|localhost):[0-9]{1,5}/v1$"
+        },
+        "model": { "type": "string", "minLength": 1 },
+        "max_context_tokens": {
+          "description": "The prompt's estimate (bytes / 3, rounded up) plus max_output_tokens must fit in it.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_output_tokens": { "type": "integer", "minimum": 1 },
+        "timeout_s": {
+          "description": "Limit of each proposer step: start_cmd, the wait for the server, the model call, stop_cmd, the wait for silence. Separate from iteration_budget_s, which bounds gates and benches.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "start_cmd": {
+          "description": "Starts the server and returns, leaving it in the background. Hooks run in the contract's directory with the gates' cleaned environment plus AR_OUT_DIR (the run's --out).",
+          "type": "string",
+          "minLength": 1
+        },
+        "stop_cmd": {
+          "description": "Stops the server. If its port still accepts connections afterwards, the run ends with exit 2 before any gate or bench.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "required": ["kind"],
+        "properties": { "kind": { "const": "openai_compatible" } }
+      },
+      "then": {
+        "required": ["base_url", "model", "max_context_tokens", "max_output_tokens", "timeout_s"]
+      },
+      "else": { "maxProperties": 1, "propertyNames": { "const": "kind" } }
     }
   }
 }

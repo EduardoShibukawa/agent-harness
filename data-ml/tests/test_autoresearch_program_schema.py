@@ -1,4 +1,4 @@
-"""Schema tests for the autoresearch contract front matter (AH-I011-S01:AC-8)."""
+"""Schema tests for the autoresearch contract front matter (AH-I011-S01:AC-8, AH-I011-S02)."""
 
 from __future__ import annotations
 
@@ -30,3 +30,26 @@ def test_fixture_contract_is_accepted() -> None:
 def test_invalid_contracts_are_rejected(name: str) -> None:
     with pytest.raises(jsonschema.ValidationError):
         validate_payload(SCHEMA, front_matter(FIXTURE / name))
+
+
+# AH-I011-S02:AC-1 (the context cap depends on the prompt, so only `check` can reject it)
+@pytest.mark.parametrize("name", ["program-llm.md", "bad-context-cap.md"])
+def test_proposer_contract_is_accepted(name: str) -> None:
+    validate_payload(SCHEMA, front_matter(FIXTURE / "proposer" / name))
+
+
+# AH-I011-S02:AC-1
+def test_remote_proposer_is_rejected() -> None:
+    with pytest.raises(jsonschema.ValidationError, match="base_url|api.example.com"):
+        validate_payload(SCHEMA, front_matter(FIXTURE / "proposer" / "bad-remote-host.md"))
+
+
+# AH-I011-S02:AC-1
+@pytest.mark.parametrize(
+    "proposer", [{"kind": "openai_compatible"}, {"base_url": "http://localhost:1/v1"}]
+)
+def test_proposer_fields_go_with_their_kind(proposer: dict) -> None:
+    contract = front_matter(FIXTURE / "repo" / "program.md")
+    validate_payload(SCHEMA, contract | {"proposer": {"kind": "patches"}})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_payload(SCHEMA, contract | {"proposer": proposer})
