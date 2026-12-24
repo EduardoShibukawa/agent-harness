@@ -165,3 +165,15 @@ test("AH-I006-S01:AC-6 does not judge a text that already has a verdict: no code
   expect(judge(changed, { scores: scores(), findings: [], verdict: "ready" }).result.cached).toBe(false);
   expect(existsSync(changed.argvFile)).toBe(true);
 }, TIMEOUT);
+
+test("AH-I014-S01:AC-1 refuses a missing, unknown or two-value exec before any model call", () => {
+  for (const [line, rule] of [["", "exec-missing"], ["exec: codex\n", "exec-unknown: codex"], ["exec: [claude, duet]\n", "exec-multiple"]]) {
+    const s = setup((t) => t.replace("exec: duet\n", line));
+    const r = judge(s, { scores: scores(), findings: [], verdict: "ready" });
+    expect(r.code).toBe(2);
+    expect(r.result).toBeNull();
+    expect(r.text).toContain("AH_SPEC_JUDGE_ERROR");
+    expect(r.text).toContain(rule);
+    expect(existsSync(s.argvFile)).toBe(false);
+  }
+}, TIMEOUT);

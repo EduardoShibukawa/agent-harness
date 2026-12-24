@@ -5,6 +5,7 @@ intent: AH-I009
 milestone: O3
 title: "A GitHub App with minimal permissions for the Actions rounds"
 state: aligned
+exec: duet
 priority: 3
 depends_on: [AH-I009-S01, AH-I009-S03]
 needs_mac: true

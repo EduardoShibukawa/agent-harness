@@ -5,6 +5,7 @@ intent: AH-I011
 milestone: R2
 title: "Autoresearch sandbox: loopback-only network, no reads of keys and credentials, a cleaned environment"
 state: approved
+exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false

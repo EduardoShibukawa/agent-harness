@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P1
 title: "Review and merge round as a scheduled workflow"
 state: approved
+exec: duet
 priority: 1
 depends_on: [AH-I007-S01, AH-I007-S02]
 needs_mac: false

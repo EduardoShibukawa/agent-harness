@@ -4,7 +4,7 @@ id: AH-I014-S01
 intent: AH-I014
 milestone: M1
 title: "Each SPEC names one executor, and each agent claims only its own"
-state: approved
+state: running
 exec: claude
 priority: 1
 depends_on: []

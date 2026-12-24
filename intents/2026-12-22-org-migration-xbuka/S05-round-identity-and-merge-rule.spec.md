@@ -5,6 +5,7 @@ intent: AH-I009
 milestone: O3
 title: "Rounds sign as the App; the merge rule recognises it"
 state: aligned
+exec: duet
 priority: 3
 depends_on: [AH-I009-S04, AH-I007-S03]
 needs_mac: false

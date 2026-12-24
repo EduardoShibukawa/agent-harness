@@ -5,6 +5,7 @@ intent: AH-I007
 milestone: P0
 title: "One model config per repo, checked in CI"
 state: running
+exec: duet
 priority: 2
 depends_on: []
 needs_mac: false

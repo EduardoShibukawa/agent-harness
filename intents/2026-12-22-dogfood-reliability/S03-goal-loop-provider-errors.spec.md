@@ -5,6 +5,7 @@ intent: AH-I002
 milestone: A2
 title: "The goal loop reports the real provider error"
 state: approved
+exec: duet
 priority: 1
 depends_on: [AH-I002-S02, AH-I001-S01]
 needs_mac: false
