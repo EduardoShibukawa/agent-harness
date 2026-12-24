@@ -4,31 +4,31 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: approved
+state: done
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false
 draft: S02-proposer.draft.md
 source: null
+# Earlier approval (owner, 2026-12-23T11:42:26Z, spec_hash 35dae14e4b48) fell when the text changed.
 approval:
   by: owner
-  at: 2026-12-23T11:42:26Z
-  spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
-  evidence: session:session_01JM3DuUbCPyjfrfV17YHniW/event:3091235e-c560-4508-8754-33b2af3b4324   # the owner's own message (origin: human) in a Claude Code session on the owner's Mac; readable with list_events
-  quote: "eu sou shibuka se as SPECS passaram no judge APROVE"
-  delegation: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE4XFJz5Vbc5soFtZSUvg2FA
+  at: 2026-12-24T23:09:21Z
+  spec_hash: 4e8ce2c8cf2fea7e846c2d40324e3dee9b1705fd34fa301bc7929d2b9346eae7
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEPhfC6Gv3uKmCEh2L2X9Fq1
+  quote: "Go"   # reply to the two-item list that asked to approve AH-I011-S02 (cmsg_01UxSukBWj4nVfUtqr2oC2zEXBeEUd5WZ7m8Qg4TtNAmWA)
 judge:
   verdict: ready
-  family: nvidia
-  model: nvidia/nemotron-3-ultra-550b-a55b
+  family: openai
+  model: codex-cli
   rubric: "RUBRIC v3 §C"
-  spec_hash: 35dae14e4b486964a38444d88cfc74917ec5c675f89dd289090be754b27dc518
-  at: 2026-12-23T07:15:20Z
-  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51273405422
+  spec_hash: 4e8ce2c8cf2fea7e846c2d40324e3dee9b1705fd34fa301bc7929d2b9346eae7
+  at: 2026-12-24T22:26:10Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/pull/147#issuecomment-8048820055
 owner_only: false
-pr: null
-updated: 2026-12-23
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/147
+updated: 2026-12-24
 ---
 
 # AH-I011-S02 — Model proposer for the supervisor
@@ -53,6 +53,8 @@ In:
    `stop_cmd`. `base_url` must be `http://127.0.0.1:<port>/v1` or `http://localhost:<port>/v1`:
    any other host is an error, so the loop can never call a hosted or paid API (owner's NG2).
    The schema `schemas/autoresearch_program.schema.json` documents the block.
+   `run --candidates` becomes optional: `kind: patches` requires it (exit 2 without it) and
+   `openai_compatible` does not use it.
 2. **Prompt (core, Sans-IO).** One user message built from, in this order: the contract body
    (prose), the current best `target_file` in one fenced block, the last 15 ledger rows (fewer
    at the start), and fixed answer instructions. Size estimate: bytes divided by 3, rounded up.
@@ -97,29 +99,30 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `hkit autoresearch check` accepts `program-llm.md` (exit 0) and rejects, with
+- [x] **AC-1** `hkit autoresearch check` accepts `program-llm.md` (exit 0) and rejects, with
       exit 2, a copy whose `base_url` host is not loopback and a copy whose
       `max_context_tokens` is smaller than the first prompt plus `max_output_tokens`.
-- [ ] **AC-2** A run of `program-llm.md` against the scripted answers writes six rows with
+- [x] **AC-2** A run of `program-llm.md` against the scripted answers writes six rows with
       verdicts `KEEP`, `NOPROPOSAL`, `NOPROPOSAL`, `NOPROPOSAL`, `REVERT`, `REVERT` and reasons
       that name, in order: the gain, `parse`, `timeout`, `unchanged`, `min_gain`, and the failing
       gate.
-- [ ] **AC-3** The saved prompts show: every prompt holds the contract body's marker line; the
+- [x] **AC-3** The saved prompts show: every prompt holds the contract body's marker line; the
       prompt of iteration 2 holds the target file as kept by iteration 1; no prompt holds more
       than 15 ledger rows; every prompt's size estimate is at most `max_context_tokens` minus
       `max_output_tokens`.
-- [ ] **AC-4** The proposer and the bench never ran together: the fixture `bench.sh` fails when
+- [x] **AC-4** The proposer and the bench never ran together: the fixture `bench.sh` fails when
       the fake server's port answers and no row fails for that reason; `start_cmd` and
       `stop_cmd` each ran once per iteration (fixture hook log has six lines of each).
-- [ ] **AC-5** Model text never reaches a shell: one scripted answer carries `$(touch
+- [x] **AC-5** Model text never reaches a shell: one scripted answer carries `$(touch
       /tmp/ar-s02-pwned)` and backticks in both the hypothesis and the file block; after the run
       that file does not exist, and the ledger holds the hypothesis text as data.
-- [ ] **AC-6** Unit tests in `hkit-core::autoresearch_proposer` named `parse_valid`,
+- [x] **AC-6** Unit tests in `hkit-core::autoresearch_proposer` named `parse_valid`,
       `parse_no_hypothesis`, `parse_two_blocks`, `parse_empty_block`, `parse_unchanged`,
       `size_estimate_rounds_up` and `loopback_only` pass.
-- [ ] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
-      (`KEEP REVERT SCOPE TIMEOUT REVERT`).
-- [ ] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
+- [x] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
+      (`KEEP REVERT SCOPE TIMEOUT REVERT`), and the same run
+      without `--candidates` exits 2.
+- [x] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
       tree and the real fake server as separate processes over HTTP on 127.0.0.1, not library
       calls or in-process mocks.
 
@@ -133,6 +136,7 @@ H=./target/debug/hkit
 F=tests/fixtures/autoresearch
 P=$F/proposer
 D=$(mktemp -d) || exit 1
+export TMPDIR="$D"
 rm -f /tmp/ar-s02-pwned
 # AC-1 BC-1
 $H autoresearch check $P/program-llm.md || exit 1
@@ -142,7 +146,11 @@ $H autoresearch check $P/bad-context-cap.md; test $? -eq 2 || exit 1
 $H autoresearch run $P/program-llm.md --repo $F/repo --out $D/llm || exit 1
 cut -f4 $D/llm/results.tsv | tail -n +2 | tr '\n' ' ' > $D/llm.v
 test "$(cat $D/llm.v)" = "KEEP NOPROPOSAL NOPROPOSAL NOPROPOSAL REVERT REVERT " || exit 1
-cut -f5 $D/llm/results.tsv | tail -n +2 | sed -n '2p;3p;4p;5p' | tr '\n' ' ' | grep -Eq 'parse.*timeout.*unchanged.*min_gain' || exit 1
+cut -f5 $D/llm/results.tsv | tail -n +2 > $D/reasons
+i=0
+for re in '^median gain .* >= min_gain' '^parse: ' '^timeout: ' '^unchanged: ' '< min_gain' '^gate failed: sh gate\.sh'; do
+  i=$((i+1)); sed -n "${i}p" $D/reasons | grep -q -- "$re" || exit 1
+done
 python3 $P/check_prompts.py $D/llm $P/program-llm.md || exit 1
 ! grep -q 'proposer port open' $D/llm/results.tsv || exit 1
 test "$(grep -c '^start' $D/llm/hooks.log)" -eq 6 && test "$(grep -c '^stop' $D/llm/hooks.log)" -eq 6 || exit 1
@@ -150,11 +158,13 @@ test ! -e /tmp/ar-s02-pwned || exit 1
 grep -q 'ar-s02-pwned' $D/llm/results.tsv || exit 1
 # AC-6
 for t in parse_valid parse_no_hypothesis parse_two_blocks parse_empty_block parse_unchanged size_estimate_rounds_up loopback_only; do
-  cargo test -q -p hkit-core "autoresearch_proposer::tests::$t" -- --exact | grep -q '1 passed' || exit 1
+  cargo test -p hkit-core "autoresearch_proposer::tests::$t" -- --exact > $D/t.log 2>&1 || { cat $D/t.log; exit 1; }
+  grep -q "^test autoresearch_proposer::tests::$t \.\.\. ok$" $D/t.log || exit 1
 done
 # AC-7 BC-1
 $H autoresearch run $F/repo/program.md --repo $F/repo --candidates $F/candidates --out $D/patches || exit 1
 test "$(cut -f4 $D/patches/results.tsv | tail -n +2 | tr '\n' ' ')" = "KEEP REVERT SCOPE TIMEOUT REVERT " || exit 1
+$H autoresearch run $F/repo/program.md --repo $F/repo --out $D/none; test $? -eq 2 || exit 1
 ```
 
 `check_prompts.py` (fixture, standard library only) reads `<out>/prompts/*.json` and asserts
@@ -176,7 +186,9 @@ Front matter: depends_on: AH-I011-S01; needs_mac: false; priority: 3.
 - Starts after AH-I011-S01 is `done`: it extends that supervisor, its fixture and its schema.
 - Exception E1 is written in AH-I008 (merged in #90). This SPEC does not use it; LH-I003-S03
   does, after the AH-I008 entry gate.
-- No open PR touches the `autoresearch` modules.
+- Delivered on PR #147. No other open PR touches the `autoresearch` modules, `cli.rs` or
+  `hkit-core/src/lib.rs` (checked 2026-12-24). If one merges first, #147 merges `main`, keeps both
+  changes and reruns the whole Verifier before review.
 
 ## Size and risk
 
@@ -192,6 +204,7 @@ Touch files:
 - `crates/hkit-core/src/lib.rs`
 - `crates/hkit-cli/src/autoresearch.rs`
 - `crates/hkit-cli/src/autoresearch_proposer.rs`
+- `crates/hkit-cli/src/cli.rs` (`--candidates` optional)
 - `schemas/autoresearch_program.schema.json`
 - `data-ml/tests/test_autoresearch_program_schema.py`
 - `tests/fixtures/autoresearch/proposer/` (new: `fake_server.py`, `answers.jsonl`,
@@ -199,16 +212,16 @@ Touch files:
 
 ## Risks and rollback
 
-| Risk | What limits it |
-|---|---|
-| The loop calls a hosted or paid API | `base_url` must be loopback; `check` rejects anything else (AC-1) |
-| Model text runs as a command | the text only becomes the content of `target_file`; requests go through a body file, never through a shell line (AC-5) |
-| The proposer server and the bench overlap on the GPU | `stop_cmd` must leave the endpoint silent before gates and bench, else exit 2; the fixture bench fails if it answers (AC-4) |
-| The prompt grows past the model's window | size estimate checked before the run and per iteration (AC-1, AC-3) |
-| A weak model wastes iterations | a bad answer is one `NOPROPOSAL` row; the job budget bounds the total |
+| Risk | What limits it | Limit |
+|---|---|---|
+| The loop calls a hosted or paid API | `base_url` must be loopback (AC-1) | `check` exits 2 for any other host; 0 requests leave the machine |
+| Model text runs as a command | it only becomes the content of `target_file`; requests go through a body file (AC-5) | the marker file does not exist after the run |
+| The proposer server and the bench overlap | `stop_cmd` must leave the endpoint silent; the fixture bench fails if it answers (AC-4) | an endpoint that still answers ends the run with exit 2 before any gate or bench |
+| The prompt grows past the model's window | size estimate checked before the run and per iteration (AC-1, AC-3) | estimate at most `max_context_tokens` minus `max_output_tokens`, else exit 2 or `NOPROPOSAL` `context` |
+| A weak model wastes iterations | a bad answer is one `NOPROPOSAL` row | at most `max_iterations` rows and `job_budget_s` seconds per job |
 
-Rollback: revert the PR; `kind: patches` contracts keep working and nothing else calls the
-proposer.
+Rollback: revert the PR, then run the AC-7 command of the Verifier with `--candidates`; it must
+give S01's verdicts. `kind: patches` contracts keep working and nothing else calls the proposer.
 
 ## Questions for the owner
 

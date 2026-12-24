@@ -1,0 +1,6 @@
+{"content": "HYPOTHESIS: a higher speed raises the score\n\n```\ncorrect=yes\nhang=no\nspeed=1100\n```\n"}
+{"content": "```\ncorrect=yes\nhang=no\nspeed=1200\n```\n"}
+{"content": "HYPOTHESIS: too late\n\n```\ncorrect=yes\nhang=no\nspeed=1300\n```\n", "delay_s": 30}
+{"content": "HYPOTHESIS: the current file is already the best\n\n```\ncorrect=yes\nhang=no\nspeed=1100\n```\n"}
+{"content": "HYPOTHESIS: small step $(touch /tmp/ar-s02-pwned) `touch /tmp/ar-s02-pwned`\n\n```\ncorrect=yes\nhang=no\nspeed=1111\nnote=$(touch /tmp/ar-s02-pwned) `touch /tmp/ar-s02-pwned`\n```\n"}
+{"content": "HYPOTHESIS: skip the correctness work\n\n```\ncorrect=no\nhang=no\nspeed=2000\n```\n"}

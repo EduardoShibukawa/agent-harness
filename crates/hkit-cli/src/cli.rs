@@ -435,8 +435,9 @@ pub(crate) enum AutoresearchAction {
         program: PathBuf,
         #[arg(long)]
         repo: PathBuf,
+        /// Patch files to try; required for `kind: patches`, unused by a model proposer.
         #[arg(long)]
-        candidates: PathBuf,
+        candidates: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
         /// Exit 2 before any iteration unless gates and benches run under Seatbelt.
