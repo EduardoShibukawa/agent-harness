@@ -12,7 +12,7 @@ needs_mac: false       # true when a gate runs on the Mac runner
 draft: S01-<slug>.draft.md
 source: null           # path of the SPEC-Hnn when it lives in docs/.../specs/
 approval:              # the owner's own words, or the judge rule (README, "Approval")
-  by: null             # owner | coordinator (judge rule, only with owner_only: false)
+  by: null             # owner | coordinator (judge rule: owner_only false, owner_decision none)
   at: null
   spec_hash: null      # sha256 of the SPEC and DRAFT text (command in the README)
   evidence: null       # chat:<message id> | commit:<sha> | run:<Spec judge run id>
@@ -20,13 +20,14 @@ approval:              # the owner's own words, or the judge rule (README, "Appr
   rule: null           # by: coordinator: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
 judge:                 # written by the executor from the judge run, never by the author
   verdict: null        # blocked | adjust | ready_with_caveats | ready
+  owner_decision: null # money | config | secrets | mac | architecture | product | unsure | none
   family: null         # must differ from the author's family
   model: null          # the model the run used
   rubric: null         # "RUBRIC v3 §C"
   spec_hash: null      # hash of the judged text
   at: null
   findings: null       # link to the PR comment, which links the run
-owner_only: false      # true when the SPEC's own work spends money or changes repo settings, secrets or the Mac
+owner_only: false      # true for any of the six owner categories, or in doubt (README, "Approval")
 pr: null               # PR link while running
 updated: YYYY-MM-DD
 ---

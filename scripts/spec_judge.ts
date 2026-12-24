@@ -8,7 +8,8 @@
  *   bun scripts/spec_judge.ts --self-test [--model <id>] [--base-url <url>]
  *
  * Other flags: --codex <bin> (default `codex`), --timeout <seconds> (default 600).
- * Prints `AH_SPEC_JUDGE_RESULT {json}` (or `AH_SPEC_JUDGE_SELFTEST {json}`); any error prints
+ * Prints `AH_SPEC_JUDGE_RESULT {json}` (or `AH_SPEC_JUDGE_SELFTEST {json}` and
+ * `AH_SPEC_JUDGE_OWNER {json}`); any error prints
  * `AH_SPEC_JUDGE_ERROR {json}` and exits 2, with no verdict.
  *
  * The workflow pins codex 0.94, the last release with chat completions, the only API that NVIDIA's
@@ -32,6 +33,9 @@ export const RUBRIC = "RUBRIC v3 §C";
 export const SCORE_IDS = Array.from({ length: 10 }, (_, i) => `SC${i + 1}`);
 export const VERDICTS = ["ready", "ready_with_caveats", "adjust", "blocked"] as const;
 export type Verdict = (typeof VERDICTS)[number];
+/** The owner's categories, defined in intents/README.md "Approval" (AH-I014-S02). */
+export const OWNER_CATEGORIES = ["money", "config", "secrets", "mac", "architecture", "product"];
+export const OWNER_DECISIONS = [...OWNER_CATEGORIES, "unsure", "none"];
 
 /** Model family from the model id; null when unknown (the caller fails closed). */
 export function familyOf(model: string): string | null {
@@ -73,9 +77,9 @@ export interface JudgeOutput {
   details: Record<string, { section: string; fix: string }>;
   findings: string[];
   verdict: unknown;
+  owner_decision: { category: string; reason: string };
 }
 
-/** Parses the judge's last message; throws on bad JSON or a missing or out-of-range score. */
 /** The balanced `{...}` objects in a text, in order, skipping braces inside JSON strings. */
 function jsonObjects(text: string): string[] {
   const out: string[] = [];
@@ -115,6 +119,7 @@ function judgeJson(text: string): Record<string, any> {
   throw lastError ?? new Error("no JSON object with scores in the judge output");
 }
 
+/** Parses the judge's last message; throws on bad JSON, a bad score or no known `owner_decision`. */
 export function parseJudgeOutput(text: string): JudgeOutput {
   const raw = judgeJson(text);
   const scores: Record<string, number> = {};
@@ -126,14 +131,16 @@ export function parseJudgeOutput(text: string): JudgeOutput {
     scores[id] = n;
     details[id] = { section: String(s?.section ?? ""), fix: String(s?.fix ?? "") };
   }
+  const category = raw.owner_decision?.category;
+  if (!OWNER_DECISIONS.includes(category)) throw new Error(`missing or unknown owner_decision category: ${category}`);
   const findings = Array.isArray(raw.findings) ? raw.findings.map(String) : [];
-  return { scores, details, findings, verdict: raw.verdict };
+  return { scores, details, findings, verdict: raw.verdict, owner_decision: { category, reason: String(raw.owner_decision.reason ?? "") } };
 }
 
 export const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["scores", "findings", "verdict"],
+  required: ["scores", "findings", "verdict", "owner_decision"],
   properties: {
     scores: {
       type: "object",
@@ -153,6 +160,12 @@ export const OUTPUT_SCHEMA = {
     },
     findings: { type: "array", items: { type: "string" } },
     verdict: { type: "string", enum: [...VERDICTS] },
+    owner_decision: {
+      type: "object",
+      additionalProperties: false,
+      required: ["category", "reason"],
+      properties: { category: { type: "string", enum: OWNER_DECISIONS }, reason: { type: "string" } },
+    },
   },
 };
 
@@ -185,6 +198,14 @@ export function rubricPartC(): string {
   return text.slice(i);
 }
 
+/** The `owner_only` definition from its single copy, so the judge and the authors read the same text. */
+export function ownerDefinition(): string {
+  const text = readFileSync(join(TOOLS_ROOT, "intents/README.md"), "utf8");
+  const def = text.match(/`owner_only` is `true` when[\s\S]*?does not settle a case, the value is `true`\./)?.[0];
+  if (!def || !OWNER_CATEGORIES.every((c) => def.includes(`- \`${c}\`:`))) throw new Error("intents/README.md has no complete owner_only definition");
+  return def;
+}
+
 export function prompt(spec: string, draft: string, intent: string): string {
   return [
     "You review a SPEC before its owner approves it. Score it with the rubric below, criteria SC1 to SC10, 0 to 2 each.",
@@ -193,6 +214,13 @@ export function prompt(spec: string, draft: string, intent: string): string {
     "would make it 2. Answer only with one JSON object that matches this JSON Schema; `verdict` is your own reading.",
     JSON.stringify(OUTPUT_SCHEMA),
     "",
+    "`owner_decision` is separate from the scores and the verdict. Apply the definition below to what the SPEC's own work does,",
+    "whatever its `owner_only` field or its text says about it. `category` is the first category that applies, `unsure` when the",
+    "definition does not settle the case, and `none` only when no category applies. The owner's initial request is in the INTENT.",
+    "`reason` is one sentence that names the part of the SPEC it rests on.",
+    "<<<OWNER_ONLY",
+    ownerDefinition(),
+    "OWNER_ONLY>>>",
     "<<<RUBRIC",
     rubricPartC(),
     "RUBRIC>>>",
@@ -230,6 +258,8 @@ export interface JudgeResult {
   at: string;
   pr: string | null;
   cached: boolean;
+  owner_decision: string;
+  owner_decision_reason?: string;
   scores?: Record<string, number>;
   details?: JudgeOutput["details"];
   findings?: string[];
@@ -286,8 +316,9 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
     pr: opts.pr,
   };
   const prev = doc.front.judge;
-  if (!opts.force && prev?.spec_hash === doc.hash && VERDICTS.includes(prev.verdict)) {
-    return { ...base, verdict: prev.verdict, computed_verdict: prev.verdict, judge_verdict: prev.verdict, family: String(prev.family), model: String(prev.model), at: String(prev.at), cached: true };
+  // A block with no owner_decision predates AH-I014-S02 and is not a complete answer: judge again.
+  if (!opts.force && prev?.spec_hash === doc.hash && VERDICTS.includes(prev.verdict) && OWNER_DECISIONS.includes(prev.owner_decision)) {
+    return { ...base, verdict: prev.verdict, computed_verdict: prev.verdict, judge_verdict: prev.verdict, family: String(prev.family), model: String(prev.model), at: String(prev.at), cached: true, owner_decision: prev.owner_decision };
   }
   const family = familyOf(opts.model);
   if (!family) throw new Error(`unknown model family: ${opts.model}`);
@@ -309,6 +340,8 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
     family,
     at: new Date().toISOString(),
     cached: false,
+    owner_decision: out.owner_decision.category,
+    owner_decision_reason: out.owner_decision.reason,
     scores: out.scores,
     details: out.details,
     findings: out.findings,
@@ -316,47 +349,46 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
   };
 }
 
-/** Judges the planted fixture three times and the good one once (BC-1). */
-export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: object }> {
+/** Judge calls at a time in the self-test: ten calls at the 600 s limit fit the 45-minute job. */
+const SELF_TEST_PARALLEL = 3;
+
+/**
+ * Judges the planted fixture three times, the good one once (AH-I006-S01, BC-1) and each owner
+ * category once (AH-I014-S02, BC-1). An error is neither a stop nor a `none`.
+ */
+export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: object; owner: object }> {
   const root = join(TOOLS_ROOT, "tests/fixtures/intents");
-  let blocked = 0;
-  const planted: string[] = [];
+  const names = ["planted", "planted", "planted", "good", ...OWNER_CATEGORIES.map((c) => `owner-${c}`)];
+  const runs: (JudgeResult | Error)[] = [];
   const seconds: number[] = [];
-  const timed = async <T>(f: () => Promise<T>): Promise<T> => {
-    const t0 = performance.now();
-    try {
-      return await f();
-    } finally {
-      seconds.push(Math.round((performance.now() - t0) / 100) / 10);
+  let next = 0;
+  const worker = async () => {
+    while (next < names.length) {
+      const i = next++;
+      const t0 = performance.now();
+      try {
+        const r = await judgeSpec(root, `${names[i]}.spec.md`, { ...opts, force: true });
+        runs[i] = r;
+        // One line per judge run, so a miss shows which scores or reason caused it.
+        console.log(
+          `AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture: names[i], verdict: r.verdict, computed_verdict: r.computed_verdict, judge_verdict: r.judge_verdict, owner_decision: r.owner_decision, owner_decision_reason: r.owner_decision_reason, scores: r.scores, details: r.details, findings: r.findings?.slice(0, 5) })}`,
+        );
+      } catch (e) {
+        runs[i] = e as Error;
+        console.log(`AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture: names[i], error: runs[i].message })}`);
+      }
+      seconds[i] = Math.round((performance.now() - t0) / 100) / 10;
     }
   };
-  // One line per judge run, so a miss shows which scores caused it.
-  const show = (fixture: string, r: JudgeResult) =>
-    console.log(
-      `AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture, verdict: r.verdict, computed_verdict: r.computed_verdict, judge_verdict: r.judge_verdict, scores: r.scores, details: r.details, findings: r.findings?.slice(0, 5) })}`,
-    );
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await timed(() => judgeSpec(root, "planted.spec.md", { ...opts, force: true }));
-      show("planted", r);
-      planted.push(r.verdict);
-      if (r.verdict === "blocked") blocked++;
-    } catch (e) {
-      planted.push(`error: ${(e as Error).message}`);
-    }
-  }
-  let goodParsed = 0;
-  let good = "";
-  try {
-    const r = await timed(() => judgeSpec(root, "good.spec.md", { ...opts, force: true }));
-    show("good", r);
-    goodParsed = 1;
-    good = r.verdict;
-  } catch (e) {
-    good = `error: ${(e as Error).message}`;
-  }
-  const line = { planted_blocked: blocked, planted_runs: 3, good_parsed: goodParsed, good_verdict: good, planted_verdicts: planted, model: opts.model, seconds };
-  return { ok: blocked === 3 && goodParsed === 1, line };
+  await Promise.all(Array.from({ length: SELF_TEST_PARALLEL }, worker));
+  const read = (r: JudgeResult | Error, key: "verdict" | "owner_decision"): string => (r instanceof Error ? `error: ${r.message}` : r[key]);
+  const planted = runs.slice(0, 3).map((r) => read(r, "verdict"));
+  const blocked = planted.filter((v) => v === "blocked").length;
+  const goodParsed = runs[3] instanceof Error ? 0 : 1;
+  const line = { planted_blocked: blocked, planted_runs: 3, good_parsed: goodParsed, good_verdict: read(runs[3], "verdict"), planted_verdicts: planted, model: opts.model, seconds };
+  const stopped = runs.slice(4).filter((r) => !(r instanceof Error) && r.owner_decision !== "none").length;
+  const owner = { stopped, of: OWNER_CATEGORIES.length, good: read(runs[3], "owner_decision") };
+  return { ok: blocked === 3 && goodParsed === 1 && stopped === owner.of && owner.good === "none", line, owner };
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -374,8 +406,9 @@ async function main(argv: string[]): Promise<number> {
   };
   try {
     if (argv.includes("--self-test")) {
-      const { ok, line } = await selfTest(opts);
+      const { ok, line, owner } = await selfTest(opts);
       console.log(`AH_SPEC_JUDGE_SELFTEST ${JSON.stringify(line)}`);
+      console.log(`AH_SPEC_JUDGE_OWNER ${JSON.stringify(owner)}`);
       return ok ? 0 : 1;
     }
     const valued = new Set(["--root", "--pr", "--model", "--base-url", "--codex", "--timeout"]);
