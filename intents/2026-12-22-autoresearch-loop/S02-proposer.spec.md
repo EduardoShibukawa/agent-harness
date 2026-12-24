@@ -137,6 +137,7 @@ H=./target/debug/hkit
 F=tests/fixtures/autoresearch
 P=$F/proposer
 D=$(mktemp -d) || exit 1
+export TMPDIR="$D"
 rm -f /tmp/ar-s02-pwned
 # AC-1 BC-1
 $H autoresearch check $P/program-llm.md || exit 1
@@ -146,7 +147,11 @@ $H autoresearch check $P/bad-context-cap.md; test $? -eq 2 || exit 1
 $H autoresearch run $P/program-llm.md --repo $F/repo --out $D/llm || exit 1
 cut -f4 $D/llm/results.tsv | tail -n +2 | tr '\n' ' ' > $D/llm.v
 test "$(cat $D/llm.v)" = "KEEP NOPROPOSAL NOPROPOSAL NOPROPOSAL REVERT REVERT " || exit 1
-cut -f5 $D/llm/results.tsv | tail -n +2 | sed -n '2p;3p;4p;5p' | tr '\n' ' ' | grep -Eq 'parse.*timeout.*unchanged.*min_gain' || exit 1
+cut -f5 $D/llm/results.tsv | tail -n +2 > $D/reasons
+i=0
+for re in '^median gain .* >= min_gain' '^parse: ' '^timeout: ' '^unchanged: ' '< min_gain' '^gate failed: sh gate\.sh'; do
+  i=$((i+1)); sed -n "${i}p" $D/reasons | grep -q -- "$re" || exit 1
+done
 python3 $P/check_prompts.py $D/llm $P/program-llm.md || exit 1
 ! grep -q 'proposer port open' $D/llm/results.tsv || exit 1
 test "$(grep -c '^start' $D/llm/hooks.log)" -eq 6 && test "$(grep -c '^stop' $D/llm/hooks.log)" -eq 6 || exit 1
@@ -154,7 +159,8 @@ test ! -e /tmp/ar-s02-pwned || exit 1
 grep -q 'ar-s02-pwned' $D/llm/results.tsv || exit 1
 # AC-6
 for t in parse_valid parse_no_hypothesis parse_two_blocks parse_empty_block parse_unchanged size_estimate_rounds_up loopback_only; do
-  cargo test -q -p hkit-core "autoresearch_proposer::tests::$t" -- --exact | grep -q '1 passed' || exit 1
+  cargo test -p hkit-core "autoresearch_proposer::tests::$t" -- --exact > $D/t.log 2>&1 || { cat $D/t.log; exit 1; }
+  grep -q "^test autoresearch_proposer::tests::$t \.\.\. ok$" $D/t.log || exit 1
 done
 # AC-7 BC-1
 $H autoresearch run $F/repo/program.md --repo $F/repo --candidates $F/candidates --out $D/patches || exit 1
@@ -181,7 +187,9 @@ Front matter: depends_on: AH-I011-S01; needs_mac: false; priority: 3.
 - Starts after AH-I011-S01 is `done`: it extends that supervisor, its fixture and its schema.
 - Exception E1 is written in AH-I008 (merged in #90). This SPEC does not use it; LH-I003-S03
   does, after the AH-I008 entry gate.
-- No open PR touches the `autoresearch` modules.
+- Delivered on PR #147. No other open PR touches the `autoresearch` modules, `cli.rs` or
+  `hkit-core/src/lib.rs` (checked 2026-12-24). If one merges first, #147 merges `main`, keeps both
+  changes and reruns the whole Verifier before review.
 
 ## Size and risk
 
@@ -205,16 +213,16 @@ Touch files:
 
 ## Risks and rollback
 
-| Risk | What limits it |
-|---|---|
-| The loop calls a hosted or paid API | `base_url` must be loopback; `check` rejects anything else (AC-1) |
-| Model text runs as a command | the text only becomes the content of `target_file`; requests go through a body file, never through a shell line (AC-5) |
-| The proposer server and the bench overlap on the GPU | `stop_cmd` must leave the endpoint silent before gates and bench, else exit 2; the fixture bench fails if it answers (AC-4) |
-| The prompt grows past the model's window | size estimate checked before the run and per iteration (AC-1, AC-3) |
-| A weak model wastes iterations | a bad answer is one `NOPROPOSAL` row; the job budget bounds the total |
+| Risk | What limits it | Limit |
+|---|---|---|
+| The loop calls a hosted or paid API | `base_url` must be loopback (AC-1) | `check` exits 2 for any other host; 0 requests leave the machine |
+| Model text runs as a command | it only becomes the content of `target_file`; requests go through a body file (AC-5) | the marker file does not exist after the run |
+| The proposer server and the bench overlap | `stop_cmd` must leave the endpoint silent; the fixture bench fails if it answers (AC-4) | an endpoint that still answers ends the run with exit 2 before any gate or bench |
+| The prompt grows past the model's window | size estimate checked before the run and per iteration (AC-1, AC-3) | estimate at most `max_context_tokens` minus `max_output_tokens`, else exit 2 or `NOPROPOSAL` `context` |
+| A weak model wastes iterations | a bad answer is one `NOPROPOSAL` row | at most `max_iterations` rows and `job_budget_s` seconds per job |
 
-Rollback: revert the PR; `kind: patches` contracts keep working and nothing else calls the
-proposer.
+Rollback: revert the PR, then run the AC-7 command of the Verifier with `--candidates`; it must
+give S01's verdicts. `kind: patches` contracts keep working and nothing else calls the proposer.
 
 ## Questions for the owner
 
