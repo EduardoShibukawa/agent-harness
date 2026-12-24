@@ -4,7 +4,7 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: running
+state: blocked
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
