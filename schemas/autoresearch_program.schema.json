@@ -46,6 +46,14 @@
     "min_gain": { "type": "number", "minimum": 0 },
     "iteration_budget_s": { "type": "integer", "minimum": 1 },
     "job_budget_s": { "type": "integer", "minimum": 1 },
-    "max_iterations": { "type": "integer", "minimum": 1 }
+    "max_iterations": { "type": "integer", "minimum": 1 },
+    "env_passthrough": {
+      "description": "Optional (AH-I011-S04). Gates and benches start with a cleared environment plus a fixed allowlist (PATH, HOME, TMPDIR, CARGO_HOME and similar); these names pass through too. A name that looks like a secret is refused.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!.*(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL))[A-Z][A-Z0-9_]*$"
+      }
+    }
   }
 }

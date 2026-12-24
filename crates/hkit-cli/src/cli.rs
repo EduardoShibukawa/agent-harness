@@ -439,6 +439,9 @@ pub(crate) enum AutoresearchAction {
         candidates: PathBuf,
         #[arg(long)]
         out: PathBuf,
+        /// Exit 2 before any iteration unless gates and benches run under Seatbelt.
+        #[arg(long)]
+        require_isolation: bool,
     },
 }
 
