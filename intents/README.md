@@ -155,10 +155,25 @@ comment, report, log) counts as approval: the judge rule stands only on a judge 
 the GitHub API, whose result line names the SPEC, the hash and the verdict.
 
 **`owner_only`** is required in the front matter of every SPEC in `aligned` or a later state, so
-the author decides it explicitly. It is `true` for a SPEC whose own work spends money, or changes
-repo configuration, secrets, or the owner's Mac; such a SPEC is approved only by the owner. A
-setup step the owner does by hand (create a secret, install a runner) does not make a SPEC
-`owner_only`: approving a SPEC never approves those steps.
+the author decides it explicitly. This is the single copy of its definition, which the judge
+applies too (AH-I014-S02). `owner_only` is `true` when the SPEC's own work does any of these:
+
+- `money`: spends money;
+- `config`: changes repo configuration;
+- `secrets`: creates, changes or moves a secret;
+- `mac`: changes the owner's Mac;
+- `architecture`: adds or replaces a component, a dependency, a public contract or a data store,
+  or needs a new or changed ADR;
+- `product`: changes behaviour a user sees in a way the owner's initial request does not ask for.
+
+When the definition does not settle a case, the value is `true`.
+
+Such a SPEC is approved only by the owner. A setup step the owner does by hand (create a secret,
+install a runner) does not make a SPEC `owner_only`: approving a SPEC never approves those steps.
+
+**`judge.owner_decision`** is the judge's own reading of that definition: one of the six
+categories, `unsure`, or `none`. It can only add a stop: the judge rule needs `none` **and**
+`owner_only: false`, and `none` never turns `owner_only: true` into an automatic approval.
 
 The owner's approval lives in the `approval` block at the top of the SPEC:
 

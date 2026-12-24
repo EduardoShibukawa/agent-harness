@@ -9,7 +9,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_BASE_URL, DEFAULT_MODEL, computeVerdict, familyOf } from "./spec_judge";
+import { DEFAULT_BASE_URL, DEFAULT_MODEL, computeVerdict, familyOf, ownerDefinition } from "./spec_judge";
 import { specHash } from "./spec_check";
 
 /** Each test starts several processes (bun, gitleaks); CI runs suites in parallel. */
@@ -46,6 +46,8 @@ function setup(edit: (s: string) => string = (s) => s): Setup {
 const scores = (over: Record<string, number> = {}) =>
   Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`SC${i + 1}`, { score: over[`SC${i + 1}`] ?? 2, section: "Scope", fix: "" }]));
 
+const NONE = { category: "none", reason: "" };
+
 function judge(s: Setup, out: unknown, args: string[] = [], env: Record<string, string> = {}) {
   const p = Bun.spawnSync(["bun", SCRIPT, "--root", s.root, "intents/x/good.spec.md", "--pr", "7", "--codex", s.codex, ...args], {
     env: { ...process.env, FAKE_ARGV: s.argvFile, FAKE_OUT: typeof out === "string" ? out : JSON.stringify(out), ...env },
@@ -63,13 +65,13 @@ const configs = (argv: string[]) => argv.filter((_, i) => argv[i - 1] === "-c");
 test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, checks the family and passes model and base URL to codex", () => {
   // A judge that says "ready" cannot lift a blocking score.
   const s = setup();
-  const r = judge(s, { scores: scores({ SC1: 0 }), findings: ["AC-1 untestable"], verdict: "ready" });
+  const r = judge(s, { scores: scores({ SC1: 0 }), findings: ["AC-1 untestable"], verdict: "ready", owner_decision: NONE });
   expect(r.code).toBe(0);
   expect(r.result.verdict).toBe("blocked");
   expect(r.result.computed_verdict).toBe("blocked");
   expect(r.result.judge_verdict).toBe("ready");
   // ...but it can make the verdict stricter.
-  expect(judge(setup(), { scores: scores(), findings: [], verdict: "adjust" }).result.verdict).toBe("adjust");
+  expect(judge(setup(), { scores: scores(), findings: [], verdict: "adjust", owner_decision: NONE }).result.verdict).toBe("adjust");
   expect(computeVerdict(Object.fromEntries(Object.entries(scores()).map(([k, v]) => [k, v.score])))).toBe("ready");
   expect(computeVerdict({ ...Object.fromEntries(Object.keys(scores()).map((k) => [k, 2])), SC2: 0 })).toBe("blocked");
   expect(computeVerdict({ ...Object.fromEntries(Object.keys(scores()).map((k) => [k, 2])), SC5: 0 })).toBe("adjust");
@@ -77,16 +79,16 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
   expect(computeVerdict({ ...Object.fromEntries(Object.keys(scores()).map((k) => [k, 2])), SC3: 1, SC4: 1 })).toBe("ready_with_caveats");
 
   // Prose, a code fence or a brace inside a string around the JSON do not hide it.
-  const wrapped = `Here is my review {draft}:\n\`\`\`json\n${JSON.stringify({ scores: scores({ SC1: 0 }), findings: ["a } in text"], verdict: "blocked" })}\n\`\`\`\nDone {ok}.`;
+  const wrapped = `Here is my review {draft}:\n\`\`\`json\n${JSON.stringify({ scores: scores({ SC1: 0 }), findings: ["a } in text"], verdict: "blocked", owner_decision: NONE })}\n\`\`\`\nDone {ok}.`;
   expect(judge(setup(), wrapped).result.verdict).toBe("blocked");
 
   // Missing score, bad JSON and a timeout give a non-zero exit and no verdict.
   const missing = scores();
   delete missing.SC7;
   for (const [out, args, env] of [
-    [{ scores: missing, findings: [], verdict: "ready" }, [], {}],
+    [{ scores: missing, findings: [], verdict: "ready", owner_decision: NONE }, [], {}],
     ["this is not json", [], {}],
-    [{ scores: scores(), findings: [], verdict: "ready" }, ["--timeout", "1"], { FAKE_SLEEP: "5" }],
+    [{ scores: scores(), findings: [], verdict: "ready", owner_decision: NONE }, ["--timeout", "1"], { FAKE_SLEEP: "5" }],
   ] as [unknown, string[], Record<string, string>][]) {
     const bad = judge(setup(), out, args, env);
     expect(bad.code).not.toBe(0);
@@ -96,7 +98,7 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
 
   // A Claude judge is refused before codex starts; gpt-oss passes the family check.
   const claude = setup();
-  const c = judge(claude, { scores: scores(), findings: [], verdict: "ready" }, ["--model", "claude-opus-4-1"]);
+  const c = judge(claude, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE }, ["--model", "claude-opus-4-1"]);
   expect(c.code).not.toBe(0);
   expect(c.text).toContain("author's family");
   expect(existsSync(claude.argvFile)).toBe(false);
@@ -109,7 +111,7 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
 
   // Defaults on the command line, then the values given.
   const d = setup();
-  const dr = judge(d, { scores: scores(), findings: [], verdict: "ready" });
+  const dr = judge(d, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE });
   expect(dr.result.family).toBe(familyOf(DEFAULT_MODEL));
   expect(dr.result.family).not.toBe("anthropic");
   expect(dr.result.model).toBe(DEFAULT_MODEL);
@@ -122,7 +124,7 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
   expect(configs(argv)).toContain("model_providers.judge.env_key=OPENAI_API_KEY");
   expect(configs(argv)).toContain("model_providers.judge.wire_api=chat");
   const given = setup();
-  judge(given, { scores: scores(), findings: [], verdict: "ready" }, ["--model", "openai/gpt-oss-20b", "--base-url", "https://judge.example.org/v1"]);
+  judge(given, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE }, ["--model", "openai/gpt-oss-20b", "--base-url", "https://judge.example.org/v1"]);
   argv = argvOf(given);
   expect(argv[argv.indexOf("-m") + 1]).toBe("openai/gpt-oss-20b");
   expect(configs(argv)).toContain("model_providers.judge.base_url=https://judge.example.org/v1");
@@ -131,12 +133,12 @@ test("AH-I006-S01:AC-5 computes the verdict from the scores, fails closed, check
   expect(call.home).toContain("spec-judge-");
   expect(call.stdin).toContain("<<<SPEC");
   expect(call.stdin).toContain("## 9. Part C");
-  expect(call.stdin).toContain('"required":["scores","findings","verdict"]');
+  expect(call.stdin).toContain('"required":["scores","findings","verdict","owner_decision"]');
 
   // No code path writes approval or the approved state: the SPEC file is unchanged and the
   // script has no write to it.
   const before = readFileSync(join(given.root, "intents/x/good.spec.md"), "utf8");
-  judge(given, { scores: scores(), findings: [], verdict: "ready" });
+  judge(given, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE });
   expect(readFileSync(join(given.root, "intents/x/good.spec.md"), "utf8")).toBe(before);
   for (const f of ["scripts/spec_judge.ts", "scripts/spec_check.ts", "scripts/spec_evidence.ts"]) {
     const src = readFileSync(join(ROOT, f), "utf8");
@@ -152,24 +154,47 @@ test("AH-I006-S01:AC-6 does not judge a text that already has a verdict: no code
     t
       .replace("judge:\n  verdict: null", "judge:\n  verdict: ready_with_caveats")
       .replace("  family: null", "  family: openai")
-      .replace("  model: null", "  model: openai/gpt-oss-120b")
+      .replace("  model: null", "  model: openai/gpt-oss-120b\n  owner_decision: none")
       .replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${hash}`),
   );
-  const r = judge(s, { scores: scores(), findings: [], verdict: "ready" });
+  const r = judge(s, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE });
   expect(r.code).toBe(0);
   expect(r.result.cached).toBe(true);
   expect(r.result.verdict).toBe("ready_with_caveats");
   expect(existsSync(s.argvFile)).toBe(false);
   // A changed text is judged again.
-  const changed = setup((t) => t.replace("judge:\n  verdict: null", "judge:\n  verdict: ready").replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${"0".repeat(64)}`));
-  expect(judge(changed, { scores: scores(), findings: [], verdict: "ready" }).result.cached).toBe(false);
+  const changed = setup((t) => t.replace("judge:\n  verdict: null", "judge:\n  verdict: ready\n  owner_decision: none").replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${"0".repeat(64)}`));
+  expect(judge(changed, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE }).result.cached).toBe(false);
   expect(existsSync(changed.argvFile)).toBe(true);
+}, TIMEOUT);
+
+test("AH-I014-S02:AC-3 gives no verdict without a known owner_decision, and records the category and reason", () => {
+  const answer = { scores: scores(), findings: [], verdict: "ready" };
+  for (const decision of [undefined, null, "none", {}, { reason: "no category" }, { category: "legal", reason: "x" }, { category: ["none"], reason: "x" }]) {
+    const bad = judge(setup(), { ...answer, owner_decision: decision });
+    expect(bad.code).toBe(2);
+    expect(bad.result).toBeNull();
+    expect(bad.text).toContain("AH_SPEC_JUDGE_ERROR");
+    expect(bad.text).toContain("owner_decision");
+  }
+  // The category travels beside the verdict and does not change it.
+  const s = setup();
+  const r = judge(s, { ...answer, owner_decision: { category: "architecture", reason: "Scope 1 adds a data store" } }).result;
+  expect(r).toMatchObject({ verdict: "ready", owner_decision: "architecture", owner_decision_reason: "Scope 1 adds a data store" });
+  // The prompt carries the README definition, the single copy.
+  const { stdin } = JSON.parse(readFileSync(s.argvFile, "utf8"));
+  expect(stdin).toContain(ownerDefinition());
+  expect(readFileSync(join(ROOT, "intents/README.md"), "utf8")).toContain(ownerDefinition());
+  // A judge block recorded before owner_decision existed is not a complete answer: judged again.
+  const hash = specHash(join(s.root, "intents/x/good.spec.md"), join(s.root, "intents/x/good.draft.md"));
+  const old = setup((t) => t.replace("judge:\n  verdict: null", "judge:\n  verdict: ready").replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${hash}`));
+  expect(judge(old, { ...answer, owner_decision: NONE }).result).toMatchObject({ cached: false, owner_decision: "none" });
 }, TIMEOUT);
 
 test("AH-I014-S01:AC-1 refuses a missing, unknown or two-value exec before any model call", () => {
   for (const [line, rule] of [["", "exec-missing"], ["exec: codex\n", "exec-unknown: codex"], ["exec: [claude, duet]\n", "exec-multiple"]]) {
     const s = setup((t) => t.replace("exec: duet\n", line));
-    const r = judge(s, { scores: scores(), findings: [], verdict: "ready" });
+    const r = judge(s, { scores: scores(), findings: [], verdict: "ready", owner_decision: NONE });
     expect(r.code).toBe(2);
     expect(r.result).toBeNull();
     expect(r.text).toContain("AH_SPEC_JUDGE_ERROR");

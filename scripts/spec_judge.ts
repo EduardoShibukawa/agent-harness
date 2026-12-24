@@ -32,6 +32,9 @@ export const RUBRIC = "RUBRIC v3 §C";
 export const SCORE_IDS = Array.from({ length: 10 }, (_, i) => `SC${i + 1}`);
 export const VERDICTS = ["ready", "ready_with_caveats", "adjust", "blocked"] as const;
 export type Verdict = (typeof VERDICTS)[number];
+/** The owner's categories, defined in intents/README.md "Approval" (AH-I014-S02). */
+export const OWNER_CATEGORIES = ["money", "config", "secrets", "mac", "architecture", "product"];
+export const OWNER_DECISIONS = [...OWNER_CATEGORIES, "unsure", "none"];
 
 /** Model family from the model id; null when unknown (the caller fails closed). */
 export function familyOf(model: string): string | null {
@@ -73,9 +76,9 @@ export interface JudgeOutput {
   details: Record<string, { section: string; fix: string }>;
   findings: string[];
   verdict: unknown;
+  owner_decision: { category: string; reason: string };
 }
 
-/** Parses the judge's last message; throws on bad JSON or a missing or out-of-range score. */
 /** The balanced `{...}` objects in a text, in order, skipping braces inside JSON strings. */
 function jsonObjects(text: string): string[] {
   const out: string[] = [];
@@ -115,6 +118,7 @@ function judgeJson(text: string): Record<string, any> {
   throw lastError ?? new Error("no JSON object with scores in the judge output");
 }
 
+/** Parses the judge's last message; throws on bad JSON, a bad score or no known `owner_decision`. */
 export function parseJudgeOutput(text: string): JudgeOutput {
   const raw = judgeJson(text);
   const scores: Record<string, number> = {};
@@ -126,14 +130,16 @@ export function parseJudgeOutput(text: string): JudgeOutput {
     scores[id] = n;
     details[id] = { section: String(s?.section ?? ""), fix: String(s?.fix ?? "") };
   }
+  const category = raw.owner_decision?.category;
+  if (!OWNER_DECISIONS.includes(category)) throw new Error(`missing or unknown owner_decision category: ${category}`);
   const findings = Array.isArray(raw.findings) ? raw.findings.map(String) : [];
-  return { scores, details, findings, verdict: raw.verdict };
+  return { scores, details, findings, verdict: raw.verdict, owner_decision: { category, reason: String(raw.owner_decision.reason ?? "") } };
 }
 
 export const OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["scores", "findings", "verdict"],
+  required: ["scores", "findings", "verdict", "owner_decision"],
   properties: {
     scores: {
       type: "object",
@@ -153,6 +159,12 @@ export const OUTPUT_SCHEMA = {
     },
     findings: { type: "array", items: { type: "string" } },
     verdict: { type: "string", enum: [...VERDICTS] },
+    owner_decision: {
+      type: "object",
+      additionalProperties: false,
+      required: ["category", "reason"],
+      properties: { category: { type: "string", enum: OWNER_DECISIONS }, reason: { type: "string" } },
+    },
   },
 };
 
@@ -185,6 +197,14 @@ export function rubricPartC(): string {
   return text.slice(i);
 }
 
+/** The `owner_only` definition from its single copy, so the judge and the authors read the same text. */
+export function ownerDefinition(): string {
+  const text = readFileSync(join(TOOLS_ROOT, "intents/README.md"), "utf8");
+  const def = text.match(/`owner_only` is `true` when[\s\S]*?does not settle a case, the value is `true`\./)?.[0];
+  if (!def || !OWNER_CATEGORIES.every((c) => def.includes(`- \`${c}\`:`))) throw new Error("intents/README.md has no complete owner_only definition");
+  return def;
+}
+
 export function prompt(spec: string, draft: string, intent: string): string {
   return [
     "You review a SPEC before its owner approves it. Score it with the rubric below, criteria SC1 to SC10, 0 to 2 each.",
@@ -193,6 +213,13 @@ export function prompt(spec: string, draft: string, intent: string): string {
     "would make it 2. Answer only with one JSON object that matches this JSON Schema; `verdict` is your own reading.",
     JSON.stringify(OUTPUT_SCHEMA),
     "",
+    "`owner_decision` is separate from the scores and the verdict. Apply the definition below to what the SPEC's own work does,",
+    "whatever its `owner_only` field or its text says about it. `category` is the first category that applies, `unsure` when the",
+    "definition does not settle the case, and `none` only when no category applies. The owner's initial request is in the INTENT.",
+    "`reason` is one sentence that names the part of the SPEC it rests on.",
+    "<<<OWNER_ONLY",
+    ownerDefinition(),
+    "OWNER_ONLY>>>",
     "<<<RUBRIC",
     rubricPartC(),
     "RUBRIC>>>",
@@ -230,6 +257,8 @@ export interface JudgeResult {
   at: string;
   pr: string | null;
   cached: boolean;
+  owner_decision: string;
+  owner_decision_reason?: string;
   scores?: Record<string, number>;
   details?: JudgeOutput["details"];
   findings?: string[];
@@ -286,8 +315,9 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
     pr: opts.pr,
   };
   const prev = doc.front.judge;
-  if (!opts.force && prev?.spec_hash === doc.hash && VERDICTS.includes(prev.verdict)) {
-    return { ...base, verdict: prev.verdict, computed_verdict: prev.verdict, judge_verdict: prev.verdict, family: String(prev.family), model: String(prev.model), at: String(prev.at), cached: true };
+  // A block with no owner_decision predates AH-I014-S02 and is not a complete answer: judge again.
+  if (!opts.force && prev?.spec_hash === doc.hash && VERDICTS.includes(prev.verdict) && OWNER_DECISIONS.includes(prev.owner_decision)) {
+    return { ...base, verdict: prev.verdict, computed_verdict: prev.verdict, judge_verdict: prev.verdict, family: String(prev.family), model: String(prev.model), at: String(prev.at), cached: true, owner_decision: prev.owner_decision };
   }
   const family = familyOf(opts.model);
   if (!family) throw new Error(`unknown model family: ${opts.model}`);
@@ -309,6 +339,8 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
     family,
     at: new Date().toISOString(),
     cached: false,
+    owner_decision: out.owner_decision.category,
+    owner_decision_reason: out.owner_decision.reason,
     scores: out.scores,
     details: out.details,
     findings: out.findings,
