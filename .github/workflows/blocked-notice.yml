@@ -1,0 +1,47 @@
+# Blocked notice (AH-I014-S03): when a PR body has a `## Blocked` section, one comment calls the
+# owner. The token writes it, so it comes from github-actions[bot] and GitHub notifies the owner,
+# which it is not expected to do for a mention from the owner's own account.
+#
+# The script comes from main; PR code is never checked out. The script reads the PR body through
+# the API as data, and only the PR number reaches the shell.
+name: blocked-notice
+
+on:
+  pull_request:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# One run at a time per PR, so two edits cannot both find no notice and post it twice.
+concurrency:
+  group: blocked-notice-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  notice:
+    name: blocked-notice
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main (the script)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            mise.toml
+      - name: Setup bun
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: bun
+      # Until this workflow's own PR merges, main has no script and no notice is posted.
+      - name: Post the notice
+        if: hashFiles('scripts/owner_notice.ts') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: bun scripts/owner_notice.ts post --repo "$GITHUB_REPOSITORY" --pr "$PR"

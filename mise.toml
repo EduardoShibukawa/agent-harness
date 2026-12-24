@@ -12,6 +12,8 @@ erlang = "29.2"
 elixir = "1.20.5-otp-29"
 # The SPEC pre-check (scripts/spec_check.ts) runs gitleaks with .gitleaks.toml and fails without it.
 gitleaks = "8.28.0"
+# Lints the blocked-notice workflow in spec-check (AH-I014-S03).
+actionlint = "1.7.7"
 # Runs the Rust tests, one process per test (.config/nextest.toml).
 cargo-nextest = "0.9.154"
 
@@ -55,10 +57,11 @@ run = [
 ]
 
 [tasks.spec-check]
-description = "SPEC pre-check, judge, judge cascade, pr-artifacts and publishing tests (AH-I006-S01, AH-I010-S01, AH-I002-S08, AH-I007-S02), then the state rules on every intents/ SPEC"
+description = "SPEC pre-check, judge, judge cascade, pr-artifacts, publishing and owner notice tests (AH-I006-S01, AH-I010-S01, AH-I002-S08, AH-I007-S02, AH-I014-S03), then the state rules on every intents/ SPEC"
 run = [
   "bun test scripts/spec_check.test.ts scripts/spec_judge.test.ts scripts/pr_artifacts_check.test.ts scripts/judge_cascade.test.ts",
-  "bun test scripts/pr_artifacts.test.ts scripts/review_render.test.ts scripts/exec_queue.test.ts",
+  "bun test scripts/pr_artifacts.test.ts scripts/review_render.test.ts scripts/exec_queue.test.ts scripts/owner_notice.test.ts",
+  "actionlint .github/workflows/blocked-notice.yml",
   "bun scripts/spec_check.ts --all",
 ]
 
