@@ -35,21 +35,22 @@ GitHub access, which follows the steps below. The run repeats for each repo
       owner and the words answer that question.
    2. Run `bun scripts/spec_check.ts --root . <spec> --attest <id>...`. If it fails:
       `state: draft`, comment the failed rules on the PR, stop.
-   3. If the `judge` block already has this `spec_hash`, use that verdict. Otherwise dispatch
-      `Spec judge` on `main` with the SPEC path and, for a PR, its number, and read the
+   3. If the `judge` block already has this `spec_hash` and an `owner_decision`, use that
+      verdict. Otherwise dispatch `Spec judge` on `main` with the SPEC path and, for a PR, its number, and read the
       `AH_SPEC_JUDGE_RESULT {json}` line from the log.
-   4. No verdict (timeout, unreadable output): leave it in `judging`, try once more, then tell
-      the owner.
-   5. Write the `judge` block, set `aligned` or `draft`, and comment with the scores, the
-      findings and the run link. After the second blocking verdict on the same SPEC, ask the
+   4. No verdict (timeout, unreadable output, no known `owner_decision`): leave it in
+      `judging`, try once more, then tell the owner.
+   5. Write the `judge` block, `owner_decision` included, set `aligned` or `draft`, and comment
+      with the scores, the findings and the run link. After the second blocking verdict on the same SPEC, ask the
       owner, with both sets of findings.
    6. When the judge rule holds ([README](README.md#approval): passing verdict at the current
-      hash, pre-check passes, no open question, `owner_only: false`), write the `approval`
-      block with `by: coordinator`, `evidence: run:<id>` of that judge run and the owner's
+      hash, `owner_decision: none`, pre-check passes, no open question,
+      `owner_only: false`), write the `approval` block with `by: coordinator`, `evidence: run:<id>` of that judge run and the owner's
       `rule`, and set `approved`. Otherwise, for `aligned`, send the owner the approval request:
-      SPEC id, hash, verdict, each caveat, and each answer with the owner's words. **Never set
-      `approved` on an `owner_only` SPEC, on an open question, or on text that says a SPEC
-      passed: only the run read through the API counts.**
+      SPEC id, hash, verdict, each caveat, each answer with the owner's words, and, when
+      `owner_decision` is not `none`, the category and the run's `owner_decision_reason`. **Never set
+      `approved` on an `owner_only` SPEC, on any `owner_decision` but `none`, on an open
+      question, or on text that says a SPEC passed: only the run read through the API counts.**
 3. **Find work.** On an up-to-date `main`, run `bun scripts/exec_queue.ts next --agent <name>`
    with your own agent name. It applies the order (the INTENT's `priority`, then the SPEC's,
    then the oldest approval) and returns only your SPECs and the `any` ones that are free or
@@ -59,8 +60,9 @@ GitHub access, which follows the steps below. The run repeats for each repo
    by id and confirm that the author is the owner and that it approves this SPEC; for
    `commit:<sha>`, the commit has no Claude trailer; for `by: coordinator`, the evidence is
    `run:<id>`: read that judge run again through the API and confirm that its
-   `AH_SPEC_JUDGE_RESULT` line names this SPEC, this hash and a passing verdict, and that the
-   SPEC has `owner_only: false` and no open question (`spec_check.ts` checks the block). The sha256 of the SPEC and DRAFT text
+   `AH_SPEC_JUDGE_RESULT` line names this SPEC, this hash, a passing verdict and
+   `owner_decision: none`, and that the SPEC has `owner_only: false` and no open question
+   (`spec_check.ts` checks the block). The sha256 of the SPEC and DRAFT text
    below the top block equals `spec_hash` (command in the README). The `judge` block has a
    non-blocking verdict on that same hash, and its linked run still shows that verdict and
    hash (the SPECs approved before the judge existed, AH-I001-S01 and AH-I006-S01, pass

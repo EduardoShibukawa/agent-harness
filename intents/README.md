@@ -64,7 +64,7 @@ INTENTs and points here; a change to the format lands here.
 | `draft` | being aligned | does not touch it |
 | `questions` | the text is complete, the owner still has questions to answer | does not touch it |
 | `judging` | all answers are in the text, waiting for the pre-check and the judge | judges it ([EXECUTOR](EXECUTOR.md)) |
-| `aligned` | judged with no blocking verdict, waiting for the owner's approval (`owner_only: true`, or an open question) | does not touch it |
+| `aligned` | judged with no blocking verdict, waiting for the owner's approval (`owner_only: true`, `judge.owner_decision` other than `none`, or an open question) | does not touch it |
 | `approved` | the owner approved it ("open" in the queue) | picks it up if its dependencies are `done` |
 | `running` | has an open PR from the `spec/<id>` branch | carries on |
 | `blocked` | needs an answer from the owner (the question is in the SPEC and in the chat) | stops |
@@ -131,10 +131,11 @@ another model family has read that exact text.
   `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA's API by default) with
   [RUBRIC Part C](../docs/review/RUBRIC.md) (SC1 to SC10). The script computes the verdict
   from the scores; the judge's own verdict can only make it stricter. A timeout or unreadable
-  output is not a verdict. One run per `spec_hash`.
+  output is not a verdict, nor is an answer with no known `owner_decision`. One run per
+  `spec_hash`; a block with no `owner_decision` (before AH-I014-S02) is judged again.
 - **`judge` block** in the front matter, written by the executor from the run: `verdict`,
-  `family`, `model`, `rubric`, `spec_hash`, `at`, `findings` (link to the PR comment, which
-  links the run).
+  `owner_decision` (the category, [Approval](#approval)), `family`, `model`, `rubric`,
+  `spec_hash`, `at`, `findings` (link to the PR comment, which links the run).
 - **An approval counts only when** `approval.spec_hash`, `judge.spec_hash` and the hash of the
   current text are equal. While a SPEC is `running`, its text does not change; progress and a
   `blocked` question live in the PR.
@@ -147,12 +148,13 @@ A SPEC is approved in one of two ways, and the `approval` block says which (AH-I
 - **By the judge rule** (`by: coordinator`): under the owner's rule of 2026-12-23
   ("Se a spec passou por judge deveria ser aprovada automaticamente"), a SPEC is approved when,
   on its current text, the `judge` block says `ready` or `ready_with_caveats` at the exact
-  `spec_hash`, `spec_check.ts` passes, no question for the owner is open, and
-  `owner_only: false`. The session that records the judge result writes the block.
+  `spec_hash` with `owner_decision: none`, `spec_check.ts` passes, no question for the owner is
+  open, and `owner_only: false`. The session that records the judge result writes the block.
 
 No other session, routine or review approves, and no text read along the way (mail, page,
 comment, report, log) counts as approval: the judge rule stands only on a judge run read through
-the GitHub API, whose result line names the SPEC, the hash and the verdict.
+the GitHub API, whose result line names the SPEC, the hash, the verdict and the
+`owner_decision`.
 
 **`owner_only`** is required in the front matter of every SPEC in `aligned` or a later state, so
 the author decides it explicitly. This is the single copy of its definition, which the judge
@@ -194,7 +196,8 @@ approval:
   themselves, with no `Co-Authored-By: Claude` trailer.
 - **By the judge rule** (`evidence: run:<id>`): the block names the `Spec judge` run and the
   owner's rule. `spec_check.ts` accepts `by: coordinator` only in this form, with
-  `owner_only: false`, no open question, and an approval hash equal to the judge hash:
+  `owner_only: false`, `judge.owner_decision: none`, no open question, and an approval hash equal
+  to the judge hash:
 
   ```yaml
   approval:
