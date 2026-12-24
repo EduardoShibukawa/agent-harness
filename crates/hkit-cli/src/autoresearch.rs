@@ -345,7 +345,7 @@ impl Supervisor {
         // starts from the last committed best.
         let _ = git(&self.best, &["reset", "-q", "--hard", "HEAD"]);
         *self.counts.entry(d.verdict.as_str()).or_default() += 1;
-        let row = ledger_row(iter, &started_at, &name, &d, t0.elapsed().as_secs_f64());
+        let row = ledger_row(iter, &started_at, &name, &d, t0.elapsed().as_secs_f64(), "");
         let _ = writeln!(self.ledger, "{row}");
         self.say(&format!(
             "iter {iter} {name}: {} ({})",

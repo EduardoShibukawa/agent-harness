@@ -2,6 +2,7 @@
 //! paired keep-or-revert decision and ledger row. Sans-IO: the CLI runs the
 //! commands and passes their results in.
 
+use crate::autoresearch_proposer::Proposer;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,9 @@ pub struct Program {
     /// Extra variables gates and benches may see, beside `ENV_ALLOWLIST`.
     #[serde(default)]
     pub env_passthrough: Vec<String>,
+    /// Where candidates come from (AH-I011-S02).
+    #[serde(default)]
+    pub proposer: Proposer,
 }
 
 /// Variables every gate and bench keeps; the rest of the environment is dropped.
@@ -77,16 +81,25 @@ impl Program {
     }
 }
 
-/// Parse and validate a contract; returns the program and the 64-hex blake3
-/// hash of the whole file.
-pub fn parse_program(text: &str) -> Result<(Program, String), String> {
+/// Split a contract into its YAML front matter and its prose body.
+fn split_contract(text: &str) -> Result<(&str, &str), String> {
     let body = text
         .strip_prefix("---\n")
         .ok_or("contract must start with a `---` front matter line")?;
-    let (front, _prose) = body
-        .split_once("\n---\n")
+    body.split_once("\n---\n")
         .or_else(|| body.strip_suffix("\n---").map(|f| (f, "")))
-        .ok_or("contract front matter is not closed by `---`")?;
+        .ok_or_else(|| "contract front matter is not closed by `---`".into())
+}
+
+/// The prose a model proposer is shown; empty when there is none.
+pub fn contract_prose(text: &str) -> &str {
+    split_contract(text).map_or("", |(_, prose)| prose)
+}
+
+/// Parse and validate a contract; returns the program and the 64-hex blake3
+/// hash of the whole file.
+pub fn parse_program(text: &str) -> Result<(Program, String), String> {
+    let (front, _) = split_contract(text)?;
     let program: Program = yaml_serde::from_str(front).map_err(|e| e.to_string())?;
     validate(&program)?;
     Ok((program, blake3::hash(text.as_bytes()).to_hex().to_string()))
@@ -258,6 +271,8 @@ pub enum Verdict {
     Scope,
     Timeout,
     Crash,
+    /// The model gave no usable candidate (AH-I011-S02).
+    NoProposal,
 }
 
 impl Verdict {
@@ -268,6 +283,7 @@ impl Verdict {
             Verdict::Scope => "SCOPE",
             Verdict::Timeout => "TIMEOUT",
             Verdict::Crash => "CRASH",
+            Verdict::NoProposal => "NOPROPOSAL",
         }
     }
 }
@@ -361,29 +377,29 @@ pub fn decide(best: &[f64], cand: &[f64], direction: Direction, min_gain: f64) -
 
 /// Header of `results.tsv`.
 pub const LEDGER_HEADER: &str =
-    "iter\tstarted_at\tcandidate\tverdict\treason\tbest_median\tcand_median\tmedian_gain\tpairs_won\tseconds";
+    "iter\tstarted_at\tcandidate\tverdict\treason\tbest_median\tcand_median\tmedian_gain\tpairs_won\tseconds\thypothesis";
 
-/// One `results.tsv` row; tabs and newlines in the reason become spaces.
+/// One `results.tsv` row; control characters in the reason and the hypothesis
+/// (model text) become spaces.
 pub fn ledger_row(
     iter: u32,
     started_at: &str,
     candidate: &str,
     d: &Decision,
     seconds: f64,
+    hypothesis: &str,
 ) -> String {
     let num = |v: Option<f64>| v.map(|x| format!("{x:.6}")).unwrap_or_default();
-    let reason: String = d
-        .reason
-        .chars()
-        .map(|c| if c == '\t' || c == '\n' { ' ' } else { c })
-        .collect();
+    let clean = |s: &str| s.replace(char::is_control, " ");
     format!(
-        "{iter}\t{started_at}\t{candidate}\t{}\t{reason}\t{}\t{}\t{}\t{}\t{seconds:.1}",
+        "{iter}\t{started_at}\t{candidate}\t{}\t{}\t{}\t{}\t{}\t{}\t{seconds:.1}\t{}",
         d.verdict.as_str(),
+        clean(&d.reason),
         num(d.best_median),
         num(d.cand_median),
         num(d.median_gain),
-        d.pairs_won
+        d.pairs_won,
+        clean(hypothesis)
     )
 }
 
@@ -558,6 +574,16 @@ Make the score go up.
                 "iteration_budget_s",
             ),
             ("max_iterations: 10\n", "", "missing field"),
+            (
+                "reps: 3",
+                "reps: 3\nproposer: {model: m}",
+                "takes no other field",
+            ),
+            (
+                "reps: 3",
+                "reps: 3\nproposer: {kind: openai_compatible, base_url: \"http://localhost:1/v1\"}",
+                "proposer.model",
+            ),
         ];
         for (from, to, want) in cases {
             let text = GOOD.replacen(from, to, 1);
@@ -625,10 +651,18 @@ Make the score go up.
     }
 
     #[test]
-    fn autoresearch_ledger_row_has_ten_columns() {
+    fn autoresearch_ledger_row_matches_the_header() {
         let d = decide(&[100.0], &[110.0], Direction::Maximize, 0.02);
-        let row = ledger_row(1, "2026-12-23T00:00:00Z", "01-gain.patch", &d, 1.25);
+        let row = ledger_row(
+            1,
+            "2026-12-23T00:00:00Z",
+            "01-gain.patch",
+            &d,
+            1.25,
+            "a\tb\nc",
+        );
         assert_eq!(row.split('\t').count(), LEDGER_HEADER.split('\t').count());
         assert!(row.starts_with("1\t2026-12-23T00:00:00Z\t01-gain.patch\tKEEP\t"));
+        assert!(row.ends_with("\t1.2\ta b c"), "{row}");
     }
 }
