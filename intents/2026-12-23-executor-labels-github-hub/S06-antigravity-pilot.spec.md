@@ -4,7 +4,7 @@ id: AH-I014-S06
 intent: AH-I014
 milestone: M1
 title: "First Antigravity second opinion on a real PR"
-state: judging
+state: approved
 exec: antigravity
 priority: 3
 depends_on: [AH-I014-S05]
@@ -12,11 +12,11 @@ needs_mac: false
 draft: S06-antigravity-pilot.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-24T17:59:43Z
+  spec_hash: 63481bba1ac4ef7572bc1715aee0fafd9aef5e9d45a5f92dde6b92a4f35e5a5a
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEWFRMXGin7Gc9FihDK1Mmcp
+  quote: "Aprovo a S06"
   rule: null
 judge:
   verdict: ready_with_caveats
