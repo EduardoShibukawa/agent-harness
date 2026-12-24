@@ -17,8 +17,8 @@ updated: 2026-12-24
 
 > Read with the repo's general intent, the `pause` key and the secrets rule
 > ([intents/README.md](../README.md#read-with)).
-> **Nothing here runs yet.** S01, S02, S04 and S05 are approved and the executor is paused; S03 and
-> S06 wait for the judge.
+> **Nothing here runs yet.** S01, S02, S04 and S05 are approved and the executor is paused; S03 waits
+> for a judge verdict and S06 is back in draft.
 
 ## Goal
 
@@ -195,4 +195,4 @@ Asked whether the qwen verdicts count and whether he approves S01 and S02, the o
 | [AH-I014-S03](S03-issues-and-blocker-notice.spec.md) | Work starts in an issue, and a blocked PR calls the owner | judging | S01 |
 | [AH-I014-S04](S04-judge-without-verdict.spec.md) | A judge with no verdict retries, falls back, and tells the owner | approved | S03, AH-I007-S08 |
 | [AH-I014-S05](S05-opencode-pilot.spec.md) | First opencode delivery: INTENT tables show the real SPEC states | approved | S01, S02, S03 |
-| [AH-I014-S06](S06-antigravity-pilot.spec.md) | First Antigravity second opinion on a real PR | judging | S05 |
+| [AH-I014-S06](S06-antigravity-pilot.spec.md) | First Antigravity second opinion on a real PR | draft | S05 |

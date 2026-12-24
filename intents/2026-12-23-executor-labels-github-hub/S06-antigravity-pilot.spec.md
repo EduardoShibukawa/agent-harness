@@ -4,7 +4,7 @@ id: AH-I014-S06
 intent: AH-I014
 milestone: M1
 title: "First Antigravity second opinion on a real PR"
-state: judging
+state: draft
 exec: antigravity
 priority: 3
 depends_on: [AH-I014-S05]
@@ -19,16 +19,16 @@ approval:
   quote: null
   rule: null
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: adjust
+  family: qwen
+  model: qwen/qwen4-35b-a3b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 46bcde6aeb869dacd5c37effdefec70e76f1c65b30059c4d0f092a33c8a6be65
+  at: 2026-12-24T12:15:46Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51581967014
 owner_only: false
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I014-S06 — First Antigravity second opinion on a real PR
