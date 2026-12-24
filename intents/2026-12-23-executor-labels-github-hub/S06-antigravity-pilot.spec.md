@@ -52,11 +52,14 @@ In:
 1. **The task.** Antigravity reads one open agent-harness PR with more than 300 changed lines that
    already has a rubric review, and comments on it once, as the bot identity. The comment starts
    `Second opinion (advisory)`, has one line `Reviewed SHA: <40 characters>`, names no other SHA, and
-   lists findings with file and line. The reviewed SHA is the head of the PR when the comment is
+   lists each finding on a line `- F<n> <file>:<line>: <text>`, or has the line `No findings.` The
+   reviewed SHA is the head of the PR when the comment is
    posted: if the head moved during the reading, Antigravity reads the new head before it comments.
-2. **The record.** `docs/reports/2026-12-23-antigravity-second-opinion.md` holds a `Reviewed PR: #<n>`
-   line, the same `Reviewed SHA:` line as the comment, one table row per finding, confirmed or rejected with the reason, and a
-   `Missed by the rubric review:` line with the finding ids or `none`. `docs/INDEX.md` links it.
+2. **The record.** `docs/reports/2026-12-23-antigravity-second-opinion.md` has one `Reviewed PR: #<n>`
+   line and the comment's `Reviewed SHA:` line, each once; one table, with one row per finding of the
+   comment: `| F<n> | <file>:<line> | <finding> | confirmed or rejected | <reason> |`, or the line
+   `No findings.` and no table; and one `Missed by the rubric review:` line with finding ids or
+   `none`. `docs/INDEX.md` links it.
 3. **The role.** A `## Second opinion` section in EXECUTOR.md: it says the opinion is advisory, has a
    `When:` line (when to ask) and a `Form:` line (the form of the comment), and states on one line
    that it is never a check, a status or a merge condition.
@@ -69,56 +72,103 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** The report names the reviewed PR and SHA, has at least one finding or states that there was none,
-      every finding has a result and a reason, and it says which findings the rubric review missed.
-- [ ] **AC-2** EXECUTOR.md has the section with the advisory statement, `When:`, `Form:` and the
-      sentence that it is never a check, a status or a merge condition.
+- [ ] **AC-1** The report names the reviewed PR and the reviewed SHA exactly once each. It has at least
+      one finding, or states that there was none. Every finding has its own id, a file and line, a
+      result (confirmed or rejected) and a reason. One line says which of them the rubric review missed.
+- [ ] **AC-2** EXECUTOR.md has one `## Second opinion` section with the word advisory, a `When:` line, a
+      `Form:` line, and on one line that it is never a check, a status or a merge condition.
 - [ ] **AC-3** `docs/INDEX.md` links the report.
-- [ ] **BC-1** Boundary check: the real PR, with more than 300 changed lines, has one such comment, from
-      an account other than the owner's. The only SHA it names is the reviewed one: it equals the
-      report's, and it was the head of the PR when the comment was posted, by GitHub's push history;
-      any other commit of the PR fails. It lists each finding's file and line (or `No findings.`).
+- [ ] **BC-1** Boundary check, read from GitHub: the PR of the report has more than 300 changed lines,
+      and was open with a rubric review when the comment was posted. It has exactly one such comment,
+      from an account other than the owner's. The only SHA the comment names is the report's, and it was
+      the head of the PR when the comment was posted, by GitHub's push history; any other commit of the
+      PR fails. The comment lists the same findings as the report, each with its file and line, or
+      `No findings.`
 
 ## Verifier
 
-Run from the agent-harness root in bash. Every command must exit 0.
+Run from the agent-harness root in bash. Every command must exit 0. This SPEC adds no code and no test
+suite, so the block is the test: each check has a name, works in a private `TMPDIR`, and the last line
+fails when a named check did not run.
 
 ```sh
-# AC-1: finding rows are | F1 | file:line | finding | confirmed or rejected | reason |
+T=$(mktemp -d) || exit 1; export TMPDIR=$T
+ran() { echo "$1" >> "$T/ran"; }
 r=docs/reports/2026-12-23-antigravity-second-opinion.md
-grep -qE '^\| F[0-9]+ \|' "$r" || grep -qx 'No findings.' "$r" || exit 1
-if grep -E '^\| F[0-9]+ \|' "$r" | grep -vqE '\| (confirmed|rejected) \| [^ |][^|]* \|$'; then exit 1; fi
-grep -qE '^Missed by the rubric review: (none|F[0-9]+(, F[0-9]+)*)$' "$r" || exit 1
-OPINION_PR=$(sed -n 's/^Reviewed PR: #\([0-9][0-9]*\)$/\1/p' "$r"); test -n "$OPINION_PR" || exit 1
-sha=$(sed -n 's/^Reviewed SHA: \([0-9a-f]\{40\}\)$/\1/p' "$r"); [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
-# AC-2
-s=$(awk '/^## Second opinion/{f=1;next} /^## /{f=0} f' intents/EXECUTOR.md)
-grep -qi 'advisory' <<<"$s" || exit 1
-grep -q '^When: ' <<<"$s" || exit 1
-grep -q '^Form: ' <<<"$s" || exit 1
-grep -qF 'never a check, a status or a merge condition' <<<"$s" || exit 1
-# AC-3
-grep -qF '2026-12-23-antigravity-second-opinion.md' docs/INDEX.md || exit 1
-# BC-1
-repo=repos/EduardoShibukawa/agent-harness
-test "$(gh api "$repo/pulls/$OPINION_PR" -q '.additions + .deletions')" -gt 300 || exit 1
-id=$(gh api --paginate "$repo/issues/$OPINION_PR/comments" -q '.[] | select((.body|startswith("Second opinion (advisory)")) and .user.login!="EduardoShibukawa") | .id')
-[[ "$id" =~ ^[0-9]+$ ]] || exit 1 # exactly one comment
-c=$(gh api "$repo/issues/comments/$id" -q .body | tr -d '\r')
-at=$(gh api "$repo/issues/comments/$id" -q .created_at)
-# the comment names the report's SHA, once, and no other
-test "$(grep -E '^Reviewed SHA: ' <<<"$c")" = "Reviewed SHA: $sha" || exit 1
-test "$(grep -oE '\b[0-9a-f]{40}\b' <<<"$c" | sort -u)" = "$sha" || exit 1
-# that SHA was the head of the PR when the comment was posted: the last push up to that time
-ref=$(gh api "$repo/pulls/$OPINION_PR" -q .head.ref)
-head=$(gh api --paginate "$repo/activity?ref=refs/heads/$ref&per_page=100" -q '.[] | [.timestamp, .after] | @tsv' | awk -v t="$at" '$1 <= t' | sort | tail -n 1 | cut -f 2)
-test "$head" = "$sha" || exit 1
-if grep -qx 'No findings.' "$r"; then grep -qF 'No findings.' <<<"$c" || exit 1; else
-  while IFS='|' read -r _ _ loc _; do
-    loc=$(tr -d ' `' <<<"$loc"); [[ "$loc" =~ :[0-9]+$ ]] || exit 1
-    grep -qF "$loc" <<<"$c" || exit 1
-  done < <(grep -E '^\| F[0-9]+ \|' "$r")
+test -s "$r" || exit 1
+
+# AC-1 identity: one PR line and one SHA line, and neither value appears again
+test "$(grep -c '^Reviewed PR:' "$r")" -eq 1 || exit 1
+test "$(grep -c '^Reviewed SHA:' "$r")" -eq 1 || exit 1
+pr=$(sed -n 's/^Reviewed PR: #\([0-9][0-9]*\)$/\1/p' "$r"); test -n "$pr" || exit 1
+sha=$(sed -n 's/^Reviewed SHA: \([0-9a-f]\{40\}\)$/\1/p' "$r"); test -n "$sha" || exit 1
+test "$(grep -oE '#[0-9]+' "$r" | grep -cx "#$pr")" -eq 1 || exit 1
+test "$(grep -oE '[0-9a-f]{40}' "$r" | grep -cx "$sha")" -eq 1 || exit 1
+ran AC-1:identity
+# AC-1 findings: every table row after the header is a full finding, and ids do not repeat
+grep '^|' "$r" | tail -n +3 > "$T/rows"
+row='^\| F[0-9]+ \| [^ |]+:[0-9]+ \| [^ |][^|]* \| (confirmed|rejected) \| [^ |][^|]* \|$'
+if grep -vqE "$row" "$T/rows"; then exit 1; fi
+sed -E 's/^\| (F[0-9]+) \| ([^ |]+) \|.*/\1 \2/' "$T/rows" | sort > "$T/report"
+test -z "$(cut -d ' ' -f 1 "$T/report" | uniq -d)" || exit 1
+if test -s "$T/report"; then
+  if grep -qx 'No findings.' "$r"; then exit 1; fi
+else
+  test "$(grep -cx 'No findings.' "$r")" -eq 1 || exit 1
+  if grep -q '^|' "$r"; then exit 1; fi
 fi
+ran AC-1:findings
+# AC-1 missed: one line, and every id on it is a finding of the table
+test "$(grep -c '^Missed by the rubric review:' "$r")" -eq 1 || exit 1
+m=$(sed -n 's/^Missed by the rubric review: //p' "$r")
+if test "$m" != none; then
+  grep -qxE 'F[0-9]+(, F[0-9]+)*' <<<"$m" || exit 1
+  for f in ${m//,/}; do grep -q "^$f " "$T/report" || exit 1; done
+fi
+ran AC-1:missed
+
+# AC-2
+test "$(grep -c '^## Second opinion$' intents/EXECUTOR.md)" -eq 1 || exit 1
+awk '/^## Second opinion$/{f=1;next} /^## /{f=0} f' intents/EXECUTOR.md > "$T/role"
+grep -qi 'advisory' "$T/role" || exit 1
+grep -qE '^When: .+' "$T/role" || exit 1
+grep -qE '^Form: .+' "$T/role" || exit 1
+grep -qF 'never a check, a status or a merge condition' "$T/role" || exit 1
+ran AC-2
+# AC-3
+grep -qF '](reports/2026-12-23-antigravity-second-opinion.md)' docs/INDEX.md || exit 1
+ran AC-3
+
+# BC-1 comment: exactly one, from another account, on the PR the report names
+repo=repos/EduardoShibukawa/agent-harness
+gh api "$repo/pulls/$pr" > "$T/pr" || exit 1
+gh api --paginate "$repo/issues/$pr/comments" -q '.[]' > "$T/comments" || exit 1
+jq -s '[.[] | select((.body | startswith("Second opinion (advisory)")) and .user.login != "EduardoShibukawa")]' "$T/comments" > "$T/opinion" || exit 1
+test "$(jq length "$T/opinion")" -eq 1 || exit 1
+at=$(jq -r '.[0].created_at' "$T/opinion")
+jq -r '.[0].body' "$T/opinion" | tr -d '\r' > "$T/body"
+ran BC-1:comment
+# BC-1 PR: large enough, open at that time, and already reviewed with the rubric
+jq -e --arg at "$at" '.additions + .deletions > 300 and .created_at < $at and (.closed_at == null or .closed_at > $at)' "$T/pr" > /dev/null || exit 1
+jq -es --arg at "$at" 'any(.[]; .created_at < $at and (.body | test("(^|\n)#{1,3} *Review: rubric v[0-9]")))' "$T/comments" > /dev/null || exit 1
+ran BC-1:pr
+# BC-1 SHA: the report's, no other, and the head after the last push up to that time
+test "$(grep '^Reviewed SHA:' "$T/body")" = "Reviewed SHA: $sha" || exit 1
+test "$(grep -oE '[0-9a-f]{40}' "$T/body" | sort -u)" = "$sha" || exit 1
+ref=$(jq -r .head.ref "$T/pr")
+gh api --paginate "$repo/activity?ref=refs/heads/$ref&per_page=100" -q '.[]' > "$T/pushes" || exit 1
+test "$(jq -rs --arg at "$at" '[.[] | select(.timestamp <= $at)] | max_by(.timestamp).after' "$T/pushes")" = "$sha" || exit 1
+ran BC-1:sha
+# BC-1 findings: the same ids, files and lines as the report, in both directions
+sed -nE 's/^- (F[0-9]+) ([^ ]+:[0-9]+): .+$/\1 \2/p' "$T/body" | sort > "$T/listed"
+test "$(grep -cE '^- F[0-9]+' "$T/body")" -eq "$(grep -c '' "$T/listed")" || exit 1
+cmp -s "$T/listed" "$T/report" || exit 1
+if test ! -s "$T/report"; then grep -qx 'No findings.' "$T/body" || exit 1; fi
+ran BC-1:findings
+
+# Every named check ran, once and in order: a missing or skipped one fails here
+want='AC-1:identity AC-1:findings AC-1:missed AC-2 AC-3 BC-1:comment BC-1:pr BC-1:sha BC-1:findings'
+test "$(tr '\n' ' ' < "$T/ran")" = "$want " || exit 1
 ```
 
 ## Gates
@@ -150,7 +200,7 @@ first, then the SPEC's). The INTENT's priority stays 1.
 ## Size and risk
 
 - Risk class: **low**.
-- 1 slice, the largest about 120 diff lines with tests.
+- 1 slice, about 90 diff lines: a report, a link and a section. It has no tests.
 
 Touch files:
 
@@ -186,7 +236,8 @@ owner does by hand.
 | Date | Owner decision on S06 | Where it is in this SPEC |
 |---|---|---|
 | 2026-12-24 | After the judge's `adjust`, S06 is adjusted before anything else: "Ok, s06 ajuste s03 dr o judge de novo então" (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8Bz2c7jesoRh95AHQVjjwu) | Scope 1 and 2, BC-1 (the reviewed head SHA) |
+| 2026-12-24 | After the second judge round, both SPECs are corrected: "Manda corrigir as duas" (relayed by the coordinating session, no message id) | AC-1, BC-1 and the Verifier |
 | 2026-12-24 | S03 and S06 may be approved, and if there are adjustments they are made first and approval follows: "Pode aprovar os dois, se tiver ajustes, peçam para ele fazer e depois já aprovar também." (relayed by the coordinating session, no message id) | the approval of this SPEC comes after these adjustments and a passing verdict on this text |
 
-The second decision replaces the general one of 2026-12-23 for this SPEC. This text approves nothing:
+The last decision replaces the general one of 2026-12-23 for this SPEC. This text approves nothing:
 only the `approval` block does.
