@@ -4,7 +4,7 @@ id: AH-I014-S03
 intent: AH-I014
 milestone: M1
 title: "Work starts in an issue, and a blocked PR calls the owner"
-state: judging
+state: approved
 exec: claude
 priority: 2
 depends_on: [AH-I014-S01]
@@ -12,20 +12,21 @@ needs_mac: false
 draft: S03-issues-and-blocker-notice.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-24T17:13:25Z
+  spec_hash: 4896c9873c55e0170a9e4c4a74bccabdd412be8bac29ca4e5d418bec09b79fe0
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEBbLtq6iEU1TigKafcNYhzf
+  quote: "Pode aprovar os dois, se tiver ajustes, peçam para ele fazer e depois já aprovar também."
   rule: null
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: openai-codex
+  model: codex (local CLI, read-only, via Orca dispatch ctx_9e5a86db7273)
+  rubric: "RUBRIC v3 §9 Part C"
+  spec_hash: 4896c9873c55e0170a9e4c4a74bccabdd412be8bac29ca4e5d418bec09b79fe0
+  at: 2026-12-24T17:13:25Z
+  findings: "SC10 = 1: the verifier creates a private directory but does not set TMPDIR to it; all other criteria 2 (19/20)"
+
 owner_only: true
 pr: null
 updated: 2026-12-24
