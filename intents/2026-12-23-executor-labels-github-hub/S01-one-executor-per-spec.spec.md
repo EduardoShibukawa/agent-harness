@@ -4,7 +4,7 @@ id: AH-I014-S01
 intent: AH-I014
 milestone: M1
 title: "Each SPEC names one executor, and each agent claims only its own"
-state: blocked
+state: done
 exec: claude
 priority: 1
 depends_on: []
@@ -84,16 +84,16 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `spec_check.ts` accepts each of the five values and names the rule for a missing, an
+- [x] **AC-1** `spec_check.ts` accepts each of the five values and names the rule for a missing, an
       unknown and a two-value `exec`; the judge refuses the same three before calling a model.
-- [ ] **AC-2** `label` passes on one matching label and fails on none, two, or a different one.
-- [ ] **AC-3** On a fixture queue with every value, `next` returns for each agent its own SPECs and the
+- [x] **AC-2** `label` passes on one matching label and fails on none, two, or a different one.
+- [x] **AC-3** On a fixture queue with every value, `next` returns for each agent its own SPECs and the
       `any` ones and nothing else, and returns nothing with `pause: true`.
-- [ ] **AC-4** `next` offers a SPEC again at 24 hours with no push, and not before, nor when it is
+- [x] **AC-4** `next` offers a SPEC again at 24 hours with no push, and not before, nor when it is
       blocked, waiting for a gate, or waiting for review (one fixture each).
-- [ ] **AC-5** `bun scripts/spec_check.ts --all` passes on the repo, the template has `exec`, and
+- [x] **AC-5** `bun scripts/spec_check.ts --all` passes on the repo, the template has `exec`, and
       EXECUTOR.md names the queue command.
-- [ ] **BC-1** Boundary check on GitHub: two parallel `claim` calls for a throwaway id leave one
+- [x] **BC-1** Boundary check on GitHub: two parallel `claim` calls for a throwaway id leave one
       branch, one exit 0 and one exit 3; the same holds for two takeovers of that branch. The
       throwaway branch is deleted afterwards.
 
