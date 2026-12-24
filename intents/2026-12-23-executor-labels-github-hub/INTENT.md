@@ -3,7 +3,7 @@ kind: intent
 id: AH-I014
 title: "GitHub as the hub of the work, with SPECs routed to agents by executor label"
 state: aligning
-priority: 2
+priority: 1
 requested_at: 2026-12-23
 source: "owner chat, 2026-12-23"
 milestones:
@@ -43,9 +43,9 @@ work and its limits from GitHub and the repo alone. Covers `agent-harness` and `
 - **One central executor today.** [EXECUTOR.md](../EXECUTOR.md) has a channel routine hand every
   run to one task. An open PR from `spec/<id>` already marks a SPEC as taken
   ([README](../README.md#states)), but nothing says which agent should take it.
-- **Labels.** `exec:duet` and `exec:local` exist in both repos and are used on PRs; no file in
-  this repo mentions them. `exec:claude`, `exec:opencode`, `exec:antigravity` and `exec:any` do
-  not exist.
+- **Labels.** `exec:duet` and `exec:local` exist in both repos and are used on PRs.
+  `exec:claude`, `exec:opencode`, `exec:antigravity` and `exec:any` exist in `agent-harness` since
+  2026-12-23, created on the owner's decision; no script reads any of them yet.
 - **Issues** are enabled in both repos and none has been opened.
 - **Approval.** #135 (AH-I007-S09) lets the judge rule approve a SPEC with `owner_only: false`.
   `owner_only` covers money, repo configuration, secrets and the Mac
@@ -152,9 +152,9 @@ None of these has been checked.
 
 ## Open questions
 
-The owner accepted all nine recommendations on 2026-12-23. The answers were relayed by the
-coordinating session; the message id and the owner's full words are still to be added as evidence
-in the README's format.
+The owner accepted all nine recommendations on 2026-12-23 and confirmed the nine answers in his chat
+the same day ("Sim"). Both were relayed by the coordinating session; the message id that the README's
+evidence format asks for is still to be added.
 
 | # | Question | Options | Recommendation | Answer | Evidence | Incorporated in |
 |---|---|---|---|---|---|---|
@@ -167,6 +167,18 @@ in the README's format.
 | 7 | Which identity do agents other than Claude use on GitHub, and may their PRs merge by the automatic rule? | (a) the owner's account; (b) a separate bot identity the owner creates; until then only Claude comments, and the owner merges the other agents' PRs; (c) they never publish | **(b)** It keeps the owner's `ANSWER` comments distinguishable. Decide together with the App in AH-I009-S04, which today is only for the Actions rounds | (b) A bot identity created by the owner publishes for the other agents. Until then, only Claude comments, and the owner merges the PRs of other agents | owner chat, 2026-12-23 | S03 Scope 5; S05, S06 (owner steps) |
 | 8 | Does label routing replace the scheduled executor of AH-I007-S04? | (a) replace it; (b) keep it as one more executor that reads only its own label; (c) keep it central and have it dispatch the others | **(a)** Each agent picks up its own SPECs, so a central executor would duplicate the claim. S04 is approved, so it must not start until this is answered | (a) The label replaces the scheduled executor. Only the decision is recorded; the scheduled routine stays with the owner, and its removal is a later SPEC that needs the owner | owner chat, 2026-12-23 | S01 Scope 7, Out |
 | 9 | When does a claimed SPEC with no progress return to the queue? | (a) never automatically; (b) after 24 hours with no push, unless it is `blocked` or waiting for a gate or review; (c) after 72 hours | **(b)** (plan) The branch is kept, and the next agent continues it instead of starting over | (b) A SPEC with no push for 24 hours goes back to the queue, unless it is blocked, waiting on a gate, or waiting on review | owner chat, 2026-12-23 | S01 Scope 6 |
+
+## Owner decisions
+
+From the owner's chat, 2026-12-23, relayed by the coordinating session:
+
+- S04, S05 and S06 may be approved automatically when the judge passes them, with no open question in
+  their text.
+- pi reads the `opencode` queue (S01).
+- A PR that is not a draft counts as waiting for review (S01).
+- SPECs born from an issue use the id `AH-G<issue>-S<nn>` (S03).
+- The missing `exec:*` labels are created in `agent-harness`, outside this PR's diff.
+- The priority of this INTENT is 1.
 
 ## SPECs
 

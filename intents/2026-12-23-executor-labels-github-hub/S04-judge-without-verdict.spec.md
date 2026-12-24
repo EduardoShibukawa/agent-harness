@@ -150,3 +150,6 @@ Rollback: revert the PR; S08's behaviour returns and a timeout again needs a per
 ## Questions for the owner
 
 None open. This SPEC rests on answer 6 in the [INTENT](INTENT.md#open-questions).
+
+Owner decision, 2026-12-23: this SPEC may be approved automatically when the judge passes it with no
+open question in its text ([INTENT, Owner decisions](INTENT.md#owner-decisions)).

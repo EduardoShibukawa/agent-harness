@@ -171,7 +171,7 @@ None open. This SPEC rests on answers 5 and 7 in the [INTENT](INTENT.md#open-que
 
 ## Decisions taken by default
 
-Not covered word for word by the owner's answers. A change edits the text and the hash.
+Accepted by the owner on 2026-12-23 ([INTENT, Owner decisions](INTENT.md#owner-decisions)).
 
 | Topic | Decision |
 |---|---|

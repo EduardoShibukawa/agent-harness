@@ -45,7 +45,8 @@ queue) and 4 (one agent wins a claim). Today nothing says which agent takes an a
 - `scripts/spec_check.ts` `stateRules` checks `owner_only` from `aligned` on, and knows no executor.
 - An open PR from `spec/<id>` marks a SPEC as taken (`intents/README.md`, "States"). Two agents that
   start before either PR exists can both begin.
-- `exec:duet` and `exec:local` exist as labels; no script reads them.
+- The five `exec:*` labels of Scope 1 exist since 2026-12-23, and so does `exec:local`; no script
+  reads them.
 - The repo activity API (`GET /repos/{owner}/{repo}/activity?ref=`) returns the time of each push.
 
 ## Scope
@@ -159,16 +160,6 @@ Touch files:
 - `intents/*/S*.spec.md` (front matter line `exec` on aligned, approved and running SPECs)
 - `intents/2026-12-23-executor-labels-github-hub/S01-one-executor-per-spec.spec.md` (state and closing commit)
 
-## Steps the owner does by hand
-
-Create the four missing labels (approving this SPEC does not approve this step):
-
-```sh
-for a in claude opencode antigravity any; do
-  gh label create "exec:$a" --color 1d76db --description "SPEC routed to: $a"
-done
-```
-
 ## Risks and rollback
 
 | Risk | What limits it |
@@ -185,7 +176,7 @@ None open. This SPEC rests on answers 3, 8 and 9 in the [INTENT](INTENT.md#open-
 
 ## Decisions taken by default
 
-Not covered word for word by the owner's answers. A change edits the text and the hash.
+Accepted by the owner on 2026-12-23 ([INTENT, Owner decisions](INTENT.md#owner-decisions)).
 
 | Topic | Decision |
 |---|---|
