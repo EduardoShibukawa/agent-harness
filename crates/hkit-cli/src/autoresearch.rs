@@ -1,12 +1,18 @@
 //! `hkit autoresearch check|run` (AH-I011-S01): the thin shell around
 //! `hkit_core::autoresearch`. `run` works in a disposable copy of the repo,
-//! tries each candidate patch, keeps or reverts, and writes the ledger.
+//! tries each candidate (a patch, or a model's proposal), keeps or reverts, and
+//! writes the ledger.
+
+#[path = "autoresearch_proposer.rs"]
+mod proposer;
 
 use crate::cli::AutoresearchAction;
 use hkit_core::autoresearch::{
-    credential_paths, decide, ledger_row, median, parse_program, scope_verdict, seatbelt_profile,
-    Decision, Program, Verdict, LEDGER_HEADER,
+    contract_prose, credential_paths, decide, ledger_row, median, parse_program, scope_verdict,
+    seatbelt_profile, Decision, Program, Verdict, LEDGER_HEADER,
 };
+use hkit_core::autoresearch_proposer::Proposer;
+use proposer::ModelProposer;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
@@ -18,16 +24,21 @@ use std::time::{Duration, Instant};
 
 pub(crate) fn run(action: AutoresearchAction) -> u8 {
     match action {
-        AutoresearchAction::Check { program } => match load(&program) {
-            Ok((_, hash)) => {
-                println!("{hash}");
-                0
+        AutoresearchAction::Check { program: path } => {
+            let checked = load(&path).and_then(|(program, hash, prose)| {
+                proposer::check_first_prompt(&program, &prose, &path).map(|()| hash)
+            });
+            match checked {
+                Ok(hash) => {
+                    println!("{hash}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("hkit autoresearch: invalid contract: {e}");
+                    2
+                }
             }
-            Err(e) => {
-                eprintln!("hkit autoresearch: invalid contract: {e}");
-                2
-            }
-        },
+        }
         AutoresearchAction::Run {
             program,
             repo,
@@ -44,20 +55,21 @@ pub(crate) fn run(action: AutoresearchAction) -> u8 {
     }
 }
 
-fn load(path: &Path) -> Result<(Program, String), String> {
+/// The contract's program, hash and prose.
+fn load(path: &Path) -> Result<(Program, String, String), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_program(&text)
+    let (program, hash) = parse_program(&text)?;
+    Ok((program, hash, contract_prose(&text).to_string()))
 }
 
 /// Outcome of one child command.
 enum Child {
-    Done { ok: bool, stdout: String },
+    Done { code: Option<i32>, stdout: String },
     TimedOut,
 }
 
 /// Run `sh -c cmd` in `dir`, in its own process group, until `deadline`, with
 /// only the variables in `env`, under the Seatbelt `profile` when there is one.
-/// The whole group is killed afterwards, so nothing it started outlives it.
 fn run_child(
     dir: &Path,
     cmd: &str,
@@ -77,18 +89,30 @@ fn run_child(
             c
         }
     };
-    let spawned = command
+    command
         .current_dir(dir)
         .env_clear()
-        .envs(env.iter().map(|(k, v)| (k, v)))
+        .envs(env.iter().map(|(k, v)| (k, v)));
+    run_group(command, deadline, false)
+}
+
+/// Run `command` in its own process group until `deadline`. The whole group is
+/// killed afterwards, so nothing it started outlives it, unless `background`:
+/// then what a successful command left running stays up and stdout is dropped.
+fn run_group(mut command: Command, deadline: Instant, background: bool) -> Child {
+    let spawned = command
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(if background {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stderr(Stdio::null())
         .process_group(0)
         .spawn();
     let Ok(mut child) = spawned else {
         return Child::Done {
-            ok: false,
+            code: None,
             stdout: String::new(),
         };
     };
@@ -107,12 +131,14 @@ fn run_child(
             _ => break None,
         }
     };
-    kill_group(pgid);
+    if !(background && status.is_some_and(|s| s.success())) {
+        kill_group(pgid);
+    }
     let _ = child.wait();
     let stdout = reader.and_then(|r| r.join().ok()).unwrap_or_default();
     match status {
         Some(s) => Child::Done {
-            ok: s.success(),
+            code: s.code(),
             stdout,
         },
         None => Child::TimedOut,
@@ -193,12 +219,27 @@ fn read_metric(stdout: &str, path: &str) -> Option<f64> {
         .as_f64()
 }
 
+/// One candidate edit.
+enum Change<'a> {
+    Patch(&'a Path),
+    /// The whole new `target_file`.
+    File(String),
+}
+
+/// The last non-empty stdout line, cut to a ledger-sized reason.
+fn last_line(stdout: &str) -> String {
+    let last = stdout.lines().rev().find(|l| !l.trim().is_empty());
+    last.unwrap_or("no output").chars().take(120).collect()
+}
+
 struct Supervisor {
     program: Program,
     contract: PathBuf,
     contract_rel: Option<String>,
     hash: String,
     candidates: Vec<PathBuf>,
+    /// `None` when the candidates are the patch files.
+    proposer: Option<ModelProposer>,
     out: PathBuf,
     best: PathBuf,
     cand: PathBuf,
@@ -223,7 +264,7 @@ impl Supervisor {
         out: &Path,
         require_isolation: bool,
     ) -> Result<Self, (u8, String)> {
-        let (program, hash) = load(contract).map_err(|e| (2, e))?;
+        let (program, hash, prose) = load(contract).map_err(|e| (2, e))?;
         if require_isolation && !cfg!(target_os = "macos") {
             let e =
                 "--require-isolation: Seatbelt is macOS-only; candidate code would run unisolated";
@@ -236,12 +277,15 @@ impl Supervisor {
             .strip_prefix(&repo_abs)
             .ok()
             .map(|p| p.to_string_lossy().into_owned());
-        let mut candidates: Vec<PathBuf> = fs::read_dir(cands)
-            .map_err(io)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "patch"))
-            .collect();
-        candidates.sort();
+        let mut candidates = Vec::new();
+        if program.proposer == Proposer::Patches {
+            candidates = fs::read_dir(cands)
+                .map_err(io)?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "patch"))
+                .collect();
+            candidates.sort();
+        }
         fs::create_dir_all(out.join("kept")).map_err(io)?;
         let out = out.canonicalize().map_err(io)?;
         let best = out.join("tree");
@@ -257,11 +301,29 @@ impl Supervisor {
         writeln!(ledger, "{LEDGER_HEADER}").map_err(io)?;
         let (cand_profile, best_profile) =
             sandbox_profiles(&program, &out, &best, &contract_abs).map_err(|e| (2, e))?;
-        let env = std::env::vars_os()
+        let env: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(k, _)| k.to_str().is_some_and(|k| program.env_allowed(k)))
             .collect();
+        let proposer = match &program.proposer {
+            Proposer::Patches => None,
+            Proposer::OpenaiCompatible(endpoint) => {
+                let prompts = out.join("prompts");
+                fs::create_dir_all(&prompts).map_err(io)?;
+                let mut env = env.clone();
+                env.push(("AR_OUT_DIR".into(), out.clone().into()));
+                Some(ModelProposer {
+                    endpoint: endpoint.clone(),
+                    prose,
+                    dir: contract_abs.parent().unwrap_or(&repo_abs).to_path_buf(),
+                    env,
+                    prompts,
+                    rows: Vec::new(),
+                })
+            }
+        };
         Ok(Self {
             env,
+            proposer,
             program,
             contract: contract_abs,
             contract_rel,
@@ -289,8 +351,12 @@ impl Supervisor {
         let job = Duration::from_secs(self.program.job_budget_s);
         let max = self.program.max_iterations as usize;
         let candidates = self.candidates.clone();
+        let planned = match self.proposer {
+            Some(_) => max,
+            None => candidates.len().min(max),
+        };
         let mut iterations = 0u32;
-        for patch in candidates.iter().take(max) {
+        for i in 0..planned {
             if self.started.elapsed() >= job {
                 self.say(&format!(
                     "job_budget_s {} reached",
@@ -299,14 +365,17 @@ impl Supervisor {
                 break;
             }
             match load(&self.contract) {
-                Ok((_, h)) if h == self.hash => {}
+                Ok((_, h, _)) if h == self.hash => {}
                 _ => {
                     self.say("contract changed during the run; stopping");
                     return 2;
                 }
             }
             iterations += 1;
-            self.iteration(iterations, patch);
+            if let Err(e) = self.iteration(iterations, candidates.get(i)) {
+                self.say(&e);
+                return 2;
+            }
         }
         let _ = git(&self.best, &["worktree", "prune"]);
         let result = serde_json::json!({
@@ -320,18 +389,36 @@ impl Supervisor {
         0
     }
 
-    fn iteration(&mut self, iter: u32, patch: &Path) {
+    /// Try one patch, or without one a proposal of the model. `Err` stops the run.
+    fn iteration(&mut self, iter: u32, patch: Option<&PathBuf>) -> Result<(), String> {
         let t0 = Instant::now();
         let started_at = crate::format_utc_iso(crate::now_epoch_secs());
-        let name = patch
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let mut hypothesis = String::new();
+        let (name, change) = match (&self.proposer, patch) {
+            (Some(proposer), _) => {
+                let target = &self.program.target_file;
+                let best = fs::read_to_string(self.best.join(target))
+                    .map_err(|e| format!("target_file {target}: {e}"))?;
+                let job_end = self.started + Duration::from_secs(self.program.job_budget_s);
+                let answer = proposer.propose(iter, target, &best, job_end)?;
+                hypothesis = answer.hypothesis;
+                (format!("model:{iter}"), answer.file.map(Change::File))
+            }
+            (None, Some(patch)) => {
+                let name = patch.file_name().unwrap_or_default().to_string_lossy();
+                (name.into_owned(), Ok(Change::Patch(patch)))
+            }
+            (None, None) => return Err("no candidate for this iteration".into()),
+        };
         let budget = Duration::from_secs(self.program.iteration_budget_s);
         let job_left =
             Duration::from_secs(self.program.job_budget_s).saturating_sub(self.started.elapsed());
-        let deadline = t0 + budget.min(job_left);
-        let d = self.try_candidate(patch, deadline);
+        // The proposer has its own limits; gates and benches get the whole budget.
+        let deadline = Instant::now() + budget.min(job_left);
+        let d = match change {
+            Ok(change) => self.try_candidate(&change, deadline),
+            Err(reason) => Decision::without_samples(Verdict::NoProposal, reason),
+        };
         if d.verdict == Verdict::Keep {
             match self.keep(name.trim_end_matches(".patch")) {
                 Ok(()) => self.best_median = d.cand_median,
@@ -345,16 +432,21 @@ impl Supervisor {
         // starts from the last committed best.
         let _ = git(&self.best, &["reset", "-q", "--hard", "HEAD"]);
         *self.counts.entry(d.verdict.as_str()).or_default() += 1;
-        let row = ledger_row(iter, &started_at, &name, &d, t0.elapsed().as_secs_f64(), "");
+        let seconds = t0.elapsed().as_secs_f64();
+        let row = ledger_row(iter, &started_at, &name, &d, seconds, &hypothesis);
         let _ = writeln!(self.ledger, "{row}");
+        if let Some(proposer) = &mut self.proposer {
+            proposer.rows.push(row);
+        }
         self.say(&format!(
             "iter {iter} {name}: {} ({})",
             d.verdict.as_str(),
             d.reason
         ));
+        Ok(())
     }
 
-    fn try_candidate(&mut self, patch: &Path, deadline: Instant) -> Decision {
+    fn try_candidate(&mut self, change: &Change, deadline: Instant) -> Decision {
         let crash = |r: String| Decision::without_samples(Verdict::Crash, r);
         let cand = self.cand.to_string_lossy().into_owned();
         if let Err(e) = git(
@@ -363,9 +455,18 @@ impl Supervisor {
         ) {
             return crash(e);
         }
-        let patch_abs = patch.canonicalize().unwrap_or_else(|_| patch.to_path_buf());
-        if let Err(e) = git(&self.cand, &["apply", &patch_abs.to_string_lossy()]) {
-            return crash(format!("patch does not apply: {e}"));
+        let applied = match change {
+            Change::Patch(patch) => {
+                let patch_abs = patch.canonicalize().unwrap_or_else(|_| patch.to_path_buf());
+                git(&self.cand, &["apply", &patch_abs.to_string_lossy()])
+                    .map(|_| ())
+                    .map_err(|e| format!("patch does not apply: {e}"))
+            }
+            Change::File(text) => fs::write(self.cand.join(&self.program.target_file), text)
+                .map_err(|e| format!("write target_file: {e}")),
+        };
+        if let Err(e) = applied {
+            return crash(e);
         }
         if let Err(reason) = self.scope(true) {
             return Decision::without_samples(Verdict::Scope, reason);
@@ -386,13 +487,13 @@ impl Supervisor {
             let profile = self.cand_profile.as_deref();
             match run_child(&self.cand, gate, deadline, &self.env, profile) {
                 Child::TimedOut => return timeout(),
-                Child::Done { ok: false, .. } => {
+                Child::Done { code: Some(0), .. } => {}
+                Child::Done { .. } => {
                     return Decision::without_samples(
                         Verdict::Revert,
                         format!("gate failed: {gate}"),
                     )
                 }
-                Child::Done { ok: true, .. } => {}
             }
             if let Some(d) = rescope(self, "gate") {
                 return d;
@@ -414,8 +515,13 @@ impl Supervisor {
                 let bench = &self.program.bench_cmd;
                 let stdout = match run_child(dir, bench, deadline, &self.env, profile) {
                     Child::TimedOut => return timeout(),
-                    Child::Done { ok: false, .. } => return crash("bench_cmd failed".into()),
-                    Child::Done { ok: true, stdout } => stdout,
+                    Child::Done {
+                        code: Some(0),
+                        stdout,
+                    } => stdout,
+                    Child::Done { stdout, .. } => {
+                        return crash(format!("bench_cmd failed: {}", last_line(&stdout)))
+                    }
                 };
                 if is_cand {
                     if let Some(d) = rescope(self, "bench") {
@@ -579,7 +685,7 @@ fn sandbox_profiles(
             .collect()
     };
     let subpaths = |other: &Path| -> Vec<String> {
-        [other.to_path_buf(), out.join("kept")]
+        [other.to_path_buf(), out.join("kept"), out.join("prompts")]
             .iter()
             .flat_map(|p| path_forms(p))
             .collect()
