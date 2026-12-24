@@ -160,7 +160,8 @@ export function scanWorkflow(file: string, text: string, secrets: Set<string>): 
       const host = url.slice(8).split(/[/:?#]/)[0];
       if (/\/v1(\/|$)/.test(url) || PROVIDER_HOSTS.includes(host)) add(`inline-endpoint: ${url} (read base_url from ${CONFIG})`);
     }
-    const key = c.match(/(?:^|[^A-Za-z0-9])[A-Za-z0-9_]*model\s*:\s*(.*)$/i);
+    // A YAML key (`model:`, `JUDGE_MODEL:`), not a shell default like `${MODEL:-x}`.
+    const key = c.match(/^\s*(?:-\s+)?[A-Za-z0-9_-]*model\s*:\s*(.*)$/i);
     if (key && literal(key[1])) add(`inline-model: ${key[1].trim()} (read model from ${CONFIG})`);
     const flag = c.match(/--model(?:=|\s+)(\S+)/);
     if (flag && literal(flag[1])) add(`inline-model: --model ${flag[1]} (read model from ${CONFIG})`);
