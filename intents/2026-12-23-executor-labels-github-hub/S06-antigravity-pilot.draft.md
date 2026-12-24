@@ -8,4 +8,4 @@ updated: 2026-12-23
 
 | # | Task | Acceptance | Size (diff lines) | Where | Depends on |
 |---|---|---|---|---|---|
-| 1 | The second opinion, the report and the EXECUTOR paragraph; SPEC to `done` | AC-1, AC-2, BC-1 | ~90 | cloud | S05 done |
+| 1 | The second opinion, the report and the EXECUTOR paragraph; SPEC to `done` | AC-1, AC-2, AC-3, BC-1 | ~110 | cloud | S05 done |

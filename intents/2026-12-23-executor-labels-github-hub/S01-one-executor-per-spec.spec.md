@@ -4,7 +4,7 @@ id: AH-I014-S01
 intent: AH-I014
 milestone: M1
 title: "Each SPEC names one executor, and each agent claims only its own"
-state: judging
+state: approved
 exec: claude
 priority: 1
 depends_on: []
@@ -12,23 +12,23 @@ needs_mac: false
 draft: S01-one-executor-per-spec.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-24T11:40:52Z
+  spec_hash: 1c8a24d1caee17d3369e972488106c65a59e58599e434ac08f71de5601ed847b
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8Bz2c7jesoRh95AHQVjjwu
+  quote: "Ok, s06 ajuste s03 dr o judge de novo então"
   rule: null
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: qwen
+  model: qwen/qwen4-35b-a3b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 1c8a24d1caee17d3369e972488106c65a59e58599e434ac08f71de5601ed847b
+  at: 2026-12-24T01:51:55Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51484741240
 owner_only: true
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I014-S01 — Each SPEC names one executor, and each agent claims only its own

@@ -52,10 +52,12 @@ In:
 1. **The task.** Antigravity reads one open agent-harness PR with more than 300 changed lines that
    already has a rubric review, and comments on it once, as the bot identity. The comment starts
    `Second opinion (advisory)`, names the full reviewed SHA, and lists findings with file and line.
-2. **The record.** `docs/reports/2026-12-23-antigravity-second-opinion.md` lists each finding as
-   confirmed or rejected with the reason, and says which ones the rubric review had missed.
-3. **The role.** One paragraph in EXECUTOR.md: when to ask for a second opinion, the form of the
-   comment, and that it is never a check, a status or a merge condition.
+2. **The record.** `docs/reports/2026-12-23-antigravity-second-opinion.md` holds a `Reviewed PR: #<n>`
+   line, one table row per finding, confirmed or rejected with the reason, and a
+   `Missed by the rubric review:` line with the finding ids or `none`. `docs/INDEX.md` links it.
+3. **The role.** A `## Second opinion` section in EXECUTOR.md: it says the opinion is advisory, has a
+   `When:` line (when to ask) and a `Form:` line (the form of the comment), and states on one line
+   that it is never a check, a status or a merge condition.
 
 Out:
 
@@ -65,11 +67,14 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** The report has at least one finding or states that there was none, and every finding has
-      a result and a reason.
-- [ ] **AC-2** EXECUTOR.md describes the role and says it is advisory.
-- [ ] **BC-1** Boundary check: the real PR has one such comment, from an account other than the owner's,
-      naming a SHA of that PR.
+- [ ] **AC-1** The report names the reviewed PR, has at least one finding or states that there was none,
+      every finding has a result and a reason, and it says which findings the rubric review missed.
+- [ ] **AC-2** EXECUTOR.md has the section with the advisory statement, `When:`, `Form:` and the
+      sentence that it is never a check, a status or a merge condition.
+- [ ] **AC-3** `docs/INDEX.md` links the report.
+- [ ] **BC-1** Boundary check: the real PR, with more than 300 changed lines, has one such comment, from
+      an account other than the owner's, naming a SHA of that PR and listing each finding's file and
+      line (or `No findings.`).
 
 ## Verifier
 
@@ -80,13 +85,29 @@ Run from the agent-harness root in bash. Every command must exit 0.
 r=docs/reports/2026-12-23-antigravity-second-opinion.md
 grep -qE '^\| F[0-9]+ \|' "$r" || grep -qx 'No findings.' "$r" || exit 1
 if grep -E '^\| F[0-9]+ \|' "$r" | grep -vqE '\| (confirmed|rejected) \| [^ |][^|]* \|$'; then exit 1; fi
+grep -qE '^Missed by the rubric review: (none|F[0-9]+(, F[0-9]+)*)$' "$r" || exit 1
+OPINION_PR=$(sed -n 's/^Reviewed PR: #\([0-9][0-9]*\)$/\1/p' "$r"); test -n "$OPINION_PR" || exit 1
 # AC-2
-grep -qi 'second opinion.*advisory' intents/EXECUTOR.md || exit 1
-# BC-1: OPINION_PR is the reviewed PR
-c=$(gh api --paginate "repos/EduardoShibukawa/agent-harness/issues/$OPINION_PR/comments" -q '.[] | select((.body|startswith("Second opinion (advisory)")) and .user.login!="EduardoShibukawa") | .body')
+s=$(awk '/^## Second opinion/{f=1;next} /^## /{f=0} f' intents/EXECUTOR.md)
+grep -qi 'advisory' <<<"$s" || exit 1
+grep -q '^When: ' <<<"$s" || exit 1
+grep -q '^Form: ' <<<"$s" || exit 1
+grep -qF 'never a check, a status or a merge condition' <<<"$s" || exit 1
+# AC-3
+grep -qF '2026-12-23-antigravity-second-opinion.md' docs/INDEX.md || exit 1
+# BC-1
+repo=repos/EduardoShibukawa/agent-harness
+test "$(gh api "$repo/pulls/$OPINION_PR" -q '.additions + .deletions')" -gt 300 || exit 1
+c=$(gh api --paginate "$repo/issues/$OPINION_PR/comments" -q '.[] | select((.body|startswith("Second opinion (advisory)")) and .user.login!="EduardoShibukawa") | .body' | tr -d '\r')
 test "$(grep -c '^Second opinion (advisory)' <<<"$c")" -eq 1 || exit 1
 sha=$(grep -oE '\b[0-9a-f]{40}\b' <<<"$c" | head -n 1); test -n "$sha" || exit 1
-gh api --paginate "repos/EduardoShibukawa/agent-harness/pulls/$OPINION_PR/commits" -q '.[].sha' | grep -qx "$sha" || exit 1
+gh api --paginate "$repo/pulls/$OPINION_PR/commits" -q '.[].sha' | grep -qx "$sha" || exit 1
+if grep -qx 'No findings.' "$r"; then grep -qF 'No findings.' <<<"$c" || exit 1; else
+  while IFS='|' read -r _ _ loc _; do
+    loc=$(tr -d ' `' <<<"$loc"); [[ "$loc" =~ :[0-9]+$ ]] || exit 1
+    grep -qF "$loc" <<<"$c" || exit 1
+  done < <(grep -E '^\| F[0-9]+ \|' "$r")
+fi
 ```
 
 ## Gates
@@ -102,13 +123,23 @@ gh api --paginate "repos/EduardoShibukawa/agent-harness/pulls/$OPINION_PR/commit
 
 Front matter: depends_on: AH-I014-S05; needs_mac: false; priority: 3.
 
+`priority: 3` only orders this SPEC among AH-I014's SPECs (EXECUTOR takes the INTENT's priority
+first, then the SPEC's). The INTENT's priority stays 1.
+
 - **S05** proves the bot identity and the queue first.
-- The reviewed PR is any open one that fits Scope 1 when this SPEC starts; its number goes in the PR.
+- The reviewed PR is any open one that fits Scope 1 when this SPEC starts; its number goes in the
+  report. The comment changes no file of that PR, so it collides with none.
+- [AH-I007-S03](../2026-12-22-repo-process-automation/S03-review-round-actions.spec.md) and
+  [AH-I007-S04](../2026-12-22-repo-process-automation/S04-executor-round-actions.spec.md) (on hold)
+  also edit `intents/EXECUTOR.md`. No order is required: this SPEC adds its own section, and whichever
+  lands later merges `main` first and keeps the other's text.
+- [AH-I009-S04](../2026-12-22-org-migration-xbuka/S04-rounds-github-app.spec.md) changes the token of
+  the Actions rounds only; this SPEC uses the bot credential of S05 and none of its files.
 
 ## Size and risk
 
 - Risk class: **low**.
-- 1 slice, the largest about 90 diff lines with tests.
+- 1 slice, the largest about 110 diff lines with tests.
 
 Touch files:
 
@@ -128,8 +159,11 @@ Touch files:
 |---|---|
 | The opinion is read as an approval | the first line says advisory, and no check or status is created |
 | Wrong findings cost time | the report records each rejection; the role stays only if the findings help |
+| No open PR has more than 300 changed lines and a rubric review | the SPEC goes to `blocked` with that question; a smaller PR is not substituted |
+| The bot credential or the Antigravity run fails on the Mac | one retry, then `blocked`; the owner's account is never used instead |
 
-Rollback: revert the PR and delete the comment; no gate depends on it.
+Rollback: revert the PR and delete the comment (the bot that wrote it, or the owner as repo admin,
+can delete it); no gate depends on it.
 
 ## Questions for the owner
 

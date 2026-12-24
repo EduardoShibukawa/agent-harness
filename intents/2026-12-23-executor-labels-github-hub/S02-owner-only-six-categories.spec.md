@@ -4,7 +4,7 @@ id: AH-I014-S02
 intent: AH-I014
 milestone: M1
 title: "The judge checks that owner decisions stay with the owner"
-state: judging
+state: approved
 exec: claude
 priority: 1
 depends_on: [AH-I014-S01]
@@ -12,23 +12,23 @@ needs_mac: false
 draft: S02-owner-only-six-categories.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-24T11:40:52Z
+  spec_hash: 108929d0c9c59027e270f1cf6048b3b6646866aa8de012a9acc9180a2d1a027d
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8Bz2c7jesoRh95AHQVjjwu
+  quote: "Ok, s06 ajuste s03 dr o judge de novo então"
   rule: null
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: qwen
+  model: qwen/qwen4-35b-a3b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: 108929d0c9c59027e270f1cf6048b3b6646866aa8de012a9acc9180a2d1a027d
+  at: 2026-12-24T01:57:49Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51486256584
 owner_only: true
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I014-S02 — The judge checks that owner decisions stay with the owner

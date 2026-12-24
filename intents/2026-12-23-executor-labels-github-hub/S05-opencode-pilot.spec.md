@@ -4,7 +4,7 @@ id: AH-I014-S05
 intent: AH-I014
 milestone: M1
 title: "First opencode delivery: INTENT tables show the real SPEC states"
-state: judging
+state: approved
 exec: opencode
 priority: 2
 depends_on: [AH-I014-S01, AH-I014-S02, AH-I014-S03]
@@ -12,23 +12,23 @@ needs_mac: false
 draft: S05-opencode-pilot.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
+  by: coordinator
+  at: 2026-12-24T11:45:00Z
+  spec_hash: e31314915a69b98462179fa05b5bce6425d7c18015ef61c395d3c485f0037116
+  evidence: run:51490024846
   quote: null
-  rule: null
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: qwen
+  model: qwen/qwen4-35b-a3b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: e31314915a69b98462179fa05b5bce6425d7c18015ef61c395d3c485f0037116
+  at: 2026-12-24T02:19:35Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51490024846
 owner_only: false
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I014-S05 — First opencode delivery: INTENT tables show the real SPEC states

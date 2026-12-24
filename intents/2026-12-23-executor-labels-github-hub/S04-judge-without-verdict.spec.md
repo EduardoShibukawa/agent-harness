@@ -4,7 +4,7 @@ id: AH-I014-S04
 intent: AH-I014
 milestone: M1
 title: "A judge with no verdict retries, falls back, and tells the owner"
-state: judging
+state: approved
 exec: duet
 priority: 2
 depends_on: [AH-I007-S08, AH-I014-S03]
@@ -12,23 +12,23 @@ needs_mac: false
 draft: S04-judge-without-verdict.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
+  by: coordinator
+  at: 2026-12-24T11:45:00Z
+  spec_hash: dac4cdf3588e1615dbf3f7f4be57ae6c5789bbbd57708c610e218360829c9d92
+  evidence: run:51494033476
   quote: null
-  rule: null
+  rule: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEH36x7UavzaiGUKWWVJtES8
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: qwen
+  model: qwen/qwen4-35b-a3b
+  rubric: "RUBRIC v3 §C"
+  spec_hash: dac4cdf3588e1615dbf3f7f4be57ae6c5789bbbd57708c610e218360829c9d92
+  at: 2026-12-24T02:50:00Z
+  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51494033476
 owner_only: false
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I014-S04 — A judge with no verdict retries, falls back, and tells the owner
