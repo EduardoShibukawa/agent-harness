@@ -4,7 +4,7 @@ id: AH-I007-S01
 intent: AH-I007
 milestone: P0
 title: "One model config per repo, checked in CI"
-state: running
+state: done
 exec: duet
 priority: 2
 depends_on: []
@@ -29,7 +29,7 @@ judge:
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: false
 pr: https://github.com/EduardoShibukawa/agent-harness/pull/136
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I007-S01 — One model config per repo, checked in CI
@@ -96,15 +96,15 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `model_config.ts check` passes on a good fixture repo and fails, naming file and
+- [x] **AC-1** `model_config.ts check` passes on a good fixture repo and fails, naming file and
       line, for each planted defect: inline endpoint, inline model, unnamed `*_API_KEY` secret,
       loopback URL on a non-local provider, provider `openai` or an `api.openai.com` endpoint,
       file that breaks the schema.
-- [ ] **AC-2** `model_config.ts get` prints the field for a known use and exits 2 for an unknown
+- [x] **AC-2** `model_config.ts get` prints the field for a known use and exits 2 for an unknown
       use or field.
-- [ ] **AC-3** `check` passes on both repos' `main` after the wiring PRs, and runs in agent-harness
+- [x] **AC-3** `check` passes on both repos' `main` after the wiring PRs, and runs in agent-harness
       `Lint` and llm-homelab `bench-scripts`.
-- [ ] **BC-1** Boundary check: one real `Workshop live` run on `main` after the merge reads its
+- [x] **BC-1** Boundary check: one real `Workshop live` run on `main` after the merge reads its
       endpoint and model from the file and passes, or fails only at the step that names a missing
       secret, with no provider call.
 
