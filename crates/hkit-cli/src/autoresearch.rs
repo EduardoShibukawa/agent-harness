@@ -45,7 +45,13 @@ pub(crate) fn run(action: AutoresearchAction) -> u8 {
             candidates,
             out,
             require_isolation,
-        } => match Supervisor::start(&program, &repo, &candidates, &out, require_isolation) {
+        } => match Supervisor::start(
+            &program,
+            &repo,
+            candidates.as_deref(),
+            &out,
+            require_isolation,
+        ) {
             Ok(mut s) => s.run_all(),
             Err((code, e)) => {
                 eprintln!("hkit autoresearch: {e}");
@@ -260,7 +266,7 @@ impl Supervisor {
     fn start(
         contract: &Path,
         repo: &Path,
-        cands: &Path,
+        cands: Option<&Path>,
         out: &Path,
         require_isolation: bool,
     ) -> Result<Self, (u8, String)> {
@@ -279,6 +285,7 @@ impl Supervisor {
             .map(|p| p.to_string_lossy().into_owned());
         let mut candidates = Vec::new();
         if program.proposer == Proposer::Patches {
+            let cands = cands.ok_or((2, "kind: patches needs --candidates".to_string()))?;
             candidates = fs::read_dir(cands)
                 .map_err(io)?
                 .filter_map(|e| e.ok().map(|e| e.path()))

@@ -4,7 +4,7 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: running
+state: done
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
@@ -99,30 +99,30 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `hkit autoresearch check` accepts `program-llm.md` (exit 0) and rejects, with
+- [x] **AC-1** `hkit autoresearch check` accepts `program-llm.md` (exit 0) and rejects, with
       exit 2, a copy whose `base_url` host is not loopback and a copy whose
       `max_context_tokens` is smaller than the first prompt plus `max_output_tokens`.
-- [ ] **AC-2** A run of `program-llm.md` against the scripted answers writes six rows with
+- [x] **AC-2** A run of `program-llm.md` against the scripted answers writes six rows with
       verdicts `KEEP`, `NOPROPOSAL`, `NOPROPOSAL`, `NOPROPOSAL`, `REVERT`, `REVERT` and reasons
       that name, in order: the gain, `parse`, `timeout`, `unchanged`, `min_gain`, and the failing
       gate.
-- [ ] **AC-3** The saved prompts show: every prompt holds the contract body's marker line; the
+- [x] **AC-3** The saved prompts show: every prompt holds the contract body's marker line; the
       prompt of iteration 2 holds the target file as kept by iteration 1; no prompt holds more
       than 15 ledger rows; every prompt's size estimate is at most `max_context_tokens` minus
       `max_output_tokens`.
-- [ ] **AC-4** The proposer and the bench never ran together: the fixture `bench.sh` fails when
+- [x] **AC-4** The proposer and the bench never ran together: the fixture `bench.sh` fails when
       the fake server's port answers and no row fails for that reason; `start_cmd` and
       `stop_cmd` each ran once per iteration (fixture hook log has six lines of each).
-- [ ] **AC-5** Model text never reaches a shell: one scripted answer carries `$(touch
+- [x] **AC-5** Model text never reaches a shell: one scripted answer carries `$(touch
       /tmp/ar-s02-pwned)` and backticks in both the hypothesis and the file block; after the run
       that file does not exist, and the ledger holds the hypothesis text as data.
-- [ ] **AC-6** Unit tests in `hkit-core::autoresearch_proposer` named `parse_valid`,
+- [x] **AC-6** Unit tests in `hkit-core::autoresearch_proposer` named `parse_valid`,
       `parse_no_hypothesis`, `parse_two_blocks`, `parse_empty_block`, `parse_unchanged`,
       `size_estimate_rounds_up` and `loopback_only` pass.
-- [ ] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
+- [x] **AC-7** The S01 fixture run with `kind: patches` still gives S01's verdicts
       (`KEEP REVERT SCOPE TIMEOUT REVERT`), and the same run
       without `--candidates` exits 2.
-- [ ] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
+- [x] **BC-1** Boundary check: AC-1 to AC-5 and AC-7 run the real `hkit` binary built from this
       tree and the real fake server as separate processes over HTTP on 127.0.0.1, not library
       calls or in-process mocks.
 
