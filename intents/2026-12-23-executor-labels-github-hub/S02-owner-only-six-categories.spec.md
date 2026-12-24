@@ -4,7 +4,7 @@ id: AH-I014-S02
 intent: AH-I014
 milestone: M1
 title: "The judge checks that owner decisions stay with the owner"
-state: running
+state: blocked
 exec: duet
 priority: 1
 depends_on: [AH-I014-S01]
