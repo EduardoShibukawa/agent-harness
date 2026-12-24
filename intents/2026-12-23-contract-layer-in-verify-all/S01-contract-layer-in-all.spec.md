@@ -4,27 +4,29 @@ id: AH-I013-S01
 intent: AH-I013
 milestone: G1
 title: "Contract layer adopted into --layer all for docs/apps/*/tasks/"
-state: judging
+state: approved
 priority: 2
 depends_on: []
 needs_mac: false
 draft: S01-contract-layer-in-all.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-24T14:57:58Z
+  spec_hash: 1ae5965220826a379f52d7375778b3391030490b212936b23148caa67c028e4d
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEBbLtq6iEU1TigKafcNYhzf
+  quote: "Pode aprovar os dois, se tiver ajustes, peçam para ele fazer e depois já aprovar também."
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: openai-codex
+  model: codex (local CLI, read-only, via Orca dispatch ctx_fafd1e8bd394)
+  rubric: "RUBRIC v3 §9 Part C"
+  spec_hash: 1ae5965220826a379f52d7375778b3391030490b212936b23148caa67c028e4d
+  at: 2026-12-24T14:57:58Z
+  findings: "SC1 = 1: BC-1 uses PLANTED and FIXED shell variables that the verifier does not define; all other criteria 2 (total 19/20)"
+
 pr: null
+owner_only: false
 updated: 2026-12-24
 ---
 
