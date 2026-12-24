@@ -4,7 +4,7 @@ id: AH-I011-S04
 intent: AH-I011
 milestone: R2
 title: "Autoresearch sandbox: loopback-only network, no reads of keys and credentials, a cleaned environment"
-state: running
+state: blocked
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false
