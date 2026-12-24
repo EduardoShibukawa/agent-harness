@@ -13,10 +13,10 @@ draft: S01-one-executor-per-spec.draft.md
 source: null
 approval:
   by: owner
-  at: 2026-12-24T11:40:52Z
+  at: 2026-12-24T13:57:37Z
   spec_hash: 1c8a24d1caee17d3369e972488106c65a59e58599e434ac08f71de5601ed847b
-  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8Bz2c7jesoRh95AHQVjjwu
-  quote: "Ok, s06 ajuste s03 dr o judge de novo então"
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEEsbGfYLPHqdjERp97Vqr7n
+  quote: "Confirmo."
   rule: null
 judge:
   verdict: ready_with_caveats

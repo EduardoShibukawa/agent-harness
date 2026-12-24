@@ -185,6 +185,8 @@ From the owner's chat, 2026-12-23, relayed by the coordinating session:
 ([run 51481045473](https://github.com/EduardoShibukawa/agent-harness/actions/runs/51481045473)).
 Asked whether the qwen verdicts count and whether he approves S01 and S02, the owner answered
 (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zE8Bz2c7jesoRh95AHQVjjwu): "Ok, s06 ajuste s03 dr o judge de novo então".
+Asked to confirm that he had approved S01 and S02 and accepted the qwen verdict, he answered
+(chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEEsbGfYLPHqdjERp97Vqr7n): "Confirmo.".
 
 ## SPECs
 
