@@ -4,7 +4,7 @@ id: AH-I014-S06
 intent: AH-I014
 milestone: M1
 title: "First Antigravity second opinion on a real PR"
-state: draft
+state: judging
 exec: antigravity
 priority: 3
 depends_on: [AH-I014-S05]
@@ -19,13 +19,14 @@ approval:
   quote: null
   rule: null
 judge:
-  verdict: adjust
-  family: qwen
-  model: qwen/qwen4-35b-a3b
-  rubric: "RUBRIC v3 §C"
-  spec_hash: 46bcde6aeb869dacd5c37effdefec70e76f1c65b30059c4d0f092a33c8a6be65
-  at: 2026-12-24T12:15:46Z
-  findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51581967014
+  verdict: ready_with_caveats
+  family: openai-codex
+  model: codex (local CLI, read-only, via Orca dispatch ctx_16921d770cd8)
+  rubric: "RUBRIC v3 §9 Part C"
+  spec_hash: 63481bba1ac4ef7572bc1715aee0fafd9aef5e9d45a5f92dde6b92a4f35e5a5a
+  at: 2026-12-24T17:59:23Z
+  findings: "SC9 = 1: the state and closing-commit touch is not required by any AC; all other criteria 2 (19/20). Earlier qwen round (adjust, 46bcde6a) is superseded."
+
 owner_only: false
 pr: null
 updated: 2026-12-24
