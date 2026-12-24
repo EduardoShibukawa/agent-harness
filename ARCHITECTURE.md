@@ -37,6 +37,7 @@
 │       ├── hook.rs           # Standard + AGY `--host` hook runner, `--require-harness-yaml`, deny tracking, `blake3` tree hash
 │       ├── intel.rs          # Static symbols, fast subproject `ruff` diagnostics, co-change hotspots, JIT delta
 │       ├── verify.rs         # `.harness/config.yaml` (legacy fallback) + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
+│       ├── ratchet_base.rs   # Ratchet reference measured on the merge-base with `origin/main` (AH-I002-S09)
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
 │       ├── contract.rs       # Contract I/O shell: git/file collection, RED worktree proof, commit-gate exception
 │       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
@@ -113,7 +114,7 @@
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
 ├── intents/                  # Work queue: INTENT, SPEC and DRAFT per owner request; executor in `intents/EXECUTOR.md`
 ├── plugins/                  # Orca plugin `harness-observer` (TS sidebar panel and worker)
-├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `spec_check.ts`, `spec_judge.ts`, `pr_artifacts_check.ts`, `mac_runner_job.ts`, `guardrails.ts`) and `agent.sh`
+├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `spec_check.ts`, `spec_judge.ts`, `pr_artifacts_check.ts`, `pr_artifacts.ts`, `review_render.ts`, `model_config.ts`, `judge_cascade.ts`, `mac_runner_job.ts`, `guardrails.ts`) and `agent.sh`
 ├── apps/
 │   └── cavaco/               # Elixir Mix app `cavaco` (agent core, SPEC-H73/SPEC-R1); no dependency on hkit or Workshop
 ├── projects/                 # Vertical-slice projects (ADR-H08, ADR-H09)

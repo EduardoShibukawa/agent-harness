@@ -4,28 +4,30 @@ id: AH-I013-S01
 intent: AH-I013
 milestone: G1
 title: "Contract layer adopted into --layer all for docs/apps/*/tasks/"
-state: judging
+state: approved
 priority: 2
 depends_on: []
 needs_mac: false
 draft: S01-contract-layer-in-all.draft.md
 source: null
 approval:
-  by: null
-  at: null
-  spec_hash: null
-  evidence: null
-  quote: null
+  by: owner
+  at: 2026-12-24T14:57:58Z
+  spec_hash: 1ae5965220826a379f52d7375778b3391030490b212936b23148caa67c028e4d
+  evidence: chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEBbLtq6iEU1TigKafcNYhzf
+  quote: "Pode aprovar os dois, se tiver ajustes, peçam para ele fazer e depois já aprovar também."
 judge:
-  verdict: null
-  family: null
-  model: null
-  rubric: null
-  spec_hash: null
-  at: null
-  findings: null
+  verdict: ready_with_caveats
+  family: openai-codex
+  model: codex (local CLI, read-only, via Orca dispatch ctx_fafd1e8bd394)
+  rubric: "RUBRIC v3 §9 Part C"
+  spec_hash: 1ae5965220826a379f52d7375778b3391030490b212936b23148caa67c028e4d
+  at: 2026-12-24T14:57:58Z
+  findings: "SC1 = 1: BC-1 uses PLANTED and FIXED shell variables that the verifier does not define; all other criteria 2 (total 19/20)"
+
 pr: null
-updated: 2026-12-23
+owner_only: false
+updated: 2026-12-24
 ---
 
 # AH-I013-S01 — Contract layer adopted into `--layer all` for `docs/apps/*/tasks/`
@@ -55,8 +57,8 @@ In:
    already over 750 lines, does not grow): a fixture repo with only
    `docs/apps/x/tasks/T01.md` and a dead relative link fails `--layer all` with `HG-DOC-LINK`;
    the same repo with the link fixed passes; a repo with no task briefs keeps today's
-   behaviour (the existing `test_verify_all_adopts_contract_only_when_task_briefs_exist` stays
-   green unchanged).
+   behaviour (the existing `test_verify_all_adopts_contract_only_when_task_briefs_exist`, in
+   `crates/hkit-cli/src/verify_tests.rs`, stays green unchanged).
 3. **Tree clean-up so `main` stays green.** `hkit verify --layer contract` on `3922d94`
    reports `SPEC-H79` and `SPEC-H80` with no horizon; with `horizon:` added (checked locally),
    it then reports both with no `acs` or `atrs`, and neither spec has AC ids in its text. Each
@@ -74,7 +76,10 @@ Out: new contract rules; the `status:` front matter field (audit N2); the review
       layer under `--layer all`: a dead relative link fails with `HG-DOC-LINK`, and passes once
       fixed. Test `ah_i013_s01_ac_1_*` in `layers_tests.rs`.
 - [ ] **AC-2** A repo with no task briefs keeps today's result under `--layer all` (decision D1);
-      the existing adoption test still passes unchanged. Test `ah_i013_s01_ac_2_*`.
+      the existing adoption test `test_verify_all_adopts_contract_only_when_task_briefs_exist`
+      (`crates/hkit-cli/src/verify_tests.rs`, already on `main`) still passes, and this SPEC's PR
+      does not change that file. New test `ah_i013_s01_ac_2_*` in `layers_tests.rs`, written by
+      DRAFT task 2.
 - [ ] **AC-3** `hkit verify --layer contract` exits 0 on the PR head (no finding outside
       `contract.legacy`).
 - [ ] **AC-4** `SPEC-H06` names both task-brief places in its adoption rule.
@@ -90,16 +95,24 @@ named test that ran is a failure.
 
 ```sh
 d=$(mktemp -d)
-# AC-1 AC-2: the named tests run and pass (nextest prints PASS lines for each test it ran)
-TMPDIR=$d cargo nextest run -p hkit-cli --no-fail-fast -E 'test(/ah_i013_s01_/)' \
-  --status-level pass 2>&1 | tee "$d/n.log"
+# AC-1 AC-2: every named test passes (nextest exits non-zero if any fails), and each AC has
+# a PASS line (nextest prints one for each test it ran); no pipe, so a failure is not masked
+TMPDIR=$d cargo nextest run -p hkit-cli --no-tests=fail --no-fail-fast -E 'test(/ah_i013_s01_/)' \
+  --status-level pass > "$d/n.log" 2>&1 || { cat "$d/n.log"; exit 1; }
 grep -q 'PASS.*ah_i013_s01_ac_1_' "$d/n.log" || exit 1
 grep -q 'PASS.*ah_i013_s01_ac_2_' "$d/n.log" || exit 1
-TMPDIR=$d cargo nextest run -p hkit-cli -E 'test(test_verify_all_adopts_contract_only_when_task_briefs_exist)' || exit 1
+# AC-2: the existing adoption test ran and passed (a missing, renamed or ignored test is zero
+# tests run, which fails), and the PR leaves its file unchanged
+git diff --exit-code origin/main...HEAD -- crates/hkit-cli/src/verify_tests.rs || exit 1
+TMPDIR=$d cargo nextest run -p hkit-cli --no-tests=fail --status-level pass \
+  -E 'test(=verify::tests::test_verify_all_adopts_contract_only_when_task_briefs_exist)' \
+  > "$d/a.log" 2>&1 || { cat "$d/a.log"; exit 1; }
+grep -q 'PASS.*test_verify_all_adopts_contract_only_when_task_briefs_exist' "$d/a.log" || exit 1
 # AC-3
 cargo build -q -p hkit-cli && ./target/debug/hkit verify --layer contract || exit 1
-# AC-4
-grep -q 'docs/apps/<app>/tasks/' docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md || exit 1
+# AC-4: one line of SPEC-H06 (the adoption rule) names both places
+grep -F 'docs/tasks/' docs/apps/hkit/specs/SPEC-H06-sdlc-doc-chain-and-anti-slop-gates.md \
+  | grep -qF 'docs/apps/<app>/tasks/' || exit 1
 # BC-1: PLANTED and FIXED are the two head SHAs recorded in the Verification artifact
 for s in "$PLANTED failure" "$FIXED success"; do
   set -- $s

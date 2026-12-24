@@ -159,7 +159,7 @@ Status has one source: the `delivery` field in each spec's frontmatter, with the
 
 ## 5. Verification Reports (`docs/reports/`)
 
-- Daily repository audits (`docs/audit/`): one report per round, [HISTORY](audit/HISTORY.md) with the scores of every round; latest: [2026-12-23](audit/2026-12-23.md).
+- Daily repository audits (`docs/audit/`): one report per round, [HISTORY](audit/HISTORY.md) with the scores of every round; latest: [2026-12-24](audit/2026-12-24.md).
 - cargo test vs cargo-nextest (2026-12-22): [warm 54 s vs 30 s on 898 tests, 3/3 green each; adopted in this repo's CI](reports/2026-12-22-nextest-measure.md).
 - Repository audit (2026-12-22): [scores 0–10 for architecture, code, tests, vision, docs and AI readiness, with rubric, evidence and prioritized suggestions](reports/2026-12-22-repo-audit.md).
 - Specs/tasks JUDGE (2026-12-21): [SPEC-H73..H75 + 21 tasks round 1 BLOCK, fixes and round 2 PASS](reports/2026-12-21-specs-tasks-judge.md).
