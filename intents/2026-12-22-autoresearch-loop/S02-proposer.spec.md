@@ -4,7 +4,7 @@ id: AH-I011-S02
 intent: AH-I011
 milestone: R2
 title: "Model proposer for the autoresearch supervisor: loopback endpoint, prompt within a context cap, full-file proposals, serve hooks"
-state: approved
+state: running
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
@@ -28,7 +28,7 @@ judge:
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51273405422
 owner_only: false
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I011-S02 — Model proposer for the supervisor
