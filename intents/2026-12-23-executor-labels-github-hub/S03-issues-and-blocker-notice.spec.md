@@ -28,7 +28,7 @@ judge:
   findings: "SC10 = 1: the verifier creates a private directory but does not set TMPDIR to it; all other criteria 2 (19/20)"
 
 owner_only: true
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/148
 updated: 2026-12-24
 ---
 
