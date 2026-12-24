@@ -4,7 +4,7 @@ id: AH-I011-S04
 intent: AH-I011
 milestone: R2
 title: "Autoresearch sandbox: loopback-only network, no reads of keys and credentials, a cleaned environment"
-state: approved
+state: running
 priority: 3
 depends_on: [AH-I011-S01]
 needs_mac: false
@@ -26,7 +26,7 @@ judge:
   findings: https://github.com/EduardoShibukawa/agent-harness/actions/runs/51405445743
 owner_only: false
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I011-S04 — Sandbox: no network beyond loopback, no keys, clean environment
