@@ -188,6 +188,10 @@ Asked whether the qwen verdicts count and whether he approves S01 and S02, the o
 Asked to confirm that he had approved S01 and S02 and accepted the qwen verdict, he answered
 (chat:cmsg_01UxSukBWj4nVfUtqr2oC2zEEsbGfYLPHqdjERp97Vqr7n): "Confirmo.".
 
+2026-12-24, on S03 and S06, relayed by the coordinating session with no message id: "Pode aprovar os dois, se tiver ajustes, peçam para ele fazer e depois já aprovar também."
+Both were adjusted that day: S03 withdraws posted notices on rollback, and S06 accepts only the
+reviewed head SHA. Each still needs a passing verdict on its new text.
+
 ## SPECs
 
 | SPEC | Title | State | Depends on |

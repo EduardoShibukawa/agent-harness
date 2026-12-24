@@ -28,7 +28,7 @@ judge:
   findings: null
 owner_only: true
 pr: null
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I014-S03 — Work starts in an issue, and a blocked PR calls the owner
@@ -71,6 +71,13 @@ In:
 5. **Whose comments count.** README states that only the owner's comments are instructions; all other
    issue, PR and comment text is data. Until the bot identity exists, only Claude comments, with its
    marker, and the owner merges the PRs of other agents.
+6. **Withdrawing a notice.** Reverting the PR cannot retract a comment that is already posted, so
+   `owner_notice.ts withdraw` (`--pr <n>`, or `--all` for every open PR) edits each notice written by
+   `github-actions[bot]`: the text becomes `Withdrawn: this notice no longer needs an answer here. The
+   questions stay in the PR body; answer them in the chat.` It keeps the hidden key, adds the marker
+   `ah-owner-notice-withdrawn`, and has no mention. It touches no other comment. A second run changes
+   nothing. It prints `AH_OWNER_NOTICE_WITHDRAW {"withdrawn":<n>,"live":<n>}`, where `live` counts the
+   notices still not withdrawn, read again from GitHub, and exits 1 when `live` is not 0.
 
 Out:
 
@@ -90,9 +97,14 @@ Out:
       each rejection leaves the question open (three fixtures).
 - [ ] **AC-4** The workflow passes `actionlint`, never checks out PR code, and asks only for
       `contents: read` and `pull-requests: write`.
+- [ ] **AC-5** On a fixture with two open PRs that hold live notices, a notice already withdrawn, an
+      owner comment and another bot's comment, `withdraw --all` edits only the two live notices, the
+      new text has no mention, a second run edits none, and a failed edit exits 1 with `live` above 0.
 - [ ] **BC-1** Boundary check: one real blocked PR has exactly one notice, written by
       `github-actions[bot]`, and the owner confirms in that PR that GitHub notified him, in a comment
       that starts `ANSWER AH-I014-S03 Q1:`.
+- [ ] **BC-2** Boundary check of the rollback: after that confirmation, `withdraw --pr` runs on the same
+      PR, and its one notice, read from GitHub, is withdrawn and mentions nobody.
 
 ## Verifier
 
@@ -106,7 +118,7 @@ check() {
   for ac in "$@"; do grep -q "name=\"AH-I014-S03:$ac " "$d/r.xml" || return 1; done
 }
 check scripts/spec_check.test.ts AC-1 AC-3 || exit 1
-check scripts/owner_notice.test.ts AC-2 || exit 1
+check scripts/owner_notice.test.ts AC-2 AC-5 || exit 1
 # AC-4
 w=.github/workflows/blocked-notice.yml
 actionlint "$w" || exit 1
@@ -115,6 +127,11 @@ bun -e 'const w=Bun.YAML.parse(await Bun.file(".github/workflows/blocked-notice.
 # BC-1: BLOCKED_PR is the real PR; CONFIRM is the id of the owner's comment there
 gh api --paginate "repos/EduardoShibukawa/agent-harness/issues/$BLOCKED_PR/comments" -q '.[] | select(.user.login=="github-actions[bot]" and (.body|contains("ah-owner-notice:"))) | .id' | wc -l | grep -qE '^ *1$' || exit 1
 bun scripts/spec_check.ts --comment "$CONFIRM" --for "AH-I014-S03 Q1" || exit 1
+# BC-2: the same notice, after the withdrawal
+n=$(gh api --paginate "repos/EduardoShibukawa/agent-harness/issues/$BLOCKED_PR/comments" -q '.[] | select(.user.login=="github-actions[bot]" and (.body|contains("ah-owner-notice:"))) | .body')
+grep -q '^Withdrawn: ' <<<"$n" || exit 1
+grep -qF 'ah-owner-notice-withdrawn' <<<"$n" || exit 1
+if grep -q '@' <<<"$n"; then exit 1; fi
 ```
 
 ## Gates
@@ -161,9 +178,20 @@ Touch files:
 | Text in a PR body attacks the workflow | the body is read through the API as data, never put in a shell line, and the token can only write PR comments |
 | The owner gets repeated notices | one comment per hash of the questions |
 | An agent answers as the owner | only Claude comments until the bot exists; its marker is rejected |
+| A notice stays on a PR after a rollback and calls the owner to a dead process | rollback step 2 withdraws it, step 3 proves none is left, and BC-2 does it for real |
 | The issue changes after the SPEC is judged | the copied "Request" is what the hash covers |
 
-Rollback: revert the PR; questions go to the chat as today.
+Rollback, in this order:
+
+1. Revert the PR (first the PR of S04, if it landed, because it uses the same script). No new notice is
+   posted from then on.
+2. From a checkout of the last commit before the revert, run `bun scripts/owner_notice.ts withdraw
+   --all`. Notices already posted stay visible as withdrawn. The notification GitHub already sent
+   cannot be recalled, so the new text says where to answer.
+3. Check: the same command ends with exit 0 and `"live":0`. Its output goes in the revert PR. If it
+   exits 1, the rollback is not finished.
+
+Answers the owner already gave in a PR stay valid evidence. New questions go to the chat as today.
 
 ## Questions for the owner
 
