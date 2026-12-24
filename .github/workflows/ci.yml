@@ -217,7 +217,7 @@ jobs:
       - name: Autoresearch isolation test (Seatbelt)
         run: |
           command -v cargo >/dev/null || export PATH="$HOME/.cargo/bin:$PATH"
-          cargo test -q -p hkit-cli --test autoresearch_frozen
+          cargo test -q -p hkit-cli --test autoresearch_frozen --test autoresearch_isolation
       - name: Upload receipt artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -4,10 +4,11 @@
 
 use crate::cli::AutoresearchAction;
 use hkit_core::autoresearch::{
-    decide, ledger_row, median, parse_program, scope_verdict, seatbelt_profile, Decision, Program,
-    Verdict, LEDGER_HEADER,
+    credential_paths, decide, ledger_row, median, parse_program, scope_verdict, seatbelt_profile,
+    Decision, Program, Verdict, LEDGER_HEADER,
 };
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -32,7 +33,8 @@ pub(crate) fn run(action: AutoresearchAction) -> u8 {
             repo,
             candidates,
             out,
-        } => match Supervisor::start(&program, &repo, &candidates, &out) {
+            require_isolation,
+        } => match Supervisor::start(&program, &repo, &candidates, &out, require_isolation) {
             Ok(mut s) => s.run_all(),
             Err((code, e)) => {
                 eprintln!("hkit autoresearch: {e}");
@@ -53,10 +55,16 @@ enum Child {
     TimedOut,
 }
 
-/// Run `sh -c cmd` in `dir`, in its own process group, until `deadline`, under
-/// the Seatbelt `profile` when there is one. The whole group is killed
-/// afterwards, so nothing it started outlives it.
-fn run_child(dir: &Path, cmd: &str, deadline: Instant, profile: Option<&str>) -> Child {
+/// Run `sh -c cmd` in `dir`, in its own process group, until `deadline`, with
+/// only the variables in `env`, under the Seatbelt `profile` when there is one.
+/// The whole group is killed afterwards, so nothing it started outlives it.
+fn run_child(
+    dir: &Path,
+    cmd: &str,
+    deadline: Instant,
+    env: &[(OsString, OsString)],
+    profile: Option<&str>,
+) -> Child {
     let mut command = match profile {
         Some(p) => {
             let mut c = Command::new(SANDBOX_EXEC);
@@ -71,6 +79,8 @@ fn run_child(dir: &Path, cmd: &str, deadline: Instant, profile: Option<&str>) ->
     };
     let spawned = command
         .current_dir(dir)
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -201,11 +211,24 @@ struct Supervisor {
     /// `None` where Seatbelt does not exist (the post-run checks still apply).
     cand_profile: Option<String>,
     best_profile: Option<String>,
+    /// The cleaned environment gates and benches start with.
+    env: Vec<(OsString, OsString)>,
 }
 
 impl Supervisor {
-    fn start(contract: &Path, repo: &Path, cands: &Path, out: &Path) -> Result<Self, (u8, String)> {
+    fn start(
+        contract: &Path,
+        repo: &Path,
+        cands: &Path,
+        out: &Path,
+        require_isolation: bool,
+    ) -> Result<Self, (u8, String)> {
         let (program, hash) = load(contract).map_err(|e| (2, e))?;
+        if require_isolation && !cfg!(target_os = "macos") {
+            let e =
+                "--require-isolation: Seatbelt is macOS-only; candidate code would run unisolated";
+            return Err((2, e.into()));
+        }
         let io = |e: std::io::Error| (1, e.to_string());
         let repo_abs = repo.canonicalize().map_err(io)?;
         let contract_abs = contract.canonicalize().map_err(io)?;
@@ -234,7 +257,11 @@ impl Supervisor {
         writeln!(ledger, "{LEDGER_HEADER}").map_err(io)?;
         let (cand_profile, best_profile) =
             sandbox_profiles(&program, &out, &best, &contract_abs).map_err(|e| (2, e))?;
+        let env = std::env::vars_os()
+            .filter(|(k, _)| k.to_str().is_some_and(|k| program.env_allowed(k)))
+            .collect();
         Ok(Self {
+            env,
             program,
             contract: contract_abs,
             contract_rel,
@@ -356,7 +383,8 @@ impl Supervisor {
             Decision::without_samples(Verdict::Timeout, format!("iteration_budget_s {b} exceeded"))
         };
         for gate in &self.program.gate_cmds {
-            match run_child(&self.cand, gate, deadline, self.cand_profile.as_deref()) {
+            let profile = self.cand_profile.as_deref();
+            match run_child(&self.cand, gate, deadline, &self.env, profile) {
                 Child::TimedOut => return timeout(),
                 Child::Done { ok: false, .. } => {
                     return Decision::without_samples(
@@ -383,7 +411,8 @@ impl Supervisor {
                 } else {
                     (&self.best, self.best_profile.as_deref())
                 };
-                let stdout = match run_child(dir, &self.program.bench_cmd, deadline, profile) {
+                let bench = &self.program.bench_cmd;
+                let stdout = match run_child(dir, bench, deadline, &self.env, profile) {
                     Child::TimedOut => return timeout(),
                     Child::Done { ok: false, .. } => return crash("bench_cmd failed".into()),
                     Child::Done { ok: true, stdout } => stdout,
@@ -494,9 +523,26 @@ impl Supervisor {
     }
 }
 
+/// Credential paths under the real `$HOME`, plus the target of each one that is
+/// a symlink (Seatbelt matches the resolved path).
+fn credential_forms() -> Result<Vec<String>, String> {
+    let home = std::env::var_os("HOME").ok_or("HOME is not set; cannot deny credential reads")?;
+    let home = fs::canonicalize(&home).map_err(|e| format!("HOME: {e}"))?;
+    let mut paths = credential_paths(&home);
+    let targets: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect();
+    paths.extend(targets);
+    paths.sort();
+    paths.dedup();
+    Ok(paths.iter().flat_map(|p| path_forms(p)).collect())
+}
+
 /// Seatbelt profiles on macOS: code run in the candidate cannot write the best
 /// tree, the frozen files or the run's records; code run in the best tree
-/// cannot write the candidate tree, its own frozen files or the records. Fails
+/// cannot write the candidate tree, its own frozen files or the records. Neither
+/// reaches the network beyond loopback nor reads keys and credentials. Fails
 /// closed when Seatbelt is missing or the supervisor already runs sandboxed.
 /// Elsewhere there is no sandbox and only the post-run checks apply.
 fn sandbox_profiles(
@@ -542,7 +588,8 @@ fn sandbox_profiles(
     // directory (index, HEAD) lives under the best tree and stays writable,
     // because builds may run git there. Objects and refs stay denied.
     let admin: Vec<String> = path_forms(&best.join(".git/worktrees/cand"));
-    let cand_profile = seatbelt_profile(&subpaths(best), &literals(&cand), &admin)?;
-    let best_profile = seatbelt_profile(&subpaths(&cand), &literals(best), &[])?;
+    let creds = credential_forms()?;
+    let cand_profile = seatbelt_profile(&subpaths(best), &literals(&cand), &admin, &creds)?;
+    let best_profile = seatbelt_profile(&subpaths(&cand), &literals(best), &[], &creds)?;
     Ok((Some(cand_profile), Some(best_profile)))
 }

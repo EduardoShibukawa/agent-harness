@@ -3,7 +3,8 @@
 //! commands and passes their results in.
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// Whether a larger or a smaller metric is better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -37,7 +38,30 @@ pub struct Program {
     pub iteration_budget_s: u64,
     pub job_budget_s: u64,
     pub max_iterations: u32,
+    /// Extra variables gates and benches may see, beside `ENV_ALLOWLIST`.
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
 }
+
+/// Variables every gate and bench keeps; the rest of the environment is dropped.
+const ENV_ALLOWLIST: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "CARGO_TARGET_DIR",
+];
+
+/// Words that make a variable name look like a secret.
+const SECRET_WORDS: &[&str] = &["TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"];
 
 impl Program {
     /// Whether `path` (repo-relative) matches a `frozen` glob.
@@ -45,6 +69,11 @@ impl Program {
         self.frozen
             .iter()
             .any(|g| crate::risk::glob_match_path(g, path))
+    }
+
+    /// Whether a gate or bench may see the environment variable `name`.
+    pub fn env_allowed(&self, name: &str) -> bool {
+        ENV_ALLOWLIST.contains(&name) || self.env_passthrough.iter().any(|n| n == name)
     }
 }
 
@@ -89,7 +118,20 @@ fn validate(p: &Program) -> Result<(), String> {
     if p.max_iterations == 0 {
         return Err("max_iterations must be at least 1".into());
     }
+    if let Some(n) = p.env_passthrough.iter().find(|n| !passthrough_ok(n)) {
+        return Err(format!(
+            "env_passthrough name must match ^[A-Z][A-Z0-9_]*$ and not look like a secret: {n:?}"
+        ));
+    }
     Ok(())
+}
+
+fn passthrough_ok(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && !SECRET_WORDS.iter().any(|w| name.contains(w))
 }
 
 /// Scope verdict: only `target_file` may change, nothing untracked appears,
@@ -118,30 +160,93 @@ pub fn scope_verdict(
     Ok(())
 }
 
-/// Seatbelt (macOS `sandbox-exec`) profile for a gate or bench: everything is
-/// allowed except writing under `deny_subpaths` or to `deny_literals`, so the
-/// code under test cannot touch the other tree, the frozen files or the run's
-/// own records. `allow_subpaths` re-open places inside a denied subpath (SBPL:
-/// the last matching rule wins). Paths must be absolute, with no quote,
+/// Keys and credentials code under test may not read: `home` entries are
+/// relative to `$HOME` (a file, or a directory with all it holds), `regex`
+/// entries match any absolute path.
+const CREDENTIAL_READS: &[(&str, &str)] = &[
+    ("home", ".ssh"),
+    ("home", ".gnupg"),
+    ("home", ".aws"),
+    ("home", ".config/gh"),
+    ("home", ".docker"),
+    ("home", ".kube"),
+    ("home", "Library/Keychains"),
+    ("home", ".netrc"),
+    ("home", ".git-credentials"),
+    ("home", ".npmrc"),
+    ("home", ".pypirc"),
+    ("home", ".cargo/credentials"),
+    ("home", ".cargo/credentials.toml"),
+    ("regex", r"/\.credentials[^/]*$"),
+    ("regex", r"/\.runner$"),
+];
+
+/// The `home` entries of `CREDENTIAL_READS` as paths under `home`.
+pub fn credential_paths(home: &Path) -> Vec<PathBuf> {
+    CREDENTIAL_READS
+        .iter()
+        .filter(|(kind, _)| *kind == "home")
+        .map(|(_, p)| home.join(p))
+        .collect()
+}
+
+/// Loopback only. DNS goes through mDNSResponder, whose Unix socket is
+/// `network*` but whose Mach service needs its own rule. Known limit, accepted by the owner
+/// (PR #144): Seatbelt's `localhost` filter also allows binding the wildcard address. Outbound
+/// stays loopback only; inbound from another host on such a socket is not tested.
+const NETWORK_RULES: &str = r#"(deny network*)
+(deny mach-lookup (global-name "com.apple.dnssd.service"))
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+"#;
+
+/// Seatbelt (macOS `sandbox-exec`) profile for a gate or bench. Everything is
+/// allowed except:
+/// - writing under `deny_subpaths` or to `deny_literals`, so the code under
+///   test cannot touch the other tree, the frozen files or the run's own
+///   records; `allow_subpaths` re-open places inside a denied subpath;
+/// - any network beyond loopback;
+/// - reading `credentials` (from [`credential_paths`]) and the `regex` entries
+///   of `CREDENTIAL_READS`. Writing them and renaming their parents is denied
+///   too, because a renamed file would no longer match its rule.
+///
+/// SBPL: the last matching rule wins. Paths must be absolute, with no quote,
 /// backslash or control character.
 pub fn seatbelt_profile(
     deny_subpaths: &[String],
     deny_literals: &[String],
     allow_subpaths: &[String],
+    credentials: &[String],
 ) -> Result<String, String> {
     let mut out = String::from("(version 1)\n(allow default)\n");
+    let mut parents = BTreeSet::new();
+    for p in credentials {
+        let ancestors = Path::new(p).ancestors().skip(1);
+        parents.extend(ancestors.filter_map(Path::to_str).map(str::to_string));
+    }
+    parents.remove("/");
+    let parents: Vec<String> = parents.into_iter().collect();
     for (rule, kind, paths) in [
-        ("deny", "subpath", deny_subpaths),
-        ("deny", "literal", deny_literals),
-        ("allow", "subpath", allow_subpaths),
+        ("deny file-write*", "subpath", deny_subpaths),
+        ("deny file-write*", "literal", deny_literals),
+        ("allow file-write*", "subpath", allow_subpaths),
+        ("deny file-read* file-write*", "subpath", credentials),
+        ("deny file-write-unlink", "literal", &parents),
     ] {
         for p in paths {
             if !p.starts_with('/') || p.chars().any(|c| c == '"' || c == '\\' || c.is_control()) {
                 return Err(format!("unsafe path for the sandbox profile: {p:?}"));
             }
-            out.push_str(&format!("({rule} file-write* ({kind} \"{p}\"))\n"));
+            out.push_str(&format!("({rule} ({kind} \"{p}\"))\n"));
         }
     }
+    for (_, re) in CREDENTIAL_READS.iter().filter(|(kind, _)| *kind == "regex") {
+        out.push_str(&format!(
+            "(deny file-read* file-write* (regex #\"{re}\"))\n"
+        ));
+    }
+    out.push_str(NETWORK_RULES);
     Ok(out)
 }
 
@@ -292,6 +397,7 @@ mod tests {
             &["/o/tree".into()],
             &["/o/cand/bench.sh".into()],
             &["/o/tree/.git/worktrees/cand".into()],
+            &[],
         );
         let p = p.unwrap_or_default();
         let deny = p.find("(deny file-write* (subpath \"/o/tree\"))");
@@ -301,8 +407,103 @@ mod tests {
             "allow must come after deny: {p}"
         );
         assert!(p.contains("(deny file-write* (literal \"/o/cand/bench.sh\"))"));
-        assert!(seatbelt_profile(&["rel".into()], &[], &[]).is_err());
-        assert!(seatbelt_profile(&[], &["/a\"b".into()], &[]).is_err());
+        assert!(seatbelt_profile(&["rel".into()], &[], &[], &[]).is_err());
+        assert!(seatbelt_profile(&[], &["/a\"b".into()], &[], &[]).is_err());
+        assert!(seatbelt_profile(&[], &[], &[], &["rel".into()]).is_err());
+    }
+
+    // AH-I011-S04:AC-5
+    #[test]
+    fn profile_denies_network_except_loopback() {
+        let p = seatbelt_profile(&[], &[], &[], &[]).unwrap_or_default();
+        let deny = p.find("(deny network*)");
+        assert!(deny.is_some(), "{p}");
+        for allow in [
+            "(allow network-bind (local ip \"localhost:*\"))",
+            "(allow network-inbound (local ip \"localhost:*\"))",
+            "(allow network-outbound (remote ip \"localhost:*\"))",
+        ] {
+            assert!(p.find(allow) > deny, "{allow} must come after deny: {p}");
+        }
+        assert_eq!(p.matches("(allow network").count(), 3, "{p}");
+    }
+
+    // AH-I011-S04:AC-5
+    #[test]
+    fn profile_denies_credential_reads() {
+        let creds: Vec<String> = credential_paths(Path::new("/h"))
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let p = seatbelt_profile(&[], &[], &["/h".into()], &creds).unwrap_or_default();
+        let allow = p.find("(allow file-write* (subpath \"/h\"))");
+        for path in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".config/gh",
+            ".docker",
+            ".kube",
+            "Library/Keychains",
+            ".netrc",
+            ".git-credentials",
+            ".npmrc",
+            ".pypirc",
+            ".cargo/credentials",
+            ".cargo/credentials.toml",
+        ] {
+            let rule = format!("(deny file-read* file-write* (subpath \"/h/{path}\"))");
+            assert!(allow.is_some() && p.find(&rule) > allow, "{rule}: {p}");
+        }
+        for re in [r"/\.credentials[^/]*$", r"/\.runner$"] {
+            let rule = format!("(deny file-read* file-write* (regex #\"{re}\"))");
+            assert!(p.contains(&rule), "{rule}: {p}");
+        }
+        assert!(!p.contains("(allow file-read"), "{p}");
+        // Moving `.config` away would take `.config/gh` out of its rule.
+        assert!(p.contains("(deny file-write-unlink (literal \"/h/.config\"))"));
+        assert!(!p.contains("(literal \"/\")"), "{p}");
+    }
+
+    // AH-I011-S04:AC-5
+    #[test]
+    fn env_allowlist_drops_secrets() -> Result<(), String> {
+        let mut p = program()?;
+        for name in ["PATH", "HOME", "TMPDIR", "CARGO_TARGET_DIR"] {
+            assert!(p.env_allowed(name), "{name}");
+        }
+        for name in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK"] {
+            assert!(!p.env_allowed(name), "{name}");
+        }
+        assert!(!p.env_allowed("LLMH_PACK"));
+        p.env_passthrough = vec!["LLMH_PACK".into()];
+        assert!(p.env_allowed("LLMH_PACK"));
+        Ok(())
+    }
+
+    // AH-I011-S04:AC-5
+    #[test]
+    fn passthrough_rejects_secret_names() {
+        let check = |name: &str| {
+            let field = format!("reps: 3\nenv_passthrough: [\"{name}\"]");
+            parse_program(&GOOD.replacen("reps: 3", &field, 1)).map(|(p, _)| p.env_passthrough)
+        };
+        for name in [
+            "MY_TOKEN",
+            "API_KEY",
+            "SECRET_X",
+            "DB_PASSWORD",
+            "CREDENTIALS",
+            "lower_case",
+            "1X",
+            "_X",
+            "A-B",
+            "",
+        ] {
+            let err = check(name).err().unwrap_or_default();
+            assert!(err.contains("env_passthrough"), "{name:?}: {err}");
+        }
+        assert_eq!(check("LLMH_PACK2"), Ok(vec!["LLMH_PACK2".to_string()]));
     }
 
     const GOOD: &str = "---
