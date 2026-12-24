@@ -84,6 +84,13 @@ pub(crate) fn find_manifest_dir(repo: &Path, manifest: &str) -> Option<PathBuf> 
     })
 }
 
+/// True when `docs/tasks/` or any `docs/apps/<app>/tasks/` is a directory.
+fn carries_task_briefs(repo: &Path) -> bool {
+    repo.join("docs/tasks").is_dir()
+        || fs::read_dir(repo.join("docs/apps"))
+            .is_ok_and(|apps| apps.flatten().any(|app| app.path().join("tasks").is_dir()))
+}
+
 /// Layer checks plus the structured contract findings for JSON output.
 pub(crate) struct LayerOutcome {
     pub ok: bool,
@@ -108,7 +115,7 @@ pub(crate) fn check_layers_detailed(
     let mut contract_findings = Vec::new();
     let cwd = std::env::current_dir().unwrap_or_else(|_| repo.to_path_buf());
     // A repo adopts the contract layer into `all` by carrying task briefs.
-    if layer == LayerArg::Contract || (layer == LayerArg::All && repo.join("docs/tasks").is_dir()) {
+    if layer == LayerArg::Contract || (layer == LayerArg::All && carries_task_briefs(repo)) {
         let (contract_ok, findings) = crate::contract::collect_contract_findings(repo, opts);
         logs.push_str(&crate::contract::format_contract_findings(&findings));
         contract_findings = findings;
