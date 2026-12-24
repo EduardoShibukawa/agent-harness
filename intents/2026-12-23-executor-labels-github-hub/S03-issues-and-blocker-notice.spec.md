@@ -4,8 +4,8 @@ id: AH-I014-S03
 intent: AH-I014
 milestone: M1
 title: "Work starts in an issue, and a blocked PR calls the owner"
-state: approved
-exec: claude
+state: running
+exec: duet
 priority: 2
 depends_on: [AH-I014-S01]
 needs_mac: false
@@ -28,7 +28,7 @@ judge:
   findings: "SC10 = 1: the verifier creates a private directory but does not set TMPDIR to it; all other criteria 2 (19/20)"
 
 owner_only: true
-pr: null
+pr: https://github.com/EduardoShibukawa/agent-harness/pull/148
 updated: 2026-12-24
 ---
 
