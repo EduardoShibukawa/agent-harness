@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AUTO_APPROVAL_RULE, GRANDFATHERED, loadSpec, questionRules, specHash, stateRules } from "./spec_check";
 import { checkComment } from "./spec_evidence";
+import { OWNER_CATEGORIES, SCORE_IDS, parseJudgeOutput } from "./spec_judge";
 
 /** Each test starts several processes (bun, gitleaks); CI runs suites in parallel. */
 const TIMEOUT = 60_000;
@@ -191,7 +192,10 @@ test("AH-I006-S01:AC-4 checks the judge block, its hash and the approval hash; g
 
 /** The good fixture approved by the coordinator under the owner's rule (AH-I007-S09, Scope 1). */
 const coordinator = (s: string): string =>
-  s.replace("  by: null", "  by: coordinator").replace("  evidence: null", `  evidence: run:51268490217\n  rule: ${AUTO_APPROVAL_RULE}`);
+  s
+    .replace("  findings: null", "  findings: null\n  owner_decision: none")
+    .replace("  by: null", "  by: coordinator")
+    .replace("  evidence: null", `  evidence: run:51268490217\n  rule: ${AUTO_APPROVAL_RULE}`);
 
 test("AH-I007-S09:AC-1 accepts an automatic approval and names the rule for each planted defect", () => {
   const auto = (verdict = "ready", judgeHash = (h: string) => h, approvalHash = (h: string) => h, edit = (s: string) => s) =>
@@ -220,6 +224,36 @@ test("AH-I007-S09:AC-2 needs owner_only from aligned on and refuses the coordina
   const owners = (s: string) => coordinator(s).replace("owner_only: false", "owner_only: true");
   expect(judged("approved", "ready", (h) => h, (h) => h, owners)).toEqual(["auto-approval-owner-only"]);
   expect(judged("running", "ready", (h) => h, (h) => h, owners)).toEqual(["auto-approval-owner-only"]);
+}, TIMEOUT);
+
+/** An owner fixture approved by the coordinator, with the category the judge script reads from `answer`. */
+function ownerRules(fixture: string, answer: unknown, ownerOnly = false): string[] {
+  const scores = Object.fromEntries(SCORE_IDS.map((id) => [id, 2]));
+  const { owner_decision } = parseJudgeOutput(JSON.stringify({ scores, findings: [], verdict: "ready", owner_decision: answer }));
+  const doc = loadSpec(FIX, fixture);
+  const judge = { verdict: "ready", spec_hash: doc.hash, owner_decision: owner_decision.category };
+  const approval = { by: "coordinator", spec_hash: doc.hash, evidence: "run:51268490217", rule: AUTO_APPROVAL_RULE };
+  return stateRules({ ...doc, front: { ...doc.front, state: "approved", owner_only: ownerOnly || doc.front.owner_only, judge, approval } });
+}
+
+test("AH-I014-S02:AC-1 stops the automatic approval on each owner category and on unsure, and accepts none", () => {
+  // Answers written by hand in the judge's format; the real model answers in the self-test (BC-1).
+  const answers = JSON.parse(readFileSync(join(FIX, "owner-answers.json"), "utf8"));
+  expect(Object.keys(answers)).toEqual([...OWNER_CATEGORIES, "unsure"]);
+  for (const [name, answer] of Object.entries(answers)) {
+    const fixture = `owner-${name}.spec.md`;
+    expect(loadSpec(FIX, fixture).front.owner_only).toBe(false);
+    expect(ownerRules(fixture, answer)).toEqual([`auto-approval-owner-decision: ${name}`]);
+    expect(ownerRules(fixture, { category: "none", reason: "" })).toEqual([]);
+  }
+}, TIMEOUT);
+
+test("AH-I014-S02:AC-2 none does not lift owner_only: true, and a missing owner_decision fails", () => {
+  expect(ownerRules("owner-money.spec.md", { category: "none", reason: "" }, true)).toEqual(["auto-approval-owner-only"]);
+  const without = (s: string) => coordinator(s).replace("\n  owner_decision: none", "");
+  for (const state of ["approved", "running"]) expect(judged(state, "ready", (h) => h, (h) => h, without)).toEqual(["auto-approval-owner-decision: missing"]);
+  // The owner's own approval keeps today's checks.
+  expect(judged("approved", "ready", (h) => h)).toEqual([]);
 }, TIMEOUT);
 
 test("AH-I014-S01:AC-1 accepts each executor and names the rule for a missing, unknown or two-value exec", () => {

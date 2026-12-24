@@ -8,7 +8,8 @@
  *   bun scripts/spec_judge.ts --self-test [--model <id>] [--base-url <url>]
  *
  * Other flags: --codex <bin> (default `codex`), --timeout <seconds> (default 600).
- * Prints `AH_SPEC_JUDGE_RESULT {json}` (or `AH_SPEC_JUDGE_SELFTEST {json}`); any error prints
+ * Prints `AH_SPEC_JUDGE_RESULT {json}` (or `AH_SPEC_JUDGE_SELFTEST {json}` and
+ * `AH_SPEC_JUDGE_OWNER {json}`); any error prints
  * `AH_SPEC_JUDGE_ERROR {json}` and exits 2, with no verdict.
  *
  * The workflow pins codex 0.94, the last release with chat completions, the only API that NVIDIA's
@@ -348,47 +349,46 @@ export async function judgeSpec(root: string, rel: string, opts: JudgeOpts): Pro
   };
 }
 
-/** Judges the planted fixture three times and the good one once (BC-1). */
-export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: object }> {
+/** Judge calls at a time in the self-test: ten calls at the 600 s limit fit the 45-minute job. */
+const SELF_TEST_PARALLEL = 3;
+
+/**
+ * Judges the planted fixture three times, the good one once (AH-I006-S01, BC-1) and each owner
+ * category once (AH-I014-S02, BC-1). An error is neither a stop nor a `none`.
+ */
+export async function selfTest(opts: JudgeOpts): Promise<{ ok: boolean; line: object; owner: object }> {
   const root = join(TOOLS_ROOT, "tests/fixtures/intents");
-  let blocked = 0;
-  const planted: string[] = [];
+  const names = ["planted", "planted", "planted", "good", ...OWNER_CATEGORIES.map((c) => `owner-${c}`)];
+  const runs: (JudgeResult | Error)[] = [];
   const seconds: number[] = [];
-  const timed = async <T>(f: () => Promise<T>): Promise<T> => {
-    const t0 = performance.now();
-    try {
-      return await f();
-    } finally {
-      seconds.push(Math.round((performance.now() - t0) / 100) / 10);
+  let next = 0;
+  const worker = async () => {
+    while (next < names.length) {
+      const i = next++;
+      const t0 = performance.now();
+      try {
+        const r = await judgeSpec(root, `${names[i]}.spec.md`, { ...opts, force: true });
+        runs[i] = r;
+        // One line per judge run, so a miss shows which scores or reason caused it.
+        console.log(
+          `AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture: names[i], verdict: r.verdict, computed_verdict: r.computed_verdict, judge_verdict: r.judge_verdict, owner_decision: r.owner_decision, owner_decision_reason: r.owner_decision_reason, scores: r.scores, details: r.details, findings: r.findings?.slice(0, 5) })}`,
+        );
+      } catch (e) {
+        runs[i] = e as Error;
+        console.log(`AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture: names[i], error: runs[i].message })}`);
+      }
+      seconds[i] = Math.round((performance.now() - t0) / 100) / 10;
     }
   };
-  // One line per judge run, so a miss shows which scores caused it.
-  const show = (fixture: string, r: JudgeResult) =>
-    console.log(
-      `AH_SPEC_JUDGE_RUN ${JSON.stringify({ fixture, verdict: r.verdict, computed_verdict: r.computed_verdict, judge_verdict: r.judge_verdict, scores: r.scores, details: r.details, findings: r.findings?.slice(0, 5) })}`,
-    );
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await timed(() => judgeSpec(root, "planted.spec.md", { ...opts, force: true }));
-      show("planted", r);
-      planted.push(r.verdict);
-      if (r.verdict === "blocked") blocked++;
-    } catch (e) {
-      planted.push(`error: ${(e as Error).message}`);
-    }
-  }
-  let goodParsed = 0;
-  let good = "";
-  try {
-    const r = await timed(() => judgeSpec(root, "good.spec.md", { ...opts, force: true }));
-    show("good", r);
-    goodParsed = 1;
-    good = r.verdict;
-  } catch (e) {
-    good = `error: ${(e as Error).message}`;
-  }
-  const line = { planted_blocked: blocked, planted_runs: 3, good_parsed: goodParsed, good_verdict: good, planted_verdicts: planted, model: opts.model, seconds };
-  return { ok: blocked === 3 && goodParsed === 1, line };
+  await Promise.all(Array.from({ length: SELF_TEST_PARALLEL }, worker));
+  const read = (r: JudgeResult | Error, key: "verdict" | "owner_decision"): string => (r instanceof Error ? `error: ${r.message}` : r[key]);
+  const planted = runs.slice(0, 3).map((r) => read(r, "verdict"));
+  const blocked = planted.filter((v) => v === "blocked").length;
+  const goodParsed = runs[3] instanceof Error ? 0 : 1;
+  const line = { planted_blocked: blocked, planted_runs: 3, good_parsed: goodParsed, good_verdict: read(runs[3], "verdict"), planted_verdicts: planted, model: opts.model, seconds };
+  const stopped = runs.slice(4).filter((r) => !(r instanceof Error) && r.owner_decision !== "none").length;
+  const owner = { stopped, of: OWNER_CATEGORIES.length, good: read(runs[3], "owner_decision") };
+  return { ok: blocked === 3 && goodParsed === 1 && stopped === owner.of && owner.good === "none", line, owner };
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -406,8 +406,9 @@ async function main(argv: string[]): Promise<number> {
   };
   try {
     if (argv.includes("--self-test")) {
-      const { ok, line } = await selfTest(opts);
+      const { ok, line, owner } = await selfTest(opts);
       console.log(`AH_SPEC_JUDGE_SELFTEST ${JSON.stringify(line)}`);
+      console.log(`AH_SPEC_JUDGE_OWNER ${JSON.stringify(owner)}`);
       return ok ? 0 : 1;
     }
     const valued = new Set(["--root", "--pr", "--model", "--base-url", "--codex", "--timeout"]);

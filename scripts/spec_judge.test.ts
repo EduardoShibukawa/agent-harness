@@ -9,7 +9,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_BASE_URL, DEFAULT_MODEL, computeVerdict, familyOf, ownerDefinition } from "./spec_judge";
+import { DEFAULT_BASE_URL, DEFAULT_MODEL, OWNER_CATEGORIES, computeVerdict, familyOf, ownerDefinition } from "./spec_judge";
 import { specHash } from "./spec_check";
 
 /** Each test starts several processes (bun, gitleaks); CI runs suites in parallel. */
@@ -189,6 +189,42 @@ test("AH-I014-S02:AC-3 gives no verdict without a known owner_decision, and reco
   const hash = specHash(join(s.root, "intents/x/good.spec.md"), join(s.root, "intents/x/good.draft.md"));
   const old = setup((t) => t.replace("judge:\n  verdict: null", "judge:\n  verdict: ready").replace(/(judge:[\s\S]*?)spec_hash: null/, `$1spec_hash: ${hash}`));
   expect(judge(old, { ...answer, owner_decision: NONE }).result).toMatchObject({ cached: false, owner_decision: "none" });
+}, TIMEOUT);
+
+test("AH-I014-S02 self-test prints the owner line BC-1 reads, and fails on a miss or an error", () => {
+  const answers = JSON.parse(readFileSync(join(FIX, "owner-answers.json"), "utf8"));
+  const dir = mkdtempSync(join(tmpdir(), "spec-judge-"));
+  const codex = join(dir, "fake-codex");
+  // Answers by the id of the SPEC on stdin; the planted fixture (AH-I901) gets a blocking score.
+  writeFileSync(
+    codex,
+    `#!/usr/bin/env bun
+const argv = process.argv.slice(2);
+const id = (await Bun.stdin.text()).match(/<<<SPEC\\n[\\s\\S]*?^id: (\\S+)/m)[1];
+const { scores, decisions } = JSON.parse(process.env.FAKE_ANSWERS);
+if (id === "AH-I901-S01") scores.SC1.score = 0;
+if (decisions[id]) await Bun.write(argv[argv.indexOf("-o") + 1], JSON.stringify({ scores, findings: [], verdict: "ready", owner_decision: decisions[id] }));
+`,
+  );
+  chmodSync(codex, 0o755);
+  const idOf = (name: string) => readFileSync(join(FIX, `${name}.spec.md`), "utf8").match(/^id: (\S+)/m)![1];
+  const recorded = Object.fromEntries([["good", NONE], ["planted", NONE], ...OWNER_CATEGORIES.map((c) => [`owner-${c}`, answers[c]])].map(([n, a]) => [idOf(n as string), a]));
+  const selfTest = (over: Record<string, unknown>) => {
+    const env = { ...process.env, FAKE_ANSWERS: JSON.stringify({ scores: scores(), decisions: { ...recorded, ...over } }) };
+    const p = Bun.spawnSync(["bun", SCRIPT, "--self-test", "--codex", codex], { env, stdout: "pipe", stderr: "pipe" });
+    return { code: p.exitCode, out: p.stdout.toString() };
+  };
+  const pass = selfTest({});
+  expect(pass.out).toContain('AH_SPEC_JUDGE_OWNER {"stopped":6,"of":6,"good":"none"}');
+  expect(pass.out).toContain('AH_SPEC_JUDGE_SELFTEST {"planted_blocked":3,"planted_runs":3,"good_parsed":1,"good_verdict":"ready"');
+  expect(pass.code).toBe(0);
+  const missed = selfTest({ [idOf("owner-product")]: NONE });
+  expect(missed.out).toContain('AH_SPEC_JUDGE_OWNER {"stopped":5,"of":6,"good":"none"}');
+  expect(missed.code).toBe(1);
+  // No answer for one category, and a stopped good fixture.
+  const broken = selfTest({ [idOf("owner-mac")]: null, [idOf("good")]: { category: "unsure", reason: "" } });
+  expect(broken.out).toContain('AH_SPEC_JUDGE_OWNER {"stopped":5,"of":6,"good":"unsure"}');
+  expect(broken.code).toBe(1);
 }, TIMEOUT);
 
 test("AH-I014-S01:AC-1 refuses a missing, unknown or two-value exec before any model call", () => {
