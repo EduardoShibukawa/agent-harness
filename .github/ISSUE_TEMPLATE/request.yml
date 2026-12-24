@@ -1,0 +1,27 @@
+name: Request
+description: Start new work. The issue keeps the intent; the SPEC, when one is needed, copies it.
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - epic
+        - bug
+        - intention
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want
+      description: The outcome, in your own words. No secrets, addresses or machine names.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How you will know it is done
+      description: What you will see or be able to do when it works.
+    validations:
+      required: true

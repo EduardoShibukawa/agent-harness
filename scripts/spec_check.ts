@@ -197,6 +197,18 @@ export function structureRules(doc: SpecDoc): string[] {
   return errors;
 }
 
+/** A SPEC born from an issue (AH-I014-S03): `AH-G<issue>-S<nn>`, the issue URL as intent, and its text copied. */
+export function issueRules(doc: SpecDoc): string[] {
+  const id = String(doc.front.id);
+  const url = String(doc.front.intent).match(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/(\d+)$/);
+  if (!id.startsWith("AH-G") && !url) return [];
+  const errors: string[] = [];
+  const issue = id.match(/^AH-G(\d+)-S\d{2}$/)?.[1];
+  if (!issue || url?.[1] !== issue) errors.push(`issue-id-mismatch: ${id}`);
+  if (!section(doc.body, "Request")?.trim()) errors.push("missing-section: Request");
+  return errors;
+}
+
 export interface QuestionOpts {
   /** chat ids the session read again and confirmed as the owner's answer. */
   attested?: Set<string>;
@@ -306,6 +318,7 @@ export async function checkSpec(root: string, rel: string, opts: CheckOpts = {})
   }
   return [
     ...structureRules(doc),
+    ...issueRules(doc),
     ...languageRules(doc),
     ...leakRules(root, doc),
     ...(await questionRules(doc, { repo: repoOf(root), ...opts })),

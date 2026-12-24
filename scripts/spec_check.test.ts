@@ -264,3 +264,45 @@ test("AH-I014-S01:AC-1 accepts each executor and names the rule for a missing, u
   expect(rules("exec: [claude, duet]\n")).toEqual(["exec-multiple"]);
   for (const state of ["aligned", "running"]) expect(judged(state, "ready", (h) => h, (h) => h, (s) => s.replace("exec: duet\n", ""))).toEqual(["exec-missing"]);
 }, TIMEOUT);
+
+test("AH-I014-S03:AC-1 the issue form has its three required fields; an issue-born SPEC needs its Request", () => {
+  const form = Bun.YAML.parse(readFileSync(join(ROOT, ".github/ISSUE_TEMPLATE/request.yml"), "utf8")) as any;
+  expect(form.name && form.description).toBeTruthy();
+  expect(form.body.map((f: any) => [f.id, f.type, f.validations.required])).toEqual([
+    ["kind", "dropdown", true],
+    ["want", "textarea", true],
+    ["done", "textarea", true],
+  ]);
+  expect(form.body[0].attributes.options).toEqual(["epic", "bug", "intention"]);
+
+  const request = "## Request\n\n> ### Kind\n>\n> intention\n>\n> “Quero o resultado em \"JSON\", não em texto.”\n\n";
+  const born = (text = request, issue = 12) =>
+    repo(
+      (s) =>
+        s
+          .replaceAll("AH-I900-S01", "AH-G12-S01")
+          .replace("intent: AH-I900\n", `intent: https://github.com/EduardoShibukawa/agent-harness/issues/${issue}\n`)
+          .replace("## Why\n", `${text}## Why\n`),
+      (d) => d.replaceAll("AH-I900-S01", "AH-G12-S01"),
+    );
+  expect(run(born(), [SPEC, ...ATTEST]).out).toContain('"ok":true');
+  fails(born(""), "missing-section: Request");
+  fails(born("## Request\n\n"), "missing-section: Request");
+  fails(born(request, 13), "issue-id-mismatch: AH-G12-S01");
+}, TIMEOUT);
+
+test("AH-I014-S03:AC-3 rejects an ANSWER from another account, a bot and Claude, and the question stays open", async () => {
+  const root = repo((s) => s.replace('chat:cmsg_01FixtureGoodQ1, "pode ser o mesmo código"', `${URL42}, "(a) same code"`));
+  const rules = (c: Record<string, unknown>) => questionRules(loadSpec(root, SPEC), { get: reader(c) });
+  const rejected: Record<string, string[]> = {
+    "other-account": ["comment-wrong-author: someone-else (Q1)"],
+    "bot-account": ["comment-wrong-author: github-actions[bot] (Q1)", "comment-app-poster (Q1)"],
+    // The Claude footer also makes the recorded quote differ.
+    claude: ["comment-claude-marker (Q1)", "comment-quote-differs (Q1)"],
+  };
+  for (const [name, errors] of Object.entries(rejected)) {
+    expect(await rules(JSON.parse(readFileSync(join(FIX, `answers/${name}.json`), "utf8")))).toEqual(errors);
+  }
+  // The same words from the owner close it, so only who wrote them made the difference.
+  expect(await rules(answer("ANSWER AH-I900-S01 Q1: (a) same code"))).toEqual([]);
+}, TIMEOUT);

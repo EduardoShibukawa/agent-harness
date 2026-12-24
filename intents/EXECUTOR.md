@@ -5,8 +5,9 @@ of the pieces (INTENT, SPEC, DRAFT), the states and the approval are in [README.
 
 ## First of all: alignment (with the owner)
 
-1. The owner sends an INTENT (in the chat or in a file). Claude records it in
-   `intents/<date>-<slug>/INTENT.md` with `state: aligning`, in the owner's words.
+1. The owner opens an issue with the `Request` form, which keeps the intent
+   ([README](README.md#issues-and-questions-ah-i014-s03)). An INTENT sent in the chat or in a file
+   is still recorded in `intents/<date>-<slug>/INTENT.md` with `state: aligning`, in the owner's words.
 2. Claude breaks the INTENT into SPECs (milestones only group them) and writes the SPEC and
    DRAFT of each, starting with the first one the owner can approve.
 3. Claude shows the owner, briefly, the SPEC, the DRAFT and the blocking questions, and
@@ -70,7 +71,7 @@ GitHub access, which follows the steps below. The run repeats for each repo
    `aligned`, the run tells the owner and does not execute.
 5. **Code in the cloud.** Branch `spec/<id>` from `main`. The first commit sets the SPEC to
    `state: running` and fills `pr`. The PR gets the one label `exec:<value>` of the SPEC. The DRAFT tasks become commits; the PR carries the DRAFT
-   as a checklist and follows the repo's template. `cloud` gates run in the PR's CI.
+   as a checklist, links the SPEC and its issue, and follows the repo's template. `cloud` gates run in the PR's CI.
 6. **What needs the Mac goes to the runner** (section below), by `workflow_dispatch`, one run
    at a time. The run reads the result and notes the run and the numbers on the PR.
 7. **A/B and decision.** When the SPEC asks for a measure: on the same branch, A and B differ
@@ -84,8 +85,9 @@ GitHub access, which follows the steps below. The run repeats for each repo
    merge rule. Once it is on `main`, the SPEC is done and the milestone summary moves on.
 9. **Stuck.** A question only the owner can answer, a gate that fails after two attempts with
    different causes, or something that contradicts the general intent: the SPEC goes to
-   `state: blocked` with the question in the "Questions for the owner" section, the PR stays
-   open, and the run tells the owner. The run never loosens a gate, skips a test or changes
+   `state: blocked`, the question goes in the PR body's `## Blocked` section, numbered and with a
+   recommendation ([README](README.md#issues-and-questions-ah-i014-s03)), and the PR stays open. The
+   `blocked-notice` workflow calls the owner there. The run never loosens a gate, skips a test or changes
    the SPEC to fit the result; changing the SPEC needs a new approval.
 10. **INTENT done.** When every SPEC is `done` and the INTENT's criteria are met, the run
    opens a PR that sets the INTENT to `done` with the evidence, and asks the owner to confirm.
