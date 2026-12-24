@@ -139,8 +139,8 @@ Status has one source: the `delivery` field in each spec's frontmatter, with the
 | **SPEC-H76** | workshop | [Autonomous Intake, Decision Inbox, Plan Review and Diagram Specs](apps/workshop/specs/SPEC-H76-autonomous-intake-plan-review-and-diagrams.md) | V2 | `partial` (server never started; no tests) |
 | **SPEC-H77** | workshop | [Decision Ladder and Local Classifiers](apps/workshop/specs/SPEC-H77-decision-ladder-and-local-classifiers.md) | V2 | `stub` |
 | **SPEC-H78** | agent | [Memory and Open Knowledge (OKF) for Agent and Workshop](apps/agent/specs/SPEC-H78-memory-and-okf-knowledge.md) | V2 | `stub` |
-| **SPEC-H79** | hkit | [Docs by App, Flexible Epic/Spec, Required Task](apps/hkit/specs/SPEC-H79-docs-by-app-and-task-required.md) | - | `partial` (no task; risk/docs globs miss docs/apps/*/specs) |
-| **SPEC-H80** | hkit | [English-only repos, Intent + Verified Result PRs, PR artifacts](apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md) | - | `partial` (approved; §7 step 2 in both repos (PR template, AGENTS.md, rubric v3); renderer, intents and doc translation pending) |
+| **SPEC-H79** | hkit | [Docs by App, Flexible Epic/Spec, Required Task](apps/hkit/specs/SPEC-H79-docs-by-app-and-task-required.md) | V2 | `partial` (no task; risk/docs globs miss docs/apps/*/specs) |
+| **SPEC-H80** | hkit | [English-only repos, Intent + Verified Result PRs, PR artifacts](apps/hkit/specs/SPEC-H80-pr-intent-result-and-artifacts.md) | V2 | `partial` (approved; §7 step 2 in both repos (PR template, AGENTS.md, rubric v3); renderer, intents and doc translation pending) |
 | **SPEC-R1** | agent | [Rename Agent app to Cavaco (fixes clash with Elixir's built-in Agent)](apps/agent/specs/SPEC-R1-rename-agent-to-cavaco.md) | V2 | `implemented-unverified` (rename merged in PR #61) |
 | **SPEC-R2** | workshop | [Rename Orchestrator/Workshop to Baixo](apps/workshop/specs/SPEC-R2-rename-orchestrator-to-baixo.md) | V2 | `draft` |
 | **SPEC-R3** | hkit | [Rename hkit to Barulho (Rust Core/CLI)](apps/hkit/specs/SPEC-R3-rename-hkit-to-barulho.md) | V2 | `draft` |

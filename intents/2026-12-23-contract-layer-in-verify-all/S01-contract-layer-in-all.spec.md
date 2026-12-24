@@ -4,7 +4,7 @@ id: AH-I013-S01
 intent: AH-I013
 milestone: G1
 title: "Contract layer adopted into --layer all for docs/apps/*/tasks/"
-state: approved
+state: blocked
 priority: 2
 depends_on: []
 needs_mac: false
