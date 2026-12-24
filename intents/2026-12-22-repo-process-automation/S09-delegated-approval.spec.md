@@ -4,7 +4,7 @@ id: AH-I007-S09
 intent: AH-I007
 milestone: P0
 title: "SPECs that pass the judge are approved automatically"
-state: running
+state: done
 priority: 1
 depends_on: []
 needs_mac: false
@@ -27,7 +27,7 @@ judge:
   findings: https://github.com/EduardoShibukawa/agent-harness/pull/86#issuecomment-7982685248
 owner_only: true
 pr: https://github.com/EduardoShibukawa/agent-harness/pull/135
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # AH-I007-S09 — SPECs that pass the judge are approved automatically
@@ -98,15 +98,15 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** `spec_check.ts` accepts an automatic approval that meets Scope 4 and rejects, naming
+- [x] **AC-1** `spec_check.ts` accepts an automatic approval that meets Scope 4 and rejects, naming
       the rule, each planted defect: a blocking verdict, a judge hash or approval hash that differs
       from the text, an open question, `owner_only: true`, evidence that is not a judge run, and a
       missing `rule`.
-- [ ] **AC-2** It fails an `aligned`, `approved` or `running` SPEC with no `owner_only` field, and
+- [x] **AC-2** It fails an `aligned`, `approved` or `running` SPEC with no `owner_only` field, and
       fails `by: coordinator` on a SPEC with `owner_only: true`.
-- [ ] **AC-3** README, EXECUTOR and the SPEC template describe the rule and `owner_only`.
-- [ ] **AC-4** `bun scripts/spec_check.ts --all` passes on every SPEC on `main` after the change.
-- [ ] **BC-1** Boundary check: one real SPEC approved by this rule after the merge passes the
+- [x] **AC-3** README, EXECUTOR and the SPEC template describe the rule and `owner_only`.
+- [x] **AC-4** `bun scripts/spec_check.ts --all` passes on every SPEC on `main` after the change.
+- [x] **BC-1** Boundary check: one real SPEC approved by this rule after the merge passes the
       pre-check on `main`, and its judge run, read through the API, names the same SPEC, hash and a
       passing verdict.
 
