@@ -4,8 +4,8 @@ id: AH-I014-S03
 intent: AH-I014
 milestone: M1
 title: "Work starts in an issue, and a blocked PR calls the owner"
-state: approved
-exec: claude
+state: running
+exec: duet
 priority: 2
 depends_on: [AH-I014-S01]
 needs_mac: false
