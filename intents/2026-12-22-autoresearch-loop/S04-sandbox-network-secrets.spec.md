@@ -4,7 +4,7 @@ id: AH-I011-S04
 intent: AH-I011
 milestone: R2
 title: "Autoresearch sandbox: loopback-only network, no reads of keys and credentials, a cleaned environment"
-state: running
+state: done
 exec: duet
 priority: 3
 depends_on: [AH-I011-S01]
@@ -84,20 +84,20 @@ Out:
 
 ## Done when
 
-- [ ] **AC-1** On macOS the isolation fixture's gate passes: no blocked variable visible,
+- [x] **AC-1** On macOS the isolation fixture's gate passes: no blocked variable visible,
       loopback reachable, the TEST-NET connection fails with a permission error in under 2 s,
       both credential reads fail; the run's result line says `"isolation":"seatbelt"`.
-- [ ] **AC-2** On every OS a gate does not see `HKIT_FIXTURE_TOKEN` or `GITHUB_TOKEN` set in the
+- [x] **AC-2** On every OS a gate does not see `HKIT_FIXTURE_TOKEN` or `GITHUB_TOKEN` set in the
       supervisor's environment, and does see a name listed in `env_passthrough`.
-- [ ] **AC-3** `check` rejects, with exit 2, a contract whose `env_passthrough` holds
+- [x] **AC-3** `check` rejects, with exit 2, a contract whose `env_passthrough` holds
       `MY_TOKEN`, and one that holds `lower_case`.
-- [ ] **AC-4** `run --require-isolation` exits 2 with no ledger row on Linux; on macOS it runs.
-- [ ] **AC-5** Unit tests in `hkit-core::autoresearch` named `profile_denies_network_except_loopback`,
+- [x] **AC-4** `run --require-isolation` exits 2 with no ledger row on Linux; on macOS it runs.
+- [x] **AC-5** Unit tests in `hkit-core::autoresearch` named `profile_denies_network_except_loopback`,
       `profile_denies_credential_reads`, `env_allowlist_drops_secrets` and
       `passthrough_rejects_secret_names` pass.
-- [ ] **AC-6** The existing `autoresearch_frozen` test and the AH-I011-S01 fixture run still give
+- [x] **AC-6** The existing `autoresearch_frozen` test and the AH-I011-S01 fixture run still give
       their verdicts.
-- [ ] **BC-1** Boundary check: AC-1 to AC-4 and AC-6 run the real `hkit` binary as a separate
+- [x] **BC-1** Boundary check: AC-1 to AC-4 and AC-6 run the real `hkit` binary as a separate
       process against fixture copies, and AC-1 runs under the real Seatbelt in the macOS
       `Sandbox` CI job, not a mock.
 
