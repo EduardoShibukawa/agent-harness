@@ -30,6 +30,7 @@
 │   │   ├── comment.rs        # Pure comment-slop classifier feeding the ratchet
 │   │   ├── failing_checks.rs # Pure extraction of failing test and check names from command output (AH-I002-S01)
 │   │   ├── autoresearch.rs   # Autoresearch supervisor core: program contract, scope verdict, keep-or-revert decision, ledger row (AH-I011-S01)
+│   │   ├── autoresearch_proposer.rs # Model proposer core: prompt, context-size check, request body, answer parsing (AH-I011-S02)
 │   │   └── output.rs         # Output modes, compact failure signals, hints, `DREAM_CONTRACT_MAJOR`
 │   └── hkit-cli/src/         # Thin synchronous Rust CLI shell (`~/.local/bin/hkit`, <= 750L per file formatted)
 │       ├── main.rs           # Clap dispatch (`hook`, `verify`, `intel`, `route`, `run*`/`ptop`, `curate`, `doctor`, `mise`, `init`, `attach`) + `hkit-*` plugin dispatcher + `hkit-dream` contract probe
@@ -38,6 +39,8 @@
 │       ├── intel.rs          # Static symbols, fast subproject `ruff` diagnostics, co-change hotspots, JIT delta
 │       ├── verify.rs         # `.harness/config.yaml` (legacy fallback) + packs loader, 1-level subdir discovery, `history.jsonl` receipts, ratchet
 │       ├── ratchet_base.rs   # Ratchet reference measured on the merge-base with `origin/main` (AH-I002-S09)
+│       ├── autoresearch.rs   # Autoresearch supervisor shell: best tree, candidate worktree, Seatbelt profiles, gates, bench, ledger (AH-I011-S01, S04)
+│       ├── autoresearch_proposer.rs # Starts the local model server, asks for one candidate, stops it before any gate (AH-I011-S02)
 │       ├── layers.rs         # ETL conservation + UI/API surface + `uv run hkit-verify-{etl,ui,api}` dispatch (`verify/2`)
 │       ├── contract.rs       # Contract I/O shell: git/file collection, RED worktree proof, commit-gate exception
 │       ├── route.rs          # Gold Parquet loaders, quota cache (120s TTL), `opencode`/`pi` discovery (runtime-tagged), route
@@ -114,7 +117,7 @@
 │       └── test_verify_*.py  # Real-fixture positive/negative verifier tests
 ├── intents/                  # Work queue: INTENT, SPEC and DRAFT per owner request; executor in `intents/EXECUTOR.md`
 ├── plugins/                  # Orca plugin `harness-observer` (TS sidebar panel and worker)
-├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `spec_check.ts`, `spec_judge.ts`, `pr_artifacts_check.ts`, `pr_artifacts.ts`, `review_render.ts`, `model_config.ts`, `judge_cascade.ts`, `mac_runner_job.ts`, `guardrails.ts`) and `agent.sh`
+├── scripts/                  # Bun scripts for `mise` tasks and CI (`spec_status.ts`, `spec_check.ts`, `spec_judge.ts`, `pr_artifacts_check.ts`, `pr_artifacts.ts`, `review_render.ts`, `model_config.ts`, `judge_cascade.ts`, `exec_queue.ts`, `owner_notice.ts`, `spec_evidence.ts`, `mac_runner_job.ts`, `guardrails.ts`, `start_otelcol.ts`) and `agent.sh`
 ├── apps/
 │   └── cavaco/               # Elixir Mix app `cavaco` (agent core, SPEC-H73/SPEC-R1); no dependency on hkit or Workshop
 ├── projects/                 # Vertical-slice projects (ADR-H08, ADR-H09)
