@@ -109,3 +109,44 @@ fn candidate_code_cannot_rewrite_frozen_files_or_land_extra_files() {
     );
     let _ = fs::remove_dir_all(&out);
 }
+
+/// Candidate code that locks the best tree's git index makes the reset after
+/// its iteration fail. The run must stop there (exit 2, the row in the ledger)
+/// rather than try the next candidate on a tree it cannot restore. On macOS
+/// the Seatbelt profile denies the write, so the run goes on as usual.
+#[test]
+fn a_failed_restore_of_the_best_tree_stops_the_run() {
+    let out = std::env::temp_dir().join(format!("hkit-ar-locked-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&out);
+    let fx = fixture();
+    let run = Command::new(env!("CARGO_BIN_EXE_hkit"))
+        .args(["autoresearch", "run"])
+        .arg(fx.join("repo/program.md"))
+        .arg("--repo")
+        .arg(fx.join("repo"))
+        .arg("--candidates")
+        .arg(fx.join("locked"))
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap_or_else(|e| fail(&format!("spawn hkit: {e}")));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let r = rows(&out);
+    if cfg!(target_os = "macos") {
+        assert!(run.status.success(), "exit {}: {stdout}", run.status);
+        assert_eq!(r.len(), 2, "ledger rows: {r:?}");
+        assert!(r[0].2.contains("gate failed"), "row 1: {:?}", r[0]);
+        assert_eq!(r[1].1, "KEEP", "row 2: {:?}", r[1]);
+    } else {
+        assert_eq!(run.status.code(), Some(2), "{stdout}");
+        assert_eq!(r.len(), 1, "ledger rows: {r:?}");
+        assert_eq!(r[0].0, "01-locks-the-best-index.patch", "row 1: {:?}", r[0]);
+        assert!(
+            stdout.contains("could not restore the best tree"),
+            "stdout: {stdout}"
+        );
+        let kept = fs::read_dir(out.join("kept")).map_or(0, |d| d.count());
+        assert_eq!(kept, 0, "nothing is kept after the stop");
+    }
+    let _ = fs::remove_dir_all(&out);
+}

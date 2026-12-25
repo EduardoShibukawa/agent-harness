@@ -436,12 +436,14 @@ impl Supervisor {
         let _ = git(&self.best, &["worktree", "prune"]);
         // Where no sandbox stops it, candidate code may have written to the
         // best tree; the verdict is already SCOPE, and the next iteration
-        // starts from the last committed best.
-        let _ = git(&self.best, &["reset", "-q", "--hard", "HEAD"]);
+        // starts from the last committed best. If that reset fails, the next
+        // candidate would start from a tree this one changed, so the run stops
+        // after this row.
+        let restored = git(&self.best, &["reset", "-q", "--hard", "HEAD"]);
         *self.counts.entry(d.verdict.as_str()).or_default() += 1;
         let seconds = t0.elapsed().as_secs_f64();
         let row = ledger_row(iter, &started_at, &name, &d, seconds, &hypothesis);
-        let _ = writeln!(self.ledger, "{row}");
+        writeln!(self.ledger, "{row}").map_err(|e| format!("ledger write failed: {e}"))?;
         if let Some(proposer) = &mut self.proposer {
             proposer.rows.push(row);
         }
@@ -450,7 +452,9 @@ impl Supervisor {
             d.verdict.as_str(),
             d.reason
         ));
-        Ok(())
+        restored
+            .map(|_| ())
+            .map_err(|e| format!("could not restore the best tree: {e}"))
     }
 
     fn try_candidate(&mut self, change: &Change, deadline: Instant) -> Decision {
