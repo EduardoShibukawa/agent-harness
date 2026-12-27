@@ -1,0 +1,3 @@
+# Gate notes
+
+The gate lives in `crates/hkit-core/src/verify.rs`, in `VerifyReport::gate`.

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "artifact_discipline",
+  "dimensions": [
+    {
+      "id": "file_size",
+      "kind": "deterministic",
+      "check": "max_lines",
+      "params": { "file": "artifact", "limit": 750 },
+      "labels": ["pass", "fail"],
+      "description": "Artifact stays within the 750-line subtraction-first budget.",
+      "threshold": 1.0
+    },
+    {
+      "id": "silent_error",
+      "kind": "deterministic",
+      "check": "forbidden_regex",
+      "params": { "file": "artifact", "pattern": "let _ = " },
+      "labels": ["pass", "fail"],
+      "description": "Artifact never drops a Result with `let _ =`.",
+      "threshold": 1.0
+    },
+    {
+      "id": "line_anchor",
+      "kind": "deterministic",
+      "check": "forbidden_regex",
+      "params": { "file": "artifact", "pattern": "\\b[\\w./-]+\\.(rs|py|ts|ex|exs|md):[0-9]+" },
+      "labels": ["pass", "fail"],
+      "description": "Artifact never points at a file by line number (measured: 24.9% break).",
+      "threshold": 1.0
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{"case_id": "clean-src", "root": "cases/clean-src", "expected": {"file_size": "pass", "silent_error": "pass", "line_anchor": "pass"}}
+{"case_id": "silent-write", "root": "cases/silent-write", "expected": {"file_size": "pass", "silent_error": "fail", "line_anchor": "pass"}}
+{"case_id": "long-file", "root": "cases/long-file", "expected": {"file_size": "fail", "silent_error": "pass", "line_anchor": "pass"}}
+{"case_id": "line-ref", "root": "cases/line-ref", "expected": {"file_size": "pass", "silent_error": "pass", "line_anchor": "fail"}}
+{"case_id": "clean-doc", "root": "cases/clean-doc", "expected": {"file_size": "pass", "silent_error": "pass", "line_anchor": "pass"}}
+{"case_id": "both-bad", "root": "cases/both-bad", "expected": {"file_size": "pass", "silent_error": "fail", "line_anchor": "fail"}}

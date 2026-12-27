@@ -1,0 +1,4 @@
+pub fn save(path: &std::path::Path, body: &str) -> Result<(), std::io::Error> {
+    let _ = std::fs::write(path, body);
+    Ok(())
+}

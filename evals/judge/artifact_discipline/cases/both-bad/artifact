@@ -1,0 +1,4 @@
+// see crates/hkit-cli/src/hook_event.rs:154 for the append
+pub fn record(path: &std::path::Path, line: &str) {
+    let _ = std::fs::write(path, line);
+}

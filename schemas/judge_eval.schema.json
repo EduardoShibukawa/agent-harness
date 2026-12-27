@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/judge_eval.schema.json",
+  "title": "JudgeEval",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "rubric_id",
+    "rubric_sha",
+    "predictor",
+    "cases",
+    "verdict",
+    "failed_dimensions",
+    "dimensions"
+  ],
+  "properties": {
+    "schema_version": { "const": "judge_eval/1" },
+    "rubric_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$" },
+    "rubric_sha": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+    "predictor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["deterministic", "command"] },
+        "cmd": { "type": "string", "minLength": 1 }
+      }
+    },
+    "cases": { "type": "integer", "minimum": 1 },
+    "verdict": { "type": "string", "enum": ["PASS", "FAIL"] },
+    "failed_dimensions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "dimensions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "cases",
+          "accuracy",
+          "false_pass",
+          "false_block",
+          "kappa",
+          "threshold",
+          "status"
+        ],
+        "properties": {
+          "kind": { "type": "string", "enum": ["deterministic", "model"] },
+          "cases": { "type": "integer", "minimum": 1 },
+          "accuracy": { "type": "number", "minimum": 0, "maximum": 1 },
+          "false_pass": { "type": "integer", "minimum": 0 },
+          "false_block": { "type": "integer", "minimum": 0 },
+          "kappa": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+          "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+          "status": { "type": "string", "enum": ["PASS", "FAIL"] }
+        }
+      }
+    }
+  }
+}
