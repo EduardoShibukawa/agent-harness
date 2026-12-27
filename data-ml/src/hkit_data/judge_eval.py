@@ -313,7 +313,7 @@ def run_eval(
     predictor: Callable[[dict[str, Any]], dict[str, str]] | None = None
     if predictor_cmd:
         predictor = _command_predictor(predictor_cmd, model_dims or [])
-        predictor.cmd = predictor_cmd  # type: ignore[attr-defined]
+        predictor.cmd = predictor_cmd  # cmd stored for logging
     elif model_dims:
         raise EvalError(f"dimensions {model_dims} are kind=model; pass --predictor-cmd")
     report = evaluate(rubric, gold, predictor)
