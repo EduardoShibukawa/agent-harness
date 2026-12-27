@@ -16,11 +16,11 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type Job = 'verify' | 'doctor' | 'dogfood'
+export type Job = 'verify' | 'doctor'
 export type Step = { name: string; cmd: string[]; cwd: string; always?: boolean }
 export type Env = Record<string, string | undefined>
 
-export const JOBS: Job[] = ['verify', 'doctor', 'dogfood']
+export const JOBS: Job[] = ['verify', 'doctor']
 
 /** Pure: the steps of one job. Throws on a missing or malformed input. */
 export function planJob(job: string, root: string, env: Env): Step[] {
@@ -33,35 +33,7 @@ export function planJob(job: string, root: string, env: Env): Step[] {
   }
   if (job === 'doctor') return [build, { name: 'doctor', cmd: [hkit, 'doctor', '--repo', '.'], cwd: root }]
 
-  const goal = (env.AH_GOAL ?? '').trim()
-  const model = (env.AH_MODEL ?? '').trim()
-  const turns = (env.AH_MAX_TURNS ?? '5').trim()
-  const base = (env.CAVACO_LOCAL_BASE_URL ?? DEFAULT_LOCAL_BASE).trim().replace(/\/+$/, '')
-  if (!goal) throw new Error('dogfood needs AH_GOAL')
-  if (!/^local\/[A-Za-z0-9._:-]+$/.test(model)) throw new Error('dogfood needs AH_MODEL as local/<model>')
-  if (!/^[1-9][0-9]?$/.test(turns)) throw new Error('AH_MAX_TURNS must be 1..99')
-  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(\/[A-Za-z0-9._/-]*)?$/.test(base)) {
-    throw new Error('CAVACO_LOCAL_BASE_URL must be http on 127.0.0.1 or localhost')
-  }
-  const work = join(env.RUNNER_TEMP ?? '/tmp', 'ah-dogfood')
-  const orchestrator = join(root, 'projects', 'orchestrator')
-  const verify = (env.AH_VERIFY ?? '').trim()
-  return [
-    // Fail fast (seconds, not the goal's timeout) when the local LLM is not up.
-    { name: 'llm-health', cmd: ['curl', '-sf', '--max-time', '5', `${base}/models`], cwd: root },
-    { name: 'worktree', cmd: ['git', 'worktree', 'add', '--force', '--detach', work, 'HEAD'], cwd: root },
-    { name: 'deps', cmd: ['mix', 'deps.get'], cwd: orchestrator },
-    {
-      name: 'dogfood',
-      cmd: ['mix', 'workshop.goal', '--goal', goal, '--workdir', work, '--model', model, '--max-turns', turns,
-        ...(verify ? ['--verify', verify] : [])],
-      cwd: orchestrator,
-    },
-    { name: 'stage', cmd: ['git', '-C', work, 'add', '-A'], cwd: root, always: true },
-    { name: 'numstat', cmd: ['git', '-C', work, 'diff', '--cached', '--numstat'], cwd: root, always: true },
-    { name: 'patch', cmd: ['git', '-C', work, 'diff', '--cached', '--binary'], cwd: root, always: true },
-    { name: 'cleanup', cmd: ['git', 'worktree', 'remove', '--force', work], cwd: root, always: true },
-  ]
+  throw new Error(`unknown job: ${job}`)
 }
 
 export const DEFAULT_LOCAL_BASE = 'http://127.0.0.1:8000/v1'

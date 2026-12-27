@@ -71,7 +71,7 @@ run = "bun scripts/spec_status.ts --write"
 
 [tasks.test-all]
 description = "Every test suite in this repo"
-depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "spec-status", "spec-check", "workshop:check", "cavaco:check"]
+depends = ["test", "test-harness", "test-data-ml", "test-catalogs", "test-adapters", "spec-status", "spec-check"]
 
 [tasks.lint]
 description = "Rust format + clippy (deny warnings)"
@@ -137,71 +137,6 @@ run = "uv run --project data-ml hkit-judge pr --repo ."
 [tasks."judge:cascade"]
 description = "Cheap judge for long diffs (AH-I002-S08): chunks of <= 300 lines, a free NVIDIA model each, fail-closed; usable as WORKSHOP_JUDGE_CMD (input file is the last argument, key from OPENAI_API_KEY)"
 run = "bun scripts/judge_cascade.ts"
-
-[tasks."workshop:deps"]
-description = "Fetch Elixir dependencies for workshop app"
-dir = "projects/orchestrator"
-run = "mix deps.get"
-
-[tasks."workshop:format"]
-description = "Check Elixir formatting for workshop app"
-dir = "projects/orchestrator"
-run = "mix format --check-formatted"
-
-[tasks."workshop:compile"]
-description = "Compile workshop app with warnings as errors"
-dir = "projects/orchestrator"
-run = "mix compile --warnings-as-errors"
-
-[tasks."workshop:test"]
-description = "Run workshop app tests"
-dir = "projects/orchestrator"
-run = "mix test"
-
-[tasks."workshop:scenarios"]
-description = "Run real-run workshop.goal scenarios against a fake model"
-dir = "projects/orchestrator"
-run = "mix test --only scenario"
-
-[tasks."workshop:check"]
-description = "Full workshop app check (deps, format, compile, test)"
-dir = "projects/orchestrator"
-run = [
-  "mix deps.get",
-  "mix format --check-formatted",
-  "mix compile --warnings-as-errors",
-  "mix test",
-]
-
-[tasks."cavaco:deps"]
-description = "Fetch Elixir dependencies for cavaco app"
-dir = "apps/cavaco"
-run = "mix deps.get"
-
-[tasks."cavaco:format"]
-description = "Check Elixir formatting for cavaco app"
-dir = "apps/cavaco"
-run = "mix format --check-formatted"
-
-[tasks."cavaco:compile"]
-description = "Compile cavaco app with warnings as errors"
-dir = "apps/cavaco"
-run = "mix compile --warnings-as-errors"
-
-[tasks."cavaco:test"]
-description = "Run cavaco app tests"
-dir = "apps/cavaco"
-run = "mix test"
-
-[tasks."cavaco:check"]
-description = "Full cavaco app check (deps, format, compile, test)"
-dir = "apps/cavaco"
-run = [
-  "mix deps.get",
-  "mix format --check-formatted",
-  "mix compile --warnings-as-errors",
-  "mix test",
-]
 
 [tasks."self-improve-once"]
 description = "Run one self-improvement cycle (eval -> diagnose -> propose -> A/B -> promote). Model is loaded from harness.yaml self_improvement.model"

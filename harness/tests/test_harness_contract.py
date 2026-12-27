@@ -59,8 +59,6 @@ def test_mise_toml_declares_tools_judge_and_no_silent_install() -> None:
         "test-adapters",
         "spec-status",
         "spec-check",
-        "workshop:check",
-        "cavaco:check",
     ]
 
     assert tasks["judge"]["run"] == "uv run --project data-ml hkit-judge pr --repo ."
@@ -115,10 +113,8 @@ def test_harness_core_has_no_orchestrator_dependency() -> None:
                 assert "workshop" not in stripped.lower(), f"{source}: {stripped}"
                 assert "orchestrator/" not in stripped.lower(), f"{source}: {stripped}"
 
-    orchestrator_client = (
-        ROOT / "projects" / "orchestrator" / "lib" / "workshop" / "harness" / "hkit.ex"
-    ).read_text(encoding="utf-8")
-    assert "MuonTrap" in orchestrator_client and '"verify"' in orchestrator_client
+    # The orchestrator moved to the escarlate repo; it is no longer in agent-harness.
+    assert not (ROOT / "projects" / "orchestrator").exists()
 
 
 # SPEC-H64:AC-1

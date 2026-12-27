@@ -54,44 +54,10 @@ def test_doctor_plan(tmp_path: Path) -> None:
     assert [s["name"] for s in json.loads(run.stdout)] == ["build-hkit", "doctor"]
 
 
-def test_dogfood_runs_the_goal_loop_on_a_local_model_in_a_throwaway_worktree(tmp_path: Path) -> None:
-    run = plan(
-        "dogfood", tmp_path, AH_GOAL="add a test", AH_MODEL="local/llmh", AH_MAX_TURNS="3", RUNNER_TEMP=str(tmp_path)
-    )
-    assert run.returncode == 0, run.stderr
-    steps = {s["name"]: s for s in json.loads(run.stdout)}
-    assert list(steps) == ["llm-health", "worktree", "deps", "dogfood", "stage", "numstat", "patch", "cleanup"]
-    assert steps["llm-health"]["cmd"][-1] == "http://127.0.0.1:8000/v1/models"
-    assert all(steps[name]["always"] for name in ("stage", "numstat", "patch", "cleanup"))
-    cmd = steps["dogfood"]["cmd"]
-    assert cmd[:2] == ["mix", "workshop.goal"]
-    assert cmd[cmd.index("--model") + 1] == "local/llmh"
-    assert cmd[cmd.index("--workdir") + 1] == str(tmp_path / "ah-dogfood")
-    assert steps["cleanup"]["always"] is True
-
-
-@pytest.mark.parametrize(
-    "env",
-    [
-        {},
-        {"AH_GOAL": "x", "AH_MODEL": "openrouter/some-model"},
-        {"AH_GOAL": "x", "AH_MODEL": "local/llmh", "AH_MAX_TURNS": "0"},
-    ],
-)
-def test_dogfood_refuses_missing_goal_or_a_remote_model(tmp_path: Path, env: dict[str, str]) -> None:
-    run = plan("dogfood", tmp_path, **env)
-    assert run.returncode == 2
-    assert run.stdout == ""
-
 
 def test_unknown_job_is_refused(tmp_path: Path) -> None:
     assert plan("deploy", tmp_path).returncode == 2
 
-
-@pytest.mark.parametrize("base", ["http://192.0.2.10:8000/v1", "https://127.0.0.1:8000/v1", "http://example.com/v1"])
-def test_dogfood_refuses_a_non_loopback_llm(tmp_path: Path, base: str) -> None:
-    run = plan("dogfood", tmp_path, AH_GOAL="x", AH_MODEL="local/llmh", CAVACO_LOCAL_BASE_URL=base)
-    assert run.returncode == 2
 
 
 def worker_result(tmp_path: Path, **kwargs: object) -> dict:
