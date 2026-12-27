@@ -257,7 +257,7 @@ Security (taint and static):
 
 Three layers (fast, milliseconds to seconds):
 1. AST and structural rules (ast-grep/Semgrep/tree-sitter): DIT, Demeter,
-   unsafe/eval blocking, unwrap/@ts-ignore blocking, composition rules.
+   unsafe/eval blocking, unwrap/ts-ignore blocking, composition rules.
 2. Dependency graph (cargo-modules/dependency-cruiser/ArchUnit): 0 cycles,
    stability direction, Fan-out limit.
 3. Cohesion, complexity, security (rust-code-analysis/lizard + osv-scanner +
