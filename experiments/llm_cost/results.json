@@ -1,0 +1,23 @@
+[
+  {
+    "rep": 0,
+    "tokens": 8326,
+    "llm_time_s": 46.5,
+    "gate_ok": true,
+    "bench_score": 1.0
+  },
+  {
+    "rep": 1,
+    "tokens": 8409,
+    "llm_time_s": 47.5,
+    "gate_ok": true,
+    "bench_score": 1.0
+  },
+  {
+    "rep": 2,
+    "tokens": 8000,
+    "llm_time_s": 43.5,
+    "gate_ok": true,
+    "bench_score": 1.0
+  }
+]
