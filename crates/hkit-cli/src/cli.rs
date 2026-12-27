@@ -216,6 +216,37 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: RunAction,
     },
+    /// Write one run_record/1 JSON (SPEC-H81 AC-1).
+    RunRecord {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, default_value = "true")]
+        acceptance: String,
+        #[arg(long, default_value_t = 1)]
+        attempt: i64,
+        #[arg(long, default_value = "none")]
+        provider: String,
+        #[arg(long, default_value = "none")]
+        model: String,
+        #[arg(long, default_value_t = 0)]
+        tokens_in: i64,
+        #[arg(long, default_value_t = 0)]
+        tokens_out: i64,
+        #[arg(long, default_value_t = 0)]
+        cached_tokens: i64,
+        #[arg(long, default_value_t = 0)]
+        reasoning_tokens: i64,
+        #[arg(long, default_value_t = 0.0)]
+        usd: f64,
+        #[arg(long, default_value_t = 0.0)]
+        latency: f64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        compare: Option<PathBuf>,
+        #[arg(long)]
+        parent: Option<String>,
+    },
     /// Emit recomputable hkit context metrics (SPEC-H75 T04).
     Metrics {
         #[arg(long, default_value = ".")]

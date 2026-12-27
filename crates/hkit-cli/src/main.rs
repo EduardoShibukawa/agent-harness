@@ -44,6 +44,7 @@ mod risk;
 mod route;
 mod run;
 mod run_llm;
+mod run_record;
 mod run_wrap;
 mod setup;
 mod skills;
@@ -281,6 +282,37 @@ fn run_command(cli: Cli, mode: hkit_core::OutputMode) -> u8 {
         Commands::Setup(args) => setup::run_setup(&args),
         Commands::Run { action } => run_action(action),
         Commands::Baseline { action, repo } => baseline::run_baseline(action, &repo),
+        Commands::RunRecord {
+            repo,
+            acceptance,
+            attempt,
+            provider,
+            model,
+            tokens_in,
+            tokens_out,
+            cached_tokens,
+            reasoning_tokens,
+            usd,
+            latency,
+            out,
+            compare,
+            parent,
+        } => run_record::run_run_record(run_record::RunRecordArgs {
+            repo,
+            acceptance,
+            attempt,
+            provider,
+            model,
+            tokens_in,
+            tokens_out,
+            cached_tokens,
+            reasoning_tokens,
+            usd,
+            latency,
+            out,
+            compare,
+            parent,
+        }),
         Commands::Autoresearch { action } => autoresearch::run(action),
         Commands::External(args) => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));

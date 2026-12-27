@@ -9,6 +9,41 @@ use std::path::Path;
 const MAX_TAIL_BYTES: usize = 64 * 1024;
 const SEEN_FILE: &str = ".storage/harness/claude_llm_seen.json";
 
+fn compute_cost_usd(root: &Path, model: &str, input_tokens: i64, output_tokens: i64) -> f64 {
+    // Read pricing from data-ml/model_pricing.json
+    let pricing_path = root.join("data-ml").join("model_pricing.json");
+    let raw = match std::fs::read_to_string(&pricing_path) {
+        Ok(r) => r,
+        Err(_) => return 0.0,
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return 0.0,
+    };
+    let models = match parsed.get("models").and_then(|m| m.as_object()) {
+        Some(m) => m,
+        None => return 0.0,
+    };
+    // Map Claude model name (e.g. "claude-sonnet-4-5-20250929") to pricing key
+    let pricing_key = if model.starts_with("anthropic/") {
+        model.to_string()
+    } else {
+        // strip trailing date suffix
+        let base = model.rsplit_once('-').map(|(b, suffix)| {
+            if suffix.chars().all(|c| c.is_ascii_digit()) { b } else { model }
+        }).unwrap_or(model);
+        format!("anthropic/{}", base)
+    };
+    let p = match models.get(&pricing_key) {
+        Some(p) => p,
+        None => return 0.0,
+    };
+    let input_per_1m = p.get("input_per_1m").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let output_per_1m = p.get("output_per_1m").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    (input_tokens as f64) * input_per_1m / 1_000_000.0
+        + (output_tokens as f64) * output_per_1m / 1_000_000.0
+}
+
 pub(crate) fn emit(root: &Path, payload: Option<&Value>) {
     let Some(path) = sink_path() else {
         return;
@@ -38,13 +73,14 @@ pub(crate) fn emit(root: &Path, payload: Option<&Value>) {
         if seen.contains(&key) {
             continue;
         }
+        let cost = compute_cost_usd(root, &call.model, call.input_tokens, call.output_tokens);
         let mut attrs = llm_call_attributes(
             "anthropic",
             &call.model,
             call.input_tokens,
             call.output_tokens,
             call.finish_reason.as_deref().unwrap_or(""),
-            0.0,
+            cost,
         );
         if call.finish_reason.is_none() {
             attrs.retain(|kv| kv.key.as_str() != "gen_ai.response.finish_reason");
