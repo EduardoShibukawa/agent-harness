@@ -15,7 +15,26 @@ from pathlib import Path
 
 import jsonschema
 
-SCHEMA = Path(__file__).with_name("schema.json")
+SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "run_record.schema.json"
+PRICING_PATH = Path(__file__).resolve().parents[2] / "data-ml" / "model_pricing.json"
+
+
+def _auto_cost(model: str, tokens_in: int, tokens_out: int, cached_tokens: int, reasoning_tokens: int) -> float:
+    """Calculate cost from pricing table if model is known."""
+    if not PRICING_PATH.is_file() or model in ("none", ""):
+        return 0.0
+    pricing = json.loads(PRICING_PATH.read_text())
+    p = pricing.get("models", {}).get(model)
+    if not p:
+        return 0.0
+    non_cached = max(0, tokens_in - cached_tokens)
+    return round(
+        non_cached * p["input_per_1m"] / 1e6
+        + cached_tokens * p.get("cached_input_per_1m", 0) / 1e6
+        + tokens_out * p["output_per_1m"] / 1e6
+        + reasoning_tokens * p.get("reasoning_per_1m", p["output_per_1m"]) / 1e6,
+        6,
+    )
 
 
 def sha256_text(text: str) -> str:
@@ -44,7 +63,7 @@ def run_acceptance(repo: Path, command: str) -> tuple[int, str, float]:
     return done.returncode, combined, elapsed
 
 
-def build_record(repo: Path, command: str, attempt: int) -> dict:
+def build_record(repo: Path, command: str, attempt: int, provider: str = "none", model: str = "none", tokens_in: int = 0, tokens_out: int = 0, cached_tokens: int = 0, reasoning_tokens: int = 0, usd: float = 0.0, latency_s: float = 0.0) -> dict:
     sha = git_sha(repo)
     started = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     code, output, elapsed = run_acceptance(repo, command)
@@ -63,10 +82,18 @@ def build_record(repo: Path, command: str, attempt: int) -> dict:
         "workflow": "local",
         "attempt": attempt,
         "agent": "hkit",
-        "model": "none",
+        "provider": provider,
+        "model": model,
         "started_at": started,
         "finished_at": finished,
-        "cost": {"tokens_in": 0, "tokens_out": 0, "usd": 0.0},
+        "cost": {
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cached_tokens": cached_tokens,
+            "reasoning_tokens": reasoning_tokens,
+            "usd": usd,
+            "latency_s": latency_s,
+        },
         "acceptance": {
             "command": command,
             "exit_code": code,
@@ -83,11 +110,28 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--acceptance", default="cargo fmt --all -- --check")
     parser.add_argument("--attempt", type=int, default=1)
+    parser.add_argument("--provider", default="none")
+    parser.add_argument("--model", default="none")
+    parser.add_argument("--tokens-in", type=int, default=0)
+    parser.add_argument("--tokens-out", type=int, default=0)
+    parser.add_argument("--cached-tokens", type=int, default=0)
+    parser.add_argument("--reasoning-tokens", type=int, default=0)
+    parser.add_argument("--usd", type=float, default=0.0)
+    parser.add_argument("--latency", type=float, default=0.0)
     parser.add_argument("--out", type=Path, default=Path("experiments/run_record/sample.json"))
     args = parser.parse_args()
 
     repo = args.repo.resolve()
-    record = build_record(repo, args.acceptance, args.attempt)
+    usd = args.usd
+    if usd == 0.0 and args.model not in ("none", "") and (args.tokens_in or args.tokens_out):
+        usd = _auto_cost(args.model, args.tokens_in, args.tokens_out, args.cached_tokens, args.reasoning_tokens)
+    record = build_record(
+        repo, args.acceptance, args.attempt,
+        provider=args.provider, model=args.model,
+        tokens_in=args.tokens_in, tokens_out=args.tokens_out,
+        cached_tokens=args.cached_tokens, reasoning_tokens=args.reasoning_tokens,
+        usd=usd, latency_s=args.latency,
+    )
 
     schema = json.loads(SCHEMA.read_text())
     jsonschema.Draft202012Validator(schema).validate(record)

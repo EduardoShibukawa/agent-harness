@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/model_pricing.json",
+  "title": "ModelPricing",
+  "description": "Cost per 1M tokens by provider/model. Updated via data-ml/scripts/fetch_pricing.py from LiteLLM. Used by run_record to calculate cost_usd.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "updated_at", "models"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "updated_at": { "type": "string", "format": "date" },
+    "source": { "type": "string", "description": "Where pricing was fetched from" },
+    "models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["input_per_1m", "output_per_1m"],
+        "properties": {
+          "input_per_1m": { "type": "number", "minimum": 0 },
+          "output_per_1m": { "type": "number", "minimum": 0 },
+          "cached_input_per_1m": { "type": "number", "minimum": 0 },
+          "reasoning_per_1m": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

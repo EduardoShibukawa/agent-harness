@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-harness.local/schemas/run_record.schema.json",
+  "title": "RunRecord",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_id",
+    "repo",
+    "sha",
+    "workflow",
+    "attempt",
+    "agent",
+    "provider",
+    "model",
+    "started_at",
+    "finished_at",
+    "cost",
+    "acceptance",
+    "verdict",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_version": { "const": "run_record/1" },
+    "record_id": { "type": "string", "pattern": "^run-[0-9a-f]{7,40}-[0-9]+$" },
+    "repo": { "type": "string", "minLength": 1 },
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "workflow": { "type": "string", "enum": ["local", "ci", "mac"] },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "agent": { "type": "string", "minLength": 1 },
+    "provider": { "type": "string", "minLength": 1, "description": "LLM provider or 'none' for non-LLM runs" },
+    "model": { "type": "string", "minLength": 1 },
+    "started_at": { "type": ["string", "null"], "format": "date-time" },
+    "finished_at": { "type": ["string", "null"], "format": "date-time" },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tokens_in", "tokens_out", "usd"],
+      "properties": {
+        "tokens_in": { "type": "integer", "minimum": 0, "description": "Input/prompt tokens" },
+        "tokens_out": { "type": "integer", "minimum": 0, "description": "Output/completion tokens" },
+        "cached_tokens": { "type": "integer", "minimum": 0, "description": "Cached input tokens (subset of tokens_in)" },
+        "reasoning_tokens": { "type": "integer", "minimum": 0, "description": "Thinking/reasoning tokens (subset of tokens_out)" },
+        "usd": { "type": "number", "minimum": 0, "description": "Estimated cost in USD" },
+        "latency_s": { "type": "number", "minimum": 0, "description": "LLM call latency in seconds" }
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "exit_code", "sha256"],
+      "properties": {
+        "command": { "type": "string", "minLength": 1 },
+        "exit_code": { "type": "integer" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "verdict": { "type": "string", "enum": ["pass", "fail", "error"] },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "parent_record_id": { "type": ["string", "null"] }
+  }
+}

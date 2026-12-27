@@ -1,0 +1,225 @@
+{
+  "pairs": 36,
+  "mean_gain": 0.0,
+  "std_gain": 0.0,
+  "min_gain_recommended": 0.0,
+  "min_gain_llm_homelab": 0.0503,
+  "results": [
+    {
+      "pair": 1,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 2,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 3,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 4,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 5,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 6,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 7,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 8,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 9,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 10,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 11,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 12,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 13,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 14,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 15,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 16,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 17,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 18,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 19,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 20,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 21,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 22,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 23,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 24,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 25,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 26,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 27,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 28,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 29,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 30,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 31,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 32,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 33,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 34,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 35,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    },
+    {
+      "pair": 36,
+      "baseline": 5,
+      "candidate": 5,
+      "gain": 0.0
+    }
+  ]
+}

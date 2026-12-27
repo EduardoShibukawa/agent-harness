@@ -354,6 +354,7 @@ pub fn llm_call_attributes(
     input_tokens: i64,
     output_tokens: i64,
     finish_reason: &str,
+    cost_usd: f64,
 ) -> Vec<KeyValue> {
     vec![
         KeyValue::new("gen_ai.system", system.to_owned()),
@@ -361,6 +362,7 @@ pub fn llm_call_attributes(
         KeyValue::new("gen_ai.operation.name", "chat".to_owned()),
         KeyValue::new("gen_ai.usage.input_tokens", input_tokens),
         KeyValue::new("gen_ai.usage.output_tokens", output_tokens),
+        KeyValue::new("gen_ai.usage.cost_usd", cost_usd),
         KeyValue::new("gen_ai.response.finish_reason", finish_reason.to_owned()),
     ]
 }
@@ -549,7 +551,7 @@ mod tests {
 
     #[test]
     fn attribute_helpers_match_semantic_conventions() {
-        let llm = llm_call_attributes("centai", "m1", 10, 4, "stop");
+        let llm = llm_call_attributes("centai", "m1", 10, 4, "stop", 0.05);
         let keys: Vec<&str> = llm.iter().map(|kv| kv.key.as_str()).collect();
         assert_eq!(
             keys,
@@ -559,6 +561,7 @@ mod tests {
                 "gen_ai.operation.name",
                 "gen_ai.usage.input_tokens",
                 "gen_ai.usage.output_tokens",
+                "gen_ai.usage.cost_usd",
                 "gen_ai.response.finish_reason",
             ]
         );

@@ -46,8 +46,8 @@ def _copy_repo(tmp: Path) -> None:
     subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=tmp, check=True)
 
 
-def _call_llm(source: str) -> tuple[str, int, float]:
-    """Return (modified_file_content, total_tokens, elapsed_seconds)."""
+def _call_llm(source: str) -> tuple[str, int, int, int, int, float]:
+    """Return (modified_file_content, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, elapsed_seconds)."""
     prompt = (
         f"Task: {TASK}\n\n"
         f"Here is the current file `{SOURCE_PATH}`:\n\n"
@@ -78,8 +78,12 @@ def _call_llm(source: str) -> tuple[str, int, float]:
         # fallback: try any code block
         m2 = re.search(r"```\s*\n(.*?)```", content, re.DOTALL)
         code = m2.group(1) if m2 else content
-    tokens = data.get("usage", {}).get("total_tokens", 0)
-    return code, tokens, elapsed
+    usage = data.get("usage", {})
+    prompt_tokens = usage.get("prompt_tokens", 0)
+    completion_tokens = usage.get("completion_tokens", 0)
+    reasoning_tokens = usage.get("completion_tokens_details", {}).get("reasoning_tokens", 0)
+    total_tokens = usage.get("total_tokens", 0)
+    return code, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, elapsed
 
 
 def _run_gate(tmp: Path) -> tuple[bool, str]:
@@ -116,12 +120,13 @@ def main() -> int:
 
         # call LLM
         try:
-            code, tokens, llm_time = _call_llm(source)
-            print(f"  LLM: {tokens} tokens, {llm_time:.1f}s")
+            code, prompt_tokens, completion_tokens, reasoning_tokens, tokens, llm_time = _call_llm(source)
+            print(f"  LLM: {tokens} tokens ({prompt_tokens} in, {completion_tokens} out, {reasoning_tokens} reasoning), {llm_time:.1f}s")
         except Exception as e:
             print(f"  LLM ERROR: {e}")
             results.append({
-                "rep": rep, "tokens": 0, "llm_time_s": 0,
+                "rep": rep, "tokens": 0, "prompt_tokens": 0, "completion_tokens": 0,
+                "reasoning_tokens": 0, "llm_time_s": 0,
                 "gate_ok": False, "bench_score": 0.0,
                 "error": str(e),
             })
@@ -145,6 +150,9 @@ def main() -> int:
         results.append({
             "rep": rep,
             "tokens": tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "reasoning_tokens": reasoning_tokens,
             "llm_time_s": round(llm_time, 1),
             "gate_ok": gate_ok,
             "bench_score": bench_score,

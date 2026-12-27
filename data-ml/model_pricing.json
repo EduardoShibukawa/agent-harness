@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-27",
+  "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+  "models": {
+    "anthropic/claude-sonnet-4-5": {
+      "input_per_1m": 3.0,
+      "output_per_1m": 15.0,
+      "cached_input_per_1m": 0.3,
+      "reasoning_per_1m": 15.0
+    },
+    "anthropic/claude-haiku-4-5": {
+      "input_per_1m": 1.0,
+      "output_per_1m": 5.0,
+      "cached_input_per_1m": 0.1,
+      "reasoning_per_1m": 1.25
+    },
+    "openai/gpt-4o": {
+      "input_per_1m": 2.75,
+      "output_per_1m": 11.0,
+      "cached_input_per_1m": 1.375,
+      "reasoning_per_1m": 10.0
+    },
+    "openai/gpt-4o-mini": {
+      "input_per_1m": 0.165,
+      "output_per_1m": 0.66,
+      "cached_input_per_1m": 0.083,
+      "reasoning_per_1m": 0.6
+    },
+    "google/gemini-2.0-flash": {
+      "input_per_1m": 0.15,
+      "output_per_1m": 0.6,
+      "cached_input_per_1m": 0.0375,
+      "reasoning_per_1m": 0.4
+    },
+    "nvidia/nemotron-3.5-super": {
+      "input_per_1m": 0.0,
+      "output_per_1m": 0.0,
+      "cached_input_per_1m": 0.0,
+      "reasoning_per_1m": 0.0
+    },
+    "local/qwen4": {
+      "input_per_1m": 0.0,
+      "output_per_1m": 0.0,
+      "cached_input_per_1m": 0.0,
+      "reasoning_per_1m": 0.0
+    },
+    "local/qwen4_moe": {
+      "input_per_1m": 0.0,
+      "output_per_1m": 0.0,
+      "cached_input_per_1m": 0.0,
+      "reasoning_per_1m": 0.0
+    }
+  }
+}

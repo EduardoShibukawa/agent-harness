@@ -44,6 +44,7 @@ pub(crate) fn emit(root: &Path, payload: Option<&Value>) {
             call.input_tokens,
             call.output_tokens,
             call.finish_reason.as_deref().unwrap_or(""),
+            0.0,
         );
         if call.finish_reason.is_none() {
             attrs.retain(|kv| kv.key.as_str() != "gen_ai.response.finish_reason");

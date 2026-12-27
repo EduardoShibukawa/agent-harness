@@ -12,6 +12,7 @@
     "workflow",
     "attempt",
     "agent",
+    "provider",
     "model",
     "started_at",
     "finished_at",
@@ -28,6 +29,7 @@
     "workflow": { "type": "string", "enum": ["local", "ci", "mac"] },
     "attempt": { "type": "integer", "minimum": 1 },
     "agent": { "type": "string", "minLength": 1 },
+    "provider": { "type": "string", "minLength": 1, "description": "LLM provider or 'none' for non-LLM runs" },
     "model": { "type": "string", "minLength": 1 },
     "started_at": { "type": ["string", "null"], "format": "date-time" },
     "finished_at": { "type": ["string", "null"], "format": "date-time" },
@@ -36,9 +38,12 @@
       "additionalProperties": false,
       "required": ["tokens_in", "tokens_out", "usd"],
       "properties": {
-        "tokens_in": { "type": "integer", "minimum": 0 },
-        "tokens_out": { "type": "integer", "minimum": 0 },
-        "usd": { "type": "number", "minimum": 0 }
+        "tokens_in": { "type": "integer", "minimum": 0, "description": "Input/prompt tokens" },
+        "tokens_out": { "type": "integer", "minimum": 0, "description": "Output/completion tokens" },
+        "cached_tokens": { "type": "integer", "minimum": 0, "description": "Cached input tokens (subset of tokens_in)" },
+        "reasoning_tokens": { "type": "integer", "minimum": 0, "description": "Thinking/reasoning tokens (subset of tokens_out)" },
+        "usd": { "type": "number", "minimum": 0, "description": "Estimated cost in USD" },
+        "latency_s": { "type": "number", "minimum": 0, "description": "LLM call latency in seconds" }
       }
     },
     "acceptance": {

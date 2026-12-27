@@ -24,6 +24,7 @@ hkit-verify-etl = "hkit_data.verify_etl:main"
 hkit-verify-ui = "hkit_data.verify_ui:main"
 hkit-verify-cli = "hkit_data.verify_cli:main"
 hkit-verify-api = "hkit_data.verify_api:main"
+hkit-pricing = "hkit_data.fetch_pricing:main"
 
 [dependency-groups]
 dev = [
