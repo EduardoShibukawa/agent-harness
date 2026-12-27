@@ -29,17 +29,30 @@ fn compute_cost_usd(root: &Path, model: &str, input_tokens: i64, output_tokens: 
         model.to_string()
     } else {
         // strip trailing date suffix
-        let base = model.rsplit_once('-').map(|(b, suffix)| {
-            if suffix.chars().all(|c| c.is_ascii_digit()) { b } else { model }
-        }).unwrap_or(model);
+        let base = model
+            .rsplit_once('-')
+            .map(|(b, suffix)| {
+                if suffix.chars().all(|c| c.is_ascii_digit()) {
+                    b
+                } else {
+                    model
+                }
+            })
+            .unwrap_or(model);
         format!("anthropic/{}", base)
     };
     let p = match models.get(&pricing_key) {
         Some(p) => p,
         None => return 0.0,
     };
-    let input_per_1m = p.get("input_per_1m").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let output_per_1m = p.get("output_per_1m").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let input_per_1m = p
+        .get("input_per_1m")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let output_per_1m = p
+        .get("output_per_1m")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
     (input_tokens as f64) * input_per_1m / 1_000_000.0
         + (output_tokens as f64) * output_per_1m / 1_000_000.0
 }

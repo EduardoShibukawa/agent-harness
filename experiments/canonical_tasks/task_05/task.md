@@ -1,5 +1,5 @@
-# Task 05: placeholder canonical task
+# Task 05: Run with cache off still passes (BC-1)
 
-Replace with a real task description. Difficulty varies.
+Setting `HKIT_CACHE=off` must not change the verdict of `hkit run-record`.
 
-Difficulty: 3
+Difficulty: 1

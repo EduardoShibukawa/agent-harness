@@ -69,6 +69,7 @@
         }
       }
     },
-    "parent_record_id": { "type": ["string", "null"] }
+    "parent_record_id": { "type": ["string", "null"] },
+    "retry_count": { "type": "integer", "minimum": 0, "description": "Number of executor retries before success/escalation (SPEC-H81 AC-7)" }
   }
 }

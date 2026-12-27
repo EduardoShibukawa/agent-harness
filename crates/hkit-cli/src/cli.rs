@@ -246,6 +246,8 @@ pub(crate) enum Commands {
         compare: Option<PathBuf>,
         #[arg(long)]
         parent: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        retry_count: i64,
     },
     /// Emit recomputable hkit context metrics (SPEC-H75 T04).
     Metrics {

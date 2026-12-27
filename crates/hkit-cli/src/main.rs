@@ -297,6 +297,7 @@ fn run_command(cli: Cli, mode: hkit_core::OutputMode) -> u8 {
             out,
             compare,
             parent,
+            retry_count,
         } => run_record::run_run_record(run_record::RunRecordArgs {
             repo,
             acceptance,
@@ -312,6 +313,7 @@ fn run_command(cli: Cli, mode: hkit_core::OutputMode) -> u8 {
             out,
             compare,
             parent,
+            retry_count,
         }),
         Commands::Autoresearch { action } => autoresearch::run(action),
         Commands::External(args) => {

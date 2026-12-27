@@ -1,5 +1,6 @@
-# Task 04: placeholder canonical task
+# Task 04: parent_record_id links before/after records
 
-Replace with a real task description. Difficulty varies.
+`hkit run-record --parent <id>` must store the given id in `parent_record_id`
+of the written record.
 
-Difficulty: 3
+Difficulty: 2

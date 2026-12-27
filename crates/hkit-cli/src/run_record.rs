@@ -57,6 +57,7 @@ struct RunRecord {
     verdict: String,
     artifacts: Vec<ArtifactBlock>,
     parent_record_id: Option<String>,
+    retry_count: i64,
 }
 
 pub struct RunRecordArgs {
@@ -74,6 +75,7 @@ pub struct RunRecordArgs {
     pub out: Option<PathBuf>,
     pub compare: Option<PathBuf>,
     pub parent: Option<String>,
+    pub retry_count: i64,
 }
 
 fn sha256_text(text: &str) -> String {
@@ -255,6 +257,7 @@ pub fn run_run_record(args: RunRecordArgs) -> u8 {
         verdict: verdict.to_string(),
         artifacts,
         parent_record_id: args.parent.clone(),
+        retry_count: args.retry_count,
     };
 
     let json_str = match serde_json::to_string_pretty(&record) {
