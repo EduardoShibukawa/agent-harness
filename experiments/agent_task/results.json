@@ -1,0 +1,50 @@
+[
+  {
+    "candidate": "01_candidate",
+    "scores": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "median": 1.0,
+    "gate_ok": true,
+    "elapsed_s": 9.5,
+    "decision": "KEEP"
+  },
+  {
+    "candidate": "02_candidate",
+    "scores": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "median": 0.0,
+    "gate_ok": true,
+    "elapsed_s": 9.6,
+    "decision": "REVERT"
+  },
+  {
+    "candidate": "03_candidate",
+    "scores": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "median": 0.0,
+    "gate_ok": true,
+    "elapsed_s": 9.6,
+    "decision": "REVERT"
+  },
+  {
+    "candidate": "04_candidate",
+    "scores": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "median": 0.0,
+    "gate_ok": false,
+    "elapsed_s": 8.9,
+    "decision": "REVERT"
+  }
+]

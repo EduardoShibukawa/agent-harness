@@ -1,0 +1,37 @@
+--- a/data-ml/src/hkit_data/judge_eval.py
++++ b/data-ml/src/hkit_data/judge_eval.py
+@@ -304,7 +304,8 @@
+ 
+ 
+ def run_eval(
+-    rubric_path: Path, gold_path: Path, *, predictor_cmd: str | None = None
++    rubric_path: Path, gold_path: Path, *, predictor_cmd: str | None = None,
++    min_accuracy: float | None = None,
+ ) -> dict[str, Any]:
+     """Load inputs, evaluate, and return the validated report."""
+     rubric = load_rubric(rubric_path)
+@@ -317,6 +318,12 @@
+     elif model_dims:
+         raise EvalError(f"dimensions {model_dims} are kind=model; pass --predictor-cmd")
+     report = evaluate(rubric, gold, predictor)
++    if min_accuracy is not None:
++        for dim_id, dim_report in report["dimensions"].items():
++            if dim_report["accuracy"] < min_accuracy and dim_id not in report["failed_dimensions"]:
++                report["failed_dimensions"].append(dim_id)
++        if report["failed_dimensions"]:
++            report["verdict"] = "FAIL"
+     report["rubric_sha"] = rubric_sha(rubric_path)
+     validate_report(report)
+     return report
+@@ -328,9 +335,10 @@
+     parser.add_argument("--gold", type=Path, required=True, help="gold.jsonl path")
+     parser.add_argument("--out", type=Path, help="report path (default .storage/judge)")
+     parser.add_argument("--predictor-cmd", default=None, help="external predictor for model dims")
++    parser.add_argument("--min-acc", type=float, default=None, help="fail if any dimension accuracy below this")
+     args = parser.parse_args(argv)
+     try:
+-        report = run_eval(args.rubric, args.gold, predictor_cmd=args.predictor_cmd)
++        report = run_eval(args.rubric, args.gold, predictor_cmd=args.predictor_cmd, min_accuracy=args.min_accuracy)
+     except EvalError as exc:
+         print(f"hkit-judge-eval: {exc}", file=sys.stderr)
+         return EXIT_INPUT
