@@ -1,0 +1,5 @@
+--- a/target.txt
++++ b/target.txt
+@@ -1 +1 @@
+-score = 5
++score = 4
