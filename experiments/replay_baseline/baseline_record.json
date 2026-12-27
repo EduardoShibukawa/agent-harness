@@ -1,0 +1,16 @@
+{
+  "schema_version": "run_record/1",
+  "record_id": "rr-2026-12-27-replay-001",
+  "repo": "agent-harness",
+  "sha": "baseline",
+  "workflow": "agent-task",
+  "attempt": 1,
+  "task": "Add --min-accuracy to hkit-judge-eval: fail (exit 1) when any dimension accuracy is below the given threshold.",
+  "command": "uv run --project data-ml hkit-judge-eval --rubric RUBRIC --gold GOLD --min-accuracy 0.9",
+  "verdict": "fail",
+  "verdict_reason": "flag not implemented; argparse rejects --min-accuracy (exit 2)",
+  "cost_tokens": null,
+  "cost_usd": null,
+  "parent_record_id": null,
+  "notes": "Baseline before the fix. Hidden verifier expects exit 1 (accuracy 0.0 < 0.9) and exit 0 (accuracy 1.0 >= 0.9)."
+}

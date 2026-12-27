@@ -1,0 +1,16 @@
+{
+  "schema_version": "run_record/1",
+  "record_id": "rr-2026-12-27-replay-001",
+  "repo": "agent-harness",
+  "sha": "after-fix",
+  "workflow": "agent-task",
+  "attempt": 1,
+  "task": "Add --min-accuracy to hkit-judge-eval: fail (exit 1) when any dimension accuracy is below the given threshold.",
+  "command": "uv run --project data-ml hkit-judge-eval --rubric RUBRIC --gold GOLD --min-accuracy 0.9",
+  "verdict": "pass",
+  "verdict_reason": "hidden verifier passes",
+  "cost_tokens": null,
+  "cost_usd": null,
+  "parent_record_id": "rr-2026-12-27-replay-001",
+  "notes": "Re-executed from baseline rr-2026-12-27-replay-001. Before: fail. After: pass."
+}
