@@ -79,7 +79,6 @@ pub struct RunRecordArgs {
 }
 
 fn sha256_text(text: &str) -> String {
-    // Use shasum (standard on macOS/Linux) to avoid adding a sha2 dependency.
     let output = Command::new("sh")
         .arg("-c")
         .arg("printf '%s' \"$1\" | shasum -a 256 | cut -d' ' -f1")
@@ -132,23 +131,23 @@ fn auto_cost(
         Some(m) => m,
         None => return 0.0,
     };
-    let p = match models.get(model) {
-        Some(p) => p,
+    let entry = match models.get(model) {
+        Some(entry) => entry,
         None => return 0.0,
     };
-    let input_per_1m = p
+    let input_per_1m = entry
         .get("input_per_1m")
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
-    let output_per_1m = p
+    let output_per_1m = entry
         .get("output_per_1m")
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
-    let cached_input_per_1m = p
+    let cached_input_per_1m = entry
         .get("cached_input_per_1m")
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
-    let reasoning_per_1m = p
+    let reasoning_per_1m = entry
         .get("reasoning_per_1m")
         .and_then(|v| v.as_f64())
         .unwrap_or(output_per_1m);
@@ -197,7 +196,6 @@ pub fn run_run_record(args: RunRecordArgs) -> u8 {
 
     let verdict = if exit_code == 0 { "pass" } else { "fail" };
 
-    // cost
     let mut usd = args.usd;
     if usd == 0.0 && args.model != "none" && (args.tokens_in > 0 || args.tokens_out > 0) {
         usd = auto_cost(
@@ -210,7 +208,6 @@ pub fn run_run_record(args: RunRecordArgs) -> u8 {
         );
     }
 
-    // artifacts
     let mut artifacts = Vec::new();
     for rel in ["Cargo.toml", "AGENTS.md"] {
         let p = repo.join(rel);
@@ -268,7 +265,6 @@ pub fn run_run_record(args: RunRecordArgs) -> u8 {
         }
     };
 
-    // compare mode
     if let Some(compare_path) = &args.compare {
         let baseline_raw = match fs::read_to_string(compare_path) {
             Ok(r) => r,
@@ -305,7 +301,6 @@ pub fn run_run_record(args: RunRecordArgs) -> u8 {
         println!("counterfactual: {result} (baseline={baseline_verdict}, current={verdict})");
     }
 
-    // determine output path
     let out_path = match &args.out {
         Some(p) => p.clone(),
         None => {

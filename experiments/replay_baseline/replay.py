@@ -56,7 +56,6 @@ def main() -> int:
     print(f"Baseline verdict: {record['verdict']} ({record['verdict_reason']})")
     print()
 
-    # Step 1: re-execute on baseline (no fix)
     print("Step 1: re-executing on baseline (no fix)...")
     tmp_before = Path("/tmp/replay_before")
     _copy_repo(tmp_before)
@@ -65,7 +64,6 @@ def main() -> int:
     print(f"  verdict: {verdict_before} (score={score_before})")
     shutil.rmtree(tmp_before, ignore_errors=True)
 
-    # Step 2: re-execute with fix applied
     print("Step 2: re-executing with fix applied...")
     tmp_after = Path("/tmp/replay_after")
     _copy_repo(tmp_after)
@@ -81,7 +79,6 @@ def main() -> int:
     print(f"  verdict: {verdict_after} (score={score_after})")
     shutil.rmtree(tmp_after, ignore_errors=True)
 
-    # Step 3: compare
     print()
     print("=== COMPARISON ===")
     print(f"  baseline record verdict: {record['verdict']}")

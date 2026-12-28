@@ -20,32 +20,20 @@ def _invoke(argv):
     return result
 
 
+RUBRIC_TEXT = '{"version":1,"id":"probe","dimensions":[{"id":"dim","kind":"deterministic","check":"required_regex","params":{"file":"artifact","pattern":"MARKER"},"labels":["pass","fail"],"description":"artifact mentions MARKER","threshold":0.0}]}'
+
+
+def _rubric(tmp_path):
+    p = tmp_path / "rubric.json"
+    p.write_text(RUBRIC_TEXT, encoding="utf-8")
+    return p
+
+
 def _case(tmp_path, body):
     d = tmp_path / "case"
     d.mkdir(exist_ok=True)
     (d / "artifact").write_text(body, encoding="utf-8")
     return d
-
-
-def _rubric(tmp_path):
-    rubric = {
-        "version": 1,
-        "id": "probe",
-        "dimensions": [
-            {
-                "id": "dim",
-                "kind": "deterministic",
-                "check": "required_regex",
-                "params": {"file": "artifact", "pattern": "MARKER"},
-                "labels": ["pass", "fail"],
-                "description": "artifact mentions MARKER",
-                "threshold": 0.0,
-            }
-        ],
-    }
-    p = tmp_path / "rubric.json"
-    p.write_text(json.dumps(rubric), encoding="utf-8")
-    return p
 
 
 def test_min_accuracy_fails_low(tmp_path):

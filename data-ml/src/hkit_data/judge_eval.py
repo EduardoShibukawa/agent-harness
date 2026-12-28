@@ -36,9 +36,6 @@ class EvalError(Exception):
     """Invalid rubric, gold set, or prediction (fail-closed input error)."""
 
 
-# --- deterministic checks (named, no shell, no network) ---------------------
-
-
 def _check_max_lines(root: Path, params: dict[str, Any]) -> str:
     """Count raw lines of the single file in ``params['file']`` against a limit."""
     target, limit = _target(root, params), _int_param(params, "limit")
@@ -83,9 +80,6 @@ def _target(root: Path, params: dict[str, Any]) -> Path:
     if root.resolve() not in path.parents or not path.is_file():
         raise EvalError(f"case file not found inside case root: {name}")
     return path
-
-
-# --- rubric and gold loading -------------------------------------------------
 
 
 def load_rubric(path: Path) -> dict[str, Any]:
@@ -163,9 +157,6 @@ def load_gold(path: Path, rubric: dict[str, Any]) -> list[dict[str, Any]]:
     return cases
 
 
-# --- prediction ---------------------------------------------------------------
-
-
 def _command_predictor(cmd: str, dims: list[str]) -> Callable[[dict[str, Any]], dict[str, str]]:
     """Run an external predictor once per case; it prints {dim: label} JSON."""
 
@@ -220,9 +211,6 @@ def predict_case(
                 f"prediction {out[dim['id']]!r} not in {dim['labels']}"
             )
     return out
-
-
-# --- metrics ------------------------------------------------------------------
 
 
 def _kappa(pairs: list[tuple[str, str]]) -> float | None:
@@ -298,9 +286,6 @@ def validate_report(report: dict[str, Any]) -> None:
     except jsonschema.ValidationError as exc:
         where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
         raise EvalError(f"invalid judge eval report at {where}: {exc.message}") from exc
-
-
-# --- CLI ----------------------------------------------------------------------
 
 
 def run_eval(
